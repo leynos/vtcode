@@ -1,9 +1,76 @@
 //! Sparse per-provider/per-model capability profiles and their resolved form.
 use serde::{Deserialize, Serialize};
 
+use crate::models::ModelPricing;
 use crate::types::ReasoningEffortLevel;
 
 use super::api_format::{CustomProviderApiFormat, skip_serializing_custom_provider_api_format};
+
+/// Optional per-token pricing for a custom provider model.
+///
+/// Values are configured in USD per million tokens and converted to the
+/// per-token representation used by the runtime cost estimator.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq)]
+pub struct CustomProviderPricingConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_per_million_usd: Option<f64>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_per_million_usd: Option<f64>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_read_per_million_usd: Option<f64>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_per_million_usd: Option<f64>,
+}
+
+impl CustomProviderPricingConfig {
+    const TOKENS_PER_MILLION: f64 = 1_000_000.0;
+
+    pub(super) fn from_layers(defaults: Self, profile: Self) -> Self {
+        Self {
+            input_per_million_usd: profile.input_per_million_usd.or(defaults.input_per_million_usd),
+            output_per_million_usd: profile.output_per_million_usd.or(defaults.output_per_million_usd),
+            cache_read_per_million_usd: profile.cache_read_per_million_usd.or(defaults.cache_read_per_million_usd),
+            cache_write_per_million_usd: profile.cache_write_per_million_usd.or(defaults.cache_write_per_million_usd),
+        }
+    }
+
+    pub fn model_pricing(self) -> Option<ModelPricing> {
+        let input = self.input_per_million_usd? / Self::TOKENS_PER_MILLION;
+        let output = self.output_per_million_usd? / Self::TOKENS_PER_MILLION;
+        Some(ModelPricing {
+            input: Some(input),
+            output: Some(output),
+            cache_read: self.cache_read_per_million_usd.map(|rate| rate / Self::TOKENS_PER_MILLION),
+            cache_write: self.cache_write_per_million_usd.map(|rate| rate / Self::TOKENS_PER_MILLION),
+        })
+    }
+
+    pub(super) fn validate(self, subject: &str) -> Result<(), String> {
+        let rates = [
+            ("input_per_million_usd", self.input_per_million_usd),
+            ("output_per_million_usd", self.output_per_million_usd),
+            ("cache_read_per_million_usd", self.cache_read_per_million_usd),
+            ("cache_write_per_million_usd", self.cache_write_per_million_usd),
+        ];
+        for (name, rate) in rates {
+            if rate.is_some_and(|rate| !rate.is_finite() || rate < 0.0) {
+                return Err(format!("{subject}.pricing: `{name}` must be a finite non-negative number"));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.input_per_million_usd.is_none()
+            && self.output_per_million_usd.is_none()
+            && self.cache_read_per_million_usd.is_none()
+            && self.cache_write_per_million_usd.is_none()
+    }
+}
 
 /// Sparse per-provider or per-model capability/profile settings.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -16,6 +83,10 @@ pub struct CustomProviderProfileConfig {
     /// Optional context window size in tokens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window: Option<usize>,
+
+    /// Optional pricing override for this exact model profile.
+    #[serde(default, skip_serializing_if = "CustomProviderPricingConfig::is_empty")]
+    pub pricing: CustomProviderPricingConfig,
 
     /// Optional sampling temperature override (0.0-2.0) sent with requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -89,6 +160,9 @@ impl CustomProviderProfileConfig {
             ));
         }
 
+        self.pricing
+            .validate(&format!("custom_providers[{provider_name}].profiles[{profile_key}]"))?;
+
         if let Some(temperature) = self.temperature
             && !(0.0..=2.0).contains(&temperature)
         {
@@ -147,6 +221,7 @@ impl CustomProviderProfileConfig {
 pub struct ResolvedCustomProviderProfile {
     pub api_format: Option<CustomProviderApiFormat>,
     pub context_window: Option<usize>,
+    pub pricing: CustomProviderPricingConfig,
     pub temperature: Option<f32>,
     pub top_p: Option<f32>,
     pub top_k: Option<i32>,
@@ -183,6 +258,7 @@ impl ResolvedCustomProviderProfile {
         Self {
             api_format: profile.api_format.resolved().or(defaults.api_format.resolved()),
             context_window: profile.context_window.or(defaults.context_window),
+            pricing: CustomProviderPricingConfig::from_layers(defaults.pricing, profile.pricing),
             temperature: profile.temperature.or(defaults.temperature),
             top_p: profile.top_p.or(defaults.top_p),
             top_k: profile.top_k.or(defaults.top_k),
