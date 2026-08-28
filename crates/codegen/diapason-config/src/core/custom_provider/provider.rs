@@ -7,7 +7,7 @@ use crate::types::ReasoningEffortLevel;
 
 use super::api_format::{CustomProviderApiFormat, skip_serializing_custom_provider_api_format};
 use super::auth::CustomProviderCommandAuthConfig;
-use super::profile::{CustomProviderProfileConfig, ResolvedCustomProviderProfile};
+use super::profile::{CustomProviderPricingConfig, CustomProviderProfileConfig, ResolvedCustomProviderProfile};
 use super::request_policy::CustomProviderRequestPolicyConfig;
 
 mod validation;
@@ -43,6 +43,10 @@ pub struct CustomProviderConfig {
     /// window size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window: Option<usize>,
+
+    /// Optional default pricing in USD per million tokens.
+    #[serde(default, skip_serializing_if = "CustomProviderPricingConfig::is_empty")]
+    pub pricing: CustomProviderPricingConfig,
 
     /// Optional support for tool calling.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -207,6 +211,7 @@ impl CustomProviderConfig {
         CustomProviderProfileConfig {
             api_format: self.api_format,
             context_window: self.context_window,
+            pricing: self.pricing,
             temperature: self.temperature,
             top_p: self.top_p,
             top_k: self.top_k,

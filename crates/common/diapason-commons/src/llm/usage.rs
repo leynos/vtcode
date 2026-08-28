@@ -60,6 +60,9 @@ pub struct Usage {
     pub prompt_tokens: u32,
     /// Tokens produced in the completion.
     pub completion_tokens: u32,
+    /// Number of completion tokens spent on provider-side reasoning/thinking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_output_tokens: Option<u32>,
     /// Total tokens billed for the response.
     pub total_tokens: u32,
     /// Prompt tokens served from cache, when reported.

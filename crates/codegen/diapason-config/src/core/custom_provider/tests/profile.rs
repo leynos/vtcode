@@ -2,9 +2,37 @@
 use std::collections::BTreeMap;
 
 use crate::core::custom_provider::{
-    CustomProviderApiFormat, CustomProviderConfig, CustomProviderProfileConfig, CustomProviderRequestPolicyConfig,
-    ResolvedCustomProviderProfile,
+    CustomProviderApiFormat, CustomProviderConfig, CustomProviderPricingConfig, CustomProviderProfileConfig,
+    CustomProviderRequestPolicyConfig, ResolvedCustomProviderProfile,
 };
+
+#[test]
+fn custom_provider_pricing_converts_per_million_rates_to_per_token_rates() {
+    let pricing = CustomProviderPricingConfig {
+        input_per_million_usd: Some(0.13),
+        output_per_million_usd: Some(0.26),
+        cache_read_per_million_usd: Some(0.028),
+        cache_write_per_million_usd: None,
+    }
+    .model_pricing()
+    .expect("complete custom pricing");
+
+    assert_eq!(pricing.input, Some(0.13 / 1_000_000.0));
+    assert_eq!(pricing.output, Some(0.26 / 1_000_000.0));
+    assert_eq!(pricing.cache_read, Some(0.028 / 1_000_000.0));
+    assert_eq!(pricing.cache_write, None);
+}
+
+#[test]
+fn custom_provider_pricing_rejects_negative_or_non_finite_rates() {
+    for invalid_rate in [-0.01, f64::INFINITY, f64::NAN] {
+        let pricing = CustomProviderPricingConfig {
+            input_per_million_usd: Some(invalid_rate),
+            ..Default::default()
+        };
+        assert!(pricing.validate("custom_providers[test]").is_err());
+    }
+}
 
 #[test]
 fn effective_models_uses_models_list_when_present() {

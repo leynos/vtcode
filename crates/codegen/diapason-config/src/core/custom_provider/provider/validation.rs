@@ -9,6 +9,7 @@ impl CustomProviderConfig {
     pub fn validate(&self) -> Result<(), String> {
         self.validate_identity()?;
         self.validate_provider_bounds()?;
+        self.pricing.validate(&format!("custom_providers[{}]", self.name))?;
         self.validate_auth()?;
         self.validate_api_key_env()?;
         self.validate_models()?;

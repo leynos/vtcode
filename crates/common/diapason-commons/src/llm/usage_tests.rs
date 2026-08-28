@@ -7,6 +7,7 @@ fn cache_helpers_fall_back_to_cached_prompt_tokens() {
     let usage = Usage {
         prompt_tokens: 1_000,
         completion_tokens: 200,
+        reasoning_output_tokens: None,
         total_tokens: 1_200,
         cached_prompt_tokens: Some(600),
         cache_creation_tokens: Some(150),
@@ -28,6 +29,7 @@ fn cache_helpers_preserve_unknown_without_metrics() {
     let usage = Usage {
         prompt_tokens: 1_000,
         completion_tokens: 200,
+        reasoning_output_tokens: None,
         total_tokens: 1_200,
         cached_prompt_tokens: None,
         cache_creation_tokens: None,
