@@ -9,6 +9,7 @@ use super::api_format::{CustomProviderApiFormat, skip_serializing_custom_provide
 use super::auth::CustomProviderCommandAuthConfig;
 use super::pricing::CustomProviderPricingConfig;
 use super::profile::{CustomProviderProfileConfig, ResolvedCustomProviderProfile};
+use super::rate_limit_headers::RateLimitHeaderConfig;
 use super::request_policy::CustomProviderRequestPolicyConfig;
 
 mod validation;
@@ -154,6 +155,10 @@ pub struct CustomProviderConfig {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub profiles: BTreeMap<String, CustomProviderProfileConfig>,
 
+    /// Provider response-header names carrying typed rate-limit metadata.
+    #[serde(default, skip_serializing_if = "RateLimitHeaderConfig::is_default")]
+    pub rate_limit_headers: RateLimitHeaderConfig,
+
     /// Per-process request admission and transient retry policy.
     #[serde(default)]
     pub request_policy: CustomProviderRequestPolicyConfig,
@@ -209,6 +214,14 @@ impl CustomProviderConfig {
     pub fn resolved_profile(&self, model: &str) -> ResolvedCustomProviderProfile {
         let defaults = self.provider_defaults_profile();
         ResolvedCustomProviderProfile::from_layers(&defaults, self.profile(model))
+    }
+
+    /// Resolve response header mappings, preserving every explicit mapping and
+    /// filling provider-specific fields that were not configured.
+    pub fn effective_rate_limit_headers(&self) -> RateLimitHeaderConfig {
+        let mut headers = self.rate_limit_headers.clone();
+        headers.fill_missing_from(&RateLimitHeaderConfig::for_provider_name(&self.name));
+        headers
     }
 
     /// Collect the provider-wide fields as a profile layer.

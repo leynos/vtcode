@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use crate::core::custom_provider::{
     CustomProviderApiFormat, CustomProviderConfig, CustomProviderPricingConfig, CustomProviderProfileConfig,
-    CustomProviderRequestPolicyConfig, ResolvedCustomProviderProfile,
+    CustomProviderRequestPolicyConfig, RateLimitHeaderConfig, ResolvedCustomProviderProfile,
 };
 
 /// Assert per-million pricing converts to per-token rates.
@@ -186,5 +186,6 @@ model = "gpt-5-mini"
     assert_eq!(parsed.api_format, CustomProviderApiFormat::Auto);
     assert!(parsed.profiles.is_empty());
     assert_eq!(parsed.resolved_profile("gpt-5-mini"), ResolvedCustomProviderProfile::default());
+    assert_eq!(parsed.rate_limit_headers, RateLimitHeaderConfig::default());
     assert_eq!(parsed.request_policy, CustomProviderRequestPolicyConfig::default());
 }
