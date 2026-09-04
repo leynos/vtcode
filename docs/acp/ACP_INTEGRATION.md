@@ -219,15 +219,22 @@ provider or filesystem diagnostic. A completed activity with `compacted: false`
 reports that the attempt made no change, and it omits `usedTokensAfter` because
 no token count was reduced. No private ACP update type is required.
 
-Diapason does not advertise `_meta.lody.rateLimits` unless it has trustworthy
-quota state. A Baseten HTTP 429 is not treated as a quota window. A warning
-notice reports the HTTP status when the provider supplied one, a `Retry-After`
-hint when it supplied one, and whether Diapason scheduled another attempt. The
-notice omits a hint longer than 64 bytes, one containing control characters, or
-one that is not an HTTP delay in seconds or a date. Provider failure telemetry
-instead records the HTTP status, a bounded error code, and the retry
-disposition; it does not carry the `Retry-After` header. This avoids presenting
-fabricated reset times or usage percentages.
+Diapason advertises push-only `_meta.lody.rateLimits = { "version": 1 }`.
+Recognized HTTP 429 quota headers produce `_lody/rate_limits/update` snapshots
+scoped to the provider and model. Complete nonzero limit/remaining pairs
+produce `usedPercent` and the provider's documented window duration. Missing
+reset times remain null. Limit-only headers, including Fireworks throughput
+ceilings, retain their absolute values in `limitName` with empty `windows`.
+There is no quota query method or inferred account identifier. Per-request
+token counters, `Retry-After`, and other diagnostics remain in warning notices;
+they are not added to usage deltas. See
+[provider rate-limit headers](../development/provider-rate-limit-headers.md)
+for configuration and retry semantics.
+
+Warning notices omit retry hints longer than 64 bytes, containing control
+characters or outside the HTTP delay and date formats. Failure telemetry
+includes the status, bounded error code and retry disposition. It omits the
+header value.
 
 The current server is launched with `diapason acp` and communicates over stdio;
 it does not expose the legacy `/messages`, `/metadata`, or `/health` HTTP

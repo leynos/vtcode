@@ -176,13 +176,20 @@ and is emitted through standard `tool_call` and `tool_call_update` updates. The
 updates carry `_meta.lody.activity` for the `compacted` outcome, token counts,
 and duration; a failed attempt adds a closed-set `failureReason` category
 (`cancelled`, `timeout`, `admission_budget`, `pre_compact_hook`, `provider`)
-rather than a raw diagnostic. Diapason does not advertise
-`_meta.lody.rateLimits` without trustworthy quota state. A warning notice
-reports the rate limit, the provider's HTTP status when supplied, a
-`Retry-After` hint when supplied, and whether another attempt is scheduled; a
-hint longer than 64 bytes, containing control characters, or not an HTTP delay
-in seconds or a date is omitted. Provider failure telemetry records the HTTP
-status, a bounded error code, and the retry disposition, not the retry hint.
+rather than a raw diagnostic. HTTP 429 notices include configured provider
+quota headers, preserving per-minute, per-second, and per-request units.
+`Retry-After` and configured reset intervals set a minimum for exponential
+back-off; missing headers are silent. See
+[provider rate-limit headers](../development/provider-rate-limit-headers.md).
+Diapason advertises push-only `_meta.lody.rateLimits` version 1 and emits
+`_lody/rate_limits/update` for observed quota headers. Complete limit/remaining
+pairs produce utilization windows; limit-only headers retain the absolute
+limit in `limitName` with no invented utilization. There is no query method.
+
+Warning notices omit retry hints longer than 64 bytes, containing control
+characters or outside the HTTP delay and date formats. Failure telemetry
+includes the status, bounded error code and retry disposition. It omits the
+header value.
 
 ## Legacy REST ACP client reference
 
