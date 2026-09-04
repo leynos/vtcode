@@ -14,6 +14,7 @@ impl CustomProviderConfig {
         self.validate_api_key_env()?;
         self.validate_models()?;
         self.request_policy.validate(&self.name)?;
+        self.rate_limit_headers.validate(&self.name)?;
         self.validate_profiles()?;
         self.validate_name_is_not_reserved()
     }
