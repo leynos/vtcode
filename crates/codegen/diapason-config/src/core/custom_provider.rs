@@ -129,7 +129,6 @@ mod pricing;
 mod profile;
 mod provider;
 mod request_policy;
-mod rate_limit_headers;
 
 pub use api_format::CustomProviderApiFormat;
 pub use auth::CustomProviderCommandAuthConfig;
@@ -137,7 +136,7 @@ pub use pricing::CustomProviderPricingConfig;
 pub use profile::{CustomProviderProfileConfig, ResolvedCustomProviderProfile};
 pub use provider::CustomProviderConfig;
 pub use request_policy::CustomProviderRequestPolicyConfig;
-pub use rate_limit_headers::RateLimitHeaderConfig;
+pub use super::rate_limit_headers::RateLimitHeaderConfig;
 
 #[cfg(test)]
 mod tests {
