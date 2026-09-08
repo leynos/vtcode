@@ -9,7 +9,7 @@ use super::api_format::{CustomProviderApiFormat, skip_serializing_custom_provide
 use super::auth::CustomProviderCommandAuthConfig;
 use super::pricing::CustomProviderPricingConfig;
 use super::profile::{CustomProviderProfileConfig, ResolvedCustomProviderProfile};
-use super::rate_limit_headers::RateLimitHeaderConfig;
+use super::RateLimitHeaderConfig;
 use super::request_policy::CustomProviderRequestPolicyConfig;
 
 mod validation;
