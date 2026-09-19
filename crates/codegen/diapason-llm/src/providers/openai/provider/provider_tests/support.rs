@@ -87,7 +87,7 @@ fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
     }
 }
 
-pub(super) async fn start_mock_server_or_skip() -> Option<MockServer> {
+pub(in super::super) async fn start_mock_server_or_skip() -> Option<MockServer> {
     match tokio::spawn(async { MockServer::start().await }).await {
         Ok(s) => Some(s),
         Err(e) if e.is_panic() => {
@@ -140,7 +140,7 @@ pub(super) fn shell_request(model: &str) -> provider::LLMRequest {
     }
 }
 
-pub(super) fn test_provider(base_url: &str, model: &str) -> OpenAIProvider {
+pub(in super::super) fn test_provider(base_url: &str, model: &str) -> OpenAIProvider {
     let http_client = reqwest::Client::builder().no_proxy().build().expect("test client should build");
     OpenAIProvider::new_with_client(
         "test-key".to_string(),
