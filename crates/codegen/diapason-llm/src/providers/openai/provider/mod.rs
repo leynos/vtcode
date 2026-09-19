@@ -862,5 +862,8 @@ impl OpenAIProvider {
 #[path = "provider_tests/mod.rs"]
 mod tests;
 
+#[cfg(test)]
+mod error_metadata_tests;
+
 mod harmony_client;
 mod provider_impl;
