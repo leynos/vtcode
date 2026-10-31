@@ -185,8 +185,8 @@ silent. See
 [provider rate-limit headers](../development/provider-rate-limit-headers.md).
 Diapason advertises push-only `_meta.lody.rateLimits` version 1 and emits
 `_lody/rate_limits/update` for observed quota headers. Complete limit/remaining
-pairs produce utilization windows; limit-only headers retain the absolute
-limit in `limitName` with no invented utilization. There is no query method.
+pairs produce utilization windows; limit-only headers retain the absolute limit
+in `limitName` with no invented utilization. There is no query method.
 
 Warning notices omit retry hints longer than 64 bytes, containing control
 characters or outside the HTTP delay and date formats. Failure telemetry
