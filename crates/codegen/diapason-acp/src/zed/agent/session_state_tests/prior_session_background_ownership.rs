@@ -23,13 +23,13 @@ use diapason_core::subagents::{BackgroundSubprocessStatus, TaskOwner, background
 /// the launch controller happens to hold.
 #[tokio::test]
 async fn new_session_does_not_restore_a_background_record_owned_by_another_session() {
-    let temp = TempDir::new().unwrap();
+    let temp = TempDir::new().expect("temporary ACP workspace");
     let workspace = temp.path();
     // The launch controller reads the ledger from the workspace data
     // directory, so the seeded row must live in the directory the shared
     // helper names.
     let state_dir = workspace.join(diapason_commons::workspace_dir_name()).join("state");
-    fs::create_dir_all(&state_dir).unwrap();
+    fs::create_dir_all(&state_dir).expect("create background state directory");
     let marker = workspace.join("background-restored-marker");
     // The demo worker resolves to the workspace script, so a restore by either
     // scope would run it and write the marker.
@@ -68,7 +68,7 @@ async fn new_session_does_not_restore_a_background_record_owned_by_another_sessi
         })
         .to_string(),
     )
-    .unwrap();
+    .expect("write background state fixture");
 
     let mut vt_config = diapason_core::config::DiapasonConfig::default();
     vt_config.subagents.enabled = true;
@@ -81,11 +81,17 @@ async fn new_session_does_not_restore_a_background_record_owned_by_another_sessi
         .local_tool_registry
         .subagent_controller()
         .expect("the launch workspace controller");
-    let response = agent.new_session(acp::NewSessionRequest::new(workspace)).await.unwrap();
-    let session = agent.session_handle(&response.session_id).unwrap().unwrap();
+    let response = agent
+        .new_session(acp::NewSessionRequest::new(workspace))
+        .await
+        .expect("create ACP session");
+    let session = agent
+        .session_handle(&response.session_id)
+        .expect("session registry lookup")
+        .expect("session handle");
     let controller = agent
         .session_subagent_controller(&session)
-        .unwrap()
+        .expect("subagent controller lookup")
         .expect("per-session subagent controller");
 
     assert!(
