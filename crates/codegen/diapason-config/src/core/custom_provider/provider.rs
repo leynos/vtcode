@@ -171,6 +171,7 @@ impl CustomProviderConfig {
         crate::api_keys::api_key_env_var(&self.name)
     }
 
+    /// Report whether this provider obtains credentials from a command.
     pub fn uses_command_auth(&self) -> bool {
         self.auth.is_some()
     }
@@ -198,15 +199,18 @@ impl CustomProviderConfig {
         }
     }
 
+    /// Return the exact model profile for `model`, if configured.
     pub fn profile(&self, model: &str) -> Option<&CustomProviderProfileConfig> {
         self.profiles.get(model)
     }
 
+    /// Resolve the profile for `model` over the provider defaults.
     pub fn resolved_profile(&self, model: &str) -> ResolvedCustomProviderProfile {
         let defaults = self.provider_defaults_profile();
         ResolvedCustomProviderProfile::from_layers(&defaults, self.profile(model))
     }
 
+    /// Collect the provider-wide fields as a profile layer.
     pub fn provider_defaults_profile(&self) -> CustomProviderProfileConfig {
         CustomProviderProfileConfig {
             api_format: self.api_format,

@@ -1,38 +1,47 @@
 //! Runtime admission and retry policy for custom providers.
 use serde::{Deserialize, Serialize};
 
+/// Return the default provider queue timeout in seconds.
 const fn default_provider_queue_timeout_seconds() -> u64 {
     600
 }
 
+/// Return the default number of provider retries.
 const fn default_provider_max_retries() -> u32 {
     2
 }
 
+/// Return the default initial retry backoff in milliseconds.
 const fn default_provider_retry_initial_backoff_ms() -> u64 {
     10_000
 }
 
+/// Return the default maximum retry backoff in milliseconds.
 const fn default_provider_retry_max_backoff_ms() -> u64 {
     160_000
 }
 
+/// Return whether retry delays are jittered by default.
 const fn default_provider_retry_jitter() -> bool {
     true
 }
 
+/// Return the default connection timeout in seconds.
 const fn default_provider_connect_timeout_seconds() -> u64 {
     30
 }
 
+/// Return the default first-token timeout in seconds.
 const fn default_provider_first_token_timeout_seconds() -> u64 {
     180
 }
 
+/// Return the default stream idle timeout in seconds.
 const fn default_provider_stream_idle_timeout_seconds() -> u64 {
     120
 }
 
+/// Return the default total-generation timeout in seconds.
 const fn default_provider_total_generation_timeout_seconds() -> u64 {
     600
 }
@@ -84,6 +93,9 @@ pub struct CustomProviderRequestPolicyConfig {
 }
 
 impl Default for CustomProviderRequestPolicyConfig {
+    /// Return the default admission and retry policy.
+    fn default() -> Self {
+impl Default for CustomProviderRequestPolicyConfig {
     fn default() -> Self {
         Self {
             max_in_flight_requests: None,
@@ -107,6 +119,9 @@ impl Default for CustomProviderRequestPolicyConfig {
 /// a named configuration error instead of a panic at provider construction.
 const MAX_IN_FLIGHT_REQUESTS: usize = usize::MAX >> 3;
 
+impl CustomProviderRequestPolicyConfig {
+    /// Reject zero bounds and an inverted retry backoff range.
+    pub(super) fn validate(&self, provider_name: &str) -> Result<(), String> {
 impl CustomProviderRequestPolicyConfig {
     pub(super) fn validate(&self, provider_name: &str) -> Result<(), String> {
         if self.max_in_flight_requests == Some(0) {

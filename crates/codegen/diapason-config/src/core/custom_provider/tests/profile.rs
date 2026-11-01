@@ -6,6 +6,7 @@ use crate::core::custom_provider::{
     CustomProviderRequestPolicyConfig, ResolvedCustomProviderProfile,
 };
 
+/// Assert per-million pricing converts to per-token rates.
 #[test]
 fn custom_provider_pricing_converts_per_million_rates_to_per_token_rates() {
     let pricing = CustomProviderPricingConfig {
@@ -23,6 +24,7 @@ fn custom_provider_pricing_converts_per_million_rates_to_per_token_rates() {
     assert_eq!(pricing.cache_write, None);
 }
 
+/// Assert negative or non-finite rates are rejected.
 #[test]
 fn custom_provider_pricing_rejects_negative_or_non_finite_rates() {
     for invalid_rate in [-0.01, f64::INFINITY, f64::NAN] {
@@ -34,6 +36,7 @@ fn custom_provider_pricing_rejects_negative_or_non_finite_rates() {
     }
 }
 
+/// Assert `effective_models` returns the `models` list when present.
 #[test]
 fn effective_models_uses_models_list_when_present() {
     let config = CustomProviderConfig {
@@ -70,6 +73,7 @@ fn effective_models_uses_models_list_when_present() {
     );
 }
 
+/// Assert `effective_models` falls back to the single `model` field.
 #[test]
 fn effective_models_falls_back_to_single_model_field() {
     let config = CustomProviderConfig {
@@ -80,6 +84,7 @@ fn effective_models_falls_back_to_single_model_field() {
     assert_eq!(config.effective_models(), vec!["gpt-5-mini".to_string()]);
 }
 
+/// Assert an exact model profile overrides provider defaults.
 #[test]
 fn resolved_profile_prefers_exact_model_key() {
     let mut profiles = BTreeMap::new();
@@ -120,6 +125,7 @@ fn resolved_profile_prefers_exact_model_key() {
     assert!(config.profile("gpt-5").is_none());
 }
 
+/// Assert sparse profiles inherit provider defaults unless set explicitly.
 #[test]
 fn sparse_inheritance_preserves_provider_defaults() {
     let mut profiles = BTreeMap::new();
@@ -164,6 +170,7 @@ fn sparse_inheritance_preserves_provider_defaults() {
     assert_eq!(resolved.supports_context_edits, None);
 }
 
+/// Assert a legacy config keeps automatic format and empty profiles.
 #[test]
 fn legacy_default_behaviour_retains_auto_and_empty_profiles() {
     let parsed: CustomProviderConfig = toml::from_str(
