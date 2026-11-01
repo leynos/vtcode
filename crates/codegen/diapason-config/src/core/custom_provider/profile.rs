@@ -29,6 +29,9 @@ pub struct CustomProviderPricingConfig {
 impl CustomProviderPricingConfig {
     const TOKENS_PER_MILLION: f64 = 1_000_000.0;
 
+    /// Overlay one layer's pricing onto another's, field by field.
+    ///
+    /// A rate set on the overlay wins; an unset rate inherits the base value.
     pub(super) fn from_layers(defaults: Self, profile: Self) -> Self {
         Self {
             input_per_million_usd: profile.input_per_million_usd.or(defaults.input_per_million_usd),
@@ -38,6 +41,10 @@ impl CustomProviderPricingConfig {
         }
     }
 
+    /// Convert the configured per-million rates to per-token pricing.
+    ///
+    /// Returns `None` until both input and output rates are configured, since
+    /// a partial price cannot describe a complete model cost.
     pub fn model_pricing(self) -> Option<ModelPricing> {
         let input = self.input_per_million_usd? / Self::TOKENS_PER_MILLION;
         let output = self.output_per_million_usd? / Self::TOKENS_PER_MILLION;
@@ -49,6 +56,10 @@ impl CustomProviderPricingConfig {
         })
     }
 
+    /// Reject rates that are negative or not finite.
+    ///
+    /// `subject` prefixes the error so the report names the configuration
+    /// layer the invalid rate came from.
     pub(super) fn validate(self, subject: &str) -> Result<(), String> {
         let rates = [
             ("input_per_million_usd", self.input_per_million_usd),
@@ -64,6 +75,7 @@ impl CustomProviderPricingConfig {
         Ok(())
     }
 
+    /// Report whether no rate is configured at all.
     pub(super) fn is_empty(&self) -> bool {
         self.input_per_million_usd.is_none()
             && self.output_per_million_usd.is_none()
