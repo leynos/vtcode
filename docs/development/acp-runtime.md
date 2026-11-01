@@ -326,13 +326,16 @@ update for a task is a tool call with id `task:<taskId>`; later updates are
 tool-call updates for that same id. The standard `title`, `kind` (`think`),
 `status`, and `content` fields carry the task state, and `_meta.lody.task`
 carries the Lody snapshot: `version`, `taskId`, `kind`, `status`, `description`,
-`actor`, start and end times, and optional `summary` or `error`. The adapter
-filters updates by parent session, drops a superseded revision by the
-controller-assigned lifecycle revision, and replays still-active tasks when the
-observer is registered. The revision is the ordering key, not `updated_at`: the
-controller stamps both when it records a change, so two transitions in one tick
-share the timestamp, while the revision is allocated under the state lock that
-captured the snapshot and is therefore a total order over captures.
+`actor`, start and end times, and optional `summary` or `error`. Queued
+sub-agents and starting background processes report `pending`; running work
+reports `in_progress`; completion, failure, closure, stop, or error reports the
+corresponding terminal status. The adapter filters updates by parent session,
+drops a superseded revision by the controller-assigned lifecycle revision, and
+replays still-active tasks when the observer is registered. The revision is the
+ordering key, not `updated_at`: the controller stamps both when it records a
+change, so two transitions in one tick share the timestamp, while the revision
+is allocated under the state lock that captured the snapshot and is therefore a
+total order over captures.
 
 Forwarding is best-effort. Live observers publish with a bounded, non-blocking
 send, so if the lifecycle queue is full the snapshot is dropped rather than
