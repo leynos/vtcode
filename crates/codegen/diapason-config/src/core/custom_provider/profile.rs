@@ -165,6 +165,7 @@ pub struct CustomProviderProfileConfig {
 }
 
 impl CustomProviderProfileConfig {
+    /// Validate this profile's bounds, pricing, and reasoning level.
     pub(super) fn validate(&self, provider_name: &str, profile_key: &str) -> Result<(), String> {
         if self.context_window == Some(0) {
             return Err(format!(
@@ -254,6 +255,7 @@ pub struct ResolvedCustomProviderProfile {
 }
 
 impl ResolvedCustomProviderProfile {
+    /// Layer a profile over provider defaults, preferring profile values.
     pub(super) fn from_layers(
         defaults: &CustomProviderProfileConfig,
         profile: Option<&CustomProviderProfileConfig>,

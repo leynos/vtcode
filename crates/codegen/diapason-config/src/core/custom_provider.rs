@@ -3,6 +3,7 @@ mod api_format {
     //! Typed API format selection for custom providers.
     use serde::{Deserialize, Serialize};
 
+    /// Skip serializing the API format when it is `auto`.
     pub(super) fn skip_serializing_custom_provider_api_format(api_format: &CustomProviderApiFormat) -> bool {
         api_format.is_auto()
     }
@@ -23,6 +24,7 @@ mod api_format {
     }
 
     impl CustomProviderApiFormat {
+        /// Return the wire name of this API format.
         pub const fn as_str(self) -> &'static str {
             match self {
                 Self::Auto => "auto",
@@ -32,10 +34,12 @@ mod api_format {
             }
         }
 
+        /// Report whether this format leaves backend selection automatic.
         pub const fn is_auto(self) -> bool {
             matches!(self, Self::Auto)
         }
 
+        /// Return the concrete format, or `None` when selection is automatic.
         pub const fn resolved(self) -> Option<Self> {
             match self {
                 Self::Auto => None,
@@ -50,10 +54,12 @@ mod auth {
 
     use serde::{Deserialize, Serialize};
 
+    /// Return the default command-auth timeout in milliseconds.
     fn default_auth_timeout_ms() -> u64 {
         5_000
     }
 
+    /// Return the default cached-token refresh interval in milliseconds.
     fn default_auth_refresh_interval_ms() -> u64 {
         300_000
     }
@@ -86,6 +92,9 @@ mod auth {
     }
 
     impl Default for CustomProviderCommandAuthConfig {
+        /// Return an empty command with the default timeouts.
+        fn default() -> Self {
+    impl Default for CustomProviderCommandAuthConfig {
         fn default() -> Self {
             Self {
                 command: String::new(),
@@ -97,6 +106,9 @@ mod auth {
         }
     }
 
+    impl CustomProviderCommandAuthConfig {
+        /// Reject an empty command or zero timeout values.
+        pub(super) fn validate(&self, provider_name: &str) -> Result<(), String> {
     impl CustomProviderCommandAuthConfig {
         pub(super) fn validate(&self, provider_name: &str) -> Result<(), String> {
             if self.command.trim().is_empty() {

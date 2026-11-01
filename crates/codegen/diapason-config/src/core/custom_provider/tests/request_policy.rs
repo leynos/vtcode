@@ -1,6 +1,7 @@
 //! Request-policy tests for custom provider configuration.
 use crate::core::custom_provider::{CustomProviderConfig, CustomProviderRequestPolicyConfig};
 
+/// Assert the default backoffs cover five exponential retry delays.
 #[test]
 fn request_policy_defaults_allow_five_exponential_retry_delays() {
     let policy = CustomProviderRequestPolicyConfig::default();
@@ -9,6 +10,7 @@ fn request_policy_defaults_allow_five_exponential_retry_delays() {
     assert_eq!(policy.retry_max_backoff_ms, 160_000);
 }
 
+/// Assert request-policy limits and retries deserialize from config.
 #[test]
 fn request_policy_deserializes_provider_limits_and_retries() {
     let parsed: CustomProviderConfig = toml::from_str(
@@ -46,6 +48,7 @@ total_generation_timeout_seconds = 900
     assert!(parsed.validate().is_ok());
 }
 
+/// Assert unsafe request-policy bounds are rejected.
 #[test]
 fn request_policy_validation_rejects_unsafe_bounds() {
     let mut config = CustomProviderConfig {
@@ -68,6 +71,7 @@ fn request_policy_validation_rejects_unsafe_bounds() {
     assert!(config.validate().is_err_and(|error| error.contains("retry_max_backoff_ms")));
 }
 
+/// Assert an unknown API format fails deserialization.
 #[test]
 fn deserialize_rejects_invalid_api_format() {
     let err = toml::from_str::<CustomProviderConfig>(

@@ -220,6 +220,7 @@ impl SamplingBound {
     }
 }
 
+/// Report whether `name` is a lowercase, bounded provider identifier.
 fn is_valid_provider_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     let Some(first) = bytes.first() else {
