@@ -95,8 +95,6 @@ pub struct CustomProviderRequestPolicyConfig {
 impl Default for CustomProviderRequestPolicyConfig {
     /// Return the default admission and retry policy.
     fn default() -> Self {
-impl Default for CustomProviderRequestPolicyConfig {
-    fn default() -> Self {
         Self {
             max_in_flight_requests: None,
             queue_timeout_seconds: default_provider_queue_timeout_seconds(),
@@ -121,8 +119,6 @@ const MAX_IN_FLIGHT_REQUESTS: usize = usize::MAX >> 3;
 
 impl CustomProviderRequestPolicyConfig {
     /// Reject zero bounds and an inverted retry backoff range.
-    pub(super) fn validate(&self, provider_name: &str) -> Result<(), String> {
-impl CustomProviderRequestPolicyConfig {
     pub(super) fn validate(&self, provider_name: &str) -> Result<(), String> {
         if self.max_in_flight_requests == Some(0) {
             return Err(format!(

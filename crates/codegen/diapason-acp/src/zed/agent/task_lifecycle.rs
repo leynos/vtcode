@@ -17,6 +17,7 @@ use self::messages::send_task_lifecycle;
 use self::queue_accounting::{LifecycleQueueForwarderGuard, LifecycleQueueTracker};
 use self::snapshot_publication::publish_initial_task_snapshots;
 use super::lody::lody_task_id;
+use super::redaction::SESSION_CORRELATION_HEX_LENGTH;
 use hashbrown::HashSet;
 #[cfg(test)]
 mod forwarder_duplex_tests;
@@ -42,14 +43,10 @@ use tokio::task::JoinHandle;
 use tracing::Instrument;
 use tracing::{Span, debug, field, info_span, warn};
 
-const SESSION_CORRELATION_HEX_LENGTH: usize = 12;
 const TASK_LIFECYCLE_SEND_FAILURE_CATEGORY: &str = "notification_send_failed";
 
 pub(super) fn bounded_session_correlation(session_id: &acp::SessionId) -> String {
-    diapason_commons::utils::calculate_sha256(session_id.to_string().as_bytes())
-        .chars()
-        .take(SESSION_CORRELATION_HEX_LENGTH)
-        .collect()
+    super::redaction::session_correlation(&session_id.to_string())
 }
 
 /// One queued lifecycle item, tagged with its position in the session's
