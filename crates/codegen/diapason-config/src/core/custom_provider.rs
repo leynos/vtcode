@@ -94,8 +94,6 @@ mod auth {
     impl Default for CustomProviderCommandAuthConfig {
         /// Return an empty command with the default timeouts.
         fn default() -> Self {
-    impl Default for CustomProviderCommandAuthConfig {
-        fn default() -> Self {
             Self {
                 command: String::new(),
                 args: Vec::new(),
@@ -108,8 +106,6 @@ mod auth {
 
     impl CustomProviderCommandAuthConfig {
         /// Reject an empty command or zero timeout values.
-        pub(super) fn validate(&self, provider_name: &str) -> Result<(), String> {
-    impl CustomProviderCommandAuthConfig {
         pub(super) fn validate(&self, provider_name: &str) -> Result<(), String> {
             if self.command.trim().is_empty() {
                 return Err(format!("custom_providers[{provider_name}]: `auth.command` must not be empty"));
