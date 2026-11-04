@@ -17,7 +17,7 @@ use self::messages::send_task_lifecycle;
 use self::queue_accounting::{LifecycleQueueForwarderGuard, LifecycleQueueTracker};
 use self::snapshot_publication::publish_initial_task_snapshots;
 use super::lody::lody_task_id;
-use super::redaction::SESSION_CORRELATION_HEX_LENGTH;
+use super::redaction::CORRELATION_HEX_LENGTH;
 use hashbrown::HashSet;
 #[cfg(test)]
 mod forwarder_duplex_tests;
