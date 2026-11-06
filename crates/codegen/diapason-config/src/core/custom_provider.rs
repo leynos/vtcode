@@ -131,7 +131,7 @@ mod request_policy;
 
 pub use api_format::CustomProviderApiFormat;
 pub use auth::CustomProviderCommandAuthConfig;
-pub use profile::{CustomProviderProfileConfig, ResolvedCustomProviderProfile};
+pub use profile::{CustomProviderPricingConfig, CustomProviderProfileConfig, ResolvedCustomProviderProfile};
 pub use provider::CustomProviderConfig;
 pub use request_policy::CustomProviderRequestPolicyConfig;
 
