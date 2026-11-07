@@ -273,5 +273,3 @@ async fn baseten_stream_without_usage_publishes_no_delta() {
         "the prompt must still reach the mock origin"
     );
 }
-// weave: run 'weave explain crates/codegen/diapason-acp/src/zed/agent/handlers/tests/tools/baseten_usage.rs' for per-hunk detail, 'weave check' to verify your resolution
-// weave: run 'weave explain crates/codegen/diapason-acp/src/zed/agent/handlers/tests/tools/baseten_usage.rs' for per-hunk detail, 'weave check' to verify your resolution
