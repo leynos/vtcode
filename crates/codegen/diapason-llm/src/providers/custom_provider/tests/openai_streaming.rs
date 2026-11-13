@@ -312,7 +312,7 @@ async fn openai_chat_stream_usage_obeys_profile_precedence_and_decodes_terminal_
     let response = collect_completed_response(&router, OPTED_IN_MODEL).await;
     let usage = response.usage.expect("terminal Baseten usage should be retained");
     assert_eq!((usage.prompt_tokens, usage.completion_tokens, usage.total_tokens), (13, 5, 18));
-// The finish reason was recorded by the frame that preceded the usage
+    // The finish reason was recorded by the frame that preceded the usage
     // chunk, so a decoder that finalized on that frame would fail here.
     assert_eq!(response.finish_reason, FinishReason::Length);
     assert_eq!(usage.reasoning_output_tokens, Some(3));
