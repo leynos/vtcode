@@ -229,7 +229,10 @@ fn compaction_update_reports_the_injected_send_duration() {
         }
 
         let metrics = update_counts.metrics();
-        assert_eq!(metrics.attempts, 1, "a send that reached the transport is one attempt: {metrics:?}");
+        // No client is attached, so `send_update` stops before reaching the
+        // transport. The attempt is still recorded: a local send attempt is
+        // what the publication metrics count.
+        assert_eq!(metrics.attempts, 1, "one local send attempt is one recorded attempt: {metrics:?}");
         assert_eq!(metrics.failures, 1, "a missing client must fail the local send: {metrics:?}");
 
         let captured = trace.0.lock().expect("trace capture lock").join("\n");
