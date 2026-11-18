@@ -156,8 +156,15 @@ pub struct CustomProviderConfig {
     pub profiles: BTreeMap<String, CustomProviderProfileConfig>,
 
     /// Provider response-header names carrying typed rate-limit metadata.
-    #[serde(default, skip_serializing_if = "RateLimitHeaderConfig::is_default")]
-    pub rate_limit_headers: RateLimitHeaderConfig,
+    ///
+    /// Omitting the field selects the provider-specific defaults for this
+    /// provider's name, so an Anthropic-compatible proxy reads its
+    /// `anthropic-ratelimit-*` headers without repeating the mapping. An
+    /// explicitly configured mapping stays authoritative, including one that
+    /// deliberately names the generic `x-ratelimit-*` headers; only fields it
+    /// leaves unset fall back to the provider defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_limit_headers: Option<RateLimitHeaderConfig>,
 
     /// Per-process request admission and transient retry policy.
     #[serde(default)]
@@ -216,11 +223,19 @@ impl CustomProviderConfig {
         ResolvedCustomProviderProfile::from_layers(&defaults, self.profile(model))
     }
 
-    /// Resolve response header mappings, preserving every explicit mapping and
-    /// filling provider-specific fields that were not configured.
+    /// Resolve response header mappings.
+    ///
+    /// An omitted mapping resolves to the provider-specific defaults for this
+    /// provider's name. An explicit mapping is preserved and only has its unset
+    /// fields filled from those defaults, so a deliberately generic header name
+    /// is never replaced.
     pub fn effective_rate_limit_headers(&self) -> RateLimitHeaderConfig {
-        let mut headers = self.rate_limit_headers.clone();
-        headers.fill_missing_from(&RateLimitHeaderConfig::for_provider_name(&self.name));
+        let provider_defaults = RateLimitHeaderConfig::for_provider_name(&self.name);
+        let Some(configured) = self.rate_limit_headers.as_ref() else {
+            return provider_defaults;
+        };
+        let mut headers = configured.clone();
+        headers.fill_missing_from(&provider_defaults);
         headers
     }
 
