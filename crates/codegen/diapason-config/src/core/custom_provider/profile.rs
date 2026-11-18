@@ -1,96 +1,10 @@
 //! Sparse per-provider/per-model capability profiles and their resolved form.
 use serde::{Deserialize, Serialize};
 
-use crate::models::ModelPricing;
 use crate::types::ReasoningEffortLevel;
 
 use super::api_format::{CustomProviderApiFormat, skip_serializing_custom_provider_api_format};
-
-/// Optional per-token pricing for a custom provider model.
-///
-/// Values are configured in USD per million tokens and converted to the
-/// per-token representation used by the runtime cost estimator.
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq)]
-pub struct CustomProviderPricingConfig {
-    /// USD charged per million input tokens. `costUSD` is omitted from ACP
-    /// usage updates unless both this and the output rate are configured.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub input_per_million_usd: Option<f64>,
-
-    /// USD charged per million output tokens. Required alongside the input
-    /// rate before usage updates carry `costUSD`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_per_million_usd: Option<f64>,
-
-    /// USD charged per million cache-read tokens. Used only when the provider
-    /// reports cache-read token counts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cache_read_per_million_usd: Option<f64>,
-
-    /// USD charged per million cache-write tokens. Used only when the provider
-    /// reports cache-creation token counts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cache_write_per_million_usd: Option<f64>,
-}
-
-impl CustomProviderPricingConfig {
-    const TOKENS_PER_MILLION: f64 = 1_000_000.0;
-
-    /// Overlay one layer's pricing onto another's, field by field.
-    ///
-    /// A rate set on the overlay wins; an unset rate inherits the base value.
-    pub(super) fn from_layers(defaults: Self, profile: Self) -> Self {
-        Self {
-            input_per_million_usd: profile.input_per_million_usd.or(defaults.input_per_million_usd),
-            output_per_million_usd: profile.output_per_million_usd.or(defaults.output_per_million_usd),
-            cache_read_per_million_usd: profile.cache_read_per_million_usd.or(defaults.cache_read_per_million_usd),
-            cache_write_per_million_usd: profile.cache_write_per_million_usd.or(defaults.cache_write_per_million_usd),
-        }
-    }
-
-    /// Convert the configured per-million rates to per-token pricing.
-    ///
-    /// Returns `None` until both input and output rates are configured, since
-    /// a partial price cannot describe a complete model cost.
-    pub fn model_pricing(self) -> Option<ModelPricing> {
-        let input = self.input_per_million_usd? / Self::TOKENS_PER_MILLION;
-        let output = self.output_per_million_usd? / Self::TOKENS_PER_MILLION;
-        Some(ModelPricing {
-            input: Some(input),
-            output: Some(output),
-            cache_read: self.cache_read_per_million_usd.map(|rate| rate / Self::TOKENS_PER_MILLION),
-            cache_write: self.cache_write_per_million_usd.map(|rate| rate / Self::TOKENS_PER_MILLION),
-        })
-    }
-
-    /// Reject rates that are negative or not finite.
-    ///
-    /// `subject` prefixes the error so the report names the configuration
-    /// layer the invalid rate came from.
-    pub(super) fn validate(self, subject: &str) -> Result<(), String> {
-        let rates = [
-            ("input_per_million_usd", self.input_per_million_usd),
-            ("output_per_million_usd", self.output_per_million_usd),
-            ("cache_read_per_million_usd", self.cache_read_per_million_usd),
-            ("cache_write_per_million_usd", self.cache_write_per_million_usd),
-        ];
-        for (name, rate) in rates {
-            if rate.is_some_and(|rate| !rate.is_finite() || rate < 0.0) {
-                return Err(format!("{subject}.pricing: `{name}` must be a finite non-negative number"));
-            }
-        }
-        Ok(())
-    }
-
-    /// Report whether no rate is configured at all.
-    pub(super) fn is_empty(&self) -> bool {
-        self.input_per_million_usd.is_none()
-            && self.output_per_million_usd.is_none()
-            && self.cache_read_per_million_usd.is_none()
-            && self.cache_write_per_million_usd.is_none()
-    }
-}
+use super::pricing::CustomProviderPricingConfig;
 
 /// Sparse per-provider or per-model capability/profile settings.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
