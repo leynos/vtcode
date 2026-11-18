@@ -26,13 +26,22 @@ pub struct CustomProviderPricingConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_per_million_usd: Option<f64>,
 
-    /// USD charged per million cache-read tokens. Used only when the provider
-    /// reports cache-read token counts.
+    /// USD charged per million cache-read tokens.
+    ///
+    /// Applied only to cache-read counts that reach the runtime. The OpenAI
+    /// chat and Responses parsers keep cached prompt tokens only when
+    /// `prompt_cache.enabled`, `prompt_cache.providers.openai.enabled` and
+    /// `prompt_cache.providers.openai.surface_metrics` are all set; otherwise
+    /// the reported count is discarded and those tokens are priced at the
+    /// input rate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_read_per_million_usd: Option<f64>,
 
-    /// USD charged per million cache-write tokens. Used only when the provider
-    /// reports cache-creation token counts.
+    /// USD charged per million cache-write tokens.
+    ///
+    /// Applied only to cache-creation counts the provider reports; a provider
+    /// that reports cache reads without a separate creation count never
+    /// charges this rate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_write_per_million_usd: Option<f64>,
 }
