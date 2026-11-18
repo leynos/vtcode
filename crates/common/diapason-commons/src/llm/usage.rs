@@ -101,6 +101,19 @@ impl Usage {
     }
 
     /// Returns cache reads as a percentage of all reported cache activity.
+    /// Share of the prompt input that the provider served from cache.
+    ///
+    /// `prompt_tokens` is the total prompt input for the usage this crate
+    /// models, and [`Self::cache_savings_ratio`] already reads it that way, so
+    /// the rate divides the cache reads by that total. Counting only the cache
+    /// reads and writes would report a turn that hit 30 of 100 prompt tokens as
+    /// a 100% hit, because the 70 uncached tokens would never enter the
+    /// denominator.
+    ///
+    /// A provider that reports cached reads outside the prompt count can send a
+    /// prompt total smaller than its own read count. There the read-plus-write
+    /// total is the only denominator that cannot exceed 100%, so it is used as
+    /// the fallback.
     #[inline]
     pub fn cache_hit_rate(&self) -> Option<f64> {
         if !self.has_any_cache_metrics() {
@@ -108,7 +121,12 @@ impl Usage {
         }
         let read = f64::from(self.cache_read_tokens_or_fallback());
         let creation = f64::from(self.cache_creation_tokens_or_zero());
-        let total = read + creation;
+        let prompt = self.prompt_tokens as f64;
+        let total = if prompt > 0.0 && prompt >= read {
+            prompt
+        } else {
+            read + creation
+        };
         if total > 0.0 {
             Some((read / total) * 100.0)
         } else {
