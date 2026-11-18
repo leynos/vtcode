@@ -818,6 +818,40 @@ mod tests {
     }
 
     #[test]
+    fn chat_stream_preserves_top_level_cache_counts() {
+        let mut payload = json!({
+            "id": "chatcmpl-stream-top-level",
+            "choices": [],
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 5,
+                "total_tokens": 105,
+                "cached_prompt_tokens": 40,
+                "cache_write_tokens": 15
+            }
+        });
+
+        let mut aggregator = StreamAggregator::new("custom-model".to_string());
+        capture_chat_usage(&mut payload, &mut aggregator, true);
+        let usage = aggregator.finalize().usage.expect("usage should be captured");
+        assert_eq!(
+            usage.cached_prompt_tokens,
+            Some(40),
+            "a top-level cached_prompt_tokens must survive the chat decoder"
+        );
+        assert_eq!(
+            usage.cache_creation_tokens,
+            Some(15),
+            "a top-level cache_write_tokens must survive the chat decoder"
+        );
+        assert_eq!(
+            usage.cache_read_tokens,
+            Some(40),
+            "the reported cache read count must be preserved beside the cached prompt count"
+        );
+    }
+
+    #[test]
     fn chat_stream_rejects_usage_counts_that_do_not_fit_u32() {
         let mut payload = json!({
             "choices": [],

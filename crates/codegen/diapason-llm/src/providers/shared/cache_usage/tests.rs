@@ -72,6 +72,8 @@ proptest! {
         prompt_details in proptest::option::of(candidate_token_value()),
         prompt_cache_hit in proptest::option::of(candidate_token_value()),
         top_level in proptest::option::of(candidate_token_value()),
+        canonical_prompt in proptest::option::of(candidate_token_value()),
+        canonical_read in proptest::option::of(candidate_token_value()),
         include in any::<bool>(),
     ) {
         let mut usage = Map::new();
@@ -87,9 +89,22 @@ proptest! {
         if let Some(value) = &top_level {
             usage.insert("cached_tokens".to_string(), value.clone());
         }
+        if let Some(value) = &canonical_prompt {
+            usage.insert("cached_prompt_tokens".to_string(), value.clone());
+        }
+        if let Some(value) = &canonical_read {
+            usage.insert("cache_read_tokens".to_string(), value.clone());
+        }
         let usage = Value::Object(usage);
 
-        let candidates = [input_details, prompt_details, prompt_cache_hit, top_level];
+        let candidates = [
+            input_details,
+            prompt_details,
+            prompt_cache_hit,
+            top_level,
+            canonical_prompt,
+            canonical_read,
+        ];
         prop_assert_eq!(
             parse_cached_prompt_tokens_from_usage(&usage, include),
             expected_token_count(&candidates, include)
@@ -101,6 +116,8 @@ proptest! {
     fn cache_write_token_fallback_matches_an_independent_precedence_model(
         input_details in proptest::option::of(candidate_token_value()),
         prompt_details in proptest::option::of(candidate_token_value()),
+        canonical_write in proptest::option::of(candidate_token_value()),
+        canonical_creation in proptest::option::of(candidate_token_value()),
         include in any::<bool>(),
     ) {
         let mut usage = Map::new();
@@ -110,9 +127,15 @@ proptest! {
         if let Some(value) = &prompt_details {
             usage.insert("prompt_tokens_details".to_string(), json!({"cache_write_tokens": value}));
         }
+        if let Some(value) = &canonical_write {
+            usage.insert("cache_write_tokens".to_string(), value.clone());
+        }
+        if let Some(value) = &canonical_creation {
+            usage.insert("cache_creation_tokens".to_string(), value.clone());
+        }
         let usage = Value::Object(usage);
 
-        let candidates = [input_details, prompt_details];
+        let candidates = [input_details, prompt_details, canonical_write, canonical_creation];
         prop_assert_eq!(
             parse_cache_write_tokens_from_usage(&usage, include),
             expected_token_count(&candidates, include)

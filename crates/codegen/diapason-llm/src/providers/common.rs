@@ -1164,6 +1164,14 @@ pub(crate) fn parse_usage_openai_format(
     include_cache_metrics: bool,
 ) -> Option<crate::provider::Usage> {
     let usage_value = response_json.get("usage").filter(|value| reports_token_counts(value))?;
+    // OpenAI-compatible providers report cache reads in several shapes:
+    // `prompt_cache_hit_tokens` (DeepSeek-style), `prompt_tokens_details.
+    // cached_tokens` (Chat Completions), `input_tokens_details.cached_tokens`
+    // (Responses), and the canonical top-level `cached_prompt_tokens` /
+    // `cache_read_tokens`. Share one parser so this path cannot silently drop a
+    // shape the streaming paths already understand.
+    let cached_prompt_tokens =
+        crate::providers::shared::parse_cached_prompt_tokens_from_usage(usage_value, include_cache_metrics);
     Some(crate::provider::Usage {
         // Chat Completions names the counts `prompt_tokens`/`completion_tokens`;
         // Responses names the same facts `input_tokens`/`output_tokens`.
@@ -1171,15 +1179,12 @@ pub(crate) fn parse_usage_openai_format(
         completion_tokens: parse_token_count(usage_value, "completion_tokens", "output_tokens")?,
         reasoning_output_tokens: parse_reasoning_tokens_from_usage(usage_value),
         total_tokens: parse_token_count(usage_value, "total_tokens", "total_tokens")?,
-        // OpenAI-compatible providers report cache reads in several shapes:
-        // `prompt_cache_hit_tokens` (DeepSeek-style), `prompt_tokens_details.
-        // cached_tokens` (Chat Completions), and `input_tokens_details.
-        // cached_tokens` (Responses). Share one parser so this path cannot
-        // silently drop a shape the streaming paths already understand.
-        cached_prompt_tokens: crate::providers::shared::parse_cached_prompt_tokens_from_usage(
-            usage_value,
-            include_cache_metrics,
-        ),
+        cached_prompt_tokens,
+        // The cached prompt count *is* the cache read count for this wire
+        // shape, and the Anthropic and OpenRouter decoders report both fields
+        // from one value. Mirroring it keeps a reported top-level
+        // `cache_read_tokens` visible instead of dropping it.
+        cache_read_tokens: cached_prompt_tokens,
         // Only a separately priced cache write belongs here.
         // `prompt_cache_miss_tokens` (DeepSeek-style) is not one: it is the part
         // of `prompt_tokens` that was not served from cache, already counted in
@@ -1189,7 +1194,6 @@ pub(crate) fn parse_usage_openai_format(
             usage_value,
             include_cache_metrics,
         ),
-        cache_read_tokens: None,
         iterations: None,
     })
 }
