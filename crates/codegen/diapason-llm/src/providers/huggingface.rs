@@ -269,6 +269,13 @@ impl HuggingFaceProvider {
             payload["tool_stream"] = json!(true);
         }
 
+        if request.stream {
+            // An OpenAI-compatible stream omits usage unless it is asked for,
+            // so a streamed turn would otherwise report no token counts at all
+            // and publish no usage update.
+            payload["stream_options"] = json!({ "include_usage": true });
+        }
+
         if let Some(max_tokens) = request.max_tokens {
             payload["max_tokens"] = json!(max_tokens);
         }
@@ -664,7 +671,12 @@ Enable that provider in your HuggingFace Inference Providers settings, or switch
             crate::provider::FinishReason::Stop
         };
 
-        let usage_value = json.get("usage").or_else(|| json_obj.get("usage"));
+        // An explicit `usage: null` reports no usage. Treating it as a sample
+        // would publish zeros for a turn the provider left unreported.
+        let usage_value = json
+            .get("usage")
+            .or_else(|| json_obj.get("usage"))
+            .filter(|value| !value.is_null());
         let usage = usage_value.map(|usage_value| crate::provider::Usage {
             prompt_tokens: usage_value
                 .get("input_tokens")
@@ -1017,7 +1029,12 @@ impl HuggingFaceProvider {
                     // Capture usage independently of `choices`: a provider may
                     // send the token counts on the frame after the one carrying
                     // the finish reason, with `choices: []`.
-                    if let Some(usage_value) = event.get("usage") {
+                    //
+                    // An explicit `usage: null` reports nothing. Building a
+                    // zero-valued sample from it would either overwrite an
+                    // earlier reported sample or publish a usage update for a
+                    // turn whose provider reported none.
+                    if let Some(usage_value) = event.get("usage").filter(|value| !value.is_null()) {
                         aggregator.set_usage(crate::provider::Usage {
                             prompt_tokens: usage_value.get("prompt_tokens").and_then(|pt| pt.as_u64()).unwrap_or(0) as u32,
                             completion_tokens: usage_value.get("completion_tokens").and_then(|ct| ct.as_u64()).unwrap_or(0) as u32,
