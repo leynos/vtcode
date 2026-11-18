@@ -30,11 +30,11 @@ const USAGE_UPDATE_METHOD: &str = "lody/session/usage_update";
 /// needs.
 ///
 /// Fields are declared in drop order: the provider lock is released before the
-/// `SESSION_DIR_ENV` override is restored, which happens before the temporary
+/// environment overrides are restored, which happens before the temporary
 /// directory is removed and the history guard released.
 pub(super) struct AssembledUsageGuards {
     _provider_lock: tokio::sync::MutexGuard<'static, ()>,
-    _session_dir_guard: EnvGuard,
+    _env_guard: EnvGuard,
     _session_dir: TempDir,
     _history_test_guard: tokio::sync::MutexGuard<'static, ()>,
 }
@@ -45,13 +45,25 @@ pub(super) struct AssembledUsageGuards {
 /// identically against the other ACP handler tests.
 #[fixture]
 pub(super) async fn assembled_usage_guards() -> AssembledUsageGuards {
+    assembled_usage_guards_with_env(std::iter::empty()).await
+}
+
+/// Acquire the shared guards plus provider environment for one test body.
+///
+/// The environment lock is not reentrant, so a test that redirects a built-in
+/// provider at a mock origin passes the variable here instead of taking a
+/// second guard: the guard set already holds the lock for the test's lifetime.
+pub(super) async fn assembled_usage_guards_with_env(
+    extra_env: impl IntoIterator<Item = (&'static str, std::ffi::OsString)>,
+) -> AssembledUsageGuards {
     let history_test_guard = lock_history_test_guard().await;
     let session_dir = TempDir::new().expect("temporary ACP session archive directory");
-    let session_dir_guard = EnvGuard::set(SESSION_DIR_ENV, session_dir.path());
+    let session_dir_var = (SESSION_DIR_ENV, session_dir.path().as_os_str().to_os_string());
+    let env_guard = EnvGuard::set_vars(std::iter::once(session_dir_var).chain(extra_env));
     let provider_lock = PROMPT_PROVIDER_TEST_LOCK.lock().await;
     AssembledUsageGuards {
         _provider_lock: provider_lock,
-        _session_dir_guard: session_dir_guard,
+        _env_guard: env_guard,
         _session_dir: session_dir,
         _history_test_guard: history_test_guard,
     }
@@ -317,8 +329,12 @@ fn usage_updates(notifications: &[acp::AgentNotification]) -> Vec<Value> {
     notifications
         .iter()
         .filter_map(|notification| match notification {
+            // Compare the raw wire method exactly. The ACP SDK strips one
+            // leading underscore before the typed callback, so a match that
+            // trimmed every underscore would also accept a frame sent as
+            // `__lody/session/usage_update`, which this adapter never sends.
             acp::AgentNotification::ExtNotification(notification)
-                if notification.method.as_ref().trim_start_matches('_') == USAGE_UPDATE_METHOD =>
+                if notification.method.as_ref() == USAGE_UPDATE_METHOD =>
             {
                 serde_json::from_str::<Value>(notification.params.get()).ok()
             }
@@ -357,3 +373,6 @@ mod anthropic;
 
 #[path = "assembled_usage/chat.rs"]
 mod chat;
+
+#[path = "assembled_usage/builtin_runtime.rs"]
+mod builtin_runtime;

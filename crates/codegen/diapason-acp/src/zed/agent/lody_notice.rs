@@ -110,7 +110,22 @@ const RETRY_AFTER_MAX_BYTES: usize = 64;
 fn is_safe_retry_after(value: &str) -> bool {
     value.len() <= RETRY_AFTER_MAX_BYTES
         && !value.chars().any(char::is_control)
-        && (is_retry_after_delay(value) || chrono::DateTime::parse_from_rfc2822(value).is_ok())
+        && (is_retry_after_delay(value) || is_http_date(value))
+}
+
+/// Report whether `value` is an HTTP-date every recipient must accept.
+///
+/// RFC 9110 section 5.6.7 defines three formats and requires a recipient to
+/// accept all of them: the preferred IMF-fixdate
+/// (`Sun, 06 Nov 1994 08:49:37 GMT`), the obsolete RFC 850 form
+/// (`Sunday, 06-Nov-94 08:49:37 GMT`), and the obsolete ANSI C `asctime()`
+/// form (`Sun Nov  6 08:49:37 1994`). A provider that sends `Retry-After` as a
+/// date may send any of them, so rejecting the two obsolete forms would drop a
+/// hint the header grammar allows.
+fn is_http_date(value: &str) -> bool {
+    chrono::DateTime::parse_from_rfc2822(value).is_ok()
+        || chrono::NaiveDateTime::parse_from_str(value, "%A, %d-%b-%y %H:%M:%S GMT").is_ok()
+        || chrono::NaiveDateTime::parse_from_str(value, "%a %b %e %H:%M:%S %Y").is_ok()
 }
 
 /// Report whether `value` is a non-negative delay in seconds.
@@ -226,6 +241,22 @@ mod tests {
         }
         for hint in ["not available", "1e5", "-1", "+1", ".5", "1.", "", "17 30"] {
             assert!(!is_safe_retry_after(hint), "{hint} must not be echoed as a retry hint");
+        }
+    }
+
+    /// Assert the two obsolete HTTP-date formats RFC 9110 still requires a
+    /// recipient to accept are recognised as retry hints.
+    #[test]
+    fn retry_after_hint_accepts_obsolete_http_date_formats() {
+        for hint in [
+            "Sun, 06 Nov 1994 08:49:37 GMT",
+            "Sunday, 06-Nov-94 08:49:37 GMT",
+            "Sun Nov  6 08:49:37 1994",
+        ] {
+            assert!(is_safe_retry_after(hint), "{hint} is an HTTP-date retry hint");
+        }
+        for hint in ["Sun Nov  6 08:49:37", "Sunday, 06-Nov-94", "Sun, 06 Nov 1994"] {
+            assert!(!is_safe_retry_after(hint), "{hint} is not a complete HTTP-date");
         }
     }
 

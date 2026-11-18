@@ -123,19 +123,23 @@ async fn streamed_acp_prompt_compacts_and_checkpoints_session_history() {
                 assert_eq!(requests.len(), 1, "a below-threshold ACP prompt must not request compaction");
                 assert!(requests[0].stream, "a below-threshold ACP prompt should stream its answer directly");
             }
-            for index in 0..12 {
-                let user_context = if index == 0 {
-                    format!("old user turn {index} {}", "older context ".repeat(12_000))
-                } else {
-                    format!("older user turn {index}")
-                };
+            // Every turn carries roughly four thousand tokens. Compaction keeps
+            // at most six user messages inside the retained-token budget plus
+            // one bounded continuity tail, so the reduced estimate can hold at
+            // most about forty thousand tokens however the retention heuristics
+            // score these turns. Twenty such turns therefore put the starting
+            // prompt far above anything compaction can reproduce, which is what
+            // makes the reduction assertion below a real property rather than a
+            // re-estimate of the same retained text.
+            for index in 0..20 {
+                let user_context = format!("old user turn {index} {}", "older context ".repeat(2_000));
                 history_agent
                     .push_message(&session_handle, Message::user(user_context))
                     .expect("append user history");
                 let assistant_context = if index == 0 {
                     format!("{OLDEST_CONTEXT_MARKER} old assistant turn {index}")
                 } else {
-                    format!("older assistant turn {index}")
+                    format!("older assistant turn {index} {}", "older reply ".repeat(200))
                 };
                 history_agent
                     .push_message(&session_handle, Message::assistant(assistant_context))
