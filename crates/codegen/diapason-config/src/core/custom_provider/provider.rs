@@ -7,7 +7,8 @@ use crate::types::ReasoningEffortLevel;
 
 use super::api_format::{CustomProviderApiFormat, skip_serializing_custom_provider_api_format};
 use super::auth::CustomProviderCommandAuthConfig;
-use super::profile::{CustomProviderPricingConfig, CustomProviderProfileConfig, ResolvedCustomProviderProfile};
+use super::pricing::CustomProviderPricingConfig;
+use super::profile::{CustomProviderProfileConfig, ResolvedCustomProviderProfile};
 use super::request_policy::CustomProviderRequestPolicyConfig;
 
 mod validation;
