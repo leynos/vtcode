@@ -454,6 +454,7 @@ Additional rules:
   `prompt_cache.providers.openai.surface_metrics` is `true`. When either is
   disabled, cache hits are not reported and their tokens are priced at the
   input rate.
+  Set both cache rates explicitly when the provider charges different prices.
 - Profiles do not make a model available in the picker — use `model` or
   `models` to control availability.
 - Wire delivery depends on the backend's API format. The OpenAI Chat shape sends
