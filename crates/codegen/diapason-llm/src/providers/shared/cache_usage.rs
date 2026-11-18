@@ -28,6 +28,11 @@ pub(crate) fn parse_cached_prompt_tokens_from_usage(
             .and_then(|details| details.get("cached_tokens")),
         usage_value.get("prompt_cache_hit_tokens"),
         usage_value.get("cached_tokens"),
+        // Canonical top-level spellings used by providers that report the
+        // cache counts beside `prompt_tokens` instead of inside a details
+        // object.
+        usage_value.get("cached_prompt_tokens"),
+        usage_value.get("cache_read_tokens"),
     ]
     .into_iter()
     .flatten()
@@ -69,6 +74,10 @@ pub(crate) fn parse_cache_write_tokens_from_usage(
         usage_value
             .get("prompt_tokens_details")
             .and_then(|details| details.get("cache_write_tokens")),
+        // Canonical top-level spellings: providers that report the write count
+        // beside the prompt total rather than inside a details object.
+        usage_value.get("cache_write_tokens"),
+        usage_value.get("cache_creation_tokens"),
     ]
     .into_iter()
     .flatten()

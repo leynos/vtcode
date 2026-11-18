@@ -82,15 +82,12 @@ pub(crate) fn parse_chat_response(
         tool_calls,
         model,
         usage: response_json.get("usage").map(|usage_value| {
-            let cached_prompt_tokens = if include_cached_prompt_tokens {
-                usage_value
-                    .get("prompt_tokens_details")
-                    .and_then(|details| details.get("cached_tokens"))
-                    .and_then(|value| value.as_u64())
-                    .map(|value| value as u32)
-            } else {
-                None
-            };
+            // One parser owns the shape list, so this path cannot drop a cache
+            // count the streaming decoder understands.
+            let cached_prompt_tokens = crate::providers::shared::parse_cached_prompt_tokens_from_usage(
+                usage_value,
+                include_cached_prompt_tokens,
+            );
             let cache_creation_tokens = parse_cache_write_tokens_from_usage(usage_value, include_cached_prompt_tokens);
 
             provider::Usage {
@@ -112,7 +109,7 @@ pub(crate) fn parse_chat_response(
                     .unwrap_or(0),
                 cached_prompt_tokens,
                 cache_creation_tokens,
-                cache_read_tokens: None,
+                cache_read_tokens: cached_prompt_tokens,
                 iterations: None,
             }
         }),
