@@ -155,9 +155,13 @@ notification events.
 ### ACP capability negotiation and Lody extensions
 
 During `initialize`, Diapason always advertises the Lody usage capability at
-version 1 (`result.agentCapabilities._meta.lody.usage`). If the launch
-workspace has a subagent controller, it also advertises version-1 subagent
-lifecycle and management capabilities under
+version 2 (`result.agentCapabilities._meta.lody.usage`). Version 2 changed what
+`outputTokens` counts: it carries the visible completion tokens only, and
+`reasoningOutputTokens` reports the reasoning tokens separately, so the two
+never double count. A client that sees version 1 must read `outputTokens` as
+the whole completion total instead. If the launch workspace has a subagent
+controller, it also advertises version-1 subagent lifecycle and management
+capabilities under
 `result.agentCapabilities._meta.lody.subagents`: `lifecycle`, `list`, `cancel`,
 and `output`. `result.agentCapabilities._meta.lody.tasks.background` is
 advertised only when background subagents are enabled. These capabilities
