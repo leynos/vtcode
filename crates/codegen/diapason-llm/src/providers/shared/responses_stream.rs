@@ -1,6 +1,7 @@
 //! Shared server-sent-event decoding for OpenAI-compatible Responses streams,
 //! including reasoning and cache-usage accounting.
 
+use super::{StreamAggregator, generate_tool_call_id};
 use crate::error_display;
 use crate::provider::{LLMError, LLMNormalizedStream, LLMResponse, NormalizedStreamEvent};
 use crate::providers::shared::responses_adapter::{ResponsesStreamAdapter, ResponsesStreamEvent};
@@ -9,7 +10,6 @@ use async_stream::try_stream;
 use futures::StreamExt;
 use hashbrown::{HashMap, HashSet};
 use serde_json::{Value, json};
-use super::{StreamAggregator, generate_tool_call_id};
 
 // Retained shared Responses stream processor.
 // Rig 0.40 can consume SSE, but Diapason needs a provider-agnostic
