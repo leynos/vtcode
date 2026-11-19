@@ -104,11 +104,11 @@ impl Usage {
     /// Share of the prompt input that the provider served from cache.
     ///
     /// `prompt_tokens` is the total prompt input for the usage this crate
-    /// models, and [`Self::cache_savings_ratio`] already reads it that way, so
-    /// the rate divides the cache reads by that total. Counting only the cache
-    /// reads and writes would report a turn that hit 30 of 100 prompt tokens as
-    /// a 100% hit, because the 70 uncached tokens would never enter the
-    /// denominator.
+    /// models, and the private `cache_savings_ratio` helper already reads it
+    /// that way, so the rate divides the cache reads by that total. Counting
+    /// only the cache reads and writes would report a turn that hit 30 of 100
+    /// prompt tokens as a 100% hit, because the 70 uncached tokens would never
+    /// enter the denominator.
     ///
     /// A provider that reports cached reads outside the prompt count can send a
     /// prompt total smaller than its own read count. There the read-plus-write
