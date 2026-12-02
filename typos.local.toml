@@ -268,7 +268,11 @@ ignore = [
   '\bcatalog\.rs\b',
   # Formerly scoped to CSS files by [type.css]; the builder has no per-type tables.
   # CSS property and value grammar keeps these American-spelled tokens.
-  '(?m)^[[:space:]]*(?:color|border-color|border-(?:top|right|bottom|left)-color|scrollbar-color|overscroll-behavior)[[:space:]]*:',
+  # Only a declaration shape is exempt: a value ending in a semicolon, or a
+  # single value token ending the line (a final declaration needs no
+  # semicolon), so Markdown prose that begins `color: ...` stays checked.
+  '(?m)^[ \t]*(?:color|border-color|border-(?:top|right|bottom|left)-color|scrollbar-color|overscroll-behavior)[ \t]*:[^\n;]*;',
+  '(?m)^[ \t]*(?:color|border-color|border-(?:top|right|bottom|left)-color|scrollbar-color|overscroll-behavior)[ \t]*: [^\s;]+$',
   '(?m)^[[:space:]]*(?:align-items|justify-content|place-items|text-align)[[:space:]]*:[[:space:]]*center[[:space:]]*;',
   # Formerly scoped to Rust sources by [type.rust]; the builder has no per-type tables.
   # anstyle methods retain their public American-spelled names. The remaining
