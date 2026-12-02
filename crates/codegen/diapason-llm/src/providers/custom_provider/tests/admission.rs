@@ -255,7 +255,9 @@ async fn active_parent_permit_keeps_shared_admission_alive_after_router_drop() {
 
     let second_admission = admission_for_capacity("router-drop-with-active-request", 1);
     assert!(
-        tokio::time::timeout(Duration::ZERO, second_admission.acquire()).await.is_err(),
+        tokio::time::timeout(Duration::from_millis(50), second_admission.acquire())
+            .await
+            .is_err(),
         "an active permit must keep the shared provider limit alive"
     );
 
