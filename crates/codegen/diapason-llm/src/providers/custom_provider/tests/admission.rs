@@ -243,6 +243,32 @@ async fn router_instances_share_admission_for_the_same_endpoint_and_isolate_othe
 }
 
 #[tokio::test]
+async fn active_parent_permit_keeps_shared_admission_alive_after_router_drop() {
+    let _admission_test_guard = ADMISSION_TEST_LOCK.lock().await;
+    let first_admission = admission_for_capacity("router-drop-with-active-request", 1);
+    let first_permit = first_admission
+        .acquire()
+        .await
+        .expect("first request should be admitted")
+        .expect("configured capacity should return a permit");
+    drop(first_admission);
+
+    let second_admission = admission_for_capacity("router-drop-with-active-request", 1);
+    let queued = tokio::spawn(async move { second_admission.acquire().await });
+    tokio::task::yield_now().await;
+    assert!(!queued.is_finished(), "an active permit must keep the shared provider limit alive");
+
+    drop(first_permit);
+    let second_permit = tokio::time::timeout(Duration::from_secs(1), queued)
+        .await
+        .expect("the released permit should admit the second router")
+        .expect("queued task")
+        .expect("second request should be admitted")
+        .expect("configured capacity should return a permit");
+    drop(second_permit);
+}
+
+#[tokio::test]
 async fn shared_provider_child_budget_preserves_parent_capacity_across_sessions() {
     let _admission_test_guard = ADMISSION_TEST_LOCK.lock().await;
     let parent_admission = admission_for_capacity("cross-session-parent-priority", 2);

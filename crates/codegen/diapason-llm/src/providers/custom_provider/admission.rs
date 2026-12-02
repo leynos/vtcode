@@ -247,13 +247,18 @@ impl Drop for AdmissionQueueWait {
 #[derive(Debug)]
 pub(super) struct CustomProviderAdmissionPermit {
     _permit: OwnedSemaphorePermit,
+    _shared: Option<Arc<SharedProviderAdmission>>,
     child_admission: Option<ChildSlotReservation>,
 }
 
 impl CustomProviderAdmissionPermit {
-    fn new(permit: OwnedSemaphorePermit, child_admission: Option<ChildSlotReservation>) -> Self {
+    fn new(
+        permit: OwnedSemaphorePermit,
+        shared: Option<Arc<SharedProviderAdmission>>,
+        child_admission: Option<ChildSlotReservation>,
+    ) -> Self {
         saturating_add(&ADMISSION_METRICS.in_flight, 1);
-        Self { _permit: permit, child_admission }
+        Self { _permit: permit, _shared: shared, child_admission }
     }
 }
 
@@ -322,9 +327,10 @@ impl CustomProviderAdmission {
         };
         let mut queue_wait = AdmissionQueueWait::start(Arc::clone(&self.provider_name));
         let deadline = admission_deadline(self.queue_timeout);
+        let shared = self.shared.as_ref().cloned();
 
         let child_admission = if self.request_admission_class == RequestAdmissionClass::Child {
-            let Some(shared) = self.shared.as_ref().cloned() else {
+            let Some(child_shared) = shared.as_ref().cloned() else {
                 return Err(LLMError::Provider {
                     message: format!("custom provider '{}' has invalid subagent admission state", self.provider_name),
                     metadata: Some(LLMErrorMetadata::new(
@@ -338,7 +344,7 @@ impl CustomProviderAdmission {
                     )),
                 });
             };
-            match reserve_child_slot(shared, deadline).await {
+            match reserve_child_slot(child_shared, deadline).await {
                 Ok(reservation) => Some(reservation),
                 Err(AdmissionWaitError::TimedOut) => {
                     queue_wait.timed_out = true;
@@ -360,7 +366,7 @@ impl CustomProviderAdmission {
         };
 
         drop(queue_wait);
-        Ok(Some(CustomProviderAdmissionPermit::new(permit, child_admission)))
+        Ok(Some(CustomProviderAdmissionPermit::new(permit, shared, child_admission)))
     }
 
     fn closed_error(&self) -> LLMError {
