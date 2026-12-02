@@ -254,15 +254,15 @@ async fn active_parent_permit_keeps_shared_admission_alive_after_router_drop() {
     drop(first_admission);
 
     let second_admission = admission_for_capacity("router-drop-with-active-request", 1);
-    let queued = tokio::spawn(async move { second_admission.acquire().await });
-    tokio::task::yield_now().await;
-    assert!(!queued.is_finished(), "an active permit must keep the shared provider limit alive");
+    assert!(
+        tokio::time::timeout(Duration::ZERO, second_admission.acquire()).await.is_err(),
+        "an active permit must keep the shared provider limit alive"
+    );
 
     drop(first_permit);
-    let second_permit = tokio::time::timeout(Duration::from_secs(1), queued)
+    let second_permit = tokio::time::timeout(Duration::from_secs(1), second_admission.acquire())
         .await
         .expect("the released permit should admit the second router")
-        .expect("queued task")
         .expect("second request should be admitted")
         .expect("configured capacity should return a permit");
     drop(second_permit);
