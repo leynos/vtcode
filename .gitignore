@@ -172,6 +172,8 @@ docs/.docusaurus/
 *.local.yml
 *.local.yaml
 *.local.toml
+# The spelling overlay is tracked policy, not a personal override.
+!/typos.local.toml
 
 # Backup and Recovery
 *.bak
@@ -877,3 +879,7 @@ plans/
 # Tracked agent documents that markdownlint-cli2 must keep linting
 !/AGENTS.md
 !.github/copilot-instructions.md
+
+# Untracked shared spelling-policy cache and freshness metadata.
+.typos-oxendict-base.json
+.typos-oxendict-base.toml

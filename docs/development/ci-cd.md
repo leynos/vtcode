@@ -163,7 +163,8 @@ Cargo.toml so the size-optimized profiles are actually applied.
 
 **Jobs:**
 
-- **Check Typos**: Installs the pinned `typos-cli` and runs `make spelling`
+- **Check Typos**: Sets up `uv` and runs `make spelling`, which runs the pinned
+  `typos-config-builder gate`
 
 The workflow deliberately has no path filters. `make spelling` checks every
 tracked file, so a filtered trigger would skip file types such as HTML, CSS or

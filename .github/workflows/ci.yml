@@ -262,10 +262,6 @@ jobs:
             "${ACTIONLINT_RELEASE_URL}"
           printf '%s  %s\n' "${ACTIONLINT_SHA256}" "${ACTIONLINT_ARCHIVE_PATH}" | sha256sum --check --
           bash "${ACTIONLINT_INSTALLER_PATH}" "${ACTIONLINT_VERSION}"
-      - name: Install typos-cli
-        uses: taiki-e/install-action@fae525311e5e299134b606bf247d465dd0df8190  # v2
-        with:
-          tool: typos-cli@1.50.1
       - name: Lint
         env:
           BUILD_JOBS: "--jobs 4"
