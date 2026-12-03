@@ -142,7 +142,7 @@ debug/
 *.dwarf
 
 # Build Cache
-.cargo/
+.cargo/*
 .cargo/registry/
 .cargo/git/
 
@@ -651,7 +651,7 @@ tmp/
 # Rust
 target/
 Cargo.lock
-.cargo/
+.cargo/*
 .cargo/registry/
 .cargo/git/
 
@@ -883,3 +883,7 @@ plans/
 # Untracked shared spelling-policy cache and freshness metadata.
 .typos-oxendict-base.json
 .typos-oxendict-base.toml
+
+# The repository's Cargo defaults are tracked; the global `config.toml` rule
+# above would otherwise hide them.
+!.cargo/config.toml
