@@ -268,11 +268,16 @@ ignore = [
   '\bcatalog\.rs\b',
   # Formerly scoped to CSS files by [type.css]; the builder has no per-type tables.
   # CSS property and value grammar keeps these American-spelled tokens.
-  # Only a declaration shape is exempt: a value ending in a semicolon, or a
-  # single value token ending the line (a final declaration needs no
-  # semicolon), so Markdown prose that begins `color: ...` stays checked.
-  '(?m)^[ \t]*(?:color|border-color|border-(?:top|right|bottom|left)-color|scrollbar-color|overscroll-behavior)[ \t]*:[^\n;]*;',
+  # Only a declaration shape is exempt: one value token, a function call such
+  # as `rgb(1, 2, 3)`, or a semicolon-terminated value list containing one,
+  # each with an optional final semicolon where the line ends there, so Markdown prose that begins `color: ...` stays checked.
+  '(?m)^[ \t]*(?:color|border-color|border-(?:top|right|bottom|left)-color|scrollbar-color|overscroll-behavior)[ \t]*:[^\s;]+$',
+  '(?m)^[ \t]*(?:color|border-color|border-(?:top|right|bottom|left)-color|scrollbar-color|overscroll-behavior)[ \t]*:[^\s;]+;$',
   '(?m)^[ \t]*(?:color|border-color|border-(?:top|right|bottom|left)-color|scrollbar-color|overscroll-behavior)[ \t]*: [^\s;]+$',
+  '(?m)^[ \t]*(?:color|border-color|border-(?:top|right|bottom|left)-color|scrollbar-color|overscroll-behavior)[ \t]*: [^\s;]+;$',
+  '(?m)^[ \t]*(?:color|border-color|border-(?:top|right|bottom|left)-color|scrollbar-color|overscroll-behavior)[ \t]*: [a-z-]+\([^\n)]*\)$',
+  '(?m)^[ \t]*(?:color|border-color|border-(?:top|right|bottom|left)-color|scrollbar-color|overscroll-behavior)[ \t]*: [a-z-]+\([^\n)]*\);$',
+  '(?m)^[ \t]*(?:color|border-color|border-(?:top|right|bottom|left)-color|scrollbar-color|overscroll-behavior)[ \t]*: [^\n;]*\)[^\n;]*;$',
   '(?m)^[[:space:]]*(?:align-items|justify-content|place-items|text-align)[[:space:]]*:[[:space:]]*center[[:space:]]*;',
   # Formerly scoped to Rust sources by [type.rust]; the builder has no per-type tables.
   # anstyle methods retain their public American-spelled names. The remaining
