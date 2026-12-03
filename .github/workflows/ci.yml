@@ -437,7 +437,7 @@ jobs:
           cargo test --locked --workspace --bin diapason inline_events::tests
 
   msrv:
-    name: MSRV Check (1.88)
+    name: MSRV Check (1.93)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -453,10 +453,10 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
-      - name: Set up Rust 1.88 with the compiler cache
+      - name: Set up Rust 1.93.0 with the compiler cache
         uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
         with:
-          toolchain: "1.88"
+          toolchain: "1.93.0"
           install-mold: 'true'
       - run: cargo check --locked --jobs 4
 
