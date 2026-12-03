@@ -1,0 +1,14 @@
+# Repository-wide Cargo defaults for the build standard (concordat rule
+# `rust-build-defaults`), reduced to what a stable toolchain accepts.
+#
+# The linker is mold on Linux. `mold` ships for Linux alone, so the flag lives
+# in a Linux target table rather than `[build]`, which macOS and Windows builds
+# also read. `-Zthreads` and `[unstable]` keys are nightly-only and are left
+# out: this repository pins a stable channel in rust-toolchain.toml.
+#
+# Cargo selects a single `rustflags` source: an assigned `RUSTFLAGS` replaces
+# this table outright. A workflow step that sets `RUSTFLAGS` for a Cargo build
+# on Linux therefore repeats the flag and installs mold through setup-rust's
+# `install-mold` input.
+[target.'cfg(target_os = "linux")']
+rustflags = ["-Clink-arg=-fuse-ld=mold"]

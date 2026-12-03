@@ -402,6 +402,9 @@ jobs:
     env:
       CARGO_TERM_VERBOSE: false
       CARGO_TERM_COLOR: always
+      # The workflow-level RUSTFLAGS replaces .cargo/config.toml, so this
+      # job repeats the linker flag it carries.
+      RUSTFLAGS: "-D warnings -Clink-arg=-fuse-ld=mold"
     steps:
       - name: "Check out the repo"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v6
@@ -414,6 +417,8 @@ jobs:
 
       - name: Set up Rust with the compiler cache
         uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        with:
+          install-mold: 'true'
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@fae525311e5e299134b606bf247d465dd0df8190  # nextest
@@ -440,15 +445,19 @@ jobs:
     env:
       CARGO_TERM_VERBOSE: false
       CARGO_TERM_COLOR: always
+      # The workflow-level RUSTFLAGS replaces .cargo/config.toml, so this
+      # job repeats the linker flag it carries.
+      RUSTFLAGS: "-D warnings -Clink-arg=-fuse-ld=mold"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v6
         with:
           fetch-depth: 1
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@efcb852328a9f50117170cc43094fb6f09eaf1ae  # nightly
+      - name: Set up Rust 1.88 with the compiler cache
+        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
         with:
           toolchain: "1.88"
-      - uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16  # v2
+          install-mold: 'true'
       - run: cargo check --locked --jobs 4
 
   nightly:
@@ -462,13 +471,19 @@ jobs:
     env:
       CARGO_TERM_VERBOSE: false
       CARGO_TERM_COLOR: always
+      # The workflow-level RUSTFLAGS replaces .cargo/config.toml, so this
+      # job repeats the linker flag it carries.
+      RUSTFLAGS: "-D warnings -Clink-arg=-fuse-ld=mold"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v6
         with:
           fetch-depth: 1
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@efcb852328a9f50117170cc43094fb6f09eaf1ae  # nightly
-      - uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16  # v2
+      - name: Set up Rust nightly with the compiler cache
+        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        with:
+          toolchain: nightly
+          install-mold: 'true'
       - run: cargo check --locked --jobs 4
 
 # clippy:

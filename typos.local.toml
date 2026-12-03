@@ -13,7 +13,8 @@ stems = ["econom", "relativ"]
 # External names whose spelling is fixed by their public systems.
 # Ratatui is a crate and Rust API; Darcula and Solarized are theme identifiers;
 # Mustache is a template-language identifier; the status names below are fixed
-# by the ACP and fail-closed handling contract.
+# by the ACP and fail-closed handling contract. `mold` is the linker's name
+# and its Cargo flag, `-fuse-ld=mold`.
 accepted = [
   "Darcula",
   "darcula",
@@ -22,6 +23,7 @@ accepted = [
   "Solarized",
   "solarized",
   "mustache",
+  "mold",
   "unparseable",
   "Unparseable",
 ]

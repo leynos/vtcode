@@ -39,6 +39,10 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    env:
+      # The workflow-level RUSTFLAGS replaces .cargo/config.toml, so this
+      # job repeats the linker flag it carries.
+      RUSTFLAGS: "-D warnings -Clink-arg=-fuse-ld=mold"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v6
@@ -51,6 +55,8 @@ jobs:
 
       - name: Set up Rust with the compiler cache
         uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        with:
+          install-mold: 'true'
 
       - name: Build
         run: cargo build --locked --workspace --quiet
