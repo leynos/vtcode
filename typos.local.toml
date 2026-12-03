@@ -1,0 +1,413 @@
+# Repository-specific identifiers, quotations and fixed external contracts.
+# Generated typos.toml carries the shared en-GB-oxendict dictionary; this
+# overlay holds only what vtcode's reviewed baseline (#70) added to it.
+
+schema = 1
+
+[oxford]
+# Local -ize stems: the reviewed baseline accepted these -ize forms and
+# enforces them over the -ise spellings.
+stems = ["econom", "relativ"]
+
+[words]
+# External names whose spelling is fixed by their public systems.
+# Ratatui is a crate and Rust API; Darcula and Solarized are theme identifiers;
+# Mustache is a template-language identifier; the status names below are fixed
+# by the ACP and fail-closed handling contract.
+accepted = [
+  "Darcula",
+  "darcula",
+  "Ratatui",
+  "ratatui",
+  "Solarized",
+  "solarized",
+  "mustache",
+  "unparseable",
+  "Unparseable",
+]
+
+[words.corrections]
+
+[patterns]
+ignore = [
+  # The subagent intent parser accepts this exact user-input synonym. The
+  # full-line rule keeps the spelling gate active for prose and every other API.
+  # The permission-hook JSON schema fixes this documented key.
+  'permission-hook JSON key `behavior`',
+  '(?m)^[[:space:]]*"summarise",[[:space:]]*$',
+  # These are the only externally fixed or persisted-schema spellings. Match
+  # their quoted serde values and documented tokens, leaving native fields,
+  # prose and every other serde attribute subject to the spelling gate.
+  '(?:rename|alias)[[:space:]]*=[[:space:]]*"(?:safe_colors_only|color_scheme_mode|canceled|intent_fulfillment|skeptic_panel|FULFILLMENT_ASSESSED|tool_catalog_cache_metrics|catalog_tool_count|prompt_cache_tool_catalog_changes|tool_catalog_hash|color|behavior|total_skills_analyzed|Analyze|Analyse)"',
+  '`(?:safe_colors_only|color_scheme_mode|canceled|intent_fulfillment|skeptic_panel|FULFILLMENT_ASSESSED|tool_catalog_cache_metrics|catalog_tool_count|prompt_cache_tool_catalog_changes|tool_catalog_hash)`',
+  'Serializes as `Analyze` for existing persisted correlations',
+  # Fixed external data and tool syntax.
+  'https://zig\.squirl\.dev',
+  '\*\.cmo',
+  'rust-analyzer',
+  '#\[tokio::(?:test|main)\(flavor[[:space:]]*=',
+  # The legacy slash-command input is intentionally accepted in these three
+  # compatibility paths only.
+  '(?m)^[[:space:]]*"comman"[[:space:]]*=>[[:space:]]*"command",[[:space:]]*$',
+  'handle_slash_command\("comman cargo check",',
+  'resolve_help_command\("comman"\)',
+  # The subagent configuration schema keeps this camelCase key.
+  '(?m)^[[:space:]]*"badgeColor",[[:space:]]*$',
+  '(?:config|object)\.get\("badgeColor"\)',
+  # iTerm2 names this exact menu path in its UI.
+  'Profiles[[:space:]]+→[[:space:]]+Colors',
+  # The misspelled settings alias remains accepted for compatibility.
+  '"config"[[:space:]]*\|[[:space:]]*"settings"[[:space:]]*\|[[:space:]]*"setttings"[[:space:]]*=>',
+  '"settings"[[:space:]]*\|[[:space:]]*"setttings"[[:space:]]*=>[[:space:]]*"config",',
+  # The A2A assertion compares its fixed wire value outside the serde site.
+  'serde_json::to_string\(&TaskState::Cancelled\).*"\\"canceled\\""',
+  # Harbor labels link to the external evaluation framework documentation.
+  '\[Harbor\]\(https://www\.harborframework\.com(?:/[^)]*)?\)',
+  # Fixed persisted, A2A, hook and telemetry tokens. These match only quoted
+  # values or documented backtick tokens, never a bare native word.
+  '"(?:artifact_paths|last_artifact_path|history_artifact_path|last_artifact_dir|artifacts|canceled|tool_catalog_epoch|previous_catalog_hash|new_catalog_hash|next_catalog_epoch|catalog\.json)"',
+  '\.(?:fg_color|bg_color|get_fg_color|get_bg_color)\(',
+  '`(?:artifact_paths|last_artifact_path|history_artifact_path|last_artifact_dir|artifacts|canceled|tool_catalog_epoch|previous_catalog_hash|new_catalog_hash|next_catalog_epoch|catalog\.json|tool_catalog|stable_prefix\+tool_catalog|rule-catalog|safe_colors_only|color_scheme_mode|skeptic_panel)`',
+  # The pre-rename runtime prompt header is retained so a prompt refresh can
+  # remove it. The persisted `[behavior]` table and the subagent schema's
+  # `color` key are fixed on the wire, so match only their documented,
+  # serialized or asserted forms rather than the bare words.
+  '\[Runtime Tool Catalog\]',
+  '\[behavior\](?:`|"\))',
+  '(?:get|remove|insert)\("color"',
+  '"color"[[:space:]]*:',
+  'color:[[:space:]]*(?:blue|cyan|magenta|violet|orchid|#[0-9a-fA-F]{6})',
+  '"total_skills_analyzed"',
+  # The legacy `analyze` CLI alias and the historical `Analyze` ToolIntent
+  # wire name are compatibility contracts; each expression matches the
+  # comparison, dispatch or fixture that must accept the old spelling.
+  '"analyse"[[:space:]]*\|[[:space:]]*"analyze"',
+  '\["analyse", "analyze"\]',
+  'generate_command_man_page\("analyze"\)',
+  'json!\(\{"Analyze": "config"\}\)',
+  '\("Analyze the config file please", "analyze"\)',
+  # Concrete third-party configuration and terminal protocol syntax.
+  '\[color(?:[[:space:]]|"|\])',
+  '\[\[?colors(?:[.\]])',
+  '(?:cursor-color|indexed_colors|color[0-9]+|color\.ui=)',
+  '(?:--(?:no-)?color|-[Cc][[:space:]]+color)\b',
+  'xterm-(?:256)?color',
+  # Legacy public command and published-skill identifiers remain input
+  # compatibility contracts; each expression includes its calling syntax.
+  'visible_alias[[:space:]]*=[[:space:]]*"analyze"',
+  'Cli::(?:try_)?parse_from\(\["(?:vtcode|diapason)", "analyze", "security"\]\)',
+  'vtcode\.runAnalyze',
+  # Exact compatibility tokens: the historical ACP security deny-list entry
+  # and a legacy skill metadata keyword.
+  'RESTRICTED_LOCAL_TOOLS:[[:space:]]*&\[&str\][[:space:]]*=[[:space:]]*&\[[^]]*"analyze_agent"',
+  '(?m)^[[:space:]]*-[[:space:]]+search-rewrite-lint-analyze[[:space:]]*$',
+  'TextEditorRevealType\.InCenter',
+  # Deliberate malformed or parser-boundary test inputs.
+  '"hte"[[:space:]]*↔[[:space:]]*"the"',
+  '"git diff -o(?:out|output)(?:\.txt)?"',
+  '\[Oo\]utput',
+  '(?:vtcode|diapason) initilize',
+  'branc\.\.\.',
+  '61baed0db',
+  # The retained planning-language compatibility values are full phrases,
+  # avoiding a general exception for behaviour or artefact.
+  '\[file, symbol, or behavior confirmed from the repo\]',
+  '"the behavior"',
+  # Exact serialized configuration, A2A, terminal and generated-web forms.
+  # These retain foreign/wire syntax without accepting a bare lower-case word.
+  '(?:ui\.)?(?:color_scheme_mode|safe_colors_only)\b',
+  # `color` is the published subagent schema key. These cover only its
+  # schema documentation and the matching user-guide table/instructions.
+  'The serialized key `color` is fixed by the schema',
+  '(?:Set|If) `color` (?:in the agent definition|is omitted)',
+  '(?m)^\| `color` \| (?:TUI colour metadata|yes \| yes) \|',
+  'agent\.harness\.skeptic_panel(?:\.[[:alnum:]_]+)?',
+  '(?:insert_yaml_string|(?:config|object)\.get)\([^\n]*(?:"color"|"badge_color")',
+  '(?:set_value|get_value)\("behavior\.max_input_lines"',
+  '"(?:behavior\.max_input_lines|includeArtifacts|task-artifact)"',
+  'Wire key `(?:artifact|includeArtifacts|behavior)` is fixed by the A2A schema',
+  '(?:color-eyre|(?:VTCODE|DIAPASON)_COLOR_EYRE|(?:screen|tmux)-256color|truecolor)',
+  '(?:prefers-color-scheme|color-scheme):[[:space:]]*(?:dark|light)',
+  '(?:(?:^|[;{])color:[[:space:]]*(?:var\(|#[[:xdigit:]]|inherit))',
+  '(?:align|justify)-items:[[:space:]]*center',
+  'text-align:[[:space:]]*center',
+  '<div[[:space:]]+align="center">',
+  'style="color:[[:space:]]*red;"',
+  '(?m)^[[:space:]]*color:[[:space:]]*red(?:[[:space:]]*!important)?;',
+  'git config --list \| grep color',
+  'color\.diff\.(?:new|old)=',
+  'unknown-color',
+  'analyze_on_startup',
+  '"before finalising"',
+  "Changes 'incorect' to 'correct'",
+  '"(?:/hel|hel)"',
+  'text\.contains\("(?:generat|summar)"\)',
+  '"Hello <thi"',
+  '"ing</thi"',
+  '"hello worl"',
+  'normalize_terminal_output_lines\("abc\\x08d\\n"\)',
+  '"canceled:',
+  'Chat optimised GPT-5 endpoint without tool use',
+  '"(?:apple-system-colors|apple-system-colors-light)"',
+  'Apple System Colors(?: Light)?',
+  '(?:id_token:|"id_token":[[:space:]]*)[^[:space:]]*eyJlbWF',
+  # Residual external contracts and byte-exact fixtures from the exact-tip audit.
+  '"analyze_code"',
+  '(?m)^color[[:space:]]*(?::|=)[[:space:]]*(?:green|cyan|blue|"white #[[:xdigit:]]{6}"|"#[[:xdigit:]]{6}")[[:space:]]*$',
+  '(?m)^[[:space:]]*"(?:color|badge_color)",[[:space:]]*$',
+  'rendered\.find\("color: teal"\)\.expect\("color key"\)',
+  '"description" \| "color" \| "colour" \| "aliases"',
+  '(?m)^[[:space:]]*let colour = (?:config|object)\n[[:space:]]*\.get\("color"\)',
+  'h1 \{\{ color: #[[:xdigit:]]{3}; \}\}',
+  'transition:background-color \.18s ease,color \.18s ease',
+  'border-color:var\(--accent\)',
+  '(?m)^[[:space:]]*justify-content:[[:space:]]*center;[[:space:]]*$',
+  '(?m)^[[:space:]]*color:[[:space:]]*(?:var\(--(?:text|muted|accent|subtle)\)|#d4d4d8);[[:space:]]*$',
+  '(?m)^[[:space:]]*-[[:space:]]+(?:fg_color|bg_color)[[:space:]]*$',
+  '(?m)^[[:space:]]*"colors":[[:space:]]*\[[[:space:]]*$',
+  'apple-system-colors(?:-light)?',
+  'new Mocha\(\{\n[[:space:]]*ui: .tdd.,\n[[:space:]]*color: true,',
+  'flavour\.colors',
+  'format!\("color\{index\} \{\}"',
+  'format!\("color = .\{\}.\\n\\n"',
+  'return \{\{\n[[:space:]]*colors = \{\{',
+  'selectionColor: .\{selection_bg\}.,\n[[:space:]]*colors: \{\{',
+  'selection: "\{selection_bg\}"\n[[:space:]]*colors:',
+  'config\.contains\("\[colors"\)',
+  'debug_triggers = \["debug", "analyze", "error"',
+  '"analyse" \| "analyze" => Duration::from_secs\(60\)',
+  '`analyze` command invocations',
+  'metadata advertised only `analyze`',
+  'handle_slash_command\("analyze security"',
+  'expect\("legacy analyze alias should parse"\)',
+  'verbs\.insert\("analyze", "Analysing"\)',
+  'extract_action_suggestion\("analyze the performance"\)',
+  'analyse_keywords = \["analyse", "analyze", "check"',
+  'cmd-analyze',
+  'aliases: &\["analyze"\]',
+  '"search rewrite lint analyze"',
+  '"(?:tool_catalog|stable_prefix\+tool_catalog)"',
+  '"prompt_assembly\.tool_catalog"',
+  '"tool_catalog_cache"',
+  '"tool_catalog_cache_metrics"',
+  '`task\.artifacts`',
+  '"behavior"[[:space:]]*:[[:space:]]*"allow"',
+  '`hookSpecificOutput\.decision\.behavior`',
+  '`total_skills_analyzed`',
+  'rename[[:space:]]*=[[:space:]]*"artifact"',
+  'Wire key `behavior` is fixed for configuration compatibility',
+  'decision\.get\("behavior"\)',
+  '"target", "behavior", "behaviour"',
+  '"file or symbol",\n[[:space:]]*"behavior",\n[[:space:]]*"behaviour",',
+  '"approval",\n[[:space:]]*"artifact",\n[[:space:]]*"budget",',
+  'no-color',
+  '\[Harbor Framework Documentation\]\(https://www\.harborframework\.com/docs/agents/trajectory-format\)',
+  'artifacts-x86_64-unknown-linux-(?:gnu|musl)/',
+  'rule-catalog',
+  '`neighbor`, `end`',
+  '"rule catalog"',
+  '\["analy", "explain", "summar", "review", "why", "interpret"\]',
+  '(?:header|aGVhZGVy)\.eyJlbWFpbCI6InRlc3RAZXhhbXBsZS5jb20iLCJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9hY2NvdW50X2lkIjoiYWNj(?:LTEyMy|XzEyMy)IsImNoYXRncHRfcGxhbl90eXBlIjoicGx1cyJ9fQ\.sig',
+  'normalize_terminal_output_lines\("abc\\x08d\\n"\), vec!\["abd"\]',
+  '\[Ee\]rror',
+  # The pre-rename tooling directories are literal ignore targets.
+  '(?m)^(?:test|build)_artifacts/$',
+  # Exact foreign API and schema identifiers, formerly [default.extend-identifiers].
+  # Each is matched as a whole identifier, so lower-case native words remain
+  # spell-checked.
+  # Exact foreign API and schema identifiers. This table does not exempt lower-case
+  # words, so native prose and snake_case identifiers remain spell-checked.
+  # Entries cover public Rust, PowerShell, VS Code and terminal-protocol names only.
+  # Exact compatibility, telemetry, callback, and format identifiers from the
+  # residual exact-tip audit; lower-case native words remain checked.
+  '\blegacy_analyze_slash_alias_routes_to_the_canonical_analyse_command\b',
+  '\brunAnalyze\b',
+  '\banalyse_is_canonical_and_analyze_remains_a_visible_cli_alias\b',
+  '\bset_fg_color\b',
+  '\bset_bg_color\b',
+  '\bset_fg_color_default\b',
+  '\bset_bg_color_default\b',
+  '\bprompt_cache_tool_catalog_changes\b',
+  '\btool_catalog_hash\b',
+  '\bcatalog_tool_count\b',
+  '\bPNGs\b',
+  '\bColor\b',
+  '\bAnsiColor\b',
+  '\bAnsi256Color\b',
+  '\bRgbColor\b',
+  '\bNamedColor\b',
+  '\bColorChoice\b',
+  '\bColorfulTheme\b',
+  '\bMissedTickBehavior\b',
+  '\bFlavor\b',
+  '\bflate2\b',
+  '\bwrk\b',
+  '\bcolor_eyre\b',
+  # Standard terminal variables and external editor/terminal schema properties.
+  '\bCARGO_TERM_COLOR\b',
+  '\bFORCE_COLOR\b',
+  '\bLS_COLORS\b',
+  '\bNO_COLOR\b',
+  '\bForegroundColor\b',
+  '\bThemeColor\b',
+  '\bbackgroundColor\b',
+  '\bborderColor\b',
+  '\bborderLeftColor\b',
+  '\bcaretColor\b',
+  '\bcolorCustomizations\b',
+  '\bcolorScheme\b',
+  '\bcurrentColor\b',
+  '\bcursorColor\b',
+  '\bforegroundColor\b',
+  '\bselectionColor\b',
+  # Formerly scoped to CHANGELOG.md by [type.changelog]; the builder has no per-type tables.
+  # Custom types match basenames in typos; exact container patterns keep this
+  # exception bounded to the audited historical tokens.
+  '\((?:0198b3ba|0ba5a718|0ba851a8|0d8ba62b|0ded92d5|12537ded|16ba8497|1abd62f9|1ba4f276|1eb305ba|1ede031c|200090ba|33f3abd2|358ba06a|367e91ba|3ba46998|499daa32|4ba0b8dd|4ba30733|4ba51c73|4ba79b07|4c50ba26|4caf3b41|511ded79|51ba4290|58ba0469|593ba1ba|5abd7c60|5e094ba7|61baed0d|61ded116|67ba167f|6851ba32|6b3ba4a2|6f93ba51|756c86ba|7b73ba2c|7ba202a8|7ba24019|7ba88e31|823dbe2e|85460ba6|85c1ba7f|890eacf0|8ba9fa9e|8ede8406|95ba7560|97ba9d4c|9ba9979b|abd6ab90|acc0a4ba|afe67757|b3ba347b|b8ede10b|ba04ef9b|ba190655|ba264332|ba2faa13|ba3a4769|ba48d9a1|ba5c2a14|ba69b139|ba6f9b8a|bad5ba15|be3638ba|c02987ba|d3002abd|d33d5ba6|d4ba430d|d54ba169|d8f448ba|dbe2f087|dbe455ea|e5ba455b|e7ba38e3|e9b725ba|ede286bf|f1257ba9|f3372ba6|f79caf24|f82daa98|f8505ba9)\)',
+  '\b(?:ColorContext|ColorPalette|ToolCatalogCacheMetrics|ToolCatalogSource|TreeSitterAnalyzer|bg_color|bold_color)\b',
+  '\bcatalog\.rs\b',
+  # Formerly scoped to CSS files by [type.css]; the builder has no per-type tables.
+  # CSS property and value grammar keeps these American-spelled tokens.
+  # Only a declaration shape is exempt: one value token, a function call such
+  # as `rgb(1, 2, 3)`, or a semicolon-terminated value list containing one,
+  # each with an optional final semicolon where the line ends there, so Markdown prose that begins `color: ...` stays checked.
+  '(?m)^[ \t]*(?:color|border-color|border-(?:top|right|bottom|left)-color|scrollbar-color|overscroll-behavior)[ \t]*:[^\s;]+$',
+  '(?m)^[ \t]*(?:color|border-color|border-(?:top|right|bottom|left)-color|scrollbar-color|overscroll-behavior)[ \t]*:[^\s;]+;$',
+  '(?m)^[ \t]*(?:color|border-color|border-(?:top|right|bottom|left)-color|scrollbar-color|overscroll-behavior)[ \t]*: [^\s;]+$',
+  '(?m)^[ \t]*(?:color|border-color|border-(?:top|right|bottom|left)-color|scrollbar-color|overscroll-behavior)[ \t]*: [^\s;]+;$',
+  '(?m)^[ \t]*(?:color|border-color|border-(?:top|right|bottom|left)-color|scrollbar-color|overscroll-behavior)[ \t]*: [a-z-]+\([^\n)]*\)$',
+  '(?m)^[ \t]*(?:color|border-color|border-(?:top|right|bottom|left)-color|scrollbar-color|overscroll-behavior)[ \t]*: [a-z-]+\([^\n)]*\);$',
+  '(?m)^[ \t]*(?:color|border-color|border-(?:top|right|bottom|left)-color|scrollbar-color|overscroll-behavior)[ \t]*: [^\n;]*\)[^\n;]*;$',
+  '(?m)^[[:space:]]*(?:align-items|justify-content|place-items|text-align)[[:space:]]*:[[:space:]]*center[[:space:]]*;',
+  # Formerly scoped to Rust sources by [type.rust]; the builder has no per-type tables.
+  # anstyle methods retain their public American-spelled names. The remaining
+  # patterns name exact Git, Tokio, terminal and JSON boundary syntax.
+  '\.(?:color|fg_color|bg_color|get_fg_color|get_bg_color)\(',
+  '\[color(?:[[:space:]]|"|\])',
+  '(?:set_missed_tick_behavior|MissedTickBehavior)',
+  '\.(?:get|join)\("(?:artifacts|history_artifact_path|catalog\.json)"\)',
+  '"(?:behavior|canceled|artifact_paths|history_artifact_path|last_artifact_(?:path|dir)|tool_catalog_epoch|previous_catalog_hash|new_catalog_hash|next_catalog_epoch)"[[:space:]]*:',
+  'TERM", "xterm-256color"',
+  '\.(?:arg|env)\("--color"',
+  # Imported colorchoice-clap field spelling and fixed JSON payload shapes.
+  'ColourSelection[[:space:]]*\{[[:space:]]*color:[[:space:]]*ColorChoice::',
+  'args\.colour\.color',
+  'ToolDefinition::google_maps\(json!\(\{"center"',
+  'historical `catalog`',
+  # Rename documentation and historical report labels name the pre-rename
+  # spelling as their subject; match only those exact phrases.
+  '`catalog` to `catalogue` rename',
+  '"Tool Catalog Order"',
+  # The A2A specification fixes this event type name. The `canceled` wire
+  # literal is already covered by the quoted-value rules above.
+  'TaskArtifactUpdateEvent',
+  'serde_json::from_str\("\\"canceled\\""\)',
+  # These test identifiers name the historical wire values they pin; the
+  # wire key itself keeps its external spelling.
+  'test_tasks_cancel_rpc_returns_historical_canceled_state',
+  'test_message_correlation_keeps_intent_fulfillment_wire_key',
+  # The improvement event value is serialized exactly as named.
+  '"\\"FULFILLMENT_ASSESSED\\""',
+  # The persisted harness table keeps its external `skeptic_panel` key.
+  '\[skeptic_panel\]',
+  # The historical correlation key keeps its `intent_fulfillment` spelling in
+  # the wire literal; the assertion prose stays native.
+  'contains_key\("intent_fulfillment"\)',
+  # The Zed extension accepts the legacy `analyze` command value; these tests
+  # exercise that compatibility dispatch and must keep the accepted spelling.
+  'timeout_for_command\("analyze"\)',
+  'FakeProgram::new\("analyze"\)',
+  'run_diapason\(program\.as_os_str\(\), "analyze"',
+  'Some\("analyze"\)',
+  # The palette search keyword retains `colors` so legacy searches still
+  # match; only the keyword itself and its assertions are exempted.
+  'theme appearance colours colors',
+  '\.contains\("colors"\)',
+  # Formerly scoped to JSON files by [type.json]; the builder has no per-type tables.
+  # OpenTelemetry example payloads use fixed attribute names and hexadecimal
+  # identifiers, which are data rather than prose.
+  '"(?:artifact|artefact)[-_][A-Za-z0-9_-]+"',
+  '"[0-9a-f]{16}"',
+  # Formerly scoped to Python sources by [type.py]; the builder has no per-type tables.
+  # Matplotlib API grammar and conventional axes variables. These expressions
+  # match the public call syntax rather than arbitrary prose.
+  ',[[:space:]]*(?:color|edgecolor)[[:space:]]*=',
+  ",[[:space:]]*(?:ha|va)[[:space:]]*=[[:space:]]*[\"']center[\"']",
+  ",[[:space:]]*(?:cellLoc|loc)[[:space:]]*=[[:space:]]*[\"']center[\"']",
+  '\.center\(',
+  '\bax[1-6]\b',
+  ',[[:space:]]*colors[[:space:]]*=',
+  # Formerly scoped to TypeScript sources by [type.ts]; the builder has no per-type tables.
+  # CodeMirror and VS Code expose these exact public styling fields.
+  '(?:color|backgroundColor):[[:space:]]*CIAPRE_COLOURS\.',
+  'statusBarItem\.color',
+  'new[[:space:]]+vscode\.ThemeColor',
+  # Formerly scoped to HTML files by [type.html]; the builder has no per-type tables.
+  # HTML alignment attributes are fixed markup grammar.
+  '<div[[:space:]]+align="center">',
+  # The shared phrase check, which the earlier baseline did not run, prefers
+  # "handwritten". These are the existing prose occurrences of "hand-written",
+  # each matched by its full phrase so the migration leaves the text unchanged
+  # and any new use of the hyphenated form is still reported.
+  'hand-written OpenRouter model',
+  'hand-written \(non-OpenRouter\) model catalogue',
+  'traits instead of hand-written',
+  '164 hand-written programming problems',
+  'order-sensitive hand-written preamble',
+  'hand-written examples, while',
+]
+
+# Migration notes and guides document pre-rename spellings as their subject.
+# Confined to Markdown, as the former [type.md] table did.
+markdown_only = [
+  '(?m)^\|[^|\n]*`[^`\n]*`[^|\n]*\|',
+  '(?m)^\|[[:space:]]*`color`[[:space:]]*\|',
+  '`[^`\n]*`[[:space:]]*becomes[[:space:]]*`[^`\n]*`',
+  '`[^`\n]*`[[:space:]]*→[[:space:]]*`[^`\n]*`',
+  '`(?:catalog|color)` to `[^`\n]*`',
+  'canonical `(?:catalog|color)` spelling',
+  'formerly named `BehaviorConfig`',
+  # The observability schema fixes this telemetry attribute name.
+  '`diapason\.artifact\.id`',
+  '`(?:ToolCatalog|SessionToolCatalog)`',
+  'used the American `catalog`',
+  'Some `catalog` strings',
+  'existing `catalog` spelling',
+  # Migration notes name the removed command and type spellings as their
+  # subject. Each expression matches only that exact backticked former name
+  # or the sentence that introduces it as the legacy spelling.
+  'legacy `analyze` command',
+  '`analyze` alias',
+  'accepts `analyze`',
+  '`analyze`, and the persisted',
+  '`analyze`\nvalue in `allowed_tools`',
+  '`analyze`\nslash alias',
+  '`CommandBuilder::analyze\(\)`',
+  '`analyze_workspace(?:_with_context|_command)?`',
+  # Fixed foreign configuration keys and the pre-rename plan vocabulary.
+  '`color\.\*`',
+  '`ToolCatalog(?:CacheMetrics|State)`',
+  'previously used `harbor`',
+]
+
+[files]
+exclude = [
+  # Shared build and VCS metadata directories must not be inspected.
+  ".git",
+  "target",
+  # Generated dependency resolution data.
+  "Cargo.lock",
+  # Regenerated by scripts/generate-notices.sh from third-party licences.
+  "THIRD-PARTY-NOTICES",
+  # Vendored simdutf sources and licence text retain upstream spelling.
+  "patches/**",
+  # Byte-exact test and prompt fixtures. Their spelling is intentional test data.
+  "rule-tests/__snapshots__/**",
+  "crates/codegen/vtcode-core/src/prompts/fixtures/**",
+  "crates/codegen/vtcode-core/src/utils/fixtures/**",
+  "crates/codegen/vtcode-core/tests/fixtures/**",
+  "crates/common/vtcode-agent-plugins/tests/fixtures/**",
+  "tests/fixtures/**",
+  # Benchmark tasks/rubrics are paired with exact-match expected outputs.
+  "scripts/evals/test_cases.json",
+]
