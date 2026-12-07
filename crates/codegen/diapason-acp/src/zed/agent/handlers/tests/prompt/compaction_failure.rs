@@ -27,7 +27,7 @@ pub(super) struct CompactionFailureGuards {
 /// Acquire the shared archive and history guards for one test body.
 ///
 /// The guards are taken in one fixed order so every compaction-failure test
-/// serialises identically against the other ACP handler tests.
+/// serializes identically against the other ACP handler tests.
 #[fixture]
 pub(super) async fn compaction_failure_guards() -> CompactionFailureGuards {
     let history_test_guard = lock_history_test_guard().await;
@@ -129,7 +129,7 @@ async fn run_failing_compaction_over_duplex(
         client_initialized.notified().await;
     })
     .await
-    .expect("the ACP test transport should attach the client and finish initialisation");
+    .expect("the ACP test transport should attach the client and finish initialization");
 
     let runtime = agent.provider_runtime.for_provider("wire-test");
     let task = {

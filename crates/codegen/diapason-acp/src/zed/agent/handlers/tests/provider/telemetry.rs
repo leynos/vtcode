@@ -179,7 +179,7 @@ fn provider_error_telemetry_preserves_allowlisted_codes() {
                 assert_eq!(telemetry.code, None, "a timeout code must not also be reported as a code");
             }
             None => {
-                assert_eq!(telemetry.code, Some(*code), "{code} must be recognised");
+                assert_eq!(telemetry.code, Some(*code), "{code} must be recognized");
                 assert_eq!(telemetry.timeout_phase, None, "a non-timeout code must not report a phase");
             }
         }

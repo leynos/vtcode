@@ -41,7 +41,7 @@ pub(super) struct AssembledUsageGuards {
 
 /// Acquire the shared guards for one assembled-usage test body.
 ///
-/// The guards are taken in one fixed order so every test serialises
+/// The guards are taken in one fixed order so every test serializes
 /// identically against the other ACP handler tests.
 #[fixture]
 pub(super) async fn assembled_usage_guards() -> AssembledUsageGuards {
@@ -77,7 +77,7 @@ const BASETEN_PROVIDER: &str = "baseten-fixture";
 ///
 /// The name deliberately is not `anthropic`: the wire format, not the name,
 /// decides the input-token semantics, so an exclusive-input fixture has to be
-/// recognised from the backend it was routed to.
+/// recognized from the backend it was routed to.
 const ANTHROPIC_MODEL: &str = "anthropic-fixture/usage";
 
 const ANTHROPIC_PROVIDER: &str = "anthropic-fixture";

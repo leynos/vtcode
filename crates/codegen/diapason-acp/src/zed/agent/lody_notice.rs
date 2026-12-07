@@ -245,7 +245,7 @@ mod tests {
     }
 
     /// Assert the two obsolete HTTP-date formats RFC 9110 still requires a
-    /// recipient to accept are recognised as retry hints.
+    /// recipient to accept are recognized as retry hints.
     #[test]
     fn retry_after_hint_accepts_obsolete_http_date_formats() {
         for hint in [
