@@ -83,11 +83,12 @@ findings must have an issue and a tagged explanation to CodeRabbit.
 
 ## Risks
 
-Both pre-existing trains remain open and other worktrees exist on this host.
-Inspect actual ancestry, working status and remote SHA before each mutation.
-Capability PR #12 has inherited compile/CI failures; keeping #40 narrow
-requires repairing prerequisites separately. The baseline train is actively
-queued for review; do not duplicate its formatting and module work.
+Other worktrees exist on this host. Inspect actual ancestry, working status and
+remote SHA before each mutation. By 7 December 2026 PRs #11, #12 and #13 had
+merged, so #40 no longer needs a prerequisite repair beneath it; the remaining
+ACP layers (#14, #17, #103, #104, #53, #55 and #56) are still open. The
+baseline train's PR #34 has also merged; do not redo its formatting and module
+work.
 
 The comenq queue currently extends beyond thirteen hours. Queue only after
 local gates, record the ETA, and use the wait for independent authorized work.
@@ -111,6 +112,8 @@ and use the known-path/Leta fallback; Context Pack MCP handles handoffs.
 - [x] (2026-12-07) Rebase the planning history onto `origin/main` at
   `f3d246638`, preserving all 17 commits; the debugging plan moved to
   `docs/archive/debugging` with the rest of that directory.
+- [x] (2026-12-07) Record that PRs #11, #12 and #13 merged, so #40 and #41
+  both start from main.
 - [x] (2026-12-07) Align issues #39, #41–#47, #49 and #50 with RFCs 0001–0005
   and close TUI issues #79 and #80 as not planned.
 - [ ] P1: Land #40 and #41 independently; complete #21 diagnostic/recovery
@@ -126,6 +129,20 @@ and use the known-path/Leta fallback; Context Pack MCP handles handoffs.
   evidence.
 
 ## Surprises & discoveries
+
+Status on 7 December 2026: PRs #11 (31 October), #12 (5 November) and #13 (10
+November) have merged, and their commits are on `origin/main` at `f3d246638`.
+Main therefore carries versioned reads, the no-op patch guard and conservative
+interrupted-tool recovery. #40 and #41 both start from main, with no
+prerequisite branch beneath them. The PR #11 and PR #12 CI failures listed
+below were conditions of merging those PRs and no longer gate this programme;
+the lockfile on main resolves `h2` 0.4.16, and the coverage workflow now runs
+`cargo llvm-cov nextest`. The worktree paths, downloaded log and shared build
+output named below belong to the September host layout: do not rely on them.
+\#21's PR #53 is still open, so its reconciliation note stands.
+
+The remaining paragraphs of this section are the 7 September record, kept as
+dated evidence.
 
 Main lacks versioned reads. #40 therefore starts at PR #12 head
 `7863835542b91f4ab8a765346243dbfeda40a95e`, not main. #41's invalid global
@@ -159,6 +176,11 @@ above main. This follows #39's independence rules while preserving actual read
 safeguards. Neither branch imports the unrelated lint train. The existing #21
 PR will be extended or followed by a narrowly scoped layer rather than
 duplicated.
+
+On 7 December, after PRs #11 and #12 merged, root withdrew the first half of
+that choice: #40 is planned directly above main, like #41. Before starting
+either, re-read the current reducer and capability-cache code on main, because
+the pinned evidence predates both merges and the `diapason-*` rename.
 
 User authorization overrides ExecPlans' per-plan approval gate. Repository
 Conventional Commits override the commit-message skill's prefix preference;
