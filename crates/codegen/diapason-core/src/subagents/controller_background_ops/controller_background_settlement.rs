@@ -189,14 +189,14 @@ pub(super) fn clear_background_ledger_write_pending(state: &Arc<RwLock<Controlle
 /// same lock, so the row can still read `Starting`; only a gate in this window
 /// can land that commit deterministically and prove reuse does not answer from
 /// memory.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 struct BackgroundClaimLockGate {
     state: Weak<RwLock<ControllerState>>,
     entered: Arc<Notify>,
     release: Arc<Notify>,
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn background_claim_lock_gates() -> &'static Mutex<Vec<BackgroundClaimLockGate>> {
     static GATES: std::sync::OnceLock<Mutex<Vec<BackgroundClaimLockGate>>> = std::sync::OnceLock::new();
     GATES.get_or_init(|| Mutex::new(Vec::new()))
