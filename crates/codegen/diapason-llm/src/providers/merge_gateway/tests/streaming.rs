@@ -1,4 +1,4 @@
-//! Tests for native Merge Gateway normalized stream behavior.
+//! Tests for native Merge Gateway normalized stream behaviour.
 
 use crate::provider::{LLMProvider, LLMRequest, Message, NormalizedStreamEvent};
 use diapason_config::constants::models;

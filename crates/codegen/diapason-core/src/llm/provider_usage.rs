@@ -62,7 +62,7 @@ pub fn normalized_turn_usage(provider: &str, usage: &ProviderUsage) -> diapason_
 /// Messages API, whose `input_tokens` excludes cache reads and cache creation,
 /// and everything else through an OpenAI-compatible API, whose `prompt_tokens`
 /// already includes them. Each provider decides the protocol per request from
-/// the normalised model name, so reporting consults the same routing data
+/// the normalized model name, so reporting consults the same routing data
 /// instead of classifying the whole gateway as inclusive. Model aliases keep
 /// the gateway's namespaced prefix, which the provider strips before routing.
 #[must_use]
@@ -303,10 +303,10 @@ mod tests {
     #[test]
     fn built_in_provider_falls_back_to_the_model_catalogue() {
         let profile = usage_profile(&[], "anthropic", "claude-fable-5");
-        let catalog = diapason_config::models::model_catalogue_entry("anthropic", "claude-fable-5")
+        let catalogue = diapason_config::models::model_catalogue_entry("anthropic", "claude-fable-5")
             .expect("catalogue entry for a shipped model");
 
-        assert_eq!(profile.context_window, Some(catalog.context_window));
+        assert_eq!(profile.context_window, Some(catalogue.context_window));
         assert!(profile.exclusive_input);
     }
 

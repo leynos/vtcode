@@ -103,7 +103,7 @@ impl CustomProviderConfig {
         Ok(())
     }
 
-    /// Reject a zero token cap or an unrecognised reasoning level.
+    /// Reject a zero token cap or an unrecognized reasoning level.
     fn validate_output_bounds(&self) -> Result<(), String> {
         if self.max_tokens == Some(0) {
             return Err(format!("custom_providers[{}]: `max_tokens` must be greater than 0", self.name));

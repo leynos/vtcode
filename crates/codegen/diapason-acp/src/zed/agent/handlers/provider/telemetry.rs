@@ -7,7 +7,7 @@ use super::{GenerationTelemetry, LLMError, LLMResponse, ProviderRequestRuntime, 
 
 /// Provider error codes this bridge is willing to log.
 ///
-/// `LLMErrorMetadata` is deserialisable and its `code` is free-form, so the
+/// `LLMErrorMetadata` is deserializable and its `code` is free-form, so the
 /// value is not bounded or trusted. Only a code named here reaches a log;
 /// every other value is reported as [`UNKNOWN_ERROR_CODE`], which keeps the
 /// field's cardinality fixed and arbitrary text out of the record.
