@@ -9,10 +9,10 @@ recovery are brought to review equilibrium.
 
 Deliver issue #39 as independently reviewable fixes and a staged application
 extraction. The final observable result is one text–model–tool–model turn
-scenario running through ACP and a headless driver with equivalent semantic
-events, replaceable adapters, shared retry and recovery policy, and an enforced
-inward dependency boundary. More interfaces or renamed directories alone do not
-satisfy the programme.
+scenario running through ACP and a headless command-line interface (CLI) driver
+with equivalent semantic events, replaceable adapters, shared retry and
+recovery policy, and an enforced inward dependency boundary. More interfaces or
+renamed directories alone do not satisfy the programme.
 
 ## Conformance basis
 
@@ -31,6 +31,15 @@ branch was rebased onto `origin/main` at
 prerequisite work from PR #110. Earlier commit identities and observations in
 this plan remain dated evidence, not statements about the current tree.
 
+On 7 December 2026 the branch was rebased again, onto `origin/main` at
+`f3d246638eefc7900e0d889b9f990d8a0197bed5`. That base renames the `vtcode-*`
+crates to `diapason-*`, moves `docs/debugging` under `docs/archive`, and adds
+the five proposed requests for comments (RFCs) in `docs/rfcs`. RFCs 0001–0005
+are a further conformance input from that date; the
+[RFC alignment](#rfc-alignment-7-december-2026) section records their effect on
+each issue. All five are Proposed, not implemented: they change what the
+programme should build, not what the current tree contains.
+
 ## Constraints
 
 Preserve public wire formats, archives, aliases, permission/sandbox behaviour,
@@ -40,6 +49,16 @@ event bus, provider abstraction or public Rust plugin framework. Keep arbitrary
 MCP/plugin payloads extensible and schema validated. Tool/RPC success, process
 exit, child completion and uncertain effects remain distinct. Never replay
 uncertain mutating effects or promise exactly-once execution.
+
+From 7 December 2026 the proposed RFCs add four constraints. Do not design a
+port, projection, driver or acceptance scenario for the terminal user interface
+(TUI): RFC 0003 deletes it, and the surviving drivers are ACP and the
+non-interactive CLI. Do not give a new port or admission type its own allow
+authority: RFC 0001 makes one policy decision the final authority and leaves
+Rust to enforce its obligations. Do not add a second provider permit, an
+unbounded application queue or an earlier completion acknowledgement: RFC 0004
+keeps those invariants. Do not add a telemetry-specific event contract: RFC
+0002 derives its signals from `ThreadEvent`.
 
 Do not duplicate #35/#36 or run paid live probes. Preserve the read, recovery,
 lifecycle and usage behaviour from PRs #11–#17. Work in owned worktrees; do not
@@ -89,12 +108,19 @@ and use the known-path/Leta fallback; Context Pack MCP handles handoffs.
   journeymen.
 - [x] (2026-09-20) Rebase the planning history onto current `origin/main`,
   preserving all 15 documentation patches and incorporating merged PR #110.
+- [x] (2026-12-07) Rebase the planning history onto `origin/main` at
+  `f3d246638`, preserving all 17 commits; the debugging plan moved to
+  `docs/archive/debugging` with the rest of that directory.
+- [x] (2026-12-07) Align issues #39, #41–#47, #49 and #50 with RFCs 0001–0005
+  and close TUI issues #79 and #80 as not planned.
 - [ ] P1: Land #40 and #41 independently; complete #21 diagnostic/recovery
   criteria.
 - [ ] P2: Seed #42 boundary, then canonical contracts #43, admission #44
   and ports #45.
 - [ ] P3: Extract provider execution #46 and session repository/recovery #47.
-- [ ] P4: Deliver #49 read/task projections and #50 shared turn slice.
+- [ ] P4: Deliver #49 read/task projections for the model, durable records,
+  ACP and plain-text CLI output, and the #50 turn slice shared by ACP and the
+  headless CLI.
 - [ ] P5: Complete remaining issue criteria and #42 dependency closure checks.
 - [ ] Reconcile actual merged source trains and update #39 completion
   evidence.
@@ -147,6 +173,18 @@ prerequisites that this plan previously treated as pending, future issue work
 must validate against the current helpers and workflows instead of reviving the
 older CI repair proposals.
 
+On 7 December the branch moved to `origin/main` at
+`f3d246638eefc7900e0d889b9f990d8a0197bed5`. The only conflict was a file
+location: main had moved `docs/debugging` to `docs/archive/debugging`, so the
+dated ACP investigation now lives there, unchanged, and is listed in the
+archive index. The same day root adopted the proposed RFCs as programme inputs
+and narrowed the issues accordingly, as recorded under
+[RFC alignment](#rfc-alignment-7-december-2026). The TUI is no longer a driver
+or projection target, so the consumer-driven TUI issues #79 and #80 were closed
+as not planned. Their non-presentation concerns already have owners: #46 for
+provider cancellation, #47 for durable recovery, #50 for turn transitions, and
+RFC 0004 for bounded ACP queues and shutdown.
+
 ## Context and orientation
 
 The programme worktree is
@@ -170,6 +208,9 @@ canonical invocation; compile-fail/API tests proving callers cannot forge or
 mutate admission; session/workspace/policy change invalidation and single-use
 approval tests; and real runner/ACP consumers exercised with fake narrow ports.
 The seeded dependency/import check must fail for an injected forbidden edge.
+Admission tests must also show that a policy load, evaluation or timeout fault
+blocks execution, and that an approval cannot outlive a change in the request,
+captured state, policy generation or sandbox profile (RFC 0001, R5 and R6).
 
 P3 requires scripted provider streams and paused-time deadline/cancellation
 tests, distinct retry ownership, and the same session repository contract suite
@@ -178,18 +219,24 @@ post-dispatch/pre-commit and committed outcomes; no uncertain effect can
 replay. Stale revisions and workspace ownership must reject conflicting writes.
 
 P4 requires one set of canonical read/task fixtures projected to model,
-terminal and ACP golden outputs. The same integrated turn application must run
-through ACP and headless drivers for success, cancellation, approval denial,
-partial provider failure, tool failure and hook refusal. Compare semantic
-events and outcomes with explicit frontend capabilities, not timing or display
-strings.
+durable-record, ACP and plain-text CLI golden outputs. No TUI projection is
+built or tested. The same integrated turn application must run through ACP and
+the headless CLI driver for success, cancellation, approval denial, partial
+provider failure, tool failure and hook refusal. Compare semantic events and
+outcomes with explicit frontend capabilities, not timing or display strings.
+The headless driver must fail closed where it has no authorized approval
+mechanism, and must never read a confirmation from ACP protocol stdin.
 
 P5 checks actual Cargo dependency closure and imports, excluding concrete
 frontend/protocol/HTTP/filesystem/process adapters from the migrated
-application. A forbidden-edge negative control must fail CI's check. Existing
-archive/wire fixtures remain compatibility witnesses. External crate/runtime
-interfaces are axioms; tests verify repository-owned interactions rather than
-third-party internals. Detailed issue plans must state bounds and residual gaps.
+application. A forbidden-edge negative control must fail CI's check. Share this
+ratchet with RFC 0003's two checks, the source/import proof that no TUI
+implementation remains and the dependency graph rooted at the shipped
+executable, instead of maintaining a parallel list of forbidden crates.
+Existing archive/wire fixtures remain compatibility witnesses. External
+crate/runtime interfaces are axioms; tests verify repository-owned interactions
+rather than third-party internals. Detailed issue plans must state bounds and
+residual gaps.
 
 ## Milestones and delivery
 
@@ -209,6 +256,61 @@ the current code after inline concerns are settled. Merge as soon as applicable
 nitpicks are addressed and checks are green. Do not demand an endless
 perfection loop. Sync/rebase descendants after each bottom-up merge, checking
 all conflicts and preserving both branches' intent.
+
+## RFC alignment (7 December 2026)
+
+RFCs 0001–0005 in `docs/rfcs` are Proposed. Each issue below was updated on
+GitHub on 7 December 2026 to carry the same adjustment. Issues #21 and #40 need
+no change: neither depends on a driver, policy authority or queue that an RFC
+alters. RFC 0005 (allocator spike) changes no issue in this programme.
+
+- #39 (meta): the shared turn service serves ACP and the headless CLI, and the
+  result projections are model, durable, ACP and plain-text CLI. The
+  interactive driver and the terminal projection are no longer targets.
+- #41: the cited consumer is the interactive request snapshot, which RFC 0003
+  removes. The regression must exercise a retained consumer: the ACP or
+  headless CLI request path.
+- #42: RFC 0003 deletes `diapason-ui`, the `tui` feature and every edge that
+  introduces Ratatui or Crossterm, including the Ollama pull reporter in
+  `diapason-llm`. The boundary's forbidden-dependency check shares one
+  mechanism with RFC 0003's ratchets. Deleting the UI edge does not satisfy
+  #42: the HTTP, process, filesystem and protocol edges remain.
+- #43: the canonical invocation is the normalized request that RFC 0001's
+  policy evaluates. Dynamic-syntax and read-only classification become shared
+  facts on that request, with no independent allow authority.
+- #44: the admission value is the Rust enforcement of RFC 0001's decision. It
+  binds request, captured state, policy generation, approval and sandbox
+  profile. An approval discharges named review obligations only, and a policy
+  fault blocks. The approval port's translators are ACP and the non-interactive
+  CLI, which fails closed without an authorized mechanism.
+- #45: narrow ports must not preserve `ToolPolicyManager`, the policy facade or
+  `SafetyGateway` as separate authorities; RFC 0001 retires them. The catalogue
+  port must allow cheap immutable tool metadata with lazily constructed
+  handlers, as RFC 0004 proposes, without changing the visible catalogue.
+- #46: the shared executor's callers are ACP and the headless CLI. Policy
+  worth keeping from the interactive retry path moves inward before RFC 0003
+  deletes its presentation wrapper. The executor keeps one provider permit and
+  the `Retry-After` floor (RFC 0004), and exposes attempt identity and outcome
+  for RFC 0002's per-attempt spans without exporting content.
+- #47: recovery keeps archives readable without any UI rendering code (RFC
+  0003). Shutdown finishes required checkpoint boundaries within a documented
+  budget and never drops a durable write to gain speed (RFC 0004).
+- #49: the TUI-only `view` data and `strip_tui_display_fields` are deleted
+  with the TUI, not turned into a projection. Golden tests compare model,
+  durable, ACP and plain-text CLI output.
+- #50: the drivers are ACP and the headless CLI. The scenario runs against
+  the real binary over pipes with a deterministic provider fixture, which RFC
+  0003 also requires. RFC 0004 does not wait for #50 to finish before its
+  worker-count and bounded-queue work.
+
+Issues #79 (reusable TUI host contract) and #80 (embedded TUI session
+lifecycle) were additional work under #39. RFC 0003 supersedes both, and both
+were closed as not planned on 7 December 2026. This plan never scheduled them,
+so no milestone changes.
+
+Source paths in the issues' pinned evidence use the `vtcode-*` crate names of
+their audit commits. Those links stay valid as dated evidence; new work uses the
+`diapason-*` names on main.
 
 ## Active execution record
 
