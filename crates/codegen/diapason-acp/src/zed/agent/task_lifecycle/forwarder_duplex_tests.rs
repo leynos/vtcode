@@ -1,6 +1,6 @@
 //! Duplex transport regressions for the lifecycle forwarder.
 use super::projection_tests::{
-    background_event, live, subagent_event, subagent_event_for, with_task_id, with_updated_at,
+    background_event, live, live_at, subagent_event, subagent_event_for, with_task_id, with_updated_at,
 };
 use super::queue_accounting::LifecycleQueueDropKind;
 use super::*;
@@ -338,18 +338,18 @@ async fn superseded_task_update_logs_a_bounded_correlation() {
     );
 
     let mut duplex = ForwarderDuplex::start("diapason-task-correlation-test", |progress_tx, queue| {
+        // The controller stamps each capture with its lifecycle revision, and
+        // a late delivery keeps the lower revision of the capture it carries.
         queue
-            .try_send(&progress_tx, live(with_updated_at(subagent_event("completed"), "2026-08-14T12:05:00Z")))
+            .try_send(&progress_tx, live_at(10, with_updated_at(subagent_event("completed"), "2026-08-14T12:05:00Z")))
             .expect("enqueue the settled task update");
-        // The same revision instant, but not terminal: a replay artefact
-        // rather than a recorded transition, so the forwarder drops it.
         queue
-            .try_send(&progress_tx, live(with_updated_at(subagent_event("running"), "2026-08-14T12:05:00Z")))
+            .try_send(&progress_tx, live_at(9, with_updated_at(subagent_event("running"), "2026-08-14T12:05:00Z")))
             .expect("enqueue the superseded task update");
         queue
             .try_send(
                 &progress_tx,
-                live(with_updated_at(background_event_with_session_in_id("running"), "2026-08-14T12:05:00Z")),
+                live_at(20, with_updated_at(background_event_with_session_in_id("running"), "2026-08-14T12:05:00Z")),
             )
             .expect("enqueue the settled background update");
         // The background task id embeds its session id, so a raw id in the
@@ -357,7 +357,7 @@ async fn superseded_task_update_logs_a_bounded_correlation() {
         queue
             .try_send(
                 &progress_tx,
-                live(with_updated_at(background_event_with_session_in_id("running"), "2026-08-14T12:01:00Z")),
+                live_at(19, with_updated_at(background_event_with_session_in_id("running"), "2026-08-14T12:01:00Z")),
             )
             .expect("enqueue the superseded background update");
     });
