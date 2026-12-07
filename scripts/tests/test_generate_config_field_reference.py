@@ -254,7 +254,7 @@ def test_long_default_remains_parseable_json() -> None:
 
 
 def test_render_markdown_keeps_the_state_locations_section() -> None:
-    """Regenerating must not delete the hand-written state-location guidance.
+    """Regenerating must not delete the handwritten state-location guidance.
 
     The section is not derivable from the schema, so the generator has to emit
     it. A regeneration that dropped it would leave the reference table intact
@@ -287,7 +287,7 @@ def test_render_markdown_keeps_the_state_locations_section() -> None:
     # belongs to some other part of the document and must not satisfy this.
     state_locations = rendered[section_start:section_end]
     missing = [row for row in essential_rows if row not in state_locations]
-    assert not missing, f"the generated reference dropped hand-written location rows: {missing!r}"
+    assert not missing, f"the generated reference dropped handwritten location rows: {missing!r}"
 
 
 def test_render_markdown_escapes_pipes_inside_backtick_safe_code_span() -> None:

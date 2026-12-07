@@ -2582,10 +2582,9 @@ the current tree first; the dispositions below record what actually changed.
    every row of a table to its widest cell, so un-truncating one long default
    rewrites the whole table anyway and the splice would not survive the format
    gate. The file is therefore regenerated from the schema as r18 decided. The
-   hand-written "Configuration and state locations" section had been appended
-   by hand and was silently dropped by an earlier regeneration, so the
-   generator now owns it: `STATE_LOCATIONS_SECTION` is emitted by
-   `render_markdown`, and
+   handwritten "Configuration and state locations" section had been appended by
+   hand and was silently dropped by an earlier regeneration, so the generator
+   now owns it: `STATE_LOCATIONS_SECTION` is emitted by `render_markdown`, and
    `test_render_markdown_keeps_the_state_locations_section` fails if a
    regeneration loses it again. The result is 953 lines, 926 field rows and
    1,689,287 bytes, under the 1,800,000 cap, with
@@ -2634,7 +2633,7 @@ the current tree first; the dispositions below record what actually changed.
    collapse into another owner's id, and that an absent or empty owner keeps
    the workspace-global id.
 6. *Usage example tested through the serializer* (finding `4586902326`). The
-   published usage notification was compared against a hand-written shape.
+   published usage notification was compared against a handwritten shape.
    `response_usage_notification` is now `pub(super)` and
    `published_usage_update_matches_the_serialized_notification` compares the
    guide's own counts and model name against the bytes the adapter serializes,
@@ -2775,7 +2774,7 @@ follow-ups CodeRabbit posted to the replies on the same threads.
 11. *`foreground_output_tail` property test.* For any message sequence and line
     limit, the bounded walk returns a suffix of the whole-transcript extraction,
     never exceeds the limit, and returns the whole output once the limit covers
-    it. The property replaces the assumption that the hand-written cases cover
+    it. The property replaces the assumption that the handwritten cases cover
     the message-boundary behaviour.
 
 ### Revision note (2026-11-25, r31 round: rebase onto the spelling baseline)

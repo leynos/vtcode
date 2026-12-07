@@ -28,7 +28,7 @@ CARGO_SCHEMA_CMD = [
     "schema_dump",
 ]
 
-# Hand-written guidance that belongs in the reference but not in the schema.
+# Handwritten guidance that belongs in the reference but not in the schema.
 #
 # It is emitted here, rather than appended to the generated file, so that
 # regenerating the reference cannot delete it. A previous regeneration dropped

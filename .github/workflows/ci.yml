@@ -262,10 +262,6 @@ jobs:
             "${ACTIONLINT_RELEASE_URL}"
           printf '%s  %s\n' "${ACTIONLINT_SHA256}" "${ACTIONLINT_ARCHIVE_PATH}" | sha256sum --check --
           bash "${ACTIONLINT_INSTALLER_PATH}" "${ACTIONLINT_VERSION}"
-      - name: Install typos-cli
-        uses: taiki-e/install-action@fae525311e5e299134b606bf247d465dd0df8190  # v2
-        with:
-          tool: typos-cli@1.50.1
       - name: Lint
         env:
           BUILD_JOBS: "--jobs 4"
@@ -427,10 +423,13 @@ jobs:
 
       - name: Run focused harness PTY/TUI regressions
         if: success() || failure()
+        # `--workspace` selects every member; each named target exists in one crate
+        # only (pty_tests in diapason-core, pipe_tests in diapason-bash-runner,
+        # the diapason binary in diapason), so the same tests run.
         run: |
-          cargo test --locked -p diapason-core --test pty_tests
-          cargo test --locked -p diapason-bash-runner --test pipe_tests
-          cargo test --locked -p diapason --bin diapason inline_events::tests
+          cargo test --locked --workspace --test pty_tests
+          cargo test --locked --workspace --test pipe_tests
+          cargo test --locked --workspace --bin diapason inline_events::tests
 
   msrv:
     name: MSRV Check (1.88)
