@@ -5,6 +5,7 @@ use super::projection_tests::{
 use super::queue_accounting::LifecycleQueueDropKind;
 use super::*;
 use agent_client_protocol::{Agent, Builder, Client, ConnectionTo, RunWithConnectionTo, on_receive_notification};
+use std::sync::Mutex;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
