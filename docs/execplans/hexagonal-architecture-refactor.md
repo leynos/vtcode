@@ -274,8 +274,9 @@ session.
 
 The command-policy probe could not link existing vtcode_core rlibs (E0463), so
 its result is inconclusive, not a policy test pass. Exact logs and the bounded
-hypothesis are in docs/debugging/debugging-plan-20260907-acp-gh- policy.md. The
-session logs and source independently identify the command allowlist gate.
+hypothesis are in
+`docs/archive/debugging/debugging-plan-20260907-acp-gh-policy.md`. The session
+logs and source independently identify the command allowlist gate.
 
 Live GitHub stack inventory on 7 September 2026 identifies Stack #37 as the
 other agent's exclusive train; do not rebase, relink or publish its branches.
