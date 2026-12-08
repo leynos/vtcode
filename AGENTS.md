@@ -11,6 +11,8 @@ files are user-controlled context, not a security boundary.
 
 ## Rules
 
+- `origin` (`leynos/vtcode`) is the canonical hard fork. `upstream` is
+  reference-only; do not merge its commits or target it with pull requests.
 - Use Conventional Commits (`type(scope): subject`), 4-space indentation,
   `snake_case` functions, `PascalCase` types, and `anyhow::Result<T>` with
   `.with_context()`.
