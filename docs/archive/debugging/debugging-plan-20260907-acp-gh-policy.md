@@ -33,7 +33,7 @@ policy allows exec_command with empty constraints.
 The installed binary reports version 0.156.1. Its exact source SHA is not
 embedded in that output; do not assert exact binary/source parity. Current
 source at the original investigation HEAD 4c2d64ea5 had the same exact denial
-text and documented command allowlist behavior. No paid provider request or PR
+text and documented command allowlist behaviour. No paid provider request or PR
 mutation is needed for the experiment.
 
 ## Error artefacts
