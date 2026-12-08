@@ -13,6 +13,16 @@ pub(super) async fn collect_stream_events(
     loop {
         match poll_next_stream_event(stream, &request).await {
             StreamPollOutcome::Cancelled => {
+                let updates = request
+                    .previews
+                    .finish(acp::ToolCallStatus::Failed, "Input streaming was cancelled; it was not executed.");
+                publish_preview_updates(
+                    request.turn.agent.as_ref(),
+                    &request.turn.args.session_id,
+                    "cancelled",
+                    updates,
+                )
+                .await;
                 record_stream_attempt(request.span, request.started_at, "cancelled", None);
                 return StreamAttemptOutcome::Cancelled;
             }
@@ -63,6 +73,10 @@ async fn classify_stream_poll_failure(
     error: LLMError,
 ) -> StreamAttemptOutcome {
     record_stream_failure(request.span, request.started_at, &error);
+    let updates = request
+        .previews
+        .finish(acp::ToolCallStatus::Failed, "Provider input streaming failed; it was not executed.");
+    publish_preview_updates(request.turn.agent.as_ref(), &request.turn.args.session_id, "failed", updates).await;
     classify_stream_failure(StreamFailureRequest {
         turn: request.turn,
         telemetry: &mut *request.telemetry,
@@ -108,6 +122,31 @@ async fn process_stream_event(
             None
         }
         LLMStreamEvent::ReasoningStage { .. } | LLMStreamEvent::ReasoningSignature { .. } => None,
+        LLMStreamEvent::ToolCallStart { call_id, name } => {
+            request.output.emitted_output = true;
+            request.deadlines.observe_output();
+            request.telemetry.observe_output(
+                &request.turn.provider_runtime,
+                name.as_deref().unwrap_or(&call_id),
+                request.attempt_index,
+            );
+            let updates = request.previews.start(call_id, name);
+            publish_preview_updates(request.turn.agent.as_ref(), &request.turn.args.session_id, "start", updates).await;
+            None
+        }
+        LLMStreamEvent::ToolCallDelta { call_id, delta } => {
+            if !delta.is_empty() {
+                request.output.emitted_output = true;
+                request.deadlines.observe_output();
+                request
+                    .telemetry
+                    .observe_output(&request.turn.provider_runtime, &delta, request.attempt_index);
+                let updates = request.previews.push_delta(call_id, &delta);
+                publish_preview_updates(request.turn.agent.as_ref(), &request.turn.args.session_id, "delta", updates)
+                    .await;
+            }
+            None
+        }
         LLMStreamEvent::Completed { response } => Some(complete_stream_response(request, *response).await),
     }
 }
@@ -125,6 +164,11 @@ async fn complete_stream_response(
         .telemetry
         .complete(&request.turn.provider_runtime, &response, request.attempt_index, false)
         .await;
+    let updates = request.previews.finish(
+        acp::ToolCallStatus::Completed,
+        "Provider input streaming completed; execution is handled separately.",
+    );
+    publish_preview_updates(request.turn.agent.as_ref(), &request.turn.args.session_id, "completed", updates).await;
     request.turn.agent.publish_lody_usage(
         &request.turn.args.session_id,
         &request.turn.provider_key,

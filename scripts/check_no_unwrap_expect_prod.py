@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import re
 import subprocess
 import sys
@@ -14,6 +15,12 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 UNWRAP_EXPECT_RE = re.compile(r"\.(unwrap|expect)\s*\(")
+# Match only a test-only predicate: `cfg(test)` or `cfg(all(test, ...))`.
+# Substring matching would also accept `cfg(feature = "latest")` and
+# `cfg(any(test, ...))`, which can still compile as production code.
+CFG_TEST_RE = re.compile(r"#\s*\[\s*cfg\s*\(\s*(?:all\s*\(\s*)?test\s*[,)]")
+PATH_ATTRIBUTE_RE = re.compile(r'#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]')
+OUT_OF_LINE_MODULE_RE = re.compile(r"(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+\w+\s*;")
 TEST_ROOT_DIRECTORIES = ("fuzz", "target", "tests")
 NESTED_TEST_DIRECTORIES = ("tests", "benches", "examples")
 TEST_SOURCE_SUFFIXES = ("_test.rs", "_tests.rs")
@@ -64,6 +71,61 @@ def list_tracked_rust_files() -> list[Path]:
     return [REPO_ROOT / Path(rel) for rel in raw.split("\0") if rel]
 
 
+def _declared_cfg_test_modules(path: Path) -> set[Path]:
+    """Return paths declared by `#[cfg(test)] #[path = ...] mod x;` in one file."""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return set()
+
+    declared: set[Path] = set()
+    cfg_test_pending = False
+    declared_path: str | None = None
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith(("//", "/*")):
+            continue
+        # Every token is collected before the line advances, so a declaration
+        # that puts the attribute and the `mod` item on one line is still seen.
+        cfg_test_pending = cfg_test_pending or bool(CFG_TEST_RE.search(line))
+        path_match = PATH_ATTRIBUTE_RE.search(line)
+        if path_match:
+            declared_path = path_match.group(1)
+        if cfg_test_pending and declared_path and OUT_OF_LINE_MODULE_RE.search(line):
+            declared.add((path.parent / declared_path).resolve())
+            cfg_test_pending = False
+            declared_path = None
+            continue
+        if line.startswith("#"):
+            continue
+        cfg_test_pending = False
+        declared_path = None
+
+    return declared
+
+
+@functools.lru_cache(maxsize=1)
+def cfg_test_path_modules() -> frozenset[Path]:
+    """Return files declared by an out-of-line `#[cfg(test)]` path module.
+
+    A module such as `#[cfg(test)] #[path = "support.rs"] mod support;` is
+    test-only code even though its file name carries no test suffix. Locating
+    those declarations lets the scanner skip them without allowlisting each
+    helper individually.
+
+    Returns
+    -------
+    frozenset of pathlib.Path
+        Absolute, resolved paths of every tracked Rust file declared by a
+        test-only `#[path]` module.
+    """
+    declared: set[Path] = set()
+    for path in list_tracked_rust_files():
+        declared |= _declared_cfg_test_modules(path)
+
+    return frozenset(declared)
+
+
 def is_test_path(path: Path) -> bool:
     """Return True when a path is a test file or lives in a test tree."""
     rel = path.relative_to(REPO_ROOT).as_posix()
@@ -72,6 +134,7 @@ def is_test_path(path: Path) -> bool:
         _is_test_tree_path(path_parts)
         or _is_test_module_path(path_parts)
         or _is_test_source_path(path_parts[-1])
+        or path.resolve() in cfg_test_path_modules()
     )
 
 
@@ -159,7 +222,7 @@ def scan_file(path: Path, rules: list[AllowRule]) -> list[tuple[str, int, str]]:
     for idx, raw_line in enumerate(lines, start=1):
         line = raw_line
 
-        if re.search(r"#\s*\[\s*cfg\s*\((?!not\s*\()[^]]*test", line):
+        if CFG_TEST_RE.search(line):
             pending_cfg_test = True
 
         if pending_cfg_test:

@@ -154,6 +154,7 @@ pub(crate) fn parse_responses_payload(
     model: String,
     include_cached_prompt_metrics: bool,
 ) -> Result<LLMResponse, LLMError> {
+    crate::providers::shared::responses_validation::validate_completed_response(&response_json)?;
     let output = response_json.get("output").and_then(|value| value.as_array()).ok_or_else(|| {
         let formatted_error =
             error_display::format_llm_error("OpenAI", "Invalid Responses API format: missing output array");
@@ -209,11 +210,7 @@ pub(crate) fn parse_responses_payload(
         Some(tool_calls_vec)
     };
 
-    let usage = crate::providers::common::parse_usage_openai_format_for(
-        crate::providers::common::OpenAiUsageWireFormat::Responses,
-        &response_json,
-        include_cached_prompt_metrics,
-    );
+    let usage = crate::providers::shared::responses_usage::parse_usage(&response_json, include_cached_prompt_metrics)?;
 
     Ok(LLMResponse {
         content,

@@ -6,11 +6,31 @@ pub use diapason_commons::llm::{FinishReason, LLMError, LLMResponse, Usage};
 
 #[derive(Debug, Clone)]
 pub enum LLMStreamEvent {
-    Token { delta: String },
-    Reasoning { delta: String },
-    ReasoningSignature { signature: String },
-    ReasoningStage { stage: String },
-    Completed { response: Box<LLMResponse> },
+    Token {
+        delta: String,
+    },
+    Reasoning {
+        delta: String,
+    },
+    ReasoningSignature {
+        signature: String,
+    },
+    ReasoningStage {
+        stage: String,
+    },
+    /// Provider-declared call metadata, not authorization to execute a call.
+    ToolCallStart {
+        call_id: String,
+        name: Option<String>,
+    },
+    /// Partial tool input. Execution requires a terminal completed response.
+    ToolCallDelta {
+        call_id: String,
+        delta: String,
+    },
+    Completed {
+        response: Box<LLMResponse>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -54,6 +74,8 @@ impl LLMStreamEvent {
             Self::Reasoning { delta } => vec![NormalizedStreamEvent::ReasoningDelta { delta }],
             Self::ReasoningSignature { .. } => Vec::new(),
             Self::ReasoningStage { stage } => vec![NormalizedStreamEvent::ReasoningStage { stage }],
+            Self::ToolCallStart { call_id, name } => vec![NormalizedStreamEvent::ToolCallStart { call_id, name }],
+            Self::ToolCallDelta { call_id, delta } => vec![NormalizedStreamEvent::ToolCallDelta { call_id, delta }],
             Self::Completed { response } => {
                 let mut events = Vec::new();
                 if let Some(usage) = response.usage.clone() {
@@ -109,6 +131,38 @@ mod tests {
         assert!(matches!(
             events.as_slice(),
             [NormalizedStreamEvent::TextDelta { delta }] if delta == "hello"
+        ));
+    }
+
+    /// Prove normalization preserves a tool-call start event unchanged.
+    #[test]
+    fn tool_call_start_is_preserved_by_normalization() {
+        let events = LLMStreamEvent::ToolCallStart {
+            call_id: "call_1".to_string(),
+            name: Some("read_file".to_string()),
+        }
+        .into_normalized();
+
+        assert!(matches!(
+            events.as_slice(),
+            [NormalizedStreamEvent::ToolCallStart { call_id, name }]
+                if call_id == "call_1" && name.as_deref() == Some("read_file")
+        ));
+    }
+
+    /// Prove normalization preserves a tool-call input delta unchanged.
+    #[test]
+    fn tool_call_delta_is_preserved_by_normalization() {
+        let events = LLMStreamEvent::ToolCallDelta {
+            call_id: "call_1".to_string(),
+            delta: "{\"path\"".to_string(),
+        }
+        .into_normalized();
+
+        assert!(matches!(
+            events.as_slice(),
+            [NormalizedStreamEvent::ToolCallDelta { call_id, delta }]
+                if call_id == "call_1" && delta == "{\"path\""
         ));
     }
 

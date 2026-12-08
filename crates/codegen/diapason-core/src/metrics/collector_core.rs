@@ -11,23 +11,48 @@ use super::*;
 impl MetricsCollector {
     /// Create a new metrics collector.
     ///
-    /// Admission counters are sampled from the real process-wide provider
-    /// source, so a collector built through this entry point never exports a
-    /// permanently zeroed admission snapshot in production. Callers that need a
-    /// different source (tests, alternate hosts) use
-    /// [`Self::with_admission_metrics_source`] instead.
+    /// Admission and Responses counters are sampled from the real process-wide
+    /// provider sources, so a collector built through this entry point never
+    /// exports a permanently zeroed provider snapshot in production. Callers
+    /// that need a different source (tests, alternate hosts) use
+    /// [`Self::with_admission_metrics_source`] or
+    /// [`Self::with_responses_metrics_source`] instead.
     pub fn new() -> Self {
-        Self::with_admission_metrics_source(Arc::new(
-            crate::llm::admission_metrics::ProcessProviderAdmissionMetricsSource::new(),
-        ))
+        Self::with_provider_metrics_sources(
+            Arc::new(crate::llm::admission_metrics::ProcessProviderAdmissionMetricsSource::new()),
+            Arc::new(crate::llm::responses_metrics::ProcessResponsesMetricsSource::new()),
+        )
     }
 
     /// Create a metrics collector that samples admission counters from `source`.
     ///
     /// This is the injection seam: production supplies the concrete provider
     /// adapter through [`Self::new`], while tests supply a fake source to make
-    /// the exported values deterministic.
+    /// the exported values deterministic. Responses counters are pinned to
+    /// [`ZeroResponsesMetricsSource`] so they cannot perturb the same
+    /// deterministic assertions; use [`Self::with_responses_metrics_source`] to
+    /// inject those separately.
     pub fn with_admission_metrics_source(source: Arc<dyn ProviderAdmissionMetricsSource>) -> Self {
+        Self::with_provider_metrics_sources(source, Arc::new(ZeroResponsesMetricsSource))
+    }
+
+    /// Create a metrics collector that samples Responses counters from `source`.
+    ///
+    /// Admission counters come from the real process-wide provider source, so a
+    /// test that only substitutes Responses samples still observes the
+    /// production admission wiring.
+    pub fn with_responses_metrics_source(source: Arc<dyn ResponsesMetricsSource>) -> Self {
+        Self::with_provider_metrics_sources(
+            Arc::new(crate::llm::admission_metrics::ProcessProviderAdmissionMetricsSource::new()),
+            source,
+        )
+    }
+
+    /// Create a metrics collector with explicit provider metric sources.
+    fn with_provider_metrics_sources(
+        admission_metrics_source: Arc<dyn ProviderAdmissionMetricsSource>,
+        responses_metrics_source: Arc<dyn ResponsesMetricsSource>,
+    ) -> Self {
         Self {
             discovery: Arc::new(Mutex::new(DiscoveryMetrics::new())),
             execution: Arc::new(Mutex::new(ExecutionMetrics::new())),
@@ -43,7 +68,8 @@ impl MetricsCollector {
             task_lifecycle_notification_queue: Arc::new(Mutex::new(TaskLifecycleNotificationQueueMetrics::default())),
             acp_extension: Arc::new(Mutex::new(acp_metrics::AcpExtensionState::default())),
             workspace_runtime_cache_entries: Arc::new(AtomicU64::new(0)),
-            admission_metrics_source: source,
+            admission_metrics_source,
+            responses_metrics_source,
             start_time: Instant::now(),
         }
     }
@@ -161,6 +187,7 @@ impl MetricsCollector {
             mcp_startup: self.get_service_startup_metrics(),
             task_lifecycle_notification_queue: self.get_task_lifecycle_notification_queue_metrics(),
             workspace_runtime_cache_entries: self.get_runtime_cache_entries(RuntimeCacheKind::Workspace),
+            responses_stream: self.get_responses_stream_metrics(),
         }
     }
 

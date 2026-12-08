@@ -5,7 +5,7 @@
 
 use crate::provider;
 use crate::providers::shared::StreamAssemblyError;
-use hashbrown::HashMap;
+use hashbrown::{HashMap, HashSet};
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -59,7 +59,7 @@ impl ResponsesToolCallState {
         &mut self,
         aggregator: &mut crate::providers::shared::StreamAggregator,
         payload: &Value,
-    ) -> Result<(), provider::LLMError> {
+    ) -> Result<Option<(String, String)>, provider::LLMError> {
         let delta = payload
             .get("delta")
             .and_then(Value::as_str)
@@ -74,7 +74,9 @@ impl ResponsesToolCallState {
         };
         let index = self.resolve_tool_call_index(&call_id, output_index);
 
-        if !delta.is_empty() {
+        let progress = if delta.is_empty() {
+            None
+        } else {
             aggregator.handle_tool_calls(&[json!({
                 "index": index,
                 "id": call_id,
@@ -82,9 +84,10 @@ impl ResponsesToolCallState {
                     "arguments": delta,
                 }
             })]);
-        }
+            Some((call_id, delta.to_string()))
+        };
 
-        Ok(())
+        Ok(progress)
     }
 
     fn capture_item_call_id_mapping(&mut self, item_id: Option<&str>, call_id: Option<&str>) {
@@ -120,6 +123,19 @@ impl ResponsesToolCallState {
                 .get_or_insert_with(crate::providers::shared::generate_tool_call_id)
                 .clone(),
         }
+    }
+
+    /// Ids this decoder invented because the stream omitted them.
+    ///
+    /// A fabricated id never appears in the completed response, so
+    /// reconciliation must correlate those calls by output position instead of
+    /// by identity.
+    pub(super) fn fabricated_tool_call_ids(&self) -> HashSet<String> {
+        self.fabricated_ids
+            .values()
+            .cloned()
+            .chain(self.fabricated_fallback_id.iter().cloned())
+            .collect()
     }
 
     fn resolve_tool_call_index(&mut self, call_id: &str, output_index: Option<usize>) -> usize {

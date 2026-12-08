@@ -9,6 +9,7 @@ use crate::providers::common::{
 use crate::providers::shared::{
     ResponsesNormalizedStreamOptions, Utf8StreamDecoder, collect_tool_references_from_tool_search_output,
     create_responses_normalized_stream, function_output_value_from_message_content, parse_compacted_output_messages,
+    process_responses_telemetry,
 };
 use anyhow::Result;
 use async_stream::try_stream;
@@ -959,6 +960,7 @@ impl LLMProvider for OpenResponsesProvider {
                 model: model.clone(),
                 emit_reasoning,
                 include_cached_prompt_metrics: false,
+                telemetry: process_responses_telemetry(),
             },
             move |value| Self::parse_native_response_payload(value, model.clone()),
         ))
@@ -1322,7 +1324,9 @@ data: [DONE]\n\n",
                 LLMStreamEvent::Token { .. }
                 | LLMStreamEvent::Reasoning { .. }
                 | LLMStreamEvent::ReasoningSignature { .. }
-                | LLMStreamEvent::ReasoningStage { .. } => {}
+                | LLMStreamEvent::ReasoningStage { .. }
+                | LLMStreamEvent::ToolCallStart { .. }
+                | LLMStreamEvent::ToolCallDelta { .. } => {}
             }
         }
 
@@ -1368,7 +1372,9 @@ data: [DONE]\n\n",
                 LLMStreamEvent::Token { .. }
                 | LLMStreamEvent::Reasoning { .. }
                 | LLMStreamEvent::ReasoningSignature { .. }
-                | LLMStreamEvent::ReasoningStage { .. } => {}
+                | LLMStreamEvent::ReasoningStage { .. }
+                | LLMStreamEvent::ToolCallStart { .. }
+                | LLMStreamEvent::ToolCallDelta { .. } => {}
             }
         }
 
@@ -1393,6 +1399,7 @@ data: [DONE]\n\n",
 data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"call_1\",\"output_index\":0,\"content_index\":0,\"sequence_number\":2,\"delta\":\"{\\\"pattern\\\":\\\"ph\"}\n\n\
 data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"call_1\",\"output_index\":0,\"content_index\":0,\"sequence_number\":3,\"delta\":\"ase\\\"}\"}\n\n\
 data: {\"type\":\"response.output_text.delta\",\"output_index\":1,\"content_index\":0,\"sequence_number\":4,\"delta\":\"done\"}\n\n\
+data: {\"type\":\"response.completed\",\"sequence_number\":5,\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n\
 data: [DONE]\n\n",
                     ),
             )

@@ -14,7 +14,7 @@ use crate::error_display;
 use crate::provider;
 use crate::provider::LLMProvider;
 use crate::providers::error_handling::{ProviderFailure, is_rate_limit_error};
-use crate::providers::shared::parse_compacted_output_messages;
+use crate::providers::shared::{ResponsesRecoveryTelemetry, parse_compacted_output_messages};
 use diapason_commons::sanitizer::sanitize_provider_diagnostic;
 use futures::StreamExt;
 use serde_json::{Value, json};
@@ -71,6 +71,7 @@ async fn collect_streamed_response(stream: provider::LLMStream) -> Result<provid
             provider::LLMStreamEvent::Reasoning { delta } => streamed_reasoning.push_str(&delta),
             provider::LLMStreamEvent::ReasoningSignature { .. } => {}
             provider::LLMStreamEvent::ReasoningStage { .. } => {}
+            provider::LLMStreamEvent::ToolCallStart { .. } | provider::LLMStreamEvent::ToolCallDelta { .. } => {}
             provider::LLMStreamEvent::Completed { response } => {
                 completed = Some(*response);
                 break;
@@ -280,9 +281,15 @@ impl OpenAIProvider {
         Ok(compacted)
     }
 
+    /// Run one request, reporting WebSocket recovery through `telemetry`.
+    ///
+    /// The sink is injected here rather than constructed, so the production
+    /// composition edge owns the process-wide counters and a test can observe
+    /// both recovery paths through a local sink.
     pub(crate) async fn generate_request(
         &self,
         request: provider::LLMRequest,
+        telemetry: &impl ResponsesRecoveryTelemetry,
     ) -> Result<provider::LLMResponse, provider::LLMError> {
         let mut request = request;
 
@@ -309,8 +316,14 @@ impl OpenAIProvider {
         let attempt_responses = should_attempt_responses_api(responses_state);
         if attempt_responses {
             if self.websocket_mode_enabled(&request.model) {
-                if let Ok(response) = self.generate_via_responses_websocket(&request).await {
-                    return Ok(response);
+                // Both recovery paths report through the injected sink, so the
+                // orchestration never writes global counters itself.
+                match self.generate_via_responses_websocket(&request, telemetry).await {
+                    Ok(response) => return Ok(response),
+                    Err(error) if super::websocket::websocket_error_prohibits_replay(&error) => return Err(error),
+                    Err(error) => {
+                        super::websocket::record_websocket_http_fallback(telemetry, &error);
+                    }
                 }
             }
 
@@ -584,6 +597,8 @@ impl OpenAIProvider {
 
 #[cfg(test)]
 mod tests {
+    //! Responses-attempt routing coverage.
+
     use super::{ResponsesApiState, should_attempt_responses_api};
 
     #[test]
