@@ -1,3 +1,8 @@
+//! Termination tests for `ProcessHandle` in `process.rs`.
+//!
+//! The fixtures substitute a `NoopTerminator` for the real child terminator,
+//! so a test observes the termination attempt without signalling a process.
+
 use super::*;
 
 use std::sync::atomic::AtomicUsize;

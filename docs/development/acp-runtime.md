@@ -338,8 +338,14 @@ delaying the producer. A drop is counted under the `full` queue-drop category,
 alongside the `closed` category used once the receiver is gone, so the loss is
 visible in metrics but not retried. A client therefore cannot treat the update
 stream as a complete log: after a gap, or on first attach, it reconciles by
-listing its tasks with `_lody/subagents/list` and treating that response as the
-authoritative snapshot.
+listing its tasks with `_lody/subagents/list`. That response is a snapshot
+taken when the request is served, and neither it nor the `session/update`
+projection carries the lifecycle revision, so a client cannot order the
+snapshot against updates it has already applied. A list row must therefore not
+resurrect a task for which the client has already applied a terminal lifecycle
+update that arrived after the list request started: keep the terminal state and
+ignore the stale active row. The controller's internal revision ordering still
+drops superseded deliveries; it is not a substitute for this client-side rule.
 
 The attach-time replay of still-active tasks waits for room instead of
 dropping, but it shares that same bounded queue. While the replay waits for, or

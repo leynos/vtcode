@@ -274,10 +274,12 @@ impl SubagentController {
             // neither this controller's own nor the destination is a task it
             // merely serves for someone else: adopting the destination key
             // would deliver those snapshots to the wrong observers, and neither
-            // side can re-key them afterwards.
+            // side can re-key them afterwards. Background records are checked
+            // beside foreground ones for the same reason.
             let record_conflict = if inherited.is_none() {
                 foreground_sessions
                     .into_iter()
+                    .chain(background_sessions)
                     .filter(|session| !session.is_empty())
                     .filter(|session| session.as_str() != own_session_id)
                     .find(|session| session.as_str() != adopted_observer_scope.as_str())

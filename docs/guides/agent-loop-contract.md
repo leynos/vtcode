@@ -479,9 +479,14 @@ require their adapter to translate the calling session before dispatch:
   address only a child inside its own delegation tree; a foreign or absent
   target is refused with the same `Unknown subagent id <target>` error, so a
   transport cannot use the error to probe for tasks it does not own.
-- `TaskOwner::SessionTree(&owned)` is the same authority after the transport
-  has resolved the session's tasks across the whole delegation tree. ACP uses
-  it for a grandchild held in a child-scoped controller.
+- `TaskOwner::SessionTree(&owned)` is the same authority for delegated child
+  tasks after the transport has resolved the session's tasks across the whole
+  delegation tree. ACP uses it for a grandchild held in a child-scoped
+  controller. It does not authorize background records: `background_owned`
+  refuses `SessionTree` for every background record, because a resolved tree
+  set names child tasks only and cannot prove background ownership. A
+  background record requires `TaskOwner::Session` with a matching owner, or
+  `TaskOwner::Workspace`.
 - `TaskOwner::Workspace` is the local workspace operator — the TUI, the CLI, or
   a controller acting on a task it just created itself. It may address every
   task the controller holds.

@@ -384,3 +384,65 @@ async fn auto_api_format_routes_to_chat_and_requests_stream_usage() {
     let payload = captured.lock().expect("capture mutex").clone().expect("request captured");
     assert_eq!(payload["stream_options"]["include_usage"], true);
 }
+
+/// An unset capability is the default for existing proxy configurations.
+///
+/// The fallback must stay `false`: a request that never asked for streamed
+/// usage must not send `stream_options`, and a stream without a usage frame
+/// still completes. Explicit opt-in and profile opt-out are covered above; this
+/// case pins the value a provider that omits the setting resolves to.
+#[tokio::test]
+async fn auto_api_format_leaves_stream_usage_unset_by_default() {
+    const MODEL: &str = "baseten/default-usage";
+
+    let server = MockServer::start().await;
+    let captured: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
+    let captured_for_mock = Arc::clone(&captured);
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(move |request: &wiremock::Request| {
+            *captured_for_mock.lock().expect("capture mutex") =
+                serde_json::from_slice(&request.body).ok();
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(
+                    "data: {\"id\":\"chatcmpl-baseten\",\"object\":\"chat.completion.chunk\",\"model\":\"baseten/default-usage\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"answer\"},\"finish_reason\":null}]}\n\n\
+                     data: {\"id\":\"chatcmpl-baseten\",\"object\":\"chat.completion.chunk\",\"model\":\"baseten/default-usage\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n\
+                     data: [DONE]\n\n",
+                )
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let config = CustomProviderConfig {
+        name: "baseten-default".to_string(),
+        display_name: "Baseten Default".to_string(),
+        base_url: server.uri(),
+        api_format: CustomProviderApiFormat::Auto,
+        model: MODEL.to_string(),
+        models: vec![MODEL.to_string()],
+        ..Default::default()
+    };
+    let router = CustomProviderBackendRouter::from_config(
+        config,
+        Some("fixture-key".to_string()),
+        Some(MODEL.to_string()),
+        server.uri(),
+        None,
+        None,
+        None,
+        Some(AnthropicConfig::default()),
+        None,
+        None,
+    );
+
+    let response = collect_completed_response(&router, MODEL).await;
+    assert!(response.usage.is_none(), "a stream without a usage frame completes without totals");
+
+    let payload = captured.lock().expect("capture mutex").clone().expect("request captured");
+    assert!(
+        payload.get("stream_options").is_none(),
+        "an unset capability must not request streamed usage: {payload}"
+    );
+}

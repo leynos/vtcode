@@ -150,15 +150,17 @@ async fn an_active_record_with_matching_settings_is_reused() {
     controller.signal_shutdown().await;
 }
 
-/// A stop of a replacement before its first save displaces its predecessor.
+/// A stop after the durable claim displaces the launch the replacement superseded.
 ///
-/// The replacement is claimed under a new exec session while the ledger still
-/// names the launch it replaced. A stop that lands before the replacement's
-/// first save must not leave the predecessor row in place: the merge compares a
-/// stop with the session it names, so a predecessor the stop never mentions
-/// would survive and a reattach would restore the launch that was replaced.
+/// `reserve_background_run` has already written the replacement's claim to the
+/// ledger when the stop lands, and the ledger still names the launch the
+/// replacement supersedes. The stop must not leave the predecessor row in
+/// place: the merge compares a stop with the session it names, so a predecessor
+/// the stop never mentions would survive and a reattach would restore the
+/// launch that was replaced. The later save must therefore keep the stopped
+/// replacement and drop the predecessor.
 #[tokio::test]
-async fn a_stop_of_a_replacement_displaces_the_launch_it_replaced() {
+async fn a_stop_after_the_durable_claim_displaces_the_launch_it_replaced() {
     let temp = TempDir::new().expect("tempdir");
     persist_background_state(temp.path(), vec![persisted_row(WORKER, None, WORKER_AGENT, OBSERVED_EXEC, true)])
         .await
@@ -172,7 +174,8 @@ async fn a_stop_of_a_replacement_displaces_the_launch_it_replaced() {
         .expect("the bound plan claims the record");
     assert!(matches!(reservation, BackgroundRunReservation::Reserved));
 
-    // The stop lands before the replacement's own launch snapshot is saved.
+    // The stop lands after the durable claim, before the replacement's own
+    // launch snapshot is saved.
     {
         let mut state = controller.state.write().await;
         let record = state.background_children.get_mut(WORKER).expect("the claimed record");
@@ -190,6 +193,11 @@ async fn a_stop_of_a_replacement_displaces_the_launch_it_replaced() {
     assert_eq!(
         stored.exec_session_id, "exec-replacement",
         "the stopped row must name the replacement, not the launch it replaced"
+    );
+    assert_eq!(
+        stored.status,
+        BackgroundSubprocessStatus::Stopped,
+        "the ledger must store the settled replacement, not merely clear its desired flag"
     );
     let restored = crate::subagents::types::BackgroundRecord::from_persisted(stored.clone());
     assert!(!restored.desired_enabled, "a reattach must not restore the launch this replacement replaced");
@@ -297,6 +305,11 @@ async fn a_stop_applied_while_the_claim_write_is_paused_leaves_only_the_stopped_
         "the row written after the paused claim must name the stopped replacement"
     );
     assert!(!stored.desired_enabled, "the stop that landed during the write must reach the ledger");
+    assert_eq!(
+        stored.status,
+        BackgroundSubprocessStatus::Stopped,
+        "the ledger must store the settled replacement, not merely clear its desired flag"
+    );
     assert!(
         ledger.records.iter().all(|record| record.exec_session_id != OBSERVED_EXEC),
         "the launch the replacement displaced must not survive beside it"
