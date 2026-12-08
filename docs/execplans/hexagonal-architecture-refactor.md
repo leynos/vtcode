@@ -116,6 +116,9 @@ and use the known-path/Leta fallback; Context Pack MCP handles handoffs.
   both start from main.
 - [x] (2026-12-07) Align issues #39, #41–#47, #49 and #50 with RFCs 0001–0005
   and close TUI issues #79 and #80 as not planned.
+- [x] (2026-12-08) Add property-based and bounded-model acceptance requirements
+  for admission, recovery and driver-equivalence invariants after CodeRabbit's
+  pre-merge review.
 - [ ] P1: Land #40 and #41 independently; complete #21 diagnostic/recovery
   criteria.
 - [ ] P2: Seed #42 boundary, then canonical contracts #43, admission #44
@@ -234,11 +237,34 @@ Admission tests must also show that a policy load, evaluation or timeout fault
 blocks execution, and that an approval cannot outlive a change in the request,
 captured state, policy generation or sandbox profile (RFC 0001, R5 and R6).
 
+P2 also requires property-based coverage of admission ordering. `proptest`
+generates sequences that interleave approval issue and consumption with changes
+to the request, captured state, policy generation and sandbox profile, and
+asserts that an approval is consumed at most once and never after such a
+change. Further generators cover policy decisions, command fragments and
+sandbox profiles, asserting that every explicit deny survives compound-command
+decomposition and that a load, evaluation or timeout fault blocks execution.
+Acquire/release and enqueue/dequeue sequences assert that the single provider
+permit and the bounded application queue never exceed their configured limits;
+a Kani harness bounded to three interleaved operations may replace a generator
+where the state space is small and finite. Each property names its generator
+inputs and invariant, and the fixed approval, invalidation and compound-deny
+scenarios remain regression controls.
+
 P3 requires scripted provider streams and paused-time deadline/cancellation
 tests, distinct retry ownership, and the same session repository contract suite
 against memory and file adapters. Crash-point tests must cover pre-dispatch,
 post-dispatch/pre-commit and committed outcomes; no uncertain effect can
 replay. Stale revisions and workspace ownership must reject conflicting writes.
+
+P3 also requires property-based coverage of recovery ordering. `proptest`
+generates crash points at the pre-dispatch, post-dispatch/pre-commit and
+committed boundaries together with retry and recovery actions, and asserts that
+no uncertain effect is replayed and that every committed effect is recorded
+exactly once. Interleaved writes and workspace-ownership claims assert that
+stale revisions and claims held by another workspace are rejected without
+partial writes. Each property names its generator inputs and invariant, and the
+scripted streams and enumerated crash points remain regression controls.
 
 P4 requires one set of canonical read/task fixtures projected to model,
 durable-record, ACP and plain-text CLI golden outputs. No TUI projection is
@@ -248,6 +274,15 @@ provider failure, tool failure and hook refusal. Compare semantic events and
 outcomes with explicit frontend capabilities, not timing or display strings.
 The headless driver must fail closed where it has no authorized approval
 mechanism, and must never read a confirmation from ACP protocol stdin.
+
+P4 also requires a property-based driver-equivalence check. `proptest`
+generates sequences drawn from the enumerated turn outcomes (success,
+cancellation, approval denial, partial provider failure, tool failure and hook
+refusal) and asserts that ACP and the headless CLI emit the same semantic
+events and terminal outcome for each sequence, subject to each driver's
+declared capabilities. The property names its generator inputs and equivalence
+relation, and the golden fixtures and the compound-command deny scenario remain
+controls.
 
 P5 checks actual Cargo dependency closure and imports, excluding concrete
 frontend/protocol/HTTP/filesystem/process adapters from the migrated
@@ -338,7 +373,7 @@ their audit commits. Those links stay valid as dated evidence; new work uses the
 
 Issue40's corrected red run confirmed two reducer contract failures. Its runner
 fixture still denied read_file: the tool is deliberately hidden from
-AgentRunner's model catalogue, not missing from the behavior map. No new issue
+AgentRunner's model catalogue, not missing from the behaviour map. No new issue
 is warranted. The supported file_operation route supplies runner-history and
 guarded-patch integration coverage; the reducer tests supply the negative
 control. Root authorized the narrow fix. Evidence is in
@@ -512,7 +547,7 @@ stderr is the adjacent `.err` file. The file was then staged and the cascade
 continued. This is historical context, not the current rebase stop.
 
 For every conflict, inspect index stages and original commit intent before
-editing. Preserve ACP runtime behavior and merged analyse/artefact/behaviour
+editing. Preserve ACP runtime behaviour and merged analyse/artefact/behaviour
 names, including harness_artefacts.rs. Do not resurrect deleted synthetic plan
 progress solely for a spelling rename. Preserve d57491acb's bounded registry
 fixture synchronization alongside later tests. Do not mechanically replace
@@ -598,16 +633,16 @@ isolated integration candidate is clean at commit
 `30b348853b7f934f8ce004e48dc1f5b87b336cd3`, with tree
 `ad62497332da7216845798d703f8785afee2605a`. It includes the separate CI, PR11,
 PR13 and tool-surface repairs, canonical MCP routing, and the subsequent MCP
-allowlist composition repair. It is an integration artifact, not an aggregate
+allowlist composition repair. It is an integration artefact, not an aggregate
 PR or evidence that the narrow source branches have been published.
 
 The final Rust suite passed 10,419 tests with 30 skipped; the harness and
 documentation gates passed. CodeRabbit reviewed the final eight-file delta with
 zero findings after deterministic gates. Root atomically installed the release
-artifact at `/home/leynos/.cargo/bin/vtcode`. Its SHA-256 is
+artefact at `/home/leynos/.cargo/bin/vtcode`. Its SHA-256 is
 `2dc544f8ec5eba14544e13da77380f53123f506eb4e9289c00ec73dc279c04ed`; the
-previous executable remains in the release-artifacts rollback directory. Both
-artifact and installed-path offline smoke tests passed: all three skill
+previous executable remains in the release-artefacts rollback directory. Both
+artefact and installed-path offline smoke tests passed: all three skill
 operations, exactly one MCP echo call, successful `gh --version`, and the final
 ACP marker. Existing processes were not restarted by installation.
 
@@ -616,7 +651,7 @@ Evidence is retained in
 `/tmp/acp-installed-release-install-record-20260907.json` and
 `/tmp/acp-installed-release-policy-installed-smoke-final.out`. The built
 candidate's tracked plan remains unchanged after its build; these external
-records preserve the exact source-to-artifact relationship.
+records preserve the exact source-to-artefact relationship.
 
 Operator configuration was repaired separately. Four Lody ACP configurations
 now include the requested local comenq, GitHub comment, issue and PR creation
@@ -745,7 +780,7 @@ the current catalogue repair. Issue #114 tracks startup prompt validation
 before provider authentication, exposed by the restored coverage execution.
 
 Revision note: recorded non-vacuous baseline controls and published design
-artifacts. Focused Green checks, full commit gates, actual Vidaimock physics,
+artefacts. Focused Green checks, full commit gates, actual Vidaimock physics,
 combined executable recordings, installation and ACP review/merge remain
 required; no narrower milestone substitutes for the five-contract objective.
 
@@ -805,7 +840,7 @@ full gates and installed-executable acceptance remain separate obligations.
 The installed executable also reproduced forced lifecycle prompting under the
 dangerous skip flag. The Ask fixture explicitly allows its marker command,
 records the hook running and then observes `session/request_permission`. See
-`/tmp/acp-permission-installed-ask-red.out` and its sibling artifacts
+`/tmp/acp-permission-installed-ask-red.out` and its sibling artefacts
 directory. The permission team is repairing ordinary Ask dispatch while
 preserving explicit Deny decisions. Paired flag-off, veto and owned loopback
 sandbox controls remain required through the rebuilt executable.
