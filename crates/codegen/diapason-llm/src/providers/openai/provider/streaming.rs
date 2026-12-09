@@ -248,6 +248,20 @@ impl OpenAIProvider {
         }
     }
 
+    /// Reports whether a Chat Completions stream should ask for usage totals.
+    ///
+    /// The native OpenAI API always supports `stream_options`; a custom
+    /// provider opts in through its resolved profile, and an unset capability
+    /// keeps the option off for proxies that reject it.
+    fn requests_stream_usage(&self, model: &str) -> bool {
+        self.is_native_openai_api()
+            || self
+                .custom_provider_config
+                .as_ref()
+                .and_then(|config| config.resolved_profile(model).supports_stream_usage)
+                .unwrap_or(false)
+    }
+
     async fn stream_chat_completions(
         &self,
         request: &provider::LLMRequest,
@@ -257,8 +271,7 @@ impl OpenAIProvider {
         openai_request["stream"] = Value::Bool(true);
         // Request usage stats in the stream (compatible with newer OpenAI models)
         // Note: Some proxies do not support stream_options and will return 400.
-        let is_native_openai = self.is_native_openai_api();
-        if is_native_openai {
+        if self.requests_stream_usage(&model) {
             openai_request["stream_options"] = json!({ "include_usage": true });
         }
         let url = &self.chat_completions_url[..];
