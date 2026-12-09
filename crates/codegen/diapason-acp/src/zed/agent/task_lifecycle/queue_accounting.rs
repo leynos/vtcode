@@ -157,12 +157,13 @@ impl LifecycleQueueTracker {
                     // The parked map is bounded, so a refusal can displace a
                     // state the client has not seen. Report that explicitly:
                     // `_lody/subagents/list` is the documented resynchronization
-                    // for a client whose task state was lost this way.
-                    let cumulative_count = self.metrics.queue_item_dropped(TaskLifecycleNotificationQueueDrop::Full);
+                    // for a client whose task state was lost this way. The
+                    // refusal itself is counted once by the caller's
+                    // `record_drop`; counting the eviction here would report
+                    // one refusal as two drops.
                     tracing::warn!(
                         queue = "acp_task_lifecycle",
                         drop_kind = LifecycleQueueDropKind::Full.as_str(),
-                        cumulative_count,
                         parked_task_limit = PARKED_TASK_LIMIT,
                         task_id = task_id.as_str(),
                         "Evicted a parked ACP task lifecycle update to stay within its bound"

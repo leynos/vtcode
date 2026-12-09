@@ -334,7 +334,7 @@ async fn a_descendants_terminal_update_is_delivered_across_the_graft() {
         .insert("middle".to_string(), child_record("middle", "parent-session", &spec, SubagentStatus::Running, 1));
     leaf.state.write().await.children.insert(
         "leaf-task".to_string(),
-        child_record("leaf-task", "parent-session", &spec, SubagentStatus::Running, 3),
+        child_record("leaf-task", "parent-session", &spec, SubagentStatus::Completed, 3),
     );
 
     // The registration lives in the joining subtree's registry, so it only
@@ -395,9 +395,12 @@ async fn a_descendants_terminal_update_is_delivered_across_the_graft() {
 
     let updates = observer.children.lock().expect("children lock").clone();
     assert_eq!(
-        updates.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>(),
-        vec!["leaf-task"],
-        "a descendant's terminal update must reach the tree observers across the graft"
+        updates
+            .iter()
+            .map(|entry| (entry.id.as_str(), entry.status))
+            .collect::<Vec<_>>(),
+        vec![("leaf-task", SubagentStatus::Completed)],
+        "a descendant's terminal update must reach the tree observers with its settled status"
     );
 
     root.signal_shutdown().await;

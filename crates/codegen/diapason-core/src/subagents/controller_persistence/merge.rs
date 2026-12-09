@@ -8,8 +8,10 @@ use super::launch::{is_migrated_alias, join_by_canonical_id};
 ///
 /// The unscoped controller is not the owner of the owner-scoped records it
 /// loads, so it must not replace them with its own copy. This is the unified
-/// merge with no removed owner and no removal authority: records it does not
-/// track are kept exactly as another process last wrote them, and a record both
+/// merge with no removed owner and no removal authority: an unscoped save
+/// never removes another owner's record, but canonicalization, alias filtering
+/// and launch precedence still apply to every persisted row, so a row another
+/// process wrote can be rekeyed or dropped as a stale alias. A record both
 /// sides hold keeps the copy with the newest `updated_at`.
 pub(super) fn merge_unscoped_background_records(
     persisted: Vec<PersistedBackgroundRecord>,

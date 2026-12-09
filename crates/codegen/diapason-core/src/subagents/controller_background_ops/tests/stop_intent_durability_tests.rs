@@ -11,7 +11,7 @@ use tempfile::TempDir;
 use crate::config::DiapasonConfig;
 use crate::subagents::background::{load_background_state, persist_background_state};
 use crate::subagents::{BackgroundSubprocessStatus, TaskOwner};
-use crate::utils::session_archive::override_sessions_dir_for_tests;
+use crate::utils::session_archive::{SessionArchiveMetadata, SessionSnapshot, override_sessions_dir_for_tests};
 
 use super::super::controller_background_cancel::{
     background_stop_close_is_pending, gate_next_background_cancellation_save, mark_background_stop_close_pending,
@@ -259,6 +259,60 @@ async fn a_stop_reports_the_archive_paths_attached_after_its_close() {
         .await
         .expect("a stop whose launch moved keeps its own entry");
     assert_eq!(reported.exec_session_id, exec_session_id, "a replacement is not the stop's outcome");
+
+    controller.signal_shutdown().await;
+}
+
+/// A stop answers with the readable archive its session store resolves.
+///
+/// The stop re-reads the launch the close settled after the refresh attaches
+/// the archive paths, so the public outcome must carry both paths rather than
+/// the pre-refresh copy the close first captured.
+#[tokio::test]
+#[serial_test::serial(session_dir_override)]
+async fn a_stop_reports_the_readable_archive_its_session_store_resolves() {
+    let temp = TempDir::new().expect("tempdir");
+    let sessions_dir = temp.path().join("sessions");
+    std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
+    let archive_path = sessions_dir.join(format!("session-{WORKER}.json"));
+    let snapshot = SessionSnapshot {
+        metadata: SessionArchiveMetadata::new(
+            "workspace",
+            temp.path().display().to_string(),
+            "test-model",
+            "test-provider",
+            "dark",
+            "medium",
+        ),
+        started_at: "2026-08-28T00:00:00Z".parse().expect("archive started_at"),
+        ended_at: "2026-08-28T00:00:00Z".parse().expect("archive ended_at"),
+        total_messages: 0,
+        distinct_tools: Vec::new(),
+        transcript: Vec::new(),
+        messages: Vec::new(),
+        progress: None,
+        error_logs: Vec::new(),
+    };
+    std::fs::write(&archive_path, serde_json::to_vec(&snapshot).expect("serialize the archive"))
+        .expect("write the readable archive");
+    override_sessions_dir_for_tests(&sessions_dir);
+    let _override = SessionsDirOverride;
+
+    let controller = background_test_controller(temp.path(), DiapasonConfig::default()).await;
+    let exec_session_id = "exec-readable-archive";
+    let record = background_record(WORKER, None, "worker", exec_session_id, BackgroundSubprocessStatus::Running, true);
+    {
+        let mut state = controller.state.write().await;
+        state.background_children.insert(record.id.clone(), record);
+    }
+
+    let entry = controller
+        .force_cancel_background(TaskOwner::Workspace, WORKER)
+        .await
+        .expect("a readable archive must not fail the stop")
+        .into_entry();
+    assert_eq!(entry.archive_path, Some(archive_path.clone()), "the stop reports the archive its store resolved");
+    assert_eq!(entry.transcript_path, Some(archive_path), "the transcript path comes from the same archive");
 
     controller.signal_shutdown().await;
 }

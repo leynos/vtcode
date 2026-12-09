@@ -60,7 +60,10 @@ pub(super) fn managed_background_task(entry: &BackgroundSubprocessEntry) -> Mana
         agent_id: Some(entry.session_id.clone()),
         subagent_type: Some(entry.agent_name.clone()),
         started_at_epoch_seconds: epoch_seconds(entry.started_at.unwrap_or(entry.created_at)),
-        ended_at_epoch_seconds: entry.ended_at.map(epoch_seconds),
+        // A restored or resumed row can keep the previous run's end instant.
+        // The wire contract allows an end only for a terminal task, so an
+        // active row must not project one.
+        ended_at_epoch_seconds: entry.ended_at.filter(|_| !entry.status.is_active()).map(epoch_seconds),
         stop_reason: entry.error.clone(),
     }
 }
@@ -173,6 +176,9 @@ mod tests {
         let background_cases = [
             ("starting", "running", None, None),
             ("running", "running", Some(STARTED), None),
+            // A restored or resumed active row can still carry the previous
+            // run's end instant; it must not be projected.
+            ("running", "running", Some(STARTED), Some(ENDED)),
             ("stopped", "completed", Some(STARTED), Some(ENDED)),
             ("error", "failed", Some(STARTED), Some(ENDED)),
         ];
@@ -191,16 +197,17 @@ mod tests {
                 json!(expected_start),
                 "a background {record_status} record reports its recorded start, falling back to its creation"
             );
-            match ended_at {
-                Some(_) => assert_eq!(
+            let terminal = matches!(record_status, "stopped" | "error");
+            match (ended_at, terminal) {
+                (Some(_), true) => assert_eq!(
                     wire["endedAtEpochSeconds"],
                     json!(ENDED_EPOCH_SECONDS),
-                    "a background {record_status} record ends at its recorded end instant"
+                    "a terminal background {record_status} record ends at its recorded end instant"
                 ),
-                None => assert_eq!(
+                _ => assert_eq!(
                     wire["endedAtEpochSeconds"],
                     Value::Null,
-                    "a running background {record_status} record reports no end instant"
+                    "an active background {record_status} record reports no end instant"
                 ),
             }
             assert_eq!(wire["taskId"], "background-1");

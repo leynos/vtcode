@@ -175,12 +175,12 @@ async fn a_spent_close_retry_reports_a_pending_stop() {
 
 /// A spent close retry owes the ledger the fault it records.
 ///
-/// Once the allowance is spent the record settles `Error` and its close
-/// obligation is cleared, so no later pass retries it. The terminal fault then
-/// exists only in memory until a save writes it: a caller dropped before that
-/// save would leave the ledger describing a completed stop while the process may
-/// still be live. The settlement must raise the owed write in the same lock that
-/// records the fault.
+/// A failed close with the allowance spent settles the record `Error` but
+/// keeps its close obligation pending, so the next reconcile retries it. The
+/// fault it records exists only in memory until a save writes it: a caller
+/// dropped before that save would leave the ledger describing a completed stop
+/// while the process may still be live. The settlement must mark the fault for
+/// a ledger write in the same lock that records it.
 #[tokio::test]
 async fn a_spent_close_retry_owes_the_ledger_the_fault_it_records() {
     let temp = TempDir::new().expect("tempdir");

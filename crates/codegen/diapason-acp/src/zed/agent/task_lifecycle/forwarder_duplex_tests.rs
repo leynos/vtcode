@@ -168,7 +168,10 @@ async fn stale_initial_task_snapshot_is_not_forwarded_after_settlement() {
 async fn forwards_lifecycle_events_through_the_official_acp_duplex() {
     let mut duplex = ForwarderDuplex::start("diapason-task-lifecycle-test", |progress_tx, queue| {
         queue
-            .try_send(&progress_tx, live(subagent_event_for("other-session", "running")))
+            .try_send(
+                &progress_tx,
+                live(with_task_id(subagent_event_for("other-session", "running"), "foreign-task".to_string())),
+            )
             .unwrap();
         queue.try_send(&progress_tx, live(subagent_event("running"))).unwrap();
         queue.try_send(&progress_tx, live(subagent_event("completed"))).unwrap();
@@ -209,12 +212,16 @@ async fn forwards_lifecycle_events_through_the_official_acp_duplex() {
 async fn a_terminal_update_refused_by_a_full_queue_reaches_the_client() {
     let metrics = Arc::new(diapason_core::metrics::MetricsCollector::new());
     let queue = Arc::new(LifecycleQueueTracker::new(metrics));
-    // One slot, so the snapshot the pass queued is what makes the refusal
-    // reproducible before the forwarder has started draining.
-    let (progress_tx, progress_rx) = mpsc::channel(1);
+    // Two slots: the snapshot the pass queued and an ordered sentinel fill
+    // them, so the refusal is reproducible before the forwarder has started
+    // draining and the sentinel proves whether the superseded snapshot was
+    // forwarded.
+    let (progress_tx, progress_rx) = mpsc::channel(2);
     let snapshot = live(subagent_event("running"));
+    let sentinel = live(with_task_id(subagent_event("queued"), "sentinel-task".to_string()));
     let terminal = live(with_updated_at(subagent_event("completed"), "2026-08-14T12:05:00Z"));
-    assert!(queue.send(&progress_tx, snapshot).await.is_ok(), "the initial snapshot fills the only slot");
+    assert!(queue.send(&progress_tx, snapshot).await.is_ok(), "the initial snapshot takes the first slot");
+    assert!(queue.send(&progress_tx, sentinel).await.is_ok(), "the sentinel takes the second slot");
     assert_eq!(
         queue
             .try_send(&progress_tx, terminal)
@@ -237,9 +244,21 @@ async fn a_terminal_update_refused_by_a_full_queue_reaches_the_client() {
         "completed",
         "the refused update must be recovered so the client sees the terminal state"
     );
+    let sentinel = duplex.next(Duration::from_secs(2)).await.expect("ordered sentinel update");
+    let acp::AgentNotification::SessionNotification(sentinel) = sentinel else {
+        panic!("task lifecycle must use standard session notifications");
+    };
+    let acp::SessionUpdate::ToolCall(sentinel_call) = sentinel.update else {
+        panic!("the sentinel task's first snapshot must create a tool call");
+    };
+    assert_eq!(
+        sentinel_call.tool_call_id.0.as_ref(),
+        "task:sentinel-task",
+        "the active snapshot the terminal state superseded must not be forwarded before the sentinel"
+    );
     assert!(
-        duplex.next(Duration::from_millis(100)).await.is_none(),
-        "the active snapshot the terminal state superseded must not follow it"
+        duplex.received.try_recv().is_err(),
+        "the sentinel must be the last queued update, so nothing may follow it"
     );
 
     duplex.finish().await;

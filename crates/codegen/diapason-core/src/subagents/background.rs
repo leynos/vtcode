@@ -58,7 +58,8 @@ pub(crate) use super::background_lock::{lock_background_state, lock_background_s
 /// A caller outside this crate that must rewrite the ledger as stored JSON
 /// takes this guard for the whole operation, so its rewrite cannot race a save
 /// from any process. The ledger lock is the outer lock of the controller's
-/// lock order: do not acquire a controller persistence mutex while holding it.
+/// lock order, so take it before any controller persistence mutex: do not
+/// acquire the ledger lock while holding the persistence mutex.
 #[must_use = "the ledger lock is released when the guard is dropped"]
 pub struct BackgroundLedgerGuard {
     _lock: super::background_lock::BackgroundStateLock,

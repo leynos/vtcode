@@ -1,8 +1,11 @@
 //! Permission prompting for an authorized ACP tool call.
 //!
 //! These stages decide whether a call is announced as in progress and ask the
-//! client, or a `PermissionRequest` hook, for a decision. They run after
-//! admission has judged the call and before it executes.
+//! client, or a `PermissionRequest` hook, for a decision. Admission has two
+//! phases: the first judges the controller's presence before these stages run,
+//! while target ownership is judged again after the permission hook and client
+//! prompt, so a hook may replace the target before that second check. Do not
+//! assume these stages see only targets the final ownership check has admitted.
 
 use super::super::super::ZedAgent;
 use super::super::cancelable_session_request;

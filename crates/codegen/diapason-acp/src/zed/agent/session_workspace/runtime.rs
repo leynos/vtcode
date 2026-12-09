@@ -270,11 +270,13 @@ impl SessionWorkspaceRuntime {
 
     /// Records the outcome of a claimed restore.
     ///
-    /// A successful pass discharges the debt, including any blocker recorded
-    /// while it ran. A failed one restores it, so a later acquisition retries
-    /// the restore rather than reporting work that never ran as done, and a
-    /// blocker recorded during the pass holds that retry until its session
-    /// reconciles.
+    /// A successful pass discharges the debt only when no session recorded a
+    /// blocker while it ran. A late blocker keeps the debt in
+    /// `BlockedByOwnerMigration` holding that session, so the restore is not
+    /// payable until the session reconciles. A failed pass restores the debt,
+    /// so a later acquisition retries the restore rather than reporting work
+    /// that never ran as done; a blocker recorded during the pass likewise
+    /// holds that retry until its session reconciles.
     pub(in crate::zed::agent) fn complete_background_restore(&self, restored: bool) {
         let mut pending = self.pending_restore_guard();
         if restored {

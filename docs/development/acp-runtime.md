@@ -286,8 +286,10 @@ not reported as an exited process. A failed archive read is returned as
 returns and fails with the target in its context on any read fault. The bounded
 preview in a background snapshot follows the same rule: a failed live or
 archive read fails the snapshot with the target in its context. An empty
-preview is returned only for `BackgroundOutput::NotReady`, which means the task
-has not written output yet.
+preview is returned for `BackgroundOutput::NotReady`, which means the task has
+not written output yet, and for a live or archived output that is itself empty;
+a client therefore cannot tell "no output yet" from "no output" by the preview
+string alone. Only a read fault is treated as unavailable output.
 
 ### Lock scope and ledger persistence
 

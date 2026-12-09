@@ -133,7 +133,7 @@ async fn optional_setup_reports_subagent_initialization_failure() {
 /// controller removed.
 #[tokio::test]
 async fn runtime_less_session_advertises_and_executes_with_the_launch_controller() {
-    let temp = TempDir::new().unwrap();
+    let temp = TempDir::new().expect("create temporary ACP workspace");
     let mut vt_cfg = DiapasonConfig::default();
     vt_cfg.subagents.enabled = true;
     vt_cfg.subagents.background.auto_restore = false;

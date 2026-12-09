@@ -338,6 +338,11 @@ impl SubagentController {
             // one unchanged record report the same end.
             if !capture.entry.status.is_active() {
                 capture.entry.ended_at.get_or_insert(capture.entry.updated_at);
+            } else {
+                // A restored or resumed active row can keep the previous run's
+                // end instant. The wire contract allows an end only for a
+                // terminal task, so the projection must not carry one.
+                capture.entry.ended_at = None;
             }
         }
 

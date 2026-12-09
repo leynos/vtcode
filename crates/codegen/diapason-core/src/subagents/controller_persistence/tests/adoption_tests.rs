@@ -291,6 +291,7 @@ async fn adoption_ignores_rows_that_name_no_launch() {
     let mut owned = legacy_row(owner);
     owned.owner_session_id = Some(owner.to_string());
     owned.exec_session_id = String::new();
+    owned.session_id = "owned-child-session".to_string();
     owned.canonicalize_id();
     persist_background_state(temp.path(), vec![ownerless, owned])
         .await

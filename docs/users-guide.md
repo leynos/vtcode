@@ -155,14 +155,14 @@ event with `MetricsCollector::record_tool_recovery`, or a batch with
 `record_tool_recovery_events`, rather than incrementing a private counter.
 
 ACP extension activity is counted separately in the `acp_extension` object of
-the same summary: management requests started, succeeded, failed and in flight,
-their total duration, usage notifications enqueued for delivery and failed, and
-initial snapshots enqueued or rejected. These are queue outcomes rather than
-delivery outcomes: a notification counted as enqueued may still be dropped by a
-later transport failure. `list`, `cancel` and `output` are all counted, because
-the counters measure use of the management surface rather than state mutation.
-The same counters are exported as `diapason_acp_*` series in the Prometheus
-snapshot.
+the metrics snapshot JSON, not in the typed `MetricsSummary` struct: management
+requests started, succeeded, failed and in flight, their total duration, usage
+notifications enqueued for delivery and failed, and initial snapshots enqueued
+or rejected. These are queue outcomes rather than delivery outcomes: a
+notification counted as enqueued may still be dropped by a later transport
+failure. `list`, `cancel` and `output` are all counted, because the counters
+measure use of the management surface rather than state mutation. The same
+counters are exported as `diapason_acp_*` series in the Prometheus snapshot.
 
 Both snapshot families are read from a `MetricsCollector` through
 `ToolRegistry::metrics_collector()`. The running `diapason acp` process does

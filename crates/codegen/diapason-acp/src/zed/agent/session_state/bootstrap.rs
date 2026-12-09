@@ -1,9 +1,12 @@
 //! Session bootstrap: building the sub-agent controller and session handle a
 //! new or resumed session registers.
 //!
-//! A session is registered from a thread plus the workspace runtime it leases,
-//! and the sub-agent controller is attached to that runtime's registry before
-//! the handle exists. These builders stay in a private child module so the
+//! A session is registered from a thread plus the workspace runtime it leases.
+//! The sub-agent controller is built into a scoped clone of that runtime's tool
+//! registry whose controller slot is cleared, and the built controller is
+//! stored on the session handle rather than installed on the shared workspace
+//! runtime, so session-owned work must not be routed through the workspace
+//! controller. These builders stay in a private child module so the
 //! session-state root keeps to the size budget while the registration path and
 //! its ordering rules stay together.
 

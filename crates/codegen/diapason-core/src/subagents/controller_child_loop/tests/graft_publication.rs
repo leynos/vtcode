@@ -284,7 +284,7 @@ async fn a_second_non_interrupt_input_does_not_restart_a_live_child_run() {
         live_handle,
         "a non-interrupt input must leave the live loop's handle published"
     );
-    assert_eq!(record.queued_prompts.len(), 2, "both prompts stay queued for the live loop");
+    assert_eq!(record.queued_prompts, ["first", "second"], "both prompts stay queued in order for the live loop");
     assert_eq!(record.status, SubagentStatus::Waiting, "the live run stays waiting, not restarted");
     drop(state);
     assert!(

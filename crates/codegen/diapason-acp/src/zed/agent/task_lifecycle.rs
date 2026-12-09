@@ -307,9 +307,11 @@ impl AcpTaskLifecycleObserver {
     /// later state change must keep the lower revision even when it reaches
     /// the queue second, or the delayed stale entry would overwrite the newer
     /// state. A full queue refuses the transition and parks the newest refusal
-    /// for its task, so a terminal state refused here is delivered once the
-    /// forwarder drains a slot rather than being lost — and a refusal for
-    /// another task cannot evict it.
+    /// for its task, so a terminal state refused here is normally delivered
+    /// once the forwarder drains a slot. Recovery is best-effort: at
+    /// `PARKED_TASK_LIMIT` distinct tasks, a refusal for one task evicts the
+    /// least-current parked update of another, whose state the client recovers
+    /// through `_lody/subagents/list`, the documented resynchronization path.
     fn try_send(&self, update: LifecycleUpdate, revision: u64) {
         let queued = QueuedLifecycleUpdate { update, revision };
         if let Err(kind) = self.queue.try_send(&self.sender, queued) {

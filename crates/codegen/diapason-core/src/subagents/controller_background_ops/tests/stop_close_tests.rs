@@ -323,6 +323,10 @@ async fn a_close_fault_preserves_a_terminal_error() {
         "a successful close keeps the run's terminal outcome and drops the close fault it discharged"
     );
     assert!(!background_stop_close_is_pending(&controller.state, "background-worker", exec_session_id));
+    assert!(
+        durable_close_fault(&controller, "background-worker").await.is_none(),
+        "the successful retry must clear the close fault it discharged"
+    );
 
     controller.signal_shutdown().await;
 }

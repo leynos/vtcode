@@ -52,9 +52,12 @@ async fn a_session_store_fault_refuses_a_recorded_archive() -> anyhow::Result<()
         .await
         .expect_err("a recorded path cannot be authorized while the store lookup faults");
 
+    let BackgroundOutputError::Archived(error) = &error else {
+        panic!("a failed store lookup must be reported as an archive fault: {error}");
+    };
     assert!(
-        matches!(error, BackgroundOutputError::Archived(_)),
-        "a failed store lookup must be reported as an archive fault: {error}"
+        error.to_string().contains("session_archive_read_failed"),
+        "the store's parse fault must not be reported as a path refusal: {error:#}"
     );
     Ok(())
 }
@@ -239,9 +242,14 @@ async fn a_removed_pty_handle_falls_back_to_the_archive() -> anyhow::Result<()> 
     // Prove the fixture recreates the race the fallback exists for: the record
     // survives and its handle is gone.
     let live = manager.read_session_output(exec_session_id.as_str(), false).await;
+    let Err(live_error) = &live else {
+        panic!("the fixture must remove the PTY handle behind the record: {live:?}");
+    };
     assert!(
-        matches!(&live, Err(error) if is_missing_exec_session(error)),
-        "the fixture must remove the PTY handle behind the record: {live:?}"
+        live_error
+            .chain()
+            .any(|cause| cause.is::<crate::tools::pty::PtySessionNotFound>()),
+        "the fixture must remove the PTY handle, not the dispatch record: {live_error:?}"
     );
 
     let output = reader
@@ -276,6 +284,17 @@ async fn a_removed_pty_handle_without_an_archive_stays_not_ready() -> anyhow::Re
     let (manager, pty_sessions, reader) = reader_environment(&root);
     let exec_session_id = launched_exec_session_id("pty-output-child");
     close_pty_handle(&manager, &pty_sessions, &root, exec_session_id.as_str()).await?;
+    // Prove the fallback's setup: the record survives and its handle is gone.
+    let live = manager.read_session_output(exec_session_id.as_str(), false).await;
+    let Err(live_error) = &live else {
+        panic!("the fixture must remove the PTY handle behind the record: {live:?}");
+    };
+    assert!(
+        live_error
+            .chain()
+            .any(|cause| cause.is::<crate::tools::pty::PtySessionNotFound>()),
+        "the fixture must remove the PTY handle, not the dispatch record: {live_error:?}"
+    );
 
     let output = reader
         .read_source(BackgroundOutputSource {

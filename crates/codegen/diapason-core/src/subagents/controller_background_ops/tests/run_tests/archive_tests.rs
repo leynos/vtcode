@@ -56,13 +56,14 @@ async fn archive_paths_attach_only_to_the_launch_that_named_the_session() {
     controller.signal_shutdown().await;
 }
 
-/// A replacement launch with the same session id never inherits the archive.
+/// A replacement launch with a shared session id never inherits the archive.
 ///
-/// The session id is derived from a millisecond timestamp, so a launch that
-/// replaces another in the same millisecond can repeat it. The exec session
-/// identifies the launch, so attachment requires both to match: otherwise the
-/// earlier run's archive is written over the replacement, which then reports
-/// output it never produced.
+/// The repeated id is a synthetic fixture, not a launcher output: the launcher
+/// appends a process id and a launch sequence to the timestamped session base,
+/// so two launches in the same millisecond share only that base. The fixture
+/// still exercises the guard, because the exec session identifies the launch:
+/// attachment requires both to match, or the earlier run's archive would be
+/// written over the replacement, which then reports output it never produced.
 #[tokio::test]
 async fn a_repeated_session_id_does_not_attach_the_earlier_launch_archive() {
     let temp = TempDir::new().expect("tempdir");
@@ -76,8 +77,8 @@ async fn a_repeated_session_id_does_not_attach_the_earlier_launch_archive() {
         state.background_children.insert(first.id.clone(), first);
     }
 
-    // A second launch of the same record started in the same millisecond, so
-    // it derived the same session id but names its own exec session.
+    // The fixture repeats the earlier launch's session id and gives the
+    // replacement its own exec session, exercising the attachment guard.
     let mut replacement = background_record(
         "background-worker",
         None,
