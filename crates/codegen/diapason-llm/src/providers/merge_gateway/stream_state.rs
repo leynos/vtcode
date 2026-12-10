@@ -101,8 +101,15 @@ impl MergeStreamState {
             }
         }
 
-        if response.usage.is_some() {
-            self.usage = response.usage.clone();
+        if let Some(mut usage) = response.usage.clone() {
+            // A terminal usage object can omit the reasoning breakdown that an
+            // earlier snapshot of the same attempt carried. Keep that count
+            // rather than reporting the reasoning tokens as absent; a terminal
+            // count, when supplied, still wins.
+            if usage.reasoning_output_tokens.is_none() {
+                usage.reasoning_output_tokens = self.usage.as_ref().and_then(|usage| usage.reasoning_output_tokens);
+            }
+            self.usage = Some(usage);
         }
         if response.request_id.is_some() {
             self.request_id = response.request_id.clone();

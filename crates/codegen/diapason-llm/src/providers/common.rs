@@ -1158,8 +1158,30 @@ fn extract_content_from_message(message: &Value) -> Option<String> {
 /// object without token counts. Callers that accumulate streaming usage rely
 /// on this so an unpopulated frame leaves reported counts intact instead of
 /// replacing them with zeros.
+/// Which wire spelling takes precedence when a usage object carries both.
+///
+/// Chat Completions names the counts `prompt_tokens`/`completion_tokens`;
+/// Responses names them `input_tokens`/`output_tokens`. A proxy can emit both,
+/// so each caller states the format it is parsing instead of the parser
+/// guessing from key presence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OpenAiUsageWireFormat {
+    Chat,
+    Responses,
+}
+
 #[inline]
 pub(crate) fn parse_usage_openai_format(
+    response_json: &Value,
+    include_cache_metrics: bool,
+) -> Option<crate::provider::Usage> {
+    parse_usage_openai_format_for(OpenAiUsageWireFormat::Chat, response_json, include_cache_metrics)
+}
+
+/// Parses usage under an explicit wire format, preferring that format's keys.
+#[inline]
+pub(crate) fn parse_usage_openai_format_for(
+    wire_format: OpenAiUsageWireFormat,
     response_json: &Value,
     include_cache_metrics: bool,
 ) -> Option<crate::provider::Usage> {
@@ -1172,11 +1194,13 @@ pub(crate) fn parse_usage_openai_format(
     // shape the streaming paths already understand.
     let cached_prompt_tokens =
         crate::providers::shared::parse_cached_prompt_tokens_from_usage(usage_value, include_cache_metrics);
+    let (prompt_keys, completion_keys) = match wire_format {
+        OpenAiUsageWireFormat::Chat => (("prompt_tokens", "input_tokens"), ("completion_tokens", "output_tokens")),
+        OpenAiUsageWireFormat::Responses => (("input_tokens", "prompt_tokens"), ("output_tokens", "completion_tokens")),
+    };
     Some(crate::provider::Usage {
-        // Chat Completions names the counts `prompt_tokens`/`completion_tokens`;
-        // Responses names the same facts `input_tokens`/`output_tokens`.
-        prompt_tokens: parse_token_count(usage_value, "prompt_tokens", "input_tokens")?,
-        completion_tokens: parse_token_count(usage_value, "completion_tokens", "output_tokens")?,
+        prompt_tokens: parse_token_count(usage_value, prompt_keys.0, prompt_keys.1)?,
+        completion_tokens: parse_token_count(usage_value, completion_keys.0, completion_keys.1)?,
         reasoning_output_tokens: parse_reasoning_tokens_from_usage(usage_value),
         total_tokens: parse_token_count(usage_value, "total_tokens", "total_tokens")?,
         cached_prompt_tokens,
@@ -1204,11 +1228,11 @@ pub(crate) fn parse_usage_openai_format(
 /// keeps its historical zero default. A supplied count that does not fit
 /// `u32` returns `None`, which makes [`parse_usage_openai_format`] reject the
 /// sample instead of publishing a truncated `as u32` conversion.
-fn parse_token_count(usage_value: &Value, chat_key: &str, responses_key: &str) -> Option<u32> {
+fn parse_token_count(usage_value: &Value, primary_key: &str, fallback_key: &str) -> Option<u32> {
     let count = usage_value
-        .get(chat_key)
+        .get(primary_key)
         .filter(|value| !value.is_null())
-        .or_else(|| usage_value.get(responses_key).filter(|value| !value.is_null()));
+        .or_else(|| usage_value.get(fallback_key).filter(|value| !value.is_null()));
     let Some(count) = count else {
         return Some(0);
     };

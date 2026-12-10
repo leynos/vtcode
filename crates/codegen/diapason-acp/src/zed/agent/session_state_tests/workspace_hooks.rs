@@ -59,6 +59,19 @@ async fn new_session_restores_matching_workspace_hook_approval_before_session_st
     diapason_core::utils::dot_config::initialize_dot_folder()
         .await
         .expect("initialize the dot-config folder for the hook approval");
+    // The approval below is written through the process-wide manager. Prove
+    // the resolved file lives under the redirected roots first, so a failed
+    // redirection can never persist the approval into the developer's own
+    // `config.toml`.
+    let config_path = diapason_commons::diapason_paths::DiapasonPaths::resolve()
+        .expect("resolve the redirected user data roots")
+        .config_path("config.toml")
+        .expect("resolve the dot-config file");
+    assert!(
+        config_path.starts_with(user_data.path()),
+        "the dot-config file must live under the temporary user data root, got {}",
+        config_path.display()
+    );
 
     let mut vt_config = DiapasonConfig::default();
     vt_config.hooks.lifecycle.session_start.push(HookGroupConfig {

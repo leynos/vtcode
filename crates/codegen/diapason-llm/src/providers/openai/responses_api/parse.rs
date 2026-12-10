@@ -165,7 +165,11 @@ pub(crate) fn parse_responses_payload(
         Some(tool_calls_vec)
     };
 
-    let usage = crate::providers::common::parse_usage_openai_format(&response_json, include_cached_prompt_metrics);
+    let usage = crate::providers::common::parse_usage_openai_format_for(
+        crate::providers::common::OpenAiUsageWireFormat::Responses,
+        &response_json,
+        include_cached_prompt_metrics,
+    );
 
     Ok(LLMResponse {
         content,
