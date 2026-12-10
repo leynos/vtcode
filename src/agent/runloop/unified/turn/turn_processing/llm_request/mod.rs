@@ -728,7 +728,21 @@ async fn execute_llm_request_with_options_impl(
         let cached_prompt_tokens = usage.cached_prompt_tokens.unwrap_or(0);
         let cache_read_tokens = usage.cache_read_tokens_or_fallback();
         let cache_creation_tokens = usage.cache_creation_tokens_or_zero();
-        let cache_hit_ratio = usage.cache_hit_rate().unwrap_or(0.0) / 100.0;
+        // Raw provider usage only yields a correct rate once the backend's
+        // input-token semantics are known. Resolve the routed profile the same
+        // way usage publication does rather than assuming inclusive input.
+        let exclusive_input = diapason_core::llm::provider_usage::usage_profile(
+            ctx.vt_cfg.map_or(&[][..], |config| config.custom_providers.as_slice()),
+            &turn_snapshot.provider_name,
+            &active_model,
+        )
+        .exclusive_input;
+        let semantics = if exclusive_input {
+            diapason_commons::llm::InputTokenSemantics::Exclusive
+        } else {
+            diapason_commons::llm::InputTokenSemantics::Inclusive
+        };
+        let cache_hit_ratio = usage.cache_hit_rate_for(semantics).unwrap_or(0.0) / 100.0;
         let record = PromptCacheMetricsRecord {
             kind: "prompt_cache_metrics",
             turn: step_count,
