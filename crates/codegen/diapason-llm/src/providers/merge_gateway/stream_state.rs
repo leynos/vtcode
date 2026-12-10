@@ -322,7 +322,15 @@ impl MergeStreamState {
             response.tool_calls = Some(self.build_tool_calls());
         }
 
-        if response.usage.is_none() {
+        if let Some(usage) = response.usage.as_mut() {
+            // The terminal response can carry usage while omitting the
+            // reasoning breakdown that an earlier event of the same attempt
+            // reported. Keep the carried count, matching
+            // `apply_native_snapshot`; a terminal count still wins.
+            if usage.reasoning_output_tokens.is_none() {
+                usage.reasoning_output_tokens = self.usage.as_ref().and_then(|usage| usage.reasoning_output_tokens);
+            }
+        } else {
             response.usage = self.usage.clone();
         }
         if response.request_id.is_none() {

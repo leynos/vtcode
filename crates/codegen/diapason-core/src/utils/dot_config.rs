@@ -430,6 +430,15 @@ impl DotManager {
         .await
     }
 
+    /// Path of the configuration file this manager reads and writes.
+    ///
+    /// The path is fixed when the manager is created, so callers that must
+    /// prove where a write will land should read it from the cached manager
+    /// rather than re-resolving the user directories.
+    pub fn config_path(&self) -> &Path {
+        &self.config_file
+    }
+
     /// Get cache directory for a specific type
     pub fn cache_dir(&self, cache_type: &str) -> PathBuf {
         self.cache_dir.join(cache_type)

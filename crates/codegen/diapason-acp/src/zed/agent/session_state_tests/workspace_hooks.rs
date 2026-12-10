@@ -45,6 +45,24 @@ impl Drop for IsolatedUserDataDirs {
     }
 }
 
+/// Fail closed unless a dot-config write target lives under `expected_root`.
+fn assert_config_path_under(config_path: &Path, expected_root: &Path) {
+    assert!(
+        config_path.starts_with(expected_root),
+        "the cached dot-config manager must write under the temporary user data root, got {}",
+        config_path.display()
+    );
+}
+
+#[test]
+#[should_panic(expected = "the cached dot-config manager must write under the temporary user data root")]
+fn already_initialized_manager_outside_the_temporary_root_is_rejected() {
+    // A manager first used before the roots were redirected keeps its original
+    // configuration file; the guard must reject that path rather than let the
+    // approval be written elsewhere.
+    assert_config_path_under(Path::new("/var/lib/diapason/config.toml"), Path::new("/tmp/diapason-temporary-root"));
+}
+
 #[tokio::test]
 async fn new_session_restores_matching_workspace_hook_approval_before_session_start() {
     let workspace = TempDir::new().expect("temporary ACP hook workspace");
@@ -71,6 +89,21 @@ async fn new_session_restores_matching_workspace_hook_approval_before_session_st
         config_path.starts_with(user_data.path()),
         "the dot-config file must live under the temporary user data root, got {}",
         config_path.display()
+    );
+    // Re-resolving the roots does not prove where the write lands: the manager
+    // caches its roots on first use, so it may have been initialized from a
+    // different root earlier in the process. Check the cached manager's own
+    // write target and fail closed unless it is the redirected file.
+    let cached_config_path = {
+        let manager =
+            diapason_core::utils::dot_config::get_dot_manager().expect("look up the process-wide dot-config manager");
+        let guard = manager.lock().expect("lock the process-wide dot-config manager");
+        guard.config_path().to_path_buf()
+    };
+    assert_config_path_under(&cached_config_path, user_data.path());
+    assert_eq!(
+        cached_config_path, config_path,
+        "the cached dot-config manager must target the redirected configuration file"
     );
 
     let mut vt_config = DiapasonConfig::default();
