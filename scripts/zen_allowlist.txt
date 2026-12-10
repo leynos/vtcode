@@ -145,7 +145,7 @@ src/agent/runloop/unified/settings_interactive/docs.rs:30 | static quoted-value 
 
 # from_utf8 on validated SSE buffer segments.
 diapason-llm/src/providers/anthropic/stream_decoder.rs | from_utf8 on validated SSE buffer segments
-diapason-llm/src/providers/openai/stream_decoder.rs | from_utf8 on validated SSE buffer segments
+diapason-llm/src/providers/openai/stream_decoder/*.rs | from_utf8 on validated SSE buffer segments
 diapason-llm/src/providers/openresponses/provider.rs | from_utf8 on validated SSE buffer segments
 diapason-llm/src/providers/openrouter/provider/provider_impl.rs | from_utf8 on validated SSE buffer segments
 diapason-llm/src/providers/shared/mod.rs | from_utf8 on validated SSE buffer segments
