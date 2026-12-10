@@ -2,7 +2,7 @@
 
 use super::tool_call::{ResponsesToolCallKind, responses_tool_call_kind, responses_tool_call_output_type};
 use crate::error_display;
-use crate::provider::{AssistantPhase, ContentPart, LLMError, LLMRequest, MessageContent, MessageRole};
+use crate::provider::{AssistantPhase, ContentPart, LLMError, LLMRequest, Message, MessageContent, MessageRole};
 use crate::providers::common::append_normalized_reasoning_detail_items;
 use crate::providers::openai::types::OpenAIResponsesPayload;
 use crate::providers::shared::{function_output_value_from_message_content, tool_result_content_from_message_content};
@@ -175,15 +175,143 @@ fn append_tool_result_to_instructions(
     instructions_segments.push(s);
 }
 
+/// Outcome of replaying one tool message against the recorded tool-call state.
+enum ToolMessageReplay {
+    /// Structured history: append this output item to the request input.
+    Output(Value),
+    /// Flat history: fold the tool result into the system instructions.
+    IntoInstructions,
+    /// Structured history: hold the output until its call item is replayed.
+    Deferred,
+    /// Flat history: drop an output whose call was never seen.
+    Dropped,
+}
+
+/// Replay bookkeeping that pairs Responses API tool calls with their outputs.
+#[derive(Default)]
+struct ToolCallReplayState {
+    active_tool_calls: HashMap<String, ResponsesToolCallKind>,
+    pending_tool_call_order: Vec<String>,
+    deferred_tool_outputs: HashMap<String, Value>,
+}
+
+impl ToolCallReplayState {
+    /// Records one assistant message's tool calls and returns the replay items
+    /// that structured history requires, pairing deferred outputs in place.
+    fn assistant_tool_items(&mut self, message: &Message, include_structured_history_in_input: bool) -> Vec<Value> {
+        let Some(tool_calls) = &message.tool_calls else {
+            return Vec::new();
+        };
+
+        let mut items = Vec::new();
+        for call in tool_calls {
+            let Some(ref func) = call.function else {
+                continue;
+            };
+
+            let call_kind = responses_tool_call_kind(call);
+            if self.active_tool_calls.insert(call.id.clone(), call_kind).is_none() {
+                self.pending_tool_call_order.push(call.id.clone());
+            }
+            if !include_structured_history_in_input {
+                continue;
+            }
+
+            let replay_item = match call_kind {
+                ResponsesToolCallKind::Function => json!({
+                    "type": "function_call",
+                    "call_id": &call.id,
+                    "name": &func.name,
+                    "arguments": &func.arguments
+                }),
+                ResponsesToolCallKind::Custom => json!({
+                    "type": "custom_tool_call",
+                    "call_id": &call.id,
+                    "name": &func.name,
+                    "input": call.text.as_deref().unwrap_or(&func.arguments)
+                }),
+            };
+            items.push(replay_item);
+
+            if let Some(deferred_output) = self.deferred_tool_outputs.remove(&call.id) {
+                self.active_tool_calls.remove(&call.id);
+                items.push(json!({
+                    "type": responses_tool_call_output_type(call_kind),
+                    "call_id": &call.id,
+                    "output": deferred_output,
+                }));
+            }
+        }
+        items
+    }
+
+    /// Replays one tool message, pairing it with an active call, deferring it,
+    /// or folding it into the instructions according to the wire mode.
+    fn replay_tool_message(
+        &mut self,
+        message: &Message,
+        include_structured_history_in_input: bool,
+    ) -> Result<ToolMessageReplay, LLMError> {
+        let tool_call_id = message.tool_call_id.as_ref().ok_or_else(|| {
+            let formatted_error =
+                error_display::format_llm_error("OpenAI", "Tool messages must include tool_call_id for Responses API");
+            LLMError::InvalidRequest { message: formatted_error, metadata: None }
+        })?;
+
+        if !self.active_tool_calls.contains_key(tool_call_id) {
+            if !include_structured_history_in_input {
+                return Ok(ToolMessageReplay::Dropped);
+            }
+
+            self.deferred_tool_outputs
+                .insert(tool_call_id.clone(), function_output_value_from_message_content(&message.content));
+            return Ok(ToolMessageReplay::Deferred);
+        }
+
+        if !include_structured_history_in_input {
+            self.active_tool_calls.remove(tool_call_id);
+            return Ok(ToolMessageReplay::IntoInstructions);
+        }
+
+        let call_kind = self
+            .active_tool_calls
+            .remove(tool_call_id)
+            .unwrap_or(ResponsesToolCallKind::Function);
+        Ok(ToolMessageReplay::Output(json!({
+            "type": responses_tool_call_output_type(call_kind),
+            "call_id": tool_call_id,
+            "output": function_output_value_from_message_content(&message.content),
+        })))
+    }
+
+    /// Synthesizes `aborted` outputs for structured-history calls left unpaired.
+    fn aborted_output_items(&mut self, include_structured_history_in_input: bool) -> Vec<Value> {
+        if !include_structured_history_in_input {
+            return Vec::new();
+        }
+
+        let mut items = Vec::new();
+        for call_id in std::mem::take(&mut self.pending_tool_call_order) {
+            let Some(call_kind) = self.active_tool_calls.remove(&call_id) else {
+                continue;
+            };
+            items.push(json!({
+                "type": responses_tool_call_output_type(call_kind),
+                "call_id": call_id,
+                "output": "aborted",
+            }));
+        }
+        items
+    }
+}
+
 /// Build a standard (non-Codex) Responses API payload.
 pub(crate) fn build_standard_responses_payload(
     request: &LLMRequest,
     include_structured_history_in_input: bool,
 ) -> Result<OpenAIResponsesPayload, LLMError> {
     let mut input = Vec::new();
-    let mut active_tool_calls: HashMap<String, ResponsesToolCallKind> = HashMap::new();
-    let mut pending_tool_call_order: Vec<String> = Vec::new();
-    let mut deferred_tool_outputs: HashMap<String, Value> = HashMap::new();
+    let mut replay = ToolCallReplayState::default();
     let mut instructions_segments = Vec::new();
 
     if let Some(system_prompt) = &request.system_prompt {
@@ -220,7 +348,6 @@ pub(crate) fn build_standard_responses_payload(
                 }
 
                 let mut content_parts = Vec::new();
-                let mut tool_call_items = Vec::new();
                 if !msg.content.is_empty() {
                     if include_structured_history_in_input {
                         content_parts.push(json!({
@@ -232,97 +359,31 @@ pub(crate) fn build_standard_responses_payload(
                     }
                 }
 
-                if let Some(tool_calls) = &msg.tool_calls {
-                    for call in tool_calls {
-                        if let Some(ref func) = call.function {
-                            let call_kind = responses_tool_call_kind(call);
-                            if active_tool_calls.insert(call.id.clone(), call_kind).is_none() {
-                                pending_tool_call_order.push(call.id.clone());
-                            }
-                            if include_structured_history_in_input {
-                                let replay_item = match call_kind {
-                                    ResponsesToolCallKind::Function => json!({
-                                        "type": "function_call",
-                                        "call_id": &call.id,
-                                        "name": &func.name,
-                                        "arguments": &func.arguments
-                                    }),
-                                    ResponsesToolCallKind::Custom => json!({
-                                        "type": "custom_tool_call",
-                                        "call_id": &call.id,
-                                        "name": &func.name,
-                                        "input": call.text.as_deref().unwrap_or(&func.arguments)
-                                    }),
-                                };
-                                tool_call_items.push(replay_item);
-                                if let Some(deferred_output) = deferred_tool_outputs.remove(&call.id) {
-                                    active_tool_calls.remove(&call.id);
-                                    tool_call_items.push(json!({
-                                        "type": responses_tool_call_output_type(call_kind),
-                                        "call_id": &call.id,
-                                        "output": deferred_output,
-                                    }));
-                                }
-                            }
-                        }
-                    }
-                }
+                let tool_call_items = replay.assistant_tool_items(msg, include_structured_history_in_input);
 
                 if !content_parts.is_empty() {
                     input.push(assistant_input_item(content_parts, msg.phase));
                 }
                 input.extend(tool_call_items);
             }
-            MessageRole::Tool => {
-                let tool_call_id = msg.tool_call_id.as_ref().ok_or_else(|| {
-                    let formatted_error = error_display::format_llm_error(
-                        "OpenAI",
-                        "Tool messages must include tool_call_id for Responses API",
+            MessageRole::Tool => match replay.replay_tool_message(msg, include_structured_history_in_input)? {
+                ToolMessageReplay::Output(item) => input.push(item),
+                ToolMessageReplay::IntoInstructions => {
+                    append_tool_result_to_instructions(
+                        &mut instructions_segments,
+                        msg.tool_call_id.as_deref(),
+                        &msg.content,
                     );
-                    LLMError::InvalidRequest { message: formatted_error, metadata: None }
-                })?;
-
-                if !active_tool_calls.contains_key(tool_call_id) {
-                    if include_structured_history_in_input {
-                        deferred_tool_outputs
-                            .insert(tool_call_id.clone(), function_output_value_from_message_content(&msg.content));
-                    }
-                    continue;
                 }
-
-                if !include_structured_history_in_input {
-                    append_tool_result_to_instructions(&mut instructions_segments, Some(tool_call_id), &msg.content);
-                    active_tool_calls.remove(tool_call_id);
-                    continue;
-                }
-
-                let call_kind = active_tool_calls
-                    .remove(tool_call_id)
-                    .unwrap_or(ResponsesToolCallKind::Function);
-                input.push(json!({
-                    "type": responses_tool_call_output_type(call_kind),
-                    "call_id": tool_call_id,
-                    "output": function_output_value_from_message_content(&msg.content),
-                }));
-            }
+                ToolMessageReplay::Deferred | ToolMessageReplay::Dropped => {}
+            },
         }
     }
 
     // Responses API requires every tool call item to have a paired output item.
     // Synthesize any missing outputs so replay cannot
     // fail on partially paired history.
-    if include_structured_history_in_input {
-        for call_id in pending_tool_call_order {
-            let Some(call_kind) = active_tool_calls.remove(&call_id) else {
-                continue;
-            };
-            input.push(json!({
-                "type": responses_tool_call_output_type(call_kind),
-                "call_id": call_id,
-                "output": "aborted",
-            }));
-        }
-    }
+    input.extend(replay.aborted_output_items(include_structured_history_in_input));
 
     let instructions = if instructions_segments.is_empty() {
         None

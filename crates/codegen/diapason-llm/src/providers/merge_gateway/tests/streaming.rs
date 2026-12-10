@@ -1,19 +1,13 @@
 //! Tests for native Merge Gateway normalized stream behaviour.
 
-use crate::provider::{LLMProvider, LLMRequest, Message, NormalizedStreamEvent};
+use crate::provider::NormalizedStreamEvent;
 use diapason_config::constants::models;
-use futures::StreamExt;
 use serde_json::json;
-use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::{sse, test_provider};
+use super::{collect_normalized_events, sse};
 
 #[tokio::test]
 async fn response_delta_events_are_normalized_for_compatibility() {
-    let server = MockServer::start().await;
-    let provider = test_provider(&server.uri());
-
     let stream_body = [
         sse("response.output_text.delta", json!({"delta": "Hello"})),
         sse(
@@ -73,30 +67,7 @@ async fn response_delta_events_are_normalized_for_compatibility() {
     ]
     .concat();
 
-    Mock::given(method("POST"))
-        .and(path("/responses"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("content-type", "text/event-stream")
-                .set_body_string(stream_body),
-        )
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let mut stream = provider
-        .stream_normalized(LLMRequest {
-            model: models::merge_gateway::DEFAULT_ROUTING.to_string(),
-            messages: vec![Message::user("hello".to_string())].into(),
-            ..Default::default()
-        })
-        .await
-        .expect("normalized stream");
-
-    let mut events = Vec::new();
-    while let Some(event) = stream.next().await {
-        events.push(event.expect("stream event"));
-    }
+    let events = collect_normalized_events(models::merge_gateway::DEFAULT_ROUTING, stream_body).await;
 
     assert!(matches!(
         events.as_slice(),
@@ -122,9 +93,6 @@ async fn response_delta_events_are_normalized_for_compatibility() {
 
 #[tokio::test]
 async fn native_stream_snapshots_emit_tool_arguments_and_done_terminal() {
-    let server = MockServer::start().await;
-    let provider = test_provider(&server.uri());
-
     let stream_response = json!({
         "id": "resp_123",
         "object": "response",
@@ -168,30 +136,7 @@ async fn native_stream_snapshots_emit_tool_arguments_and_done_terminal() {
     ]
     .concat();
 
-    Mock::given(method("POST"))
-        .and(path("/responses"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("content-type", "text/event-stream")
-                .set_body_string(stream_body),
-        )
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let mut stream = provider
-        .stream_normalized(LLMRequest {
-            model: models::merge_gateway::XAI_GROK_4_6.to_string(),
-            messages: vec![Message::user("run pwd".to_string())].into(),
-            ..Default::default()
-        })
-        .await
-        .expect("normalized stream");
-
-    let mut events = Vec::new();
-    while let Some(event) = stream.next().await {
-        events.push(event.expect("stream event"));
-    }
+    let events = collect_normalized_events(models::merge_gateway::XAI_GROK_4_6, stream_body).await;
 
     assert!(matches!(
         events.as_slice(),
@@ -218,9 +163,6 @@ async fn native_stream_snapshots_emit_tool_arguments_and_done_terminal() {
 
 #[tokio::test]
 async fn native_stream_snapshots_emit_text_before_terminal_frame() {
-    let server = MockServer::start().await;
-    let provider = test_provider(&server.uri());
-
     let first_response = json!({
         "id": "resp_123",
         "object": "response",
@@ -250,30 +192,7 @@ async fn native_stream_snapshots_emit_text_before_terminal_frame() {
     ]
     .concat();
 
-    Mock::given(method("POST"))
-        .and(path("/responses"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("content-type", "text/event-stream")
-                .set_body_string(stream_body),
-        )
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let mut stream = provider
-        .stream_normalized(LLMRequest {
-            model: models::merge_gateway::XAI_GROK_4_6.to_string(),
-            messages: vec![Message::user("hello".to_string())].into(),
-            ..Default::default()
-        })
-        .await
-        .expect("normalized stream");
-
-    let mut events = Vec::new();
-    while let Some(event) = stream.next().await {
-        events.push(event.expect("stream event"));
-    }
+    let events = collect_normalized_events(models::merge_gateway::XAI_GROK_4_6, stream_body).await;
 
     assert!(matches!(
         events.as_slice(),
@@ -290,9 +209,6 @@ async fn native_stream_snapshots_emit_text_before_terminal_frame() {
 
 #[tokio::test]
 async fn native_stream_uses_latest_cumulative_snapshot() {
-    let server = MockServer::start().await;
-    let provider = test_provider(&server.uri());
-
     let first_response = json!({
         "id": "resp_123",
         "object": "response",
@@ -322,30 +238,7 @@ async fn native_stream_uses_latest_cumulative_snapshot() {
     ]
     .concat();
 
-    Mock::given(method("POST"))
-        .and(path("/responses"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("content-type", "text/event-stream")
-                .set_body_string(stream_body),
-        )
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let mut stream = provider
-        .stream_normalized(LLMRequest {
-            model: models::merge_gateway::XAI_GROK_4_6.to_string(),
-            messages: vec![Message::user("hello".to_string())].into(),
-            ..Default::default()
-        })
-        .await
-        .expect("normalized stream");
-
-    let mut events = Vec::new();
-    while let Some(event) = stream.next().await {
-        events.push(event.expect("stream event"));
-    }
+    let events = collect_normalized_events(models::merge_gateway::XAI_GROK_4_6, stream_body).await;
 
     assert!(matches!(
         events.as_slice(),
