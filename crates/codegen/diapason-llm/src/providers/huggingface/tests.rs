@@ -4,6 +4,7 @@ use super::HuggingFaceProvider;
 use crate::provider::{LLMProvider, LLMRequest, LLMStreamEvent, Message, ToolDefinition};
 use crate::providers::common::{is_minimax_m2_model, normalize_reasoning_detail_object};
 use futures::StreamExt;
+use rstest::{fixture, rstest};
 use serde_json::json;
 use std::sync::Arc;
 use wiremock::matchers::{method, path};
@@ -117,9 +118,18 @@ fn responses_api_usage_keeps_reported_reasoning_tokens() {
     assert_eq!(usage.reasoning_output_tokens, Some(2));
 }
 
-/// A reported reasoning count must survive the chat-completions stream.
-#[tokio::test]
-async fn chat_stream_keeps_reported_reasoning_tokens() {
+/// A mock origin and a provider whose chat-completions endpoint it serves.
+///
+/// Every stream test uses the same key, model, and endpoint; only the SSE
+/// frames and assertions differ.
+struct StreamHarness {
+    server: MockServer,
+    provider: HuggingFaceProvider,
+}
+
+/// Start a mock origin and point the stream-test provider at it.
+#[fixture]
+async fn stream_harness() -> StreamHarness {
     let server = MockServer::start().await;
     let provider = HuggingFaceProvider::from_config(
         Some("test-key".to_string()),
@@ -130,6 +140,14 @@ async fn chat_stream_keeps_reported_reasoning_tokens() {
         None,
         None,
     );
+    StreamHarness { server, provider }
+}
+
+/// A reported reasoning count must survive the chat-completions stream.
+#[rstest]
+#[tokio::test]
+async fn chat_stream_keeps_reported_reasoning_tokens(#[future] stream_harness: StreamHarness) {
+    let StreamHarness { server, provider } = stream_harness.await;
 
     let body = [
         format!("data: {}\n\n", json!({"choices": [{"delta": {"content": "hi"}}]})),
@@ -226,18 +244,10 @@ fn responses_api_null_usage_reports_no_usage() {
 
 /// A `usage: null` stream frame must not fabricate a sample when the provider
 /// reported none.
+#[rstest]
 #[tokio::test]
-async fn chat_stream_ignores_null_usage_frames() {
-    let server = MockServer::start().await;
-    let provider = HuggingFaceProvider::from_config(
-        Some("test-key".to_string()),
-        Some("deepseek-ai/DeepSeek-V3".to_string()),
-        Some(server.uri()),
-        None,
-        None,
-        None,
-        None,
-    );
+async fn chat_stream_ignores_null_usage_frames(#[future] stream_harness: StreamHarness) {
+    let StreamHarness { server, provider } = stream_harness.await;
 
     let body = [
         format!("data: {}\n\n", json!({"choices": [{"delta": {"content": "hi"}}]})),
@@ -262,18 +272,10 @@ async fn chat_stream_ignores_null_usage_frames() {
 }
 
 /// A later `usage: null` frame must not replace counts reported earlier.
+#[rstest]
 #[tokio::test]
-async fn chat_stream_keeps_reported_usage_when_a_later_frame_reports_null() {
-    let server = MockServer::start().await;
-    let provider = HuggingFaceProvider::from_config(
-        Some("test-key".to_string()),
-        Some("deepseek-ai/DeepSeek-V3".to_string()),
-        Some(server.uri()),
-        None,
-        None,
-        None,
-        None,
-    );
+async fn chat_stream_keeps_reported_usage_when_a_later_frame_reports_null(#[future] stream_harness: StreamHarness) {
+    let StreamHarness { server, provider } = stream_harness.await;
 
     let body = [
         format!("data: {}\n\n", json!({"choices": [{"delta": {"content": "hi"}}]})),
@@ -328,18 +330,10 @@ async fn collect_completed(provider: HuggingFaceProvider) -> crate::provider::LL
 }
 
 /// Usage may arrive after the frame that carries the finish reason.
+#[rstest]
 #[tokio::test]
-async fn chat_stream_captures_usage_from_a_frame_after_the_finish_reason() {
-    let server = MockServer::start().await;
-    let provider = HuggingFaceProvider::from_config(
-        Some("test-key".to_string()),
-        Some("deepseek-ai/DeepSeek-V3".to_string()),
-        Some(server.uri()),
-        None,
-        None,
-        None,
-        None,
-    );
+async fn chat_stream_captures_usage_from_a_frame_after_the_finish_reason(#[future] stream_harness: StreamHarness) {
+    let StreamHarness { server, provider } = stream_harness.await;
 
     let body = [
         format!("data: {}\n\n", json!({"choices": [{"delta": {"content": "hi"}}]})),
@@ -397,19 +391,11 @@ async fn chat_stream_captures_usage_from_a_frame_after_the_finish_reason() {
 /// The reader refuses a frame only when the unprocessed buffer exceeds the
 /// limit, so the boundary must accept a large-but-legal frame and deliver its
 /// content intact.
+#[rstest]
 #[tokio::test]
-async fn chat_stream_accepts_a_frame_below_the_buffer_limit() {
+async fn chat_stream_accepts_a_frame_below_the_buffer_limit(#[future] stream_harness: StreamHarness) {
     const CONTENT_LEN: usize = 120_000;
-    let server = MockServer::start().await;
-    let provider = HuggingFaceProvider::from_config(
-        Some("test-key".to_string()),
-        Some("deepseek-ai/DeepSeek-V3".to_string()),
-        Some(server.uri()),
-        None,
-        None,
-        None,
-        None,
-    );
+    let StreamHarness { server, provider } = stream_harness.await;
 
     let content = "a".repeat(CONTENT_LEN);
     let body = [
@@ -455,19 +441,11 @@ async fn chat_stream_accepts_a_frame_below_the_buffer_limit() {
 }
 
 /// A frame above the 128,000-byte limit fails the stream instead of growing.
+#[rstest]
 #[tokio::test]
-async fn chat_stream_rejects_a_frame_above_the_buffer_limit() {
+async fn chat_stream_rejects_a_frame_above_the_buffer_limit(#[future] stream_harness: StreamHarness) {
     const CONTENT_LEN: usize = 130_000;
-    let server = MockServer::start().await;
-    let provider = HuggingFaceProvider::from_config(
-        Some("test-key".to_string()),
-        Some("deepseek-ai/DeepSeek-V3".to_string()),
-        Some(server.uri()),
-        None,
-        None,
-        None,
-        None,
-    );
+    let StreamHarness { server, provider } = stream_harness.await;
 
     let body = [
         format!("data: {}\n\n", json!({"choices": [{"delta": {"content": "a".repeat(CONTENT_LEN)}}]})),

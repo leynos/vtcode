@@ -11,6 +11,7 @@ use super::*;
 use diapason_core::llm::Usage;
 use rstest::rstest;
 use serde_json::Value;
+use std::future::Future;
 use tokio::sync::Notify;
 
 const WIRE_PROVIDER: &str = "wire-test";
@@ -105,92 +106,149 @@ async fn wait_for_agent_attachment(
     .expect("the agent should attach the client before the deadline");
 }
 
+/// A live ACP connection whose client forwards every agent notification.
+///
+/// The harness owns the process-global guards and both connection tasks, so
+/// attachment signalling, notification receipt and cleanup share one path.
+struct UsageConnection {
+    agent: Arc<ZedAgent>,
+    notifications_rx: mpsc::UnboundedReceiver<acp::AgentNotification>,
+    release_client: Arc<Notify>,
+    client_task: tokio::task::JoinHandle<agent_client_protocol::Result<()>>,
+    agent_task: tokio::task::JoinHandle<agent_client_protocol::Result<()>>,
+    // Fields drop in declaration order: guards outlive the connection tasks.
+    _workspace: TempDir,
+    _test_lock: tokio::sync::MutexGuard<'static, ()>,
+    _session_dir_guard: EnvGuard,
+    _session_dir: TempDir,
+    _history_test_guard: tokio::sync::MutexGuard<'static, ()>,
+}
+
+/// Attach a client to a fresh wire-provider agent and wait for the handshake.
+///
+/// The harness future is boxed because it trips `clippy::large_futures`.
+fn connect_usage_connection(
+    connection_name: &'static str,
+    clock_step: Option<Duration>,
+) -> impl Future<Output = UsageConnection> {
+    Box::pin(async move {
+        // Provider registration and the session archive directory are process
+        // globals, so these tests serialize with the other prompt/provider tests.
+        let history_test_guard = lock_history_test_guard().await;
+        let session_dir = TempDir::new().expect("temporary ACP session archive directory");
+        let session_dir_guard = EnvGuard::set(SESSION_DIR_ENV, session_dir.path());
+        let test_lock = PROMPT_PROVIDER_TEST_LOCK.lock().await;
+
+        let workspace = TempDir::new().expect("usage profile workspace");
+        let vt_config = DiapasonConfig {
+            custom_providers: vec![wire_provider()],
+            ..DiapasonConfig::default()
+        };
+        let startup =
+            crate::zed::session::prepare_acp_agent_startup(&wire_core_config(workspace.path()), &vt_config, None, true)
+                .await
+                .expect("prepare ACP launch with the wire custom provider");
+        let mut agent = crate::zed::session::create_acp_agent(startup)
+            .await
+            .expect("create ACP wire usage agent");
+        if let Some(step) = clock_step {
+            agent.set_publication_clock(Arc::new(SteppedPublicationClock::new(step)));
+        }
+        let agent = Arc::new(agent);
+
+        let (agent_channel, client_channel) = Channel::duplex();
+        let (notifications_tx, notifications_rx) = mpsc::unbounded_channel();
+        let agent_ready = Arc::new(Notify::new());
+        let release_client = Arc::new(Notify::new());
+
+        let agent_connection = install_handlers(Agent.builder().name(connection_name), Arc::clone(&agent))
+            .connect_with(agent_channel, {
+                let agent = Arc::clone(&agent);
+                let agent_ready = Arc::clone(&agent_ready);
+                async move |cx: ConnectionTo<Client>| {
+                    agent.attach_client(crate::zed::connection::ConnectionHandle::new(cx));
+                    agent_ready.notify_one();
+                    std::future::pending::<agent_client_protocol::Result<()>>().await
+                }
+            });
+        let mut agent_task = tokio::spawn(agent_connection);
+
+        let client_connection = Client
+            .builder()
+            .on_receive_notification(
+                async move |notification: acp::AgentNotification, _cx| {
+                    drop(notifications_tx.send(notification));
+                    Ok(())
+                },
+                on_receive_notification!(),
+            )
+            .connect_with(client_channel, {
+                let release_client = Arc::clone(&release_client);
+                async move |_cx: ConnectionTo<Agent>| {
+                    release_client.notified().await;
+                    Ok(())
+                }
+            });
+        let client_task = tokio::spawn(client_connection);
+        wait_for_agent_attachment(&agent_ready, &mut agent_task).await;
+
+        UsageConnection {
+            agent,
+            notifications_rx,
+            release_client,
+            client_task,
+            agent_task,
+            _workspace: workspace,
+            _test_lock: test_lock,
+            _session_dir_guard: session_dir_guard,
+            _session_dir: session_dir,
+            _history_test_guard: history_test_guard,
+        }
+    })
+}
+
+impl UsageConnection {
+    /// Publish one usage delta through the live connection.
+    fn publish(&self, session_id: &str, session_model: &str, response: &LLMResponse) {
+        self.agent.publish_lody_usage(
+            &acp::SessionId::new(Arc::from(session_id)),
+            WIRE_PROVIDER,
+            session_model,
+            response,
+        );
+    }
+
+    /// Release the client, stop both connection tasks, and return every
+    /// notification the client received. With `expect_update`, the update is
+    /// awaited before release, because closing the connection first can drop it.
+    async fn finish(&mut self, expect_update: bool) -> Vec<acp::AgentNotification> {
+        let mut notifications = Vec::new();
+        if expect_update {
+            let first = tokio::time::timeout(Duration::from_secs(3), self.notifications_rx.recv())
+                .await
+                .expect("usage notification deadline")
+                .expect("usage notification channel");
+            notifications.push(first);
+        }
+        self.release_client.notify_one();
+        tokio::time::timeout(Duration::from_secs(3), &mut self.client_task)
+            .await
+            .expect("usage client connection deadline")
+            .expect("usage client task")
+            .expect("usage client connection");
+        notifications.extend(std::iter::from_fn(|| self.notifications_rx.try_recv().ok()));
+        self.agent_task.abort();
+        drop((&mut self.agent_task).await);
+        notifications
+    }
+}
+
 /// Publish one usage delta through a real ACP connection and return the
 /// extension notifications the client received.
 async fn published_usage_updates(session_model: &str, response: LLMResponse) -> Vec<acp::AgentNotification> {
-    // Provider registration and the session archive directory are process
-    // globals, so these tests serialize with the other prompt/provider tests.
-    let _history_test_guard = lock_history_test_guard().await;
-    let session_dir = TempDir::new().expect("temporary ACP session archive directory");
-    let _session_dir_guard = EnvGuard::set(SESSION_DIR_ENV, session_dir.path());
-    let _test_lock = PROMPT_PROVIDER_TEST_LOCK.lock().await;
-
-    let workspace = TempDir::new().expect("usage profile workspace");
-    let vt_config = DiapasonConfig {
-        custom_providers: vec![wire_provider()],
-        ..DiapasonConfig::default()
-    };
-    let startup =
-        crate::zed::session::prepare_acp_agent_startup(&wire_core_config(workspace.path()), &vt_config, None, true)
-            .await
-            .expect("prepare ACP launch with the wire custom provider");
-    let agent = Arc::new(
-        crate::zed::session::create_acp_agent(startup)
-            .await
-            .expect("create ACP wire usage agent"),
-    );
-
-    let (agent_channel, client_channel) = Channel::duplex();
-    let (notifications_tx, mut notifications_rx) = mpsc::unbounded_channel();
-    let agent_ready = Arc::new(Notify::new());
-    let release_client = Arc::new(Notify::new());
-
-    let agent_connection = install_handlers(Agent.builder().name("diapason-usage-profile-test"), Arc::clone(&agent))
-        .connect_with(agent_channel, {
-            let agent = Arc::clone(&agent);
-            let agent_ready = Arc::clone(&agent_ready);
-            async move |cx: ConnectionTo<Client>| {
-                agent.attach_client(crate::zed::connection::ConnectionHandle::new(cx));
-                agent_ready.notify_one();
-                std::future::pending::<agent_client_protocol::Result<()>>().await
-            }
-        });
-    let mut agent_task = tokio::spawn(agent_connection);
-
-    let client_connection = Client
-        .builder()
-        .on_receive_notification(
-            async move |notification: acp::AgentNotification, _cx| {
-                drop(notifications_tx.send(notification));
-                Ok(())
-            },
-            on_receive_notification!(),
-        )
-        .connect_with(client_channel, {
-            let release_client = Arc::clone(&release_client);
-            async move |_cx: ConnectionTo<Agent>| {
-                release_client.notified().await;
-                Ok(())
-            }
-        });
-    let client_task = tokio::spawn(client_connection);
-    wait_for_agent_attachment(&agent_ready, &mut agent_task).await;
-
-    agent.publish_lody_usage(
-        &acp::SessionId::new(Arc::from("session-usage-profile")),
-        WIRE_PROVIDER,
-        session_model,
-        &response,
-    );
-    // Wait for the usage notification before releasing the client connection:
-    // closing it first can drop the update before the handler forwards it.
-    let first = tokio::time::timeout(Duration::from_secs(3), notifications_rx.recv())
-        .await
-        .expect("usage notification deadline")
-        .expect("usage notification channel");
-    release_client.notify_one();
-
-    tokio::time::timeout(Duration::from_secs(3), client_task)
-        .await
-        .expect("usage client connection deadline")
-        .expect("usage client task")
-        .expect("usage client connection");
-    agent_task.abort();
-    drop(agent_task.await);
-
-    let mut notifications = vec![first];
-    notifications.extend(std::iter::from_fn(|| notifications_rx.try_recv().ok()));
-    notifications
+    let mut connection = connect_usage_connection("diapason-usage-profile-test", None).await;
+    connection.publish("session-usage-profile", session_model, &response);
+    connection.finish(true).await
 }
 
 /// Interval the injected usage-publication clock reports, in milliseconds.
@@ -199,9 +257,7 @@ const USAGE_CLOCK_STEP_MS: u64 = 275;
 /// Client state and expected outcome for one clocked publication case.
 #[derive(Clone, Copy)]
 enum ClockedOutcome {
-    /// The client stays connected and receives the usage update.
     Delivered,
-    /// The client stays connected, but the response carries no usage.
     NoUsage,
 }
 
@@ -214,96 +270,15 @@ enum ClockedOutcome {
 /// reads; it is covered by `lody_usage::tests` because a duplex peer cannot be
 /// made to reject a notification from this harness.
 async fn clocked_publication(response: LLMResponse, outcome: ClockedOutcome) -> (Vec<acp::AgentNotification>, String) {
-    // Provider registration and the session archive directory are process
-    // globals, so these tests serialize with the other prompt/provider tests.
-    let _history_test_guard = lock_history_test_guard().await;
-    let session_dir = TempDir::new().expect("temporary ACP session archive directory");
-    let _session_dir_guard = EnvGuard::set(SESSION_DIR_ENV, session_dir.path());
-    let _test_lock = PROMPT_PROVIDER_TEST_LOCK.lock().await;
-
-    let workspace = TempDir::new().expect("clocked usage workspace");
-    let vt_config = DiapasonConfig {
-        custom_providers: vec![wire_provider()],
-        ..DiapasonConfig::default()
-    };
-    let startup =
-        crate::zed::session::prepare_acp_agent_startup(&wire_core_config(workspace.path()), &vt_config, None, true)
-            .await
-            .expect("prepare ACP launch with the wire custom provider");
-    let mut agent = crate::zed::session::create_acp_agent(startup)
-        .await
-        .expect("create ACP wire usage agent");
-    agent.set_publication_clock(Arc::new(SteppedPublicationClock::new(Duration::from_millis(USAGE_CLOCK_STEP_MS))));
-    let agent = Arc::new(agent);
-
-    let (agent_channel, client_channel) = Channel::duplex();
-    let (notifications_tx, mut notifications_rx) = mpsc::unbounded_channel();
-    let agent_ready = Arc::new(Notify::new());
-    let release_client = Arc::new(Notify::new());
-
-    let agent_connection = install_handlers(Agent.builder().name("diapason-usage-clock-test"), Arc::clone(&agent))
-        .connect_with(agent_channel, {
-            let agent = Arc::clone(&agent);
-            let agent_ready = Arc::clone(&agent_ready);
-            async move |cx: ConnectionTo<Client>| {
-                agent.attach_client(crate::zed::connection::ConnectionHandle::new(cx));
-                agent_ready.notify_one();
-                std::future::pending::<agent_client_protocol::Result<()>>().await
-            }
-        });
-    let mut agent_task = tokio::spawn(agent_connection);
-
-    let client_connection = Client
-        .builder()
-        .on_receive_notification(
-            async move |notification: acp::AgentNotification, _cx| {
-                drop(notifications_tx.send(notification));
-                Ok(())
-            },
-            on_receive_notification!(),
-        )
-        .connect_with(client_channel, {
-            let release_client = Arc::clone(&release_client);
-            async move |_cx: ConnectionTo<Agent>| {
-                release_client.notified().await;
-                Ok(())
-            }
-        });
-    let client_task = tokio::spawn(client_connection);
-    wait_for_agent_attachment(&agent_ready, &mut agent_task).await;
-
+    let mut connection =
+        connect_usage_connection("diapason-usage-clock-test", Some(Duration::from_millis(USAGE_CLOCK_STEP_MS))).await;
     let trace = TraceCapture::default();
     {
         let _guard = tracing::subscriber::set_default(Registry::default().with(trace.clone()));
-        agent.publish_lody_usage(
-            &acp::SessionId::new(Arc::from("session-usage-clock")),
-            WIRE_PROVIDER,
-            WIRE_MODEL,
-            &response,
-        );
+        connection.publish("session-usage-clock", WIRE_MODEL, &response);
     }
 
-    let mut notifications = Vec::new();
-    if matches!(outcome, ClockedOutcome::Delivered) {
-        // Wait for the usage notification before releasing the client
-        // connection: closing it first can drop the update.
-        let first = tokio::time::timeout(Duration::from_secs(3), notifications_rx.recv())
-            .await
-            .expect("usage notification deadline")
-            .expect("usage notification channel");
-        notifications.push(first);
-    }
-    release_client.notify_one();
-    tokio::time::timeout(Duration::from_secs(3), client_task)
-        .await
-        .expect("usage client connection deadline")
-        .expect("usage client task")
-        .expect("usage client connection");
-    notifications.extend(std::iter::from_fn(|| notifications_rx.try_recv().ok()));
-
-    agent_task.abort();
-    drop(agent_task.await);
-
+    let notifications = connection.finish(matches!(outcome, ClockedOutcome::Delivered)).await;
     let captured = trace.0.lock().expect("trace capture lock").join("\n");
     (notifications, captured)
 }
@@ -320,9 +295,7 @@ async fn clocked_publication_reports_the_injected_elapsed_on_success() {
         ..LLMResponse::new(WIRE_MODEL, "answer")
     };
 
-    // The duplex harness future is large enough to trip `large_futures`; pin it
-    // on the heap rather than growing the test's stack frame.
-    let (notifications, captured) = Box::pin(clocked_publication(response, ClockedOutcome::Delivered)).await;
+    let (notifications, captured) = clocked_publication(response, ClockedOutcome::Delivered).await;
     let update = usage_update(&notifications);
 
     assert_eq!(update["usage"]["inputTokens"], 7);
@@ -338,7 +311,7 @@ async fn clocked_publication_reports_the_injected_elapsed_on_success() {
 async fn clocked_publication_reports_the_injected_elapsed_without_usage() {
     let response = LLMResponse::new(WIRE_MODEL, "answer");
 
-    let (notifications, captured) = Box::pin(clocked_publication(response, ClockedOutcome::NoUsage)).await;
+    let (notifications, captured) = clocked_publication(response, ClockedOutcome::NoUsage).await;
 
     assert!(notifications.is_empty(), "a response without usage publishes nothing: {notifications:?}");
     assert!(
@@ -406,9 +379,7 @@ async fn session_model_selects_the_reported_profile_and_pricing(
         ..LLMResponse::default()
     };
 
-    // The duplex harness future is large enough to trip `large_futures`; pin it
-    // on the heap rather than growing the test's stack frame.
-    let notifications = Box::pin(published_usage_updates(session_model, response)).await;
+    let notifications = published_usage_updates(session_model, response).await;
     let update = usage_update(&notifications);
 
     assert_eq!(update["sessionId"], "session-usage-profile");
