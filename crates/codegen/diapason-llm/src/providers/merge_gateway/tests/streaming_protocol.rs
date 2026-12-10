@@ -225,6 +225,15 @@ async fn native_stream_fallback_restart_discards_previous_snapshot() {
         })
         .collect::<String>();
     assert_eq!(text, "new", "events: {events:?}");
+    assert!(
+        !events.iter().any(|event| matches!(
+            event,
+            NormalizedStreamEvent::ToolCallStart { call_id, .. }
+                | NormalizedStreamEvent::ToolCallDelta { call_id, .. }
+                if call_id == "call_old"
+        )),
+        "the discarded snapshot must not emit tool-call events: {events:?}"
+    );
     assert!(matches!(
         events.last(),
         Some(NormalizedStreamEvent::Done { response })

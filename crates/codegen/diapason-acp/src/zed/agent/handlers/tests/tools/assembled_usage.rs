@@ -92,12 +92,7 @@ const ANTHROPIC_PROVIDER: &str = "anthropic-fixture";
 /// The usage chunk nests reasoning tokens under `completion_tokens_details`,
 /// which is where OpenAI-compatible providers report them. The assembled path
 /// must lift that detail into the notification rather than dropping it.
-const TERMINAL_USAGE_STREAM: &str = concat!(
-    "data: {\"id\":\"chatcmpl-baseten\",\"object\":\"chat.completion.chunk\",\"model\":\"baseten/usage\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"answer\"},\"finish_reason\":null}]}\n\n",
-    "data: {\"id\":\"chatcmpl-baseten\",\"object\":\"chat.completion.chunk\",\"model\":\"baseten/usage\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
-    "data: {\"id\":\"chatcmpl-baseten\",\"object\":\"chat.completion.chunk\",\"model\":\"baseten/usage\",\"choices\":[],\"usage\":{\"prompt_tokens\":13,\"completion_tokens\":5,\"total_tokens\":18,\"completion_tokens_details\":{\"reasoning_tokens\":3}}}\n\n",
-    "data: [DONE]\n\n",
-);
+const TERMINAL_USAGE_STREAM: &str = include_str!("assembled_usage/terminal_usage_stream.sse");
 
 /// Context window the fixture profile declares, in tokens.
 const BASETEN_CONTEXT_WINDOW: usize = 131_072;
@@ -121,11 +116,7 @@ const BASETEN_CACHE_READ_PER_MILLION: f64 = 0.3;
 /// separately under `prompt_tokens_details`. The ACP delta must publish that
 /// total unchanged while still surfacing the cache count and pricing the two
 /// token sets at their own rates.
-const OPENAI_CACHE_USAGE_STREAM: &str = concat!(
-    "data: {\"id\":\"chatcmpl-cache\",\"object\":\"chat.completion.chunk\",\"model\":\"baseten/usage\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"answer\"},\"finish_reason\":null}]}\n\n",
-    "data: {\"id\":\"chatcmpl-cache\",\"object\":\"chat.completion.chunk\",\"model\":\"baseten/usage\",\"choices\":[],\"usage\":{\"prompt_tokens\":29,\"completion_tokens\":8,\"total_tokens\":37,\"prompt_tokens_details\":{\"cached_tokens\":5}}}\n\n",
-    "data: [DONE]\n\n",
-);
+const OPENAI_CACHE_USAGE_STREAM: &str = include_str!("assembled_usage/openai_cache_usage_stream.sse");
 
 /// Anthropic Messages stream whose prompt count excludes the cached tokens.
 ///
@@ -133,22 +124,11 @@ const OPENAI_CACHE_USAGE_STREAM: &str = concat!(
 /// `message_delta` carries the completion count, which is where the wire
 /// format splits one turn's usage. The ACP delta must add the three input
 /// fields back into one total while still publishing each cache count.
-const ANTHROPIC_CACHE_USAGE_STREAM: &str = concat!(
-    "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_usage\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"anthropic-fixture/usage\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":21,\"output_tokens\":0,\"cache_read_input_tokens\":5,\"cache_creation_input_tokens\":3}}}\n\n",
-    "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
-    "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"answer\"}}\n\n",
-    "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
-    "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":21,\"output_tokens\":8}}\n\n",
-    "data: {\"type\":\"message_stop\"}\n\n",
-);
+const ANTHROPIC_CACHE_USAGE_STREAM: &str = include_str!("assembled_usage/anthropic_cache_usage_stream.sse");
 
 /// A provider stream that never reports usage, which is what an OpenAI-
 /// compatible origin does when it ignores `stream_options.include_usage`.
-const USAGE_FREE_STREAM: &str = concat!(
-    "data: {\"id\":\"chatcmpl-baseten\",\"object\":\"chat.completion.chunk\",\"model\":\"baseten/usage\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"answer\"},\"finish_reason\":null}]}\n\n",
-    "data: {\"id\":\"chatcmpl-baseten\",\"object\":\"chat.completion.chunk\",\"model\":\"baseten/usage\",\"choices\":[],\"finish_reason\":\"stop\"}\n\n",
-    "data: [DONE]\n\n",
-);
+const USAGE_FREE_STREAM: &str = include_str!("assembled_usage/usage_free_stream.sse");
 
 fn baseten_provider(base_url: &str) -> CustomProviderConfig {
     CustomProviderConfig {
