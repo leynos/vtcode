@@ -1,6 +1,6 @@
 //! Regression tests for `Usage` cache-metric fallbacks and unknown-metric handling.
 
-use super::Usage;
+use super::{InputTokenSemantics, Usage};
 
 #[test]
 fn cache_helpers_fall_back_to_cached_prompt_tokens() {
@@ -49,9 +49,9 @@ fn cache_hit_rate_uses_total_prompt_input_when_no_write_count_is_reported() {
 }
 
 #[test]
-fn cache_hit_rate_falls_back_to_cache_totals_when_reads_exceed_the_prompt() {
-    // A provider that reports cache reads outside `prompt_tokens` can send
-    // a prompt total below its own read count.
+fn cache_hit_rate_for_exclusive_input_adds_uncached_prompt_tokens() {
+    // An exclusive-input provider reports the prompt total without the cache
+    // counts, so the denominator is prompt plus reads plus writes.
     let usage = Usage {
         prompt_tokens: 10,
         completion_tokens: 5,
@@ -63,7 +63,23 @@ fn cache_hit_rate_falls_back_to_cache_totals_when_reads_exceed_the_prompt() {
         iterations: None,
     };
 
-    assert_eq!(usage.cache_hit_rate(), Some(70.0));
+    assert_eq!(usage.cache_hit_rate_for(InputTokenSemantics::Exclusive), Some(70.0 / 110.0 * 100.0));
+}
+
+#[test]
+fn cache_hit_rate_for_inclusive_input_uses_the_prompt_total() {
+    let usage = Usage {
+        prompt_tokens: 100,
+        completion_tokens: 20,
+        reasoning_output_tokens: None,
+        total_tokens: 120,
+        cached_prompt_tokens: Some(30),
+        cache_creation_tokens: None,
+        cache_read_tokens: None,
+        iterations: None,
+    };
+
+    assert_eq!(usage.cache_hit_rate_for(InputTokenSemantics::Inclusive), Some(30.0));
 }
 
 #[test]

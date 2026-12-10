@@ -53,6 +53,22 @@ pub enum BackendKind {
     MergeGateway,
 }
 
+/// How a provider counts prompt tokens when it also reports cache metrics.
+///
+/// OpenAI-compatible providers report an inclusive prompt count: the cached
+/// tokens are part of `prompt_tokens`. Anthropic Messages reports an exclusive
+/// count: the cache-read and cache-creation tokens are separate from the prompt
+/// total, so the full prompt input is their sum. Callers that need a rate from
+/// raw provider usage must say which shape they hold; guessing from the values
+/// understates the denominator for exclusive providers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputTokenSemantics {
+    /// `prompt_tokens` already includes the cache-read and cache-write tokens.
+    Inclusive,
+    /// `prompt_tokens` excludes the cache-read and cache-write tokens.
+    Exclusive,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 /// Token counts reported for one LLM response.
 pub struct Usage {
@@ -100,38 +116,39 @@ impl Usage {
         self.cache_creation_tokens.unwrap_or(0)
     }
 
-    /// Returns cache reads as a percentage of all reported cache activity.
     /// Share of the prompt input that the provider served from cache.
     ///
-    /// `prompt_tokens` is the total prompt input for the usage this crate
-    /// models, and the private `cache_savings_ratio` helper already reads it
-    /// that way, so the rate divides the cache reads by that total. Counting
-    /// only the cache reads and writes would report a turn that hit 30 of 100
-    /// prompt tokens as a 100% hit, because the 70 uncached tokens would never
-    /// enter the denominator.
-    ///
-    /// A provider that reports cached reads outside the prompt count can send a
-    /// prompt total smaller than its own read count. There the read-plus-write
-    /// total is the only denominator that cannot exceed 100%, so it is used as
-    /// the fallback.
+    /// This is the inclusive-provider form: `prompt_tokens` already contains
+    /// the cached tokens, so it is the denominator. A provider that reports
+    /// cache counts outside the prompt must use
+    /// [`Self::cache_hit_rate_for`] with [`InputTokenSemantics::Exclusive`];
+    /// inferring the shape from the values understates the denominator for a
+    /// turn whose prompt is smaller than its read count.
     #[inline]
     pub fn cache_hit_rate(&self) -> Option<f64> {
+        self.cache_hit_rate_for(InputTokenSemantics::Inclusive)
+    }
+
+    /// Share of the prompt input served from cache under explicit semantics.
+    ///
+    /// Inclusive usage divides the cache reads by `prompt_tokens`. Exclusive
+    /// usage adds the read and creation counts to the prompt total first, so a
+    /// turn that reported 10 uncached prompt tokens, 70 reads and 30 writes
+    /// reports 70 of 110 prompt tokens, about 63.64%, rather than 70%.
+    #[inline]
+    pub fn cache_hit_rate_for(&self, semantics: InputTokenSemantics) -> Option<f64> {
         if !self.has_any_cache_metrics() {
             return None;
         }
         let read = f64::from(self.cache_read_tokens_or_fallback());
         let creation = f64::from(self.cache_creation_tokens_or_zero());
-        let prompt = self.prompt_tokens as f64;
-        let total = if prompt > 0.0 && prompt >= read {
-            prompt
-        } else {
-            read + creation
+        let prompt = f64::from(self.prompt_tokens);
+        let total = match semantics {
+            InputTokenSemantics::Inclusive if prompt > 0.0 => prompt,
+            InputTokenSemantics::Inclusive => read + creation,
+            InputTokenSemantics::Exclusive => prompt + read + creation,
         };
-        if total > 0.0 {
-            Some((read / total) * 100.0)
-        } else {
-            None
-        }
+        (total > 0.0).then(|| (read / total) * 100.0)
     }
 
     #[inline]

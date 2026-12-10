@@ -128,6 +128,10 @@ impl ResolvedModel {
 pub struct ModelResolver;
 
 #[cfg(test)]
+#[path = "model_resolver/availability_tests.rs"]
+mod availability_tests;
+
+#[cfg(test)]
 #[path = "model_resolver/catalogue_tests.rs"]
 mod catalogue_tests;
 

@@ -454,9 +454,11 @@ fn merge_final_response_metadata(
     final_response: &Value,
     include_cached_prompt_metrics: bool,
 ) {
-    if let Some(usage) =
-        crate::providers::common::parse_usage_openai_format(final_response, include_cached_prompt_metrics)
-    {
+    if let Some(usage) = crate::providers::common::parse_usage_openai_format_for(
+        crate::providers::common::OpenAiUsageWireFormat::Responses,
+        final_response,
+        include_cached_prompt_metrics,
+    ) {
         response.usage = Some(usage);
     }
 

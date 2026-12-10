@@ -214,6 +214,11 @@ impl MergeGatewayProvider {
 
     pub(super) fn parse_native_usage(value: Option<&Value>) -> Option<Usage> {
         let usage = value?;
+        // A streamed chunk can carry `"usage": null` before the terminal
+        // object; treat that as no usage rather than zeroing reported counts.
+        if usage.is_null() {
+            return None;
+        }
         let prompt_tokens = usage
             .get("input_tokens")
             .or_else(|| usage.get("prompt_tokens"))

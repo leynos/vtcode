@@ -128,3 +128,26 @@ fn parse_cache_write_tokens_supports_chat_fallback_shape_and_metrics_gate() {
     );
     assert_eq!(parse_cache_write_tokens_from_usage(&json!({"input_tokens_details": {}}), true), None);
 }
+
+#[test]
+fn parse_responses_payload_prefers_responses_token_keys_over_chat_aliases() {
+    let response = json!({
+        "output": [{
+            "type": "message",
+            "content": [{"type": "output_text", "text": "answer"}]
+        }],
+        "usage": {
+            // A proxy can echo both spellings; this wire format reports the
+            // Responses names, so its counts must win over the Chat aliases.
+            "prompt_tokens": 10,
+            "completion_tokens": 2,
+            "input_tokens": 100,
+            "output_tokens": 20,
+            "total_tokens": 120
+        }
+    });
+
+    let parsed = parse_responses_payload(response, "gpt-5".to_string(), false).expect("payload should parse");
+    let usage = parsed.usage.expect("usage expected");
+    assert_eq!((usage.prompt_tokens, usage.completion_tokens, usage.total_tokens), (100, 20, 120));
+}

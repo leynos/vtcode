@@ -391,3 +391,120 @@ async fn chat_stream_captures_usage_from_a_frame_after_the_finish_reason() {
     assert_eq!(usage.completion_tokens, 6);
     assert_eq!(usage.reasoning_output_tokens, Some(4));
 }
+
+/// A single SSE frame below the 128,000-byte buffer limit still streams.
+///
+/// The reader refuses a frame only when the unprocessed buffer exceeds the
+/// limit, so the boundary must accept a large-but-legal frame and deliver its
+/// content intact.
+#[tokio::test]
+async fn chat_stream_accepts_a_frame_below_the_buffer_limit() {
+    const CONTENT_LEN: usize = 120_000;
+    let server = MockServer::start().await;
+    let provider = HuggingFaceProvider::from_config(
+        Some("test-key".to_string()),
+        Some("deepseek-ai/DeepSeek-V3".to_string()),
+        Some(server.uri()),
+        None,
+        None,
+        None,
+        None,
+    );
+
+    let content = "a".repeat(CONTENT_LEN);
+    let body = [
+        format!("data: {}\n\n", json!({"choices": [{"delta": {"content": content}}]})),
+        format!("data: {}\n\n", json!({"choices": [{"delta": {}, "finish_reason": "stop"}]})),
+        "data: [DONE]\n\n".to_string(),
+    ]
+    .concat();
+    assert!(body.len() < 128_000, "the fixture must stay below the buffer limit, got {} bytes", body.len());
+
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(body),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let mut stream = provider
+        .stream(LLMRequest {
+            model: "deepseek-ai/DeepSeek-V3".to_string(),
+            messages: vec![Message::user("hello".to_string())].into(),
+            ..Default::default()
+        })
+        .await
+        .expect("stream should start");
+
+    let mut text = String::new();
+    let mut completed = None;
+    while let Some(event) = stream.next().await {
+        match event.expect("a below-limit frame must not fail the stream") {
+            LLMStreamEvent::Token { delta } => text.push_str(&delta),
+            LLMStreamEvent::Completed { response } => completed = Some(response),
+            _ => {}
+        }
+    }
+
+    assert_eq!(text.len(), CONTENT_LEN);
+    assert_eq!(completed.expect("a completed event").content.as_deref().map(str::len), Some(CONTENT_LEN));
+}
+
+/// A frame above the 128,000-byte limit fails the stream instead of growing.
+#[tokio::test]
+async fn chat_stream_rejects_a_frame_above_the_buffer_limit() {
+    const CONTENT_LEN: usize = 130_000;
+    let server = MockServer::start().await;
+    let provider = HuggingFaceProvider::from_config(
+        Some("test-key".to_string()),
+        Some("deepseek-ai/DeepSeek-V3".to_string()),
+        Some(server.uri()),
+        None,
+        None,
+        None,
+        None,
+    );
+
+    let body = [
+        format!("data: {}\n\n", json!({"choices": [{"delta": {"content": "a".repeat(CONTENT_LEN)}}]})),
+        format!("data: {}\n\n", json!({"choices": [{"delta": {}, "finish_reason": "stop"}]})),
+        "data: [DONE]\n\n".to_string(),
+    ]
+    .concat();
+    assert!(body.len() > 128_000, "the fixture must exceed the buffer limit, got {} bytes", body.len());
+
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(body),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let mut stream = provider
+        .stream(LLMRequest {
+            model: "deepseek-ai/DeepSeek-V3".to_string(),
+            messages: vec![Message::user("hello".to_string())].into(),
+            ..Default::default()
+        })
+        .await
+        .expect("stream should start");
+
+    let mut error = None;
+    while let Some(event) = stream.next().await {
+        if let Err(err) = event {
+            error = Some(err);
+            break;
+        }
+    }
+
+    let error = error.expect("an over-limit frame must fail the stream");
+    assert!(error.to_string().contains("128KB"), "the failure must name the buffer limit, got {error}");
+}
