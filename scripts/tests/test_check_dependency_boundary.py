@@ -78,10 +78,13 @@ fn sample() {
     outer!(std::fmt::Debug, tokio::fs::read("x"));
     log!("std::fs::read", /* std::net */ std::fmt::Error);
 }
+macro_rules! read_bytes {
+    ($path:expr) => { std::fs::read($path) };
+}
 """
         self.assertEqual(
             import_errors(source, path),
-            [f"src/lib.rs:{line}: forbidden outward import" for line in (3, 4, 5)],
+            [f"src/lib.rs:{line}: forbidden outward import" for line in (3, 4, 5, 9)],
         )
 
     def test_disallow_application_build_scripts(self) -> None:
