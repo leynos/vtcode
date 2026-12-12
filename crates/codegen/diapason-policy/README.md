@@ -146,9 +146,12 @@ unit, `with` substitutions and expressions or queries nested 64 levels deep. The
 profile to test three synthetic containment cases.
 
 The Linux `worktree::observed_inside` helper checks literal relative targets
-and descendants from an assigned directory descriptor. Each call can inspect up
-to 1,024 entries across the whole request, with at most 32 path components and
-4,095 bytes per path. Exceeding a limit leaves containment unproven. The
+and descendants from an assigned directory descriptor. For nested working
+directories, `worktree::observed_from` binds a relative path to the effective
+directory descriptor using Linux `statx` mount and inode identities. The prefix
+counts towards both path limits. Each call can inspect up to 1,024 entries
+across the whole request, with at most 32 path components and 4,095 bytes per
+path. Exceeding a limit leaves containment unproven. The
 [example guide](../../../docs/guides/shell-policy-examples.md) describes the
 working directory assumption and the need for enforcement during execution.
 
