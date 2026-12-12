@@ -4,6 +4,26 @@ use super::*;
 use diapason_config::api_keys::resolve_credential_with_mode;
 use std::path::Path;
 
+/// Values that determine ACP prompt and tool request shaping for one turn.
+struct PromptRequestCapabilities {
+    supports_streaming: bool,
+    supports_tools: bool,
+    reasoning_effort: Option<ReasoningEffortLevel>,
+}
+
+fn snapshot_prompt_request_capabilities(
+    provider: &dyn LLMProvider,
+    model: &str,
+    configured_reasoning_effort: ReasoningEffortLevel,
+) -> PromptRequestCapabilities {
+    let capabilities = diapason_core::llm::provider::get_cached_capabilities(provider, model);
+    PromptRequestCapabilities {
+        supports_streaming: capabilities.streaming,
+        supports_tools: capabilities.tools,
+        reasoning_effort: capabilities.reasoning_effort.then_some(configured_reasoning_effort),
+    }
+}
+
 pub(super) fn create_prompt_provider_context(input: &PromptInput) -> Result<PromptProviderContext, SdkError> {
     let PromptInput { agent, args, session, .. } = input;
     let (provider_name, model, configured_reasoning_effort) = {
@@ -58,17 +78,15 @@ pub(super) fn create_prompt_provider_context(input: &PromptInput) -> Result<Prom
     };
     let provider = create_prompt_provider(&provider_name, config)
         .map_err(|error| SdkError::internal_error().data(error.to_string()))?;
-    let reasoning_effort = provider
-        .supports_reasoning_effort(&model)
-        .then_some(configured_reasoning_effort);
+    let capabilities = snapshot_prompt_request_capabilities(&*provider, &model, configured_reasoning_effort);
 
     Ok(PromptProviderContext {
-        supports_streaming: provider.supports_streaming(),
-        supports_tools: provider.supports_tools(&model),
+        supports_streaming: capabilities.supports_streaming,
+        supports_tools: capabilities.supports_tools,
         provider,
         runtime,
         model,
-        reasoning_effort,
+        reasoning_effort: capabilities.reasoning_effort,
     })
 }
 
@@ -179,6 +197,60 @@ fn resolve_api_key_for_provider(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn capability_provider(tools: bool, effort: bool) -> diapason_llm::providers::CustomProviderBackendRouter {
+        use diapason_config::core::{CustomProviderConfig, CustomProviderProfileConfig};
+
+        let profiles = [(
+            "shared-model".to_string(),
+            CustomProviderProfileConfig {
+                supports_tools: Some(tools),
+                supports_reasoning_effort: Some(effort),
+                ..Default::default()
+            },
+        )]
+        .into_iter()
+        .collect();
+        diapason_llm::providers::CustomProviderBackendRouter::from_config(
+            CustomProviderConfig {
+                name: "same-provider".to_string(),
+                display_name: "Same Provider".to_string(),
+                base_url: "https://llm.example/v1".to_string(),
+                model: "shared-model".to_string(),
+                models: vec!["shared-model".to_string()],
+                profiles,
+                ..Default::default()
+            },
+            None,
+            None,
+            "https://llm.example/v1".to_string(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+
+    #[rstest::rstest]
+    #[case(true)]
+    #[case(false)]
+    fn acp_prompt_snapshot_shapes_tools_and_reasoning_for_each_instance(#[case] first_has_tools: bool) {
+        let first = capability_provider(first_has_tools, !first_has_tools);
+        let second = capability_provider(!first_has_tools, first_has_tools);
+        for (provider, tools, effort) in [
+            (&first as &dyn LLMProvider, first_has_tools, !first_has_tools),
+            (&second as &dyn LLMProvider, !first_has_tools, first_has_tools),
+        ] {
+            let capabilities =
+                snapshot_prompt_request_capabilities(provider, "shared-model", ReasoningEffortLevel::Low);
+            let tool_state = PromptToolState::new(vec![], "primary".to_string(), capabilities.supports_tools);
+            assert_eq!(tool_state.tools_allowed, tools);
+            assert_eq!(capabilities.reasoning_effort, effort.then_some(ReasoningEffortLevel::Low));
+            assert!(capabilities.supports_streaming);
+        }
+    }
 
     #[test]
     fn resolves_configured_provider_key_from_session_workspace() {

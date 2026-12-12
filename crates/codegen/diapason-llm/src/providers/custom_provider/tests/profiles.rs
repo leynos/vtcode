@@ -175,3 +175,102 @@ fn anthropic_profile_accepts_turn_scoped_system_marker() {
         .validate_request(&request)
         .expect("custom Anthropic profile should accept native marker");
 }
+
+fn capability_router(tools: bool, reasoning: bool) -> CustomProviderBackendRouter {
+    let profiles = [
+        (
+            "shared-model".to_string(),
+            CustomProviderProfileConfig {
+                supports_tools: Some(tools),
+                supports_reasoning: Some(reasoning),
+                ..Default::default()
+            },
+        ),
+        (
+            "other-model".to_string(),
+            CustomProviderProfileConfig {
+                supports_tools: Some(!tools),
+                supports_reasoning: Some(!reasoning),
+                ..Default::default()
+            },
+        ),
+    ]
+    .into_iter()
+    .collect();
+    CustomProviderBackendRouter::from_config(
+        CustomProviderConfig {
+            name: "same-provider".to_string(),
+            display_name: "Same Provider".to_string(),
+            base_url: "https://llm.example/v1".to_string(),
+            model: "shared-model".to_string(),
+            models: vec!["shared-model".to_string(), "other-model".to_string()],
+            profiles,
+            ..Default::default()
+        },
+        None,
+        None,
+        "https://llm.example/v1".to_string(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+}
+
+#[rstest::rstest]
+#[case(true)]
+#[case(false)]
+fn capability_snapshots_respect_same_name_instances_in_both_orders(#[case] first_has_tools: bool) {
+    use crate::provider::get_cached_capabilities;
+
+    let first = capability_router(first_has_tools, !first_has_tools);
+    let second = capability_router(!first_has_tools, first_has_tools);
+    let first_caps = get_cached_capabilities(&first, "shared-model");
+    let second_caps = get_cached_capabilities(&second, "shared-model");
+    assert_eq!(first_caps.provider_name, second_caps.provider_name);
+    assert_eq!((first_caps.tools, first_caps.reasoning), (first_has_tools, !first_has_tools));
+    assert_eq!((second_caps.tools, second_caps.reasoning), (!first_has_tools, first_has_tools));
+    assert_eq!(get_cached_capabilities(&first, "shared-model").tools, first_has_tools);
+}
+
+#[test]
+fn capability_snapshots_respect_concurrent_same_name_instances() {
+    use crate::provider::get_cached_capabilities;
+    use std::sync::{Arc, Barrier};
+
+    let barrier = Arc::new(Barrier::new(2));
+    std::thread::scope(|scope| {
+        for (tools, reasoning) in [(true, false), (false, true)] {
+            let barrier = Arc::clone(&barrier);
+            scope.spawn(move || {
+                let provider = capability_router(tools, reasoning);
+                barrier.wait();
+                for _ in 0..32 {
+                    let caps = get_cached_capabilities(&provider, "shared-model");
+                    assert_eq!((caps.tools, caps.reasoning), (tools, reasoning));
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn capability_snapshots_follow_reloaded_configuration_and_model_switches() {
+    use crate::provider::get_cached_capabilities;
+
+    let original = capability_router(true, false);
+    let original_caps = get_cached_capabilities(&original, "shared-model");
+    assert_eq!((original_caps.tools, original_caps.reasoning), (true, false));
+    let switched = get_cached_capabilities(&original, "other-model");
+    assert_eq!((switched.tools, switched.reasoning), (false, true));
+    assert!(get_cached_capabilities(&original, "shared-model").tools);
+    drop(original);
+
+    let replacement = capability_router(false, true);
+    let replacement_caps = get_cached_capabilities(&replacement, "shared-model");
+    assert_eq!((replacement_caps.tools, replacement_caps.reasoning), (false, true));
+    let switched = get_cached_capabilities(&replacement, "other-model");
+    assert_eq!((switched.tools, switched.reasoning), (true, false));
+}
