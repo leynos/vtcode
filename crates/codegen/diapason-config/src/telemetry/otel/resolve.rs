@@ -390,7 +390,7 @@ fn disable_wins(
     #[case] managed_disabled: bool,
     #[case] sdk_disabled: &str,
     #[case] disabled: bool,
-) {
+) -> Result<()> {
     let env = snapshot(&[
         ("OTEL_SDK_DISABLED", sdk_disabled),
         ("OTEL_TRACES_EXPORTER", "otlp"),
@@ -398,11 +398,12 @@ fn disable_wins(
         ("OTEL_EXPORTER_OTLP_HEADERS", "auth=secret"),
     ]);
     let policy = OtelConstraints { disabled: managed_disabled, ..Default::default() };
-    let resolved = resolve_otel(json!({}), json!({"enabled": true}), &env, &policy, cli_disabled).unwrap();
+    let resolved = resolve_otel(json!({}), json!({"enabled": true}), &env, &policy, cli_disabled)?;
     assert_eq!(resolved.config().enabled, !disabled);
     assert_eq!(resolved.headers(OtelSignal::Traces).is_none(), disabled);
     assert!(resolved.headers(OtelSignal::Metrics).is_none());
     assert!(!format!("{resolved:?}").contains("secret"));
+    Ok(())
 }
 
 #[cfg(test)]
