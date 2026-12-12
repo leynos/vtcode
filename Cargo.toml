@@ -151,6 +151,7 @@ members = [
     "crates/codegen/diapason-policy",
     "crates/common/diapason-commons",
     "crates/common/diapason-exec-events",
+    "crates/common/diapason-telemetry",
     "crates/common/diapason-macros",
     "crates/common/diapason-utility-tool-specs",
     "crates/common/diapason-agent-plugins",
