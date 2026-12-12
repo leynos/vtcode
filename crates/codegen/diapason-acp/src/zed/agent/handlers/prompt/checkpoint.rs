@@ -98,6 +98,8 @@ pub(super) async fn require_session_checkpoint(
     session: &SessionHandle,
     boundary: &'static str,
 ) -> Result<(), SdkError> {
+    #[cfg(test)]
+    agent.checkpoint_pause.wait_at(boundary).await;
     if let Err(error) = agent.checkpoint_session_required(session).await {
         agent
             .recovery_metrics()
