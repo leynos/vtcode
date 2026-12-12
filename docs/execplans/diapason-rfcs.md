@@ -78,6 +78,10 @@ inconclusive allocator results.
   debug runs establish correctness only. The preceding startup and feature
   tests passed in both configurations (16 default, 23 enabled).
 - [ ] M4. Qualify forwarding budgets and cancellation under load.
+- [x] (2026-12-12 01:07Z) M5 historical report and paired analysis.
+  Nine synthetic tests passed. The review identified two missing controls,
+  single-agent measurements and CPU cost at the intended density. Both now have
+  regression tests. No allocator change or measurement claim follows.
 - [x] (2026-12-12 06:22Z) M3 presentation retirement. Removed terminal
   palette probing, startup theme activation and the dormant init chat launcher.
   All 163 selected tests passed, including eight migration and help checks.

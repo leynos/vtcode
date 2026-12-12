@@ -1,52 +1,30 @@
-# Allocator & Memory Behaviour
+# Allocator and memory behaviour
 
-Diapason runs a bursty, sparse workload: `Semaphore`-capped concurrency with
-`JoinSet` fans-out of many short-lived Tokio tasks, then workers go idle
-between bursts (tool batches, LLM streaming, subagents, periodic
-health/metrics). This pattern interacts badly with how some allocators return
-memory to the OS.
+## Which allocator is the baseline?
 
-## The problem
+The [packaging workflow](../../.github/workflows/build-linux-windows.yml)
+selects `allocator-jemalloc` for Linux GNU. Linux musl and Windows packages use
+the mimalloc default. The [binary selector](../../src/allocator.rs) gives
+profiling precedence over both. Exclude profiling from timing runs. A local
+default build on Linux does not reproduce the GNU release settings.
 
-For this workload, `mimalloc` (the default) and `glibc` hold RSS **flat near
-peak** after a burst instead of returning memory. The mechanism: tasks
-allocated on one worker thread are often stolen and dropped on another. In
-mimalloc v3, cross-thread frees land on the owning page's `xthread_free` list
-and are only reconciled by *future allocation activity*. When Tokio workers
-park between bursts, that activity never arrives, so the freed chunks stay
-stranded and RSS does not drop. See
-<https://pranitha.dev/posts/rust-and-memory-allocators/>.
+At revision `c800fb384` the lockfile selects tikv-jemallocator 0.6.1. Its sys
+crate configures the prefix `_rjem_` by default. The Linux binary exports an
+unprefixed `malloc_conf` containing profiling options. Verify the actual
+symbols, environment variable and effective settings on each linked artefact
+before drawing conclusions. In particular, support for background threads does
+not establish that a thread runs or purges pages.
 
-`jemalloc` avoids this only when its `background_thread` is active: it purges
-dirty pages on a decay timer (`dirty_decay_ms`/`muzzy_decay_ms`) independent of
-allocation activity.
+## Historical macOS observations
 
-## Allocator selection
+The report first recorded resident set size (RSS) at `998f101e2` and throughput
+at `e5f4b3d6d` on 9 July 2026. Those commits identify the reports. The exact
+measured revisions, hardware, allocator settings, worker counts and raw samples
+are unavailable in the report. Its Linux extrapolation came from an
+[external workload](https://pranitha.dev/posts/rust-and-memory-allocators/). No
+Linux Diapason comparison can be inferred from it.
 
-The default allocator is `mimalloc`. `tikv-jemalloc` is opt-in via the
-`allocator-jemalloc` feature:
-
-```bash
-# default: mimalloc
-cargo run --release --bin diapason -- bench-allocator
-
-# jemalloc (background-thread purging)
-cargo run --release --bin diapason --features allocator-jemalloc -- bench-allocator
-```
-
-- **Linux (containers / long-lived servers):** build with
-  `--features allocator-jemalloc`. `background_thread` is supported there, so
-  memory returns to the OS between bursts. Tune via `MALLOC_CONF` (
-  `background_thread:true, dirty_decay_ms:10000, muzzy_decay_ms:0`) before the
-  first allocation.
-- **macOS (dev):** keep the `mimalloc` default — it is lower-latency, and
-  jemalloc's `background_thread` is unsupported on this platform (it prints
-  `background_thread currently supports pthread only` and pins like mimalloc).
-
-## Allocation throughput trade-off (measured)
-
-`jemalloc` trades allocation speed for better memory behaviour. Measured on
-macOS (`cargo bench --bench allocator_throughput`, `release-fast`):
+The historical throughput run used the `release-fast` profile on macOS.
 
 | Benchmark                     | mimalloc | jemalloc | Delta                 |
 | ----------------------------- | -------- | -------- | --------------------- |
@@ -54,49 +32,27 @@ macOS (`cargo bench --bench allocator_throughput`, `release-fast`):
 | `alloc_free_4KB` (20k iters)  | 763 us   | 881 us   | jemalloc ~17% slower  |
 | `event_burst` 200x1000        | 23.0 ms  | 30.0 ms  | jemalloc ~30% slower  |
 
-So on macOS, switching to jemalloc would *hurt* allocation latency with no
-memory benefit (background_thread unsupported) — which is why `mimalloc` stays
-the default there. On Linux, jemalloc's memory reclamation is the win; the
-latency cost is the accepted trade for long-lived servers.
+The historical burst control ran two bursts of 20 events with 200 tasks per
+event and two seconds of requested idle time. The old sampler could delay the
+immediate reading by up to 60 seconds.
 
-## Measuring it
+| Allocator | Baseline MB | Final MB | Retained |
+| --------- | ----------- | -------- | -------- |
+| mimalloc  | 25.2        | 55.0     | +118%    |
+| jemalloc  | 24.8        | 44.9     | +81%     |
 
-Two tools, no provider/API key needed:
+## Reproducing the controls
 
-- **RSS / memory pinning** — `diapason bench-allocator` prints the active
-  allocator and a per-burst RSS trajectory (`peak_rss_mb`, `post_burst_mb`,
-  `post_idle_mb`, `retained_after_idle_mb`). The diagnostic signature is
-  `post_idle_mb` staying near `peak_rss_mb` (allocator not returning memory).
-- **Allocation throughput** — `cargo bench --bench allocator_throughput`
-  (optionally `--features allocator-jemalloc`) compares allocation speed of the
-  two allocators for small, large, and mixed event-shaped allocations.
+Run both controls against the same revision, toolchain, build profile and
+worker budget. These commands select the Linux GNU allocator feature.
 
-Measured on macOS (dev machine), identical `bench-allocator` workload (2 bursts
-x 20 events x 200 tasks, 2s idle):
+```sh
+cargo run --locked --release --bin diapason --features allocator-jemalloc -- bench-allocator
+cargo bench --locked --bench allocator_throughput --features allocator-jemalloc
+```
 
-| Allocator          | Baseline MB | Final MB | Retained | Note               |
-| ------------------ | ----------- | -------- | -------- | ------------------ |
-| mimalloc (default) | 25.2        | 55.0     | +118%    | pins               |
-| jemalloc           | 24.8        | 44.9     | +81%     | pins on macOS only |
-
-The jemalloc row was measured on macOS where `background_thread` is
-unsupported; on Linux the same build returns memory between bursts (per the
-article's container findings).
-
-## Implementation
-
-- Allocator selection lives in `src/allocator.rs` (a `mod allocator;` in
-  `src/main.rs`). `mimalloc` is the default; `allocator-jemalloc` swaps in
-  `tikv_jemallocator` (with the `background_threads` feature). The throughput
-  benchmark (`benches/allocator_throughput.rs`) uses the same selection so it
-  compares the active allocator, not the system default.
-- **Rust 1.93.0**: global allocators written in Rust can now safely use
-  `thread_local!` and `std::thread::current` without re-entrancy concerns. This
-  removes a previous limitation that could cause issues with Rust-based
-  allocators using thread-local storage.
-- RSS sampling lives in `diapason-commons::memory` (real values on macOS via
-  `mach_task_basic_info`, on Linux via `/proc/self/statm`) — unlike
-  `performance_profiler::get_memory_usage_mb`, which is Linux-only with a fake
-  macOS fallback.
-- The `bench-allocator` command is implemented in `src/cli/bench_allocator.rs`
-  and wired through `diapason_core::cli::args::BenchAllocatorArgs`.
+RSS includes shared pages and live session state. A single peak or idle reading
+cannot distinguish allocator retention from live allocations. The
+[allocator spike](../rfcs/rfc-0005-diapason-allocator-spike.md) requires paired
+realistic ACP replays, per-agent proportional set size, semantic equivalence
+and resource and latency checks before changing defaults.
