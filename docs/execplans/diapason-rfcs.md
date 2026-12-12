@@ -1,0 +1,137 @@
+# Deliver Diapason RFCs 0001–0005
+
+Status: IN PROGRESS
+
+Branch: `diapason-rfcs` and its descendants in the GitHub stack.
+
+## Purpose and context
+
+An operator should be able to run a headless session, explain why a tool
+requires review, follow its trace across a delegated turn and measure the cost
+of forwarding that turn. Today the presentation layer owns session behaviour,
+policy decisions are distributed and a memory reading cannot distinguish
+allocator retention from live session data. Replaying one fixed conversation
+through each change lets us detect lost work before interpreting faster times.
+
+## Conformance basis
+
+Use the five numbered RFCs in `docs/rfcs/`, the corresponding task lists in
+`docs/project/diapason-*-roadmap.md` and the two contracts in
+`docs/design/diapason-{shell-policy,observability}-design.md`. Each milestone
+below includes every non-deferred task in its named roadmap. The task lists
+remain the acceptance record. Record new evidence there before checking boxes.
+
+## Constraints
+
+Keep ThreadEvent as the runtime contract, preserve durable ordering and keep
+protocol stdout clean. Never execute a shell program to analyse it. Retain the
+existing authority during shadow evaluation. Only a reviewed migration with
+coverage evidence permits cutover. Keep the shared build queue and cache. Run
+gates sequentially and use locked Cargo and nextest. Preserve target-specific
+allocator defaults pending the paired experiment.
+
+## Tolerances
+
+Review each layer against its parent with
+`git diff --numstat HEAD^ HEAD -- . ':(exclude)docs/execplans/**'`. Count
+additions plus deletions. Classify Markdown as documentation, manifests,
+lockfiles, YAML and TOML as configuration, and all other files as code.
+Re-slice at 5,000 code, 2,000 configuration or 1,500 documentation lines per
+layer. Review renderer deletion separately by inventory because the UI crate
+alone has 211 tracked files. These are review thresholds for independently
+testable changes. No previous local plan covers this five-RFC migration.
+
+## Risks
+
+High impact and likely risks include incomplete Bash evidence, unbounded worker
+execution, accidental telemetry disclosure and lost browser turns. Require
+opaque effects, process limits, sentinel checks and a live pairing test
+respectively. Host noise is likely to obscure small resource changes. Reject
+inconclusive allocator results.
+
+## Progress
+
+- [x] (2026-12-12 00:42Z) Verified trunk c800fb384 and adopted the branch.
+- [ ] M1. Qualify policy dependencies, migrate decisions and audit routes.
+- [ ] M2. Export privacy-safe signals and verify collector parity.
+- [ ] M3. Deliver headless sessions and the WebMCP feature matrix.
+- [ ] M4. Qualify forwarding budgets and cancellation under load.
+- [ ] M5. Run the paired allocator experiment and record the decision.
+- [ ] Verify remote bases and heads and record remaining hosted checks.
+
+## Surprises & discoveries
+
+The checkout already contains five task-level roadmaps. Some historical links
+use vtcode crate paths. Resolve them against the current diapason packages. The
+toolchain and workspace declare Rust 1.93.0.
+
+## Decision log
+
+The user expressly authorised unattended implementation. Use the existing
+roadmap numbering inside each RFC. Deliver independently verifiable layers and
+keep measurement-dependent defaults unchanged until evidence exists.
+
+## Plan of work and milestones
+
+1. Begin with shell-policy 1.1.1–1.1.3. Parse bounded input with Brush and
+   evaluate a fixed Rego v1 module in a separate process. Kill and reap on
+   timeout. Freeze the existing decisions before importing rules. Implement the
+   graph and fixed reducer, test isolated generations and compare shadow
+   outcomes before guarded and authoritative dispatch. Audit all launch sites.
+2. Follow observability phases 1–7. Project typed events in exec-events,
+   own providers at process startup, and compare collected traces, logs and
+   metrics for retry, approval, delegation, cancellation and exporter failure.
+3. Inventory root commands and UI dependencies. Move shared session logic,
+   pairing and approvals before removing widgets and UI packaging. Check help,
+   ordinary usage, history and feature-disabled activation in subprocesses.
+4. Establish a fixed ACP replay before selecting workers. Report the launcher
+   budget, bound work before admission and compare byte and item occupancy,
+   stream order, cancellation and durable completion across worker counts.
+5. Allocate at most eight active hours to the allocator spike. Preregister
+   candidates, host limits and decision thresholds before sampling. Run the
+   restored benchmark on identical releases, archive paired raw measurements
+   and decide against RFC 0005 section 3.3. Retain defaults on uncertainty.
+
+## Verification plan
+
+Model a request as a finite set of reachable effects and each restriction as an
+intersection of allowed actions. Adding a restriction must never expand the
+intersection. Denial dominates approval. Use Verus for the set lemma, Kani for
+bounded reducer branches and proptest for permutation invariance. Trust the OS
+confinement primitives and test their integration separately. Model concurrent
+queue admission in Stateright if interleavings affect ownership. Assert
+conservation of outstanding bytes through cancellation.
+
+Start each slice with a failing rstest or rstest-bdd scenario. Use Vidaimock
+for deterministic inference and physics tests, monotony for timing and insta
+for stable public projections. Compare semantic events with rich assertions.
+Exercise missing grants, unknown effects, canary content, slow consumers,
+disconnects and replay after restart. A passing finite corpus cannot establish
+shell soundness or arbitrary schedule coverage.
+
+## Concrete steps and acceptance
+
+From the repository root run `cargo fmt --all -- --check`, then
+`cargo clippy --locked -p diapason-policy --all-targets -- -D warnings` and
+`cargo nextest run --locked -p diapason-policy` for the first worker. Repeat
+with affected packages and both WebMCP feature states. Inspect
+`cargo tree --locked -p diapason -e features` for removed dependencies. Run
+`make fmt`, inspect churn, then `make check` before release. Verify each
+published layer using `gh stack view` and GitHub PR head and base data.
+
+## Idempotence and recovery
+
+Use fresh temporary fixtures per replay. Retry a failed worker only as a fresh
+request. Keep failed comparisons and raw measurements with the revision and
+toolchain. Revert a failed layer against its recorded parent, preserving user
+data and the last validated generation. Never replay a real tool action for
+shadow comparison.
+
+## Outcomes & retrospective
+
+Stack initialisation succeeded. Implementation and qualification remain open.
+
+## Revision note
+
+Initial plan ties the five existing task lists to shared verification and the
+ordered delivery milestones.
