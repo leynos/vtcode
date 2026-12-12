@@ -194,7 +194,7 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
             snapshots::handle_cleanup_snapshots_command(core_cfg, Some(max)).await?;
         }
         Commands::Init { force } => {
-            init::handle_init_command(&startup.workspace, force, false).await?;
+            init::handle_init_command(&startup.workspace, force).await?;
         }
         Commands::Config { command, output, global } => {
             config::handle_config_command(output.as_deref(), global, command, &startup.workspace).await?;

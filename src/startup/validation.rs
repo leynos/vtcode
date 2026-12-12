@@ -133,7 +133,7 @@ pub(super) fn validate_full_auto_configuration(config: &DiapasonConfig, workspac
 /// not a known built-in or configured custom provider. Without this, an invalid
 /// `--provider` value (or broken `[agent].provider` config) only surfaces deep
 /// inside session setup as an opaque "Failed to initialize provider client"
-/// report, after the terminal probe has already started.
+/// report.
 pub(super) fn validate_runtime_provider(config: &DiapasonConfig, provider: &str) -> Result<()> {
     let provider_key = provider.trim();
     if provider_key.is_empty() {

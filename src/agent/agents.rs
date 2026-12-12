@@ -131,13 +131,6 @@ pub(crate) async fn run_single_agent_loop(
     planning_entry_source: PlanningEntrySource,
     resume: Option<SessionContinuation>,
 ) -> Result<()> {
-    // The terminal palette probe was started during bootstrap to overlap
-    // with startup-context resolution.  Await it here so the probe's
-    // RawModeGuard restore completes before crossterm sets up the terminal
-    // (avoids a termios race).  In the common case the probe is already
-    // done and this returns immediately.
-    crate::agent::probe::await_terminal_palette_probe().await;
-
     let mut runtime_cfg = config.clone();
     if let Some(resume_session) = resume.as_ref() {
         apply_resume_runtime_overrides(&mut runtime_cfg, resume_session);

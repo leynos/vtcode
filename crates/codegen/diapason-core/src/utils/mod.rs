@@ -127,7 +127,6 @@ pub mod session_archive;
 pub mod session_debug;
 pub mod session_transcript_norm;
 pub mod style_helpers;
-pub mod terminal_colour_probe;
 pub mod tokens;
 pub mod tool_name_parsing;
 pub mod trace_writer;

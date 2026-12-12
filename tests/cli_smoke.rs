@@ -254,3 +254,56 @@ fn webmcp_exec_refuses_before_runtime() {
         .stdout("")
         .stderr(contains("--features webmcp"));
 }
+
+#[rstest::rstest]
+#[case(&["--theme", "ciapre-dark"])]
+#[case(&["--tick-rate", "250"])]
+#[case(&["-t", "1"])]
+#[case(&["--frame-rate=60"])]
+#[case(&["-f", "30"])]
+#[case(&["exec", "--show-file-diffs", "hello"])]
+#[case(&["acp", "standard", "--theme", "dark"])]
+fn retired_presentation_flags_fail_before_startup(#[case] args: &[&str]) {
+    let (home, mut cmd) = isolated_diapason_command();
+    std::fs::write(home.path().join("config.toml"), "invalid = [").expect("malformed workspace fixture");
+    let _assertion = cmd
+        .args(args)
+        .assert()
+        .failure()
+        .stdout("")
+        .stderr(contains("terminal UI option and has been removed"));
+    assert!(!home.path().join(".state").exists());
+}
+
+#[rstest::rstest]
+fn usage_omits_retired_presentation_options() {
+    let (_home, mut cmd) = isolated_diapason_command();
+    let output = cmd.arg("--help").output().expect("render help");
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).expect("UTF-8 help");
+    for option in ["--theme", "--frame-rate", "--tick-rate", "--show-file-diffs"] {
+        assert!(!text.contains(option), "obsolete option {option} in help");
+    }
+    assert!(text.contains("--no-colour"));
+}
+
+#[rstest::rstest]
+#[case("init")]
+#[case("init-project")]
+fn project_initialization_is_offline(#[case] command: &str) {
+    use predicates::prelude::PredicateBooleanExt;
+    let (home, mut cmd) = isolated_diapason_command();
+    let _assertion = cmd
+        .env_remove("OPENAI_API_KEY")
+        .env_remove("OPENROUTER_API_KEY")
+        .env_remove("ANTHROPIC_API_KEY")
+        .args(["--provider", "openai", command])
+        .assert()
+        .success()
+        .stdout(contains("\x1b").not())
+        .stderr(contains("API key").not());
+    if command == "init" {
+        assert!(home.path().join("AGENTS.md").is_file());
+        assert!(home.path().join("sgconfig.yml").is_file());
+    }
+}
