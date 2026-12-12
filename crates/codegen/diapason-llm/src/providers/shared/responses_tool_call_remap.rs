@@ -298,7 +298,7 @@ mod tests {
             }
 
             let correlations = correlate_streamed_function_calls(&final_calls, &streamed, true)
-                .map_err(TestCaseError::fail)?;
+                .map_err(|error| TestCaseError::fail(format!("{error:?}")))?;
             prop_assert_eq!(correlations.len(), streamed.len());
             let mut seen_final = vec![false; final_calls.len()];
             for correlation in correlations {
