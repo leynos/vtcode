@@ -170,7 +170,12 @@ async fn already_streamed_cancelled_draft_is_only_persisted() {
 #[tokio::test]
 async fn cancelled_draft_persists_when_publication_fails() {
     let harness = lifecycle_harness(Vec::new(), false).await;
-    let session_id = harness.agent.register_session().expect("register an ACP session");
+    let session_id = harness
+        .agent
+        .new_session(crate::acp::NewSessionRequest::new(harness.workspace.path()))
+        .await
+        .expect("open a durable ACP session without a client")
+        .session_id;
     let session = harness
         .agent
         .session_handle(&session_id)
