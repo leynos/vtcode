@@ -1,4 +1,4 @@
-//! Execute the documentation example on synthetic host facts, never filesystem operations.
+//! Check the documentation example against synthetic inputs and read-only Linux observations.
 
 use diapason_policy::{Decision, Effect, EffectId, Profiles, UnitResult, reduce_units};
 use regorus::Engine;
@@ -24,6 +24,11 @@ fn evaluate(graph: Value) -> Result<Value, Box<dyn std::error::Error + Send + Sy
 #[case(Some(Value::Null), Decision::Deny)]
 #[case(Some(json!("true")), Decision::Deny)]
 fn only_a_proven_target_set_avoids_denial(#[case] proof: Option<Value>, #[case] expected: Decision) {
+    assert_decision(proof, expected);
+}
+
+#[cfg(test)]
+fn assert_decision(proof: Option<Value>, expected: Decision) {
     let mut node = json!({"id":1, "operation":"delete", "recursive":true, "force":true});
     if let Some(proof) = proof {
         node["all_targets_inside_assigned_worktree"] = proof;
@@ -86,4 +91,49 @@ fn supervised_worker_accepts_the_documented_unit() {
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert_eq!(output.stdout, b"fixtures_valid\n");
     assert!(output.stderr.is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[rstest]
+#[case(&["build", "build/cache/item"], true)]
+#[case(&[], false)]
+#[case(&["."], false)]
+#[case(&["build/.."], false)]
+#[case(&["build", "../peer"], false)]
+#[case(&["build", "missing"], false)]
+#[case(&["linked/item"], false)]
+#[case(&["nested"], false)]
+#[case(&["/"], false)]
+fn observed_targets_feed_the_example(#[case] targets: &[&str], #[case] inside: bool) {
+    use std::fs;
+    use std::os::fd::AsFd;
+    use std::os::unix::fs::symlink;
+    let root = tempfile::tempdir().unwrap();
+    let peer = tempfile::tempdir().unwrap();
+    fs::create_dir_all(root.path().join("build/cache")).unwrap();
+    fs::write(root.path().join("build/cache/item"), b"fixture").unwrap();
+    fs::write(peer.path().join("item"), b"peer").unwrap();
+    fs::create_dir(root.path().join("nested")).unwrap();
+    symlink(peer.path(), root.path().join("linked")).unwrap();
+    symlink(peer.path().join("item"), root.path().join("nested/link")).unwrap();
+    let directory = fs::File::open(root.path()).unwrap();
+    let observed = diapason_policy::worktree::observed_inside(directory.as_fd(), targets);
+    assert_eq!(observed, inside);
+    assert_decision(Some(json!(observed)), if inside { Decision::Review } else { Decision::Deny });
+}
+
+#[cfg(target_os = "linux")]
+#[rstest]
+fn target_observation_expires_on_replacement_and_rejects_excess_work() {
+    use diapason_policy::worktree::observed_inside;
+    use std::os::fd::AsFd;
+    let root = tempfile::tempdir().unwrap();
+    let directory = std::fs::File::open(root.path()).unwrap();
+    let file = root.path().join("target");
+    std::fs::write(&file, b"fixture").unwrap();
+    assert!(observed_inside(directory.as_fd(), &["target"]));
+    assert!(!observed_inside(directory.as_fd(), &["target"; 1025]));
+    std::fs::rename(&file, root.path().join("before")).unwrap();
+    std::os::unix::fs::symlink("before", &file).unwrap();
+    assert!(!observed_inside(directory.as_fd(), &["target"]));
 }

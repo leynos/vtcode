@@ -338,6 +338,9 @@ design §§4–5 and §10; RFC 0001 §§4–5.
 - [ ] 4.1.9. Connect graph evidence to policy explanation and review.
   - See [design §6][design-6].
   - Requires 2.2.1 and 3.2.3.
+  - [x] Check literal worktree-relative deletion targets and descendants
+    through a trusted Linux directory descriptor in the example policy tests.
+    Shell expansion, session binding and live confinement remain open.
   - Deny known prohibited effects and require a review obligation for uncovered
     or opaque effects under the selected containment profile.
   - Success: users can inspect both possible branches and see which uncertainty
