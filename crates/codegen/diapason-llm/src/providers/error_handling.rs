@@ -224,6 +224,7 @@ pub(crate) const NO_RATE_LIMIT_HEADERS: RateLimitHeaderConfig = RateLimitHeaderC
     generated_tokens_limit_per_second: None,
     prompt_tokens: None,
     cached_prompt_tokens: None,
+    reset_dimension: None,
     reset_after_seconds: None,
 };
 
