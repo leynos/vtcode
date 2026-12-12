@@ -1,0 +1,25 @@
+[package]
+name = "diapason-policy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+brush-parser = "=0.5.0"
+monotony = "1.0"
+regorus = { version = "=0.13.0", default-features = false }
+wait-timeout = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
+[dev-dependencies]
+rstest.workspace = true
+pretty_assertions = "1"
+proptest = "1"
+insta = "1"
+
+[lints]
+workspace = true
