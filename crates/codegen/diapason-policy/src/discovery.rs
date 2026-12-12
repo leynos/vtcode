@@ -12,6 +12,8 @@ use std::num::NonZeroU64;
 /// The host chooses which roots to open. Omit an untrusted workspace entirely.
 /// Administrator roots must match a non-empty, host-pinned inventory exactly.
 pub enum Root<'a> {
+    /// Host-pinned product defaults eligible for explicit replacement.
+    Defaults(BorrowedFd<'a>, &'a BTreeSet<String>),
     /// Managed installation, directory and expected source digests.
     Administrator(NonZeroU64, BorrowedFd<'a>, &'a BTreeSet<String>),
     /// Account and its policies.d directory.
@@ -99,6 +101,7 @@ impl Candidates {
         let mut owners = BTreeMap::new();
         for root in roots {
             let (owner, directory, pins) = match *root {
+                Root::Defaults(fd, inventory) => (Owner::Default, fd, Some(inventory)),
                 Root::Administrator(id, fd, inventory) => (Owner::Administrator(id), fd, Some(inventory)),
                 Root::User(id, fd) => (Owner::User(id), fd, None),
                 Root::TrustedWorkspace(id, fd) => (Owner::Workspace(id), fd, None),
