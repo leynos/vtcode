@@ -95,16 +95,25 @@ async fn captured_custom_failures_and_no_call_prose_never_execute_and_allow_foll
 }
 
 #[tokio::test]
-#[ignore = "requires pinned VidaiMock 0.3.1 and validates paced no-call Responses physics"]
-async fn vidaimock_paced_reasoning_and_prose_with_tools_enabled_remain_non_executable() {
-    let vidaimock = RunningVidaiMock::start("trickled-stream.toml", "responses-physics")
-        .expect("start Responses VidaiMock fixture");
+async fn gateway_forwards_plain_prose_without_executing_tools() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/responses"))
+        .respond_with(responses_text_success("one two three four"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let times = check_no_call_gateway(format!("{}/responses", server.uri())).await;
+    assert!(!times.is_empty(), "the gateway must forward visible text");
+}
+
+async fn check_no_call_gateway(upstream_responses_url: String) -> Vec<Instant> {
     let paths = Arc::new(Mutex::new(Vec::new()));
     let attempts = Arc::new(AtomicUsize::new(0));
     let gateway = Router::new()
         .route("/responses", post(responses_gateway))
         .with_state(ResponsesGatewayState {
-            upstream_responses_url: vidaimock.responses_url.clone(),
+            upstream_responses_url,
             paths: Arc::clone(&paths),
             attempts: Arc::clone(&attempts),
             quota_failures: 0,
@@ -141,9 +150,18 @@ async fn vidaimock_paced_reasoning_and_prose_with_tools_enabled_remain_non_execu
         visible_text(&run.notifications).split_whitespace().collect::<Vec<_>>(),
         ["one", "two", "three", "four"]
     );
-    assert!(run.output_times.len() >= 4, "VidaiMock must emit paced prose chunks");
+    run.output_times
+}
+
+#[tokio::test]
+#[ignore = "requires pinned VidaiMock 0.3.1 and validates paced no-call Responses physics"]
+async fn vidaimock_paced_reasoning_and_prose_with_tools_enabled_remain_non_executable() {
+    let vidaimock = RunningVidaiMock::start("trickled-stream.toml", "responses-physics")
+        .expect("start Responses VidaiMock fixture");
+    let output_times = check_no_call_gateway(vidaimock.responses_url.clone()).await;
+    assert!(output_times.len() >= 4, "VidaiMock must emit paced prose chunks");
     assert!(
-        run.output_times
+        output_times
             .windows(2)
             .take(3)
             .all(|pair| pair[1].duration_since(pair[0]) >= Duration::from_millis(200)),
