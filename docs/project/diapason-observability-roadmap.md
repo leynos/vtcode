@@ -175,6 +175,8 @@ and workflow totals rely on them. See
     retry dimensions. SDK adapters still need instrumentation.
   - [x] Include OpenAI Responses WebSocket generation and HTTP fallback in
     the same attempt sequence, excluding non-generating warmups.
+  - [x] Verify physical HTTP and WebSocket span durations against the same
+    injected monotonic clock as the parent inference, including retries.
   - Record provider/model, safe transport outcome and attempt duration at the
     actual adapter call site.
   - Success: an outer task retry and a provider retry produce distinct

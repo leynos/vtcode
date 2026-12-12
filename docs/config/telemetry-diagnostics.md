@@ -77,8 +77,9 @@ transport failure and an unsuccessful HTTP status set a classified error
 without including the URL, headers or response text. For OpenAI Responses over
 WebSockets, each generation request runs from send through the terminal event
 or failure. A repeat generation or HTTP fallback shares the same attempt
-sequence. Handshakes, keepalives and warmups with `generate=false` do not
-count. Third-party SDK transports remain outside this coverage.
+sequence. Each attempt measures its own interval on the parent inference’s
+monotonic clock. Handshakes, keepalives and warmups with `generate=false` do
+not count. Third-party SDK transports remain outside this coverage.
 
 `diapason.retry.count` distinguishes `layer=provider` for additional sends
 within a call and `layer=agent` for a scheduled outer task backoff. A sampled

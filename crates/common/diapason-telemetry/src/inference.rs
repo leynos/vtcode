@@ -58,7 +58,8 @@ impl Identity {
     }
 }
 
-struct Measurement {
+struct Measurement<C> {
+    clock: Arc<C>,
     usage: crate::attempts::SharedUsage,
     identity: Identity,
     metrics: Option<Arc<Metrics>>,
@@ -70,8 +71,7 @@ struct Measurement {
 /// A scope-bound timer. Dropping an unfinished timer records abandonment.
 #[must_use]
 pub struct Inference<C: MonotonicClock = StdMonotonicClock> {
-    clock: C,
-    active: Option<Measurement>,
+    active: Option<Measurement<C>>,
 }
 
 impl Inference {
@@ -88,6 +88,7 @@ impl<C: MonotonicClock> Inference<C> {
             let span = trace.and_then(|trace| trace.inference(identity));
             (metrics.is_some() || span.is_some()).then(|| Measurement {
                 start: clock.now(),
+                clock: Arc::new(clock),
                 usage: Default::default(),
                 identity,
                 metrics,
@@ -95,15 +96,19 @@ impl<C: MonotonicClock> Inference<C> {
                 first: None,
             })
         });
-        Self { clock, active }
+        Self { active }
     }
 
     /// Capture a new per-dispatch context before polling the adapter.
-    pub fn attempts(&self) -> crate::AttemptScope {
+    pub fn attempts(&self) -> crate::AttemptScope
+    where
+        C: 'static,
+    {
         crate::AttemptScope::new(
             self.active.as_ref().and_then(|a| a.span.as_ref()),
             self.active.as_ref().and_then(|a| a.metrics.clone()),
             self.active.as_ref().map(|a| Arc::clone(&a.usage)),
+            self.active.as_ref().map(|a| a.clock.clone() as Arc<dyn MonotonicClock>),
         )
     }
 
@@ -112,7 +117,7 @@ impl<C: MonotonicClock> Inference<C> {
         if let Some(active) = &mut self.active
             && active.first.is_none()
         {
-            active.first = Some(self.clock.elapsed_since(active.start));
+            active.first = Some(active.clock.elapsed_since(active.start));
         }
     }
 
@@ -127,7 +132,7 @@ impl<C: MonotonicClock> Inference<C> {
 
     fn end(&mut self, outcome: Outcome) {
         if let Some(active) = self.active.take() {
-            let elapsed = self.clock.elapsed_since(active.start);
+            let elapsed = active.clock.elapsed_since(active.start);
             let summary = std::mem::take(&mut active.usage.lock().ledger).finish();
             if let Some(metrics) = active.metrics {
                 metrics.tokens.record(active.identity, &summary);
