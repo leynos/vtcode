@@ -33,7 +33,6 @@ workspace = true
 [workspace.dependencies]
 arboard = { version = "3.6.1", features = ["wayland-data-control"] }
 base64 = "0.23.0"
-crossterm = "0.29"
 schemars = "1.2"
 thiserror = "2.0.18"
 unicode-width = "0.2.0"
@@ -74,8 +73,6 @@ indexmap = { version = "2.13", features = ["serde"] }
 async-trait = "0.1.89"
 anstyle = "1.0"
 arc-swap = "1.9"
-ratatui = { version = "=0.30.2", default-features = false, features = ["crossterm", "layout-cache"] }
-ratatui-cheese = "0.7"
 toml = "1.0.6"
 sha2 = "0.11"
 anstyle-git = "1.1"
@@ -119,7 +116,6 @@ diapason-acp = { path = "crates/codegen/diapason-acp", version = "0.156.1" }
 diapason-auth = { path = "crates/codegen/diapason-auth", version = "0.156.1" }
 diapason-config = { path = "crates/codegen/diapason-config", version = "0.156.1" }
 diapason-core = { path = "crates/codegen/diapason-core", version = "0.156.1" }
-diapason-ui = { path = "crates/codegen/diapason-ui", version = "0.156.1" }
 diapason-indexer = { path = "crates/codegen/diapason-indexer", version = "0.156.1" }
 diapason-bash-runner = { path = "crates/codegen/diapason-bash-runner", version = "0.156.1" }
 diapason-exec-events = { path = "crates/common/diapason-exec-events", version = "0.156.1" }
@@ -169,14 +165,12 @@ members = [
     "crates/codegen/diapason-safety",
     "crates/codegen/diapason-memory",
     "crates/codegen/diapason-skills",
-    "crates/codegen/diapason-ui",
     "crates/codegen/diapason-webmcp",
     "crates/codegen/xtask",
 ]
 default-members = [
     ".",
     "crates/codegen/diapason-core",
-    "crates/codegen/diapason-ui",
 ]
 exclude = [
     "extensions/zed-extension",
@@ -189,7 +183,6 @@ diapason-acp = { path = "crates/codegen/diapason-acp" }
 diapason-auth = { path = "crates/codegen/diapason-auth" }
 diapason-config = { path = "crates/codegen/diapason-config" }
 diapason-core = { path = "crates/codegen/diapason-core" }
-diapason-ui = { path = "crates/codegen/diapason-ui" }
 diapason-indexer = { path = "crates/codegen/diapason-indexer" }
 diapason-bash-runner = { path = "crates/codegen/diapason-bash-runner" }
 diapason-exec-events = { path = "crates/common/diapason-exec-events" }
@@ -207,7 +200,7 @@ simdutf = { path = "patches/simdutf" }
 
 [workspace.lints]
 # Rust compiler lints
-rust.unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(tarpaulin)', 'cfg(feature, values("schema", "default", "tui"))'] }
+rust.unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(tarpaulin)', 'cfg(feature, values("schema", "default"))'] }
 rust.unused_extern_crates = "warn"
 rust.unused_import_braces = "warn"
 rust.unused_qualifications = "warn"
@@ -345,7 +338,7 @@ hotpath = { workspace = true, optional = true }
 
 
 [features]
-default = ["tool-chat", "desktop-notifications"]
+default = ["tool-chat"]
 webmcp = ["dep:diapason-webmcp"]
 tool-chat = []
 profiling = ["dep:hotpath", "hotpath/hotpath", "hotpath/hotpath-cpu", "hotpath/futures", "hotpath/tokio", "diapason-core/profiling"]

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Measure process startup without provider credentials. Use a release binary
-# when available; DIAPASON_BENCH_INTERACTIVE=1 enables the manual first-frame run.
+# Measure headless process startup without provider credentials. Use a release
+# binary when available.
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 binary="${DIAPASON_BIN:-${repo_root}/target/release/diapason}"
 runs="${DIAPASON_BENCH_RUNS:-5}"
@@ -26,8 +26,3 @@ measure() {
 echo "binary=$binary runs=$runs"
 measure version --version
 measure help --help
-
-if [[ "${DIAPASON_BENCH_INTERACTIVE:-0}" == "1" ]]; then
-    echo "interactive: stop after phase=first_ui_render"
-    DIAPASON_STARTUP_TRACE=1 "$binary"
-fi

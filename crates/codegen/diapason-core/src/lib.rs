@@ -220,13 +220,11 @@ pub mod shutdown;
 pub mod skills;
 pub mod subagents;
 pub mod telemetry;
-pub mod terminal_setup;
 pub mod tool_policy;
 pub mod tools;
 pub mod trace; // Agent Trace specification for AI code attribution
 pub mod turn_metadata; // Turn metadata for LLM requests (git context)
 pub mod types;
-pub mod ui;
 pub mod utils;
 mod zsh_exec_bridge;
 
@@ -358,7 +356,6 @@ pub use tools::registry::{
     ToolResilience, ToolSecurity, tool_groups,
 };
 pub use tools::{ToolRegistration, ToolRegistry};
-pub use ui::diff_renderer::DiffRenderer;
 pub use utils::diapasongitignore::initialize_diapason_gitignore;
 pub use utils::dot_config::{
     CacheConfig, DotConfig, DotManager, LifecycleHookApprovalRecord, ProviderConfigs, UiConfig, UserPreferences,

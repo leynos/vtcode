@@ -240,15 +240,13 @@ the harness never reports successful completion without confirmation.
 ### Blocked-turn recovery
 
 Every blocked turn publishes one non-empty deterministic assistant response
-through normal conversation history, the renderer, and
-`ThreadEvent::ItemCompleted` with `AgentMessage`, then emits the corresponding
-`turn.failed` event plus a first-class `turn.blocked` event with fuse counters.
-The turn result remains `Blocked`; publishing the handoff does not convert it
-to success or emit `turn.completed`. The TUI surfaces the block via a `Blocked`
-header badge, `Blocked • continue to retry…` footer hint, transcript banner, and
-`ActionRequired` terminal title; `ActivityState::Blocked`/`Recovery` drive
-those states while input stays enabled. Blocked-turn spool outputs are pinned
-until the blocker resolves so `continue`/`--resume` can still read them.
+through normal conversation history and `ThreadEvent::ItemCompleted` with
+`AgentMessage`, then emits the corresponding `turn.failed` event plus a
+first-class `turn.blocked` event with fuse counters. The turn result remains
+`Blocked`; publishing the handoff does not convert it to success or emit
+`turn.completed`. Headless clients receive the failure and blocked events
+through the thread event stream. Blocked-turn spool outputs are pinned until
+the blocker resolves so a resumed session can still read them.
 
 Blocked responses are reason-specific. A pending-verification response explains
 that inspection-only checks, link checks, and `git diff --check` do not clear
@@ -487,9 +485,9 @@ require their adapter to translate the calling session before dispatch:
   set names child tasks only and cannot prove background ownership. A
   background record requires `TaskOwner::Session` with a matching owner, or
   `TaskOwner::Workspace`.
-- `TaskOwner::Workspace` is the local workspace operator — the TUI, the CLI, or
-  a controller acting on a task it just created itself. It may address every
-  task the controller holds.
+- `TaskOwner::Workspace` is the local workspace operator — the CLI or a
+  controller acting on a task it just created itself. It may address every task
+  the controller holds.
 
 The provider tool executor is the adapter boundary for tool calls: it presents
 the invoking session's authority, or `TaskOwner::Workspace` when the tool runs

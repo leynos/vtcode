@@ -27,7 +27,7 @@ use crate::tools::request_response::{ToolCallRequest, ToolCallResponse};
 use crate::tools::safety_gateway::{SafetyContext, SafetyDecision, SafetyError as GatewaySafetyError};
 use crate::tools::unified_error::UnifiedErrorKind;
 use crate::tools::unified_error::UnifiedToolError;
-use crate::ui::search::fuzzy_match;
+use crate::utils::search::fuzzy_match;
 
 use super::assembly::public_tool_name_candidates;
 use super::execution_kernel;

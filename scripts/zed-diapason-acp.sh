@@ -24,4 +24,4 @@ exec "$REPO/target/debug/diapason" \
   --model gpt-oss:120b-cloud \
   --api-key-env OLLAMA_API_KEY \
   --enable-skills \
-  acp 2>>"$STDERR_FILE"
+  acp "$@" 2>>"$STDERR_FILE"

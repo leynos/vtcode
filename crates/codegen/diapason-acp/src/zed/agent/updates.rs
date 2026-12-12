@@ -8,7 +8,7 @@ use crate::zed::connection::ConnectionHandle;
 use crate::zed::constants::SESSION_WORKSPACE_RUNTIME_UNAVAILABLE_FAILURE;
 use anyhow::Result;
 use diapason_core::prompts::discover_prompt_templates;
-use diapason_core::ui::slash::visible_commands;
+use diapason_core::skills::{CommandSkillBackend, command_skill_specs};
 
 impl ZedAgent {
     pub(super) async fn send_update(
@@ -24,7 +24,6 @@ impl ZedAgent {
     }
 
     pub(super) async fn send_available_commands_update(&self, session_id: &acp::SessionId) -> Result<(), SdkError> {
-        let slash_commands = visible_commands();
         let workspace_runtime = self
             .session_handle(session_id)
             .map_err(|error| {
@@ -41,12 +40,16 @@ impl ZedAgent {
             .flatten()
             .map_or_else(|| self.config.workspace.clone(), |runtime| runtime.workspace_root.clone());
         let prompt_templates = discover_prompt_templates(&workspace).await;
-        let available_commands = build_available_commands(&slash_commands, &prompt_templates);
+        let skill_command_count = command_skill_specs()
+            .iter()
+            .filter(|spec| matches!(spec.backend, CommandSkillBackend::TraditionalSkill { .. }))
+            .count();
+        let available_commands = build_available_commands(&prompt_templates);
 
         tracing::debug!(
             session_id = %session_id,
             command_count = available_commands.len(),
-            slash_command_count = slash_commands.len(),
+            skill_command_count,
             template_count = prompt_templates.len(),
             "Sending available commands update to ACP client"
         );

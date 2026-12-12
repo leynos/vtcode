@@ -119,7 +119,19 @@ compares stdout with the explicit `--events` file and the persisted session. A
 manifest status of `completed` means the session closed. Use the outcome code
 to determine success.
 
-## Ownership before deletion
+## Headless builds
+
+Build the CLI and ACP adapter with `cargo build --locked -p diapason`. The
+workspace no longer contains `diapason-ui`. Remove `diapason-core/tui` from
+downstream feature lists. Both default and minimal builds include real PTY
+sessions for tools, with scrollback and output spooling. The browser adapter
+requires [the webmcp feature](webmcp.md).
+
+The `notify` command and scheduler can use the native desktop backend in builds
+with `--features desktop-notifications`. The default build omits that backend.
+External notification hooks retain their existing authorization requirements.
+
+## Runtime ownership
 
 - The binary owns startup, panic reporting, logging and progress.
   Keep approval on the existing authorized protocol path and fail closed when
@@ -128,13 +140,13 @@ to determine success.
   Exec accepts one prompt through the shared adapter and forwards its
   `ThreadEvent` stream. Pair again for another turn.
 - Core owns PTY execution, ANSI sanitization and plain unified diffs.
-  Separate these from terminal foreground takeover, keyboard enhancement, style
-  conversion, highlighted Markdown, theme and compatibility exports. Keep image
-  codecs when needed by protocols.
+  Tool previews and turn diffs retain their wire format. Protocol image
+  handling remains available. Core safety checks that need authorization
+  decline unconfirmed resource usage or return a model selection error without
+  reading the client's input stream.
 - The Ollama provider owns download and cancellation. Progress can use
   stderr without terminal events or raw mode.
-- Delete the UI crate, widget tests, benchmarks, screenshots and packaging
-  after the shared consumers have moved. The reusable renderer proposals in
+- The reusable renderer proposals in
   [#79](https://github.com/leynos/vtcode/issues/79) and
   [#80](https://github.com/leynos/vtcode/issues/80) are superseded for this
   product. Preserve useful lifecycle and event contracts. Observability should

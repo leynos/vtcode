@@ -11,6 +11,8 @@ Last reviewed: 2026-11-03
   and FAQ.
 - [Documentation Hub](README.md) - Main user/developer overview.
 - [User Guide](users-guide.md) - Links to canonical user setup and usage docs.
+- [CLI Command Reference](user-guide/commands.md) - Headless commands, tool
+  profiles, WebMCP, and scheduled tasks.
 - [Developer Guide](developers-guide.md) - Links to canonical architecture and
   contributor docs.
 - [0.157.0 release notes](releases/0.157.0.md) - Migration and ACP behaviour
@@ -20,10 +22,10 @@ Last reviewed: 2026-11-03
 - [Zen Alignment](harness/ZEN_ALIGNMENT.md) - Full all-19 principle mapping and
   rollout.
 - [Architecture](ARCHITECTURE.md) - System structure and crate boundaries.
-- [Headless runtime RFC](rfcs/rfc-0003-diapason-headless-runtime.md) - Proposed
-  complete TUI removal and default-off WebMCP for an ACP/CLI product.
-- [Headless runtime roadmap](project/diapason-headless-roadmap.md) - Phased
-  contract, deletion, dependency-closure, and migration tasks.
+- [Headless runtime RFC](rfcs/rfc-0003-diapason-headless-runtime.md) - Design
+  record for the implemented headless ACP/CLI runtime and optional WebMCP.
+- [Headless runtime roadmap](project/diapason-headless-roadmap.md) - Historical
+  implementation tracking for the headless runtime migration.
 - [Contributing](CONTRIBUTING.md) - Contribution workflow and standards.
 
 ## Core Domains
@@ -36,6 +38,8 @@ Last reviewed: 2026-11-03
   session behaviour.
 - [ACP Runtime Developer Guide](development/acp-runtime.md) - Runtime
   boundaries, persistence, provider policy, tools, and protocol updates.
+- [ACP Quick Reference](acp/ACP_QUICK_REFERENCE.md) - Current stdio server
+  contract and legacy client reference.
 - [ACP hot-path RFC](rfcs/rfc-0004-diapason-acp-hot-path.md) - Proposed
   evidence-led scheduling, initialization, and bounded forwarding changes.
 - [ACP hot-path roadmap](project/diapason-acp-hot-path-roadmap.md) - Measurable
@@ -59,7 +63,7 @@ Last reviewed: 2026-11-03
 - [Scheduled Tasks](user-guide/scheduled-tasks.md) - Reminder and durable
   scheduler flows.
 - [WebMCP Browser Bridge User Guide](user-guide/webmcp.md) - Connect a browser
-  editor to an active Diapason session or a bounded standalone workspace bridge.
+  editor to one active `exec` task or a bounded standalone workspace bridge.
 - [Planning Workflow](guides/planning-workflow.md) - `/plan`, review gate, plan
   handoff to build/auto agents.
 - [Permissions Guide](guides/permissions.md) - Granular agent permissions and
@@ -110,8 +114,6 @@ Last reviewed: 2026-11-03
 
 ## Module Documentation
 
-- [diapason-ui](modules/diapason_ui.md) - UI framework, design system, theme
-  registry.
 - [diapason-llm](modules/diapason_llm.md) - LLM provider abstraction and
   streaming.
 - [diapason-skills](modules/diapason_skills.md) - Skill discovery, loading, and

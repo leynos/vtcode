@@ -188,18 +188,11 @@ fn test_strip_preserves_text() {
 
 ## Common Mistakes
 
-### Don't embed ANSI in Ratatui
+### Avoid terminal control in plain text
 
 ```rust
-// BAD - Ratatui will render escape codes literally
-Span::raw("\x1b[31mError\x1b[0m")
-```
-
-### Use Ratatui styles instead
-
-```rust
-// GOOD
-Span::styled("Error", Style::default().fg(Color::Red))
+// Strip terminal control sequences before counting or returning plain text.
+let clean = strip_ansi(&captured_output);
 ```
 
 ### Don't count tokens with ANSI
