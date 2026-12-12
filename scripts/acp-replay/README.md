@@ -27,6 +27,12 @@ second per prompt and `--idle` to sample the first turn immediately and after
 process. They exclude tool children, shared provider overhead and cgroup
 totals. Missing memory counters remain unavailable.
 
+Use `--deny` to select the one-time refusal for the fixture listing. This
+scenario requires one matching permission request, a failed tool result with
+the user denial and no progress or file locations, then a second turn without a
+tool. Run cancellation separately. A successful listing without permission also
+fails the default scenario.
+
 The default is one process. Use `--agents 10` or `--agents 50` only within the
 experiment's host limits. Each process uses an isolated temporary home and
 workspace. Requests time out after 30 seconds with a 1 MiB frame limit, a 16
