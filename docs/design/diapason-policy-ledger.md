@@ -55,8 +55,8 @@ and
 - **Decision and order:** Tool permission policy and user/agent permission
   gates precede executor dispatch; command-policy rejection precedes sandbox
   planning. Permission defaults are registration/persisted-policy specific;
-  absent persisted tool entries default to `Prompt`. Exact command-rule dialect
-  and matching order are deferred to roadmap task 1.2.2.
+  absent persisted tool entries default to `Prompt`. See the
+  [compatibility cases](#compatibility-cases) for matcher order and defaults.
 - **Failure, persistence, cache:** Invalid command shapes and policy rejection
   return errors before dispatch. Sandbox planning/transform errors also return
   errors. Session approvals use `ToolPermissionCache` keys scoped by tool and,
@@ -297,13 +297,38 @@ sink and observes at its own emission site. The
 decide authorization. Propagation into spawned tasks and cross-process identity
 correlation remain unverified.
 
+## Compatibility cases
+
+The
+[shared cases](../../crates/codegen/diapason-policy/tests/fixtures/migration.jsonl)
+compare inventory denial precedence against the first matching token rule. The
+[core replay](../../crates/codegen/diapason-core/tests/legacy_policy_compatibility.rs)
+also covers all six environment variables, original configuration entries,
+comma splitting, empty patterns, invalid regexes and unrecognized policy files.
+The
+[comparison probe](../../crates/codegen/diapason-policy/README.md#compare-legacy-rules-offline)
+reports only source identities and fixed outcomes.
+
+The inventory matcher joins argv with spaces. The separate
+[agent checker](../../crates/codegen/diapason-core/src/tools/registry/shell_policy.rs)
+splits on double ampersand, double pipe and semicolon even inside quotes. It
+checks regexes before globs on each segment. Its no-match result only means
+this checker did not object. The tests also change patterns on a single checker
+to exercise cache invalidation. The structured parser retains quoted argument
+boundaries.
+
+The approval persistence tests check token and permission boundaries, legacy
+unscoped entries and workspace persistence in temporary configuration.
+
+```sh
+cargo nextest run --locked -p diapason --bin diapason \
+    -E 'test(shell_approval_prefix) | test(legacy_unscoped_shell_prefixes)'
+```
+
 ## Evidence limits and remaining unknowns
 
-- This is a static source/test-oracle inventory. Test names identify existing
-  assertions; none were run. No build, spike, or adversarial probe was run.
-- Exact command-rule dialect, first/deny ordering, malformed-pattern behaviour,
-  and environment precedence belong to roadmap task 1.2.2 and are not resolved
-  here.
+- The route inventory records source callsites. The compatibility replay
+  checks selected matchers independently of dispatch and sandbox enforcement.
 - The direct `AgentRunner` path is separately live in core source and shares
   registry execution, but complete dynamic reachability across embedders was
   not established. Delegated-child sandbox and event-context inheritance were
