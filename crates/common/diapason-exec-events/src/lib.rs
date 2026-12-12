@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub mod atif;
+pub mod projection;
 pub mod trace;
 
 /// Semantic version of the serialized event schema exported by this crate.
@@ -109,7 +110,8 @@ pub(crate) mod json {
 mod log_support {
     use log::Level;
 
-    use super::{EventEmitter, ThreadEvent, json};
+    use super::projection::project_event;
+    use super::{EventEmitter, ThreadEvent};
 
     /// Emits JSON serialized events to the `log` facade at the configured level.
     #[derive(Debug, Clone)]
@@ -133,9 +135,9 @@ mod log_support {
     impl EventEmitter for LogEmitter {
         fn emit(&mut self, event: &ThreadEvent) {
             if log::log_enabled!(self.level) {
-                match json::to_string(event) {
+                match serde_json::to_string(&project_event(event)) {
                     Ok(serialized) => log::log!(self.level, "{serialized}"),
-                    Err(err) => log::log!(self.level, "failed to serialize diapason exec event for logging: {err}"),
+                    Err(_) => log::log!(self.level, "failed to serialize safe diapason event projection"),
                 }
             }
         }
@@ -151,7 +153,8 @@ pub use log_support::PublicLogEmitter as LogEmitter;
 mod tracing_support {
     use tracing::Level;
 
-    use super::{EVENT_SCHEMA_VERSION, EventEmitter, ThreadEvent, VersionedThreadEvent};
+    use super::projection::{TELEMETRY_PROJECTION_SCHEMA_VERSION, project_event};
+    use super::{EventEmitter, ThreadEvent};
 
     /// Emits structured events as `tracing` events at the specified level.
     #[derive(Debug, Clone)]
@@ -174,42 +177,43 @@ mod tracing_support {
 
     impl EventEmitter for TracingEmitter {
         fn emit(&mut self, event: &ThreadEvent) {
+            let projected = project_event(event);
+            let event_kind = projected.event_kind.as_str();
+            let item_kind = projected.item_kind.map_or("none", |kind| kind.as_str());
+            let has_usage = projected.usage.is_some();
+            let input_tokens = projected.usage.map_or(0, |usage| usage.input_tokens);
+            let cached_input_tokens = projected.usage.map_or(0, |usage| usage.cached_input_tokens);
+            let cache_creation_tokens = projected.usage.map_or(0, |usage| usage.cache_creation_tokens);
+            let output_tokens = projected.usage.map_or(0, |usage| usage.output_tokens);
+            let has_duration = projected.duration_ms.is_some();
+            let duration_ms = projected.duration_ms.unwrap_or_default();
+
+            // Each tracing call site needs a static level. Keep one field allowlist.
+            macro_rules! emit_at {
+                ($level:expr) => {
+                    tracing::event!(
+                        target: "diapason_exec_events",
+                        $level,
+                        schema_version = TELEMETRY_PROJECTION_SCHEMA_VERSION,
+                        event_kind,
+                        item_kind,
+                        has_usage,
+                        input_tokens,
+                        cached_input_tokens,
+                        cache_creation_tokens,
+                        output_tokens,
+                        has_duration,
+                        duration_ms,
+                        "diapason_exec_event"
+                    )
+                };
+            }
             match self.level {
-                Level::TRACE => tracing::event!(
-                    target: "diapason_exec_events",
-                    Level::TRACE,
-                    schema_version = EVENT_SCHEMA_VERSION,
-                    event = ?VersionedThreadEvent::new(event.clone()),
-                    "diapason_exec_event"
-                ),
-                Level::DEBUG => tracing::event!(
-                    target: "diapason_exec_events",
-                    Level::DEBUG,
-                    schema_version = EVENT_SCHEMA_VERSION,
-                    event = ?VersionedThreadEvent::new(event.clone()),
-                    "diapason_exec_event"
-                ),
-                Level::INFO => tracing::event!(
-                    target: "diapason_exec_events",
-                    Level::INFO,
-                    schema_version = EVENT_SCHEMA_VERSION,
-                    event = ?VersionedThreadEvent::new(event.clone()),
-                    "diapason_exec_event"
-                ),
-                Level::WARN => tracing::event!(
-                    target: "diapason_exec_events",
-                    Level::WARN,
-                    schema_version = EVENT_SCHEMA_VERSION,
-                    event = ?VersionedThreadEvent::new(event.clone()),
-                    "diapason_exec_event"
-                ),
-                Level::ERROR => tracing::event!(
-                    target: "diapason_exec_events",
-                    Level::ERROR,
-                    schema_version = EVENT_SCHEMA_VERSION,
-                    event = ?VersionedThreadEvent::new(event.clone()),
-                    "diapason_exec_event"
-                ),
+                Level::TRACE => emit_at!(Level::TRACE),
+                Level::DEBUG => emit_at!(Level::DEBUG),
+                Level::INFO => emit_at!(Level::INFO),
+                Level::WARN => emit_at!(Level::WARN),
+                Level::ERROR => emit_at!(Level::ERROR),
             }
         }
     }
@@ -223,15 +227,18 @@ pub use tracing_support::PublicTracingEmitter as TracingEmitter;
 #[cfg(feature = "telemetry-otel")]
 mod otel_support {
     use opentelemetry::KeyValue;
-    use opentelemetry::trace::{Span, Status, Tracer};
+    use opentelemetry::trace::{Span, Tracer};
 
-    use super::{EventEmitter, ThreadEvent, ThreadItemDetails};
+    use super::projection::project_event;
+    use super::{EventEmitter, ThreadEvent};
 
-    /// Emits [`ThreadEvent`]s as OpenTelemetry spans and span events.
+    /// Emits the safe fields from [`ThreadEvent`] as OpenTelemetry spans.
     ///
-    /// Each `ThreadEvent` is recorded as an OTel span with attributes derived
-    /// from the event payload.  Harness events are attached as span events
-    /// with their own attributes (event kind, message, path, etc.).
+    /// This compatibility emitter has no host-supplied projection context, so
+    /// it records only static event/item discriminants, usage counts, and
+    /// numeric durations. It never exports event text, identifiers, paths,
+    /// arguments, or results. Use [`super::projection::ThreadEventProjection`]
+    /// when a complete versioned record with host metadata is required.
     ///
     /// # Usage
     ///
@@ -254,87 +261,34 @@ mod otel_support {
 
     impl<T: Tracer> EventEmitter for OtelEmitter<T> {
         fn emit(&mut self, event: &ThreadEvent) {
-            let span_name = match event {
-                ThreadEvent::ThreadStarted(_) => "thread.started",
-                ThreadEvent::ThreadCompleted(_) => "thread.completed",
-                ThreadEvent::ContextReset(_) => "context.reset",
-                ThreadEvent::TurnStarted(_) => "turn.started",
-                ThreadEvent::TurnCompleted(_) => "turn.completed",
-                ThreadEvent::TurnFailed(_) => "turn.failed",
-                ThreadEvent::ItemStarted(_) => "item.started",
-                ThreadEvent::ItemUpdated(_) => "item.updated",
-                ThreadEvent::ItemCompleted(_) => "item.completed",
-                ThreadEvent::Error(_) => "error",
-                _ => "event",
-            };
+            let projected = project_event(event);
+            let mut span = self.tracer.start(projected.event_kind.as_str());
+            span.set_attribute(KeyValue::new("diapason.event.kind", projected.event_kind.as_str()));
 
-            let mut span = self.tracer.start(span_name);
+            if let Some(item_kind) = projected.item_kind {
+                span.set_attribute(KeyValue::new("diapason.item.kind", item_kind.as_str()));
+            }
 
-            match event {
-                ThreadEvent::ThreadStarted(e) => {
-                    span.set_attribute(KeyValue::new("thread_id", e.thread_id.clone()));
-                }
-                ThreadEvent::ThreadCompleted(e) => {
-                    if let Some(ref cost) = e.total_cost_usd {
-                        span.set_attribute(KeyValue::new("total_cost_usd", cost.as_f64().unwrap_or(0.0)));
-                    }
-                    span.set_attribute(KeyValue::new(
-                        "input_tokens",
-                        i64::try_from(e.usage.input_tokens).unwrap_or(i64::MAX),
-                    ));
-                    span.set_attribute(KeyValue::new(
-                        "output_tokens",
-                        i64::try_from(e.usage.output_tokens).unwrap_or(i64::MAX),
-                    ));
-                    span.set_attribute(KeyValue::new("completion_subtype", e.subtype.as_str().to_string()));
-                }
-                ThreadEvent::ContextReset(e) => {
-                    span.set_attribute(KeyValue::new("thread_id", e.thread_id.clone()));
-                    span.set_attribute(KeyValue::new("turn_id", e.turn_id.clone()));
-                    span.set_attribute(KeyValue::new("plan_preserved", e.plan_preserved));
-                    span.set_attribute(KeyValue::new(
-                        "previous_context_usage_percent",
-                        e.previous_context_usage_percent as i64,
-                    ));
-                    span.set_attribute(KeyValue::new("tool_budget_reset", e.tool_budget_reset));
-                }
-                ThreadEvent::TurnCompleted(e) => {
-                    span.set_attribute(KeyValue::new(
-                        "turn_input_tokens",
-                        i64::try_from(e.usage.input_tokens).unwrap_or(i64::MAX),
-                    ));
-                    span.set_attribute(KeyValue::new(
-                        "turn_output_tokens",
-                        i64::try_from(e.usage.output_tokens).unwrap_or(i64::MAX),
-                    ));
-                }
-                ThreadEvent::ItemCompleted(e) => {
-                    if let ThreadItemDetails::Harness(harness) = &e.item.details {
-                        span.set_attribute(KeyValue::new("harness_event", format!("{:?}", harness.event)));
-                        if let Some(ref msg) = harness.message {
-                            span.set_attribute(KeyValue::new("harness_message", msg.clone()));
-                        }
-                        if let Some(ref path) = harness.path {
-                            span.set_attribute(KeyValue::new("harness_path", path.clone()));
-                        }
-                        if let Some(dur) = harness.duration_ms {
-                            span.set_attribute(KeyValue::new("duration_ms", i64::try_from(dur).unwrap_or(i64::MAX)));
-                        }
-                        let mut event_attrs = vec![KeyValue::new("event_kind", format!("{:?}", harness.event))];
-                        if let Some(ref msg) = harness.message {
-                            event_attrs.push(KeyValue::new("message", msg.clone()));
-                        }
-                        span.add_event("harness_event", event_attrs);
-                    }
-                }
-                ThreadEvent::Error(e) => {
-                    span.set_status(Status::Error { description: e.message.clone().into() });
-                    span.set_attribute(KeyValue::new("error_message", e.message.clone()));
-                }
-                _ => {}
+            if let Some(usage) = projected.usage {
+                set_count_attribute(&mut span, "diapason.usage.input_tokens", usage.input_tokens);
+                set_count_attribute(&mut span, "diapason.usage.cached_input_tokens", usage.cached_input_tokens);
+                set_count_attribute(&mut span, "diapason.usage.cache_creation_tokens", usage.cache_creation_tokens);
+                set_count_attribute(&mut span, "diapason.usage.output_tokens", usage.output_tokens);
+            }
+
+            if let Some(duration_ms) = projected.duration_ms {
+                set_count_attribute(&mut span, "diapason.duration_ms", duration_ms);
             }
 
             span.end();
+        }
+    }
+
+    fn set_count_attribute<T: Span>(span: &mut T, name: &'static str, value: u64) {
+        // OTel integer attributes are signed; omit values that cannot be
+        // represented rather than publishing a saturated, inaccurate count.
+        if let Ok(value) = i64::try_from(value) {
+            span.set_attribute(KeyValue::new(name, value));
         }
     }
 

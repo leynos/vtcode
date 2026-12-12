@@ -1,0 +1,23 @@
+[package]
+name = "diapason-telemetry"
+version.workspace = true
+edition = "2024"
+rust-version = "1.93.0"
+license = "MIT OR Apache-2.0"
+description = "Bounded observation of Diapason runtime events"
+
+[dependencies]
+anyhow.workspace = true
+bytebudget = "0.0.1-rc.1"
+diapason-exec-events.workspace = true
+parking_lot = "0.12"
+serde_json.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true
+proptest = "1"
+rstest.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true
