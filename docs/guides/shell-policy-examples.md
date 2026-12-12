@@ -98,12 +98,21 @@ this particular rule's scope.
 On Linux the
 [read-only observer](../../crates/codegen/diapason-policy/src/worktree.rs) can
 supply this fact in tests. It starts at an already assigned worktree descriptor
-with the command working directory at that root. Give it the complete list of
-expanded relative operands. It checks every target and descendant. Absolute
-paths, empty components, `.`, `..`, symlinks, mount crossings, special files
-and missing entries all leave containment unproven. This conservative subset
-also protects the root itself. A new check after a file becomes a symlink
-yields a denial. The observation does not keep a path from changing afterwards.
+and takes the complete list of expanded relative operands. Use
+`observed_inside` when the worktree root is the working directory. For a
+command launched from a subdirectory, `observed_from` also takes the host's
+working directory descriptor and its worktree-relative path. For example, for
+`rm -rf build` in `pkg`, the host supplies `pkg` and the operand `build`. The
+observer checks `pkg/build` from the assigned root. It matches the mount and
+inode of `pkg` against the working directory descriptor before and after the
+walk. A sibling checkout, a replaced directory or unavailable identity evidence
+leaves containment unproven.
+
+The observer checks every target and descendant. Absolute paths, empty
+components, `.`, `..`, symlinks, mount crossings, special files and missing
+entries all leave containment unproven. This conservative subset also protects
+the root itself. A new check after a file becomes a symlink yields a denial.
+The observation does not keep a path from changing afterwards.
 
 A production host would need to perform the following steps before relying on
 such a rule.
