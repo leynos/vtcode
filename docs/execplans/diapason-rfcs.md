@@ -184,6 +184,10 @@ inconclusive allocator results.
   lookup. Share one selection and apply limits after workspace filtering.
   Passed 263 CLI tests, 10 core archive tests, both independent process
   replays, decoded telemetry checks and four ACP flows.
+- [x] (2026-12-12 06:49Z) M3 authentication. Share URL classification
+  and cancellation outside the interactive adapter. Atomically retain the last
+  signal and phase and test exact cutoffs with Monotony. Clippy, 234 tests,
+  both resume flows, decoded telemetry and four ACP flows passed.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries

@@ -38,6 +38,9 @@ approval overlay
 - Keep headless errors and panic diagnostics on stderr. Install terminal
   recovery only for interactive sessions. File tracing and session error
   collection must work independently of terminal rendering.
+- `browser.rs` supplies URL classification and warnings. Keep the interactive
+  menu separate from CLI approval. `interrupt.rs` shares cancellation state
+  across adapters and measures signal intervals with a monotonic clock.
 - `session/` owns shared archive selection, provider overrides and primary
   agent resolution. Keep exec independent of the interactive setup modules. Use
   the same selected archive ID for debug logging and resume.

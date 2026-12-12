@@ -1,4 +1,4 @@
-use crate::agent::runloop::unified::state::CtrlCState;
+use crate::interrupt::CtrlCState;
 use anyhow::{Context, Result, anyhow};
 use diapason_auth::{
     AuthCallbackOutcome, AuthCodeCallbackServer, AuthCredentialsStoreMode, AuthStatus, OAuthCallbackPage,
@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Notify;
 
-use crate::agent::runloop::unified::url_guard::{UrlGuardPrompt, open_external_url};
+use crate::browser::{UrlGuardPrompt, open_external_url};
 use crate::codex_app_server::{
     CODEX_PROVIDER, CodexAccount, CodexAccountLoginCompleted, CodexAccountReadResponse, CodexAppServerClient,
     CodexLoginAccountResponse, CodexMcpServerStatus, ServerEvent, is_codex_cli_unavailable,
@@ -1037,7 +1037,7 @@ mod tests {
         clear_openai_login, clear_openrouter_login, cli_browser_open_approved, handle_login_command,
         resolve_openai_authorization_code, wait_for_callback_or_cancel,
     };
-    use crate::agent::runloop::unified::state::{CtrlCSignal, CtrlCState};
+    use crate::interrupt::{CtrlCSignal, CtrlCState};
     use anyhow::anyhow;
     use diapason_auth::{
         AuthCallbackOutcome, AuthCredentialsStoreMode, OpenAIAuthConfig, OpenAIChatGptSession, OpenAIResolvedAuth,
