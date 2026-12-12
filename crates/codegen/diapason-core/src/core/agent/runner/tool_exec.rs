@@ -854,3 +854,18 @@ impl AgentRunner {
         Ok(())
     }
 }
+
+/// Record a completed internal read through the production history path.
+/// Internal reads are deliberately absent from the public tool catalogue.
+#[cfg(test)]
+pub(super) fn record_internal_read(
+    runner: &AgentRunner,
+    runtime: &mut AgentRuntime,
+    args: &serde_json::Value,
+    result: serde_json::Value,
+) {
+    let recorder = &mut ExecEventRecorder::new("thread-read", None, None);
+    let name = crate::config::constants::tools::READ_FILE;
+    let item = resolve_tool_call_item(runtime, recorder, name, args, "call-read");
+    apply_tool_success(runner, runtime, recorder, "[single]", "call-read", name, args, &item, result, false);
+}
