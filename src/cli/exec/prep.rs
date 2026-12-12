@@ -39,6 +39,7 @@ pub enum ExecCommandKind {
     Resume {
         prompt_arg: Option<String>,
         session_id: Option<String>,
+        fork: bool,
         last: bool,
         all: bool,
     },
@@ -94,6 +95,7 @@ fn resolve_resume_command(resume: ExecResumeArgs, latest_exec_id: Option<&str>) 
             prompt_arg: resume.session_or_prompt,
             session_id: Some(latest_exec_id.context("Missing selection for exec resume --last")?.to_owned()),
             last: true,
+            fork: resume.fork,
             all: resume.all,
         });
     }
@@ -102,6 +104,7 @@ fn resolve_resume_command(resume: ExecResumeArgs, latest_exec_id: Option<&str>) 
         prompt_arg: resume.prompt,
         session_id: resume.session_or_prompt,
         last: false,
+        fork: resume.fork,
         all: resume.all,
     })
 }
@@ -209,17 +212,27 @@ pub(super) async fn prepare_exec_run(
     let reserved_archive_id = crate::main_helpers::runtime_archive_session_id();
 
     let (session_id, mut archive, thread_bootstrap) = if let Some(listing) = resume_listing {
+        let fork = matches!(&options.command, ExecCommandKind::Resume { fork: true, .. });
+        anyhow::ensure!(!fork || history_enabled, "Exec resume --fork requires session history persistence");
         if history_enabled {
-            let prepared = prepare_archived_session(
-                listing,
-                run_workspace.clone(),
-                metadata.clone(),
-                ArchivedSessionIntent::ResumeInPlace,
-                None,
-            )
-            .await
-            .context("Failed to prepare archived exec session")?;
-            (prepared.thread_id, Some(prepared.archive), prepared.bootstrap)
+            let intent = if fork {
+                ArchivedSessionIntent::ForkNewArchive { custom_suffix: None, summarize: false }
+            } else {
+                ArchivedSessionIntent::ResumeInPlace
+            };
+            let prepared =
+                prepare_archived_session(listing, run_workspace.clone(), metadata.clone(), intent, reserved_archive_id)
+                    .await
+                    .context("Failed to prepare archived exec session")?;
+            let mut bootstrap = prepared.bootstrap;
+            if fork {
+                // Inherit messages and skills, never the provider's live thread.
+                bootstrap.archive_listing = None;
+                if let Some(metadata) = &mut bootstrap.metadata {
+                    metadata.external_thread_id = None;
+                }
+            }
+            (prepared.thread_id, Some(prepared.archive), bootstrap)
         } else {
             let session_id = listing.identifier();
             let mut bootstrap = ThreadBootstrap::from_listing(listing);
@@ -459,11 +472,14 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::str::FromStr;
 
-    #[test]
-    fn resolve_resume_last_uses_first_positional_as_prompt() {
+    #[rstest::rstest]
+    #[case(true)]
+    #[case(false)]
+    fn resolve_resume_last_uses_first_positional_as_prompt(#[case] fork: bool) {
         let command = resolve_exec_command(
             Some(ExecSubcommand::Resume(ExecResumeArgs {
                 last: true,
+                fork,
                 all: false,
                 session_or_prompt: Some("continue".to_string()),
                 prompt: None,
@@ -479,8 +495,9 @@ mod tests {
                 last: true,
                 session_id: Some(ref id),
                 prompt_arg: Some(ref prompt),
+                fork: actual,
                 all: _,
-            } if prompt == "continue" && id == "session-1"
+            } if prompt == "continue" && id == "session-1" && actual == fork
         ));
     }
 
@@ -489,6 +506,7 @@ mod tests {
         let err = resolve_exec_command(
             Some(ExecSubcommand::Resume(ExecResumeArgs {
                 last: true,
+                fork: false,
                 all: false,
                 session_or_prompt: Some("continue".to_string()),
                 prompt: Some("extra".to_string()),
@@ -508,6 +526,7 @@ mod tests {
                 prompt_arg: None,
                 session_id: Some("session-1".to_string()),
                 last: false,
+                fork: false,
                 all: false,
             },
             true,

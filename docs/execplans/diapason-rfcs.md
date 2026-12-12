@@ -193,6 +193,11 @@ inconclusive allocator results.
   replace raw key entry with dialoguer. Verified hidden empty input in a
   pseudo-terminal with echo disabled. Clippy, all 2605 binary and CLI tests in
   the selected suites, resume, telemetry and four ACP replays passed.
+- [x] (2026-12-12 07:13Z) M3 headless forks. Added `exec resume --fork`
+  with parent linkage and a fresh provider thread. Fixed the fixture to
+  distinguish snapshot and event directories. The four ID and recency flows
+  preserved history and event order. Verified rejection with disabled history,
+  2606 binary and CLI tests, Clippy, decoded telemetry and four ACP flows.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
