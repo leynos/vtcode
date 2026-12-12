@@ -1,0 +1,74 @@
+//! Execute the documentation example on synthetic host facts, never filesystem operations.
+
+use diapason_policy::{Decision, Effect, EffectId, Profiles, UnitResult, reduce_units};
+use regorus::Engine;
+use rstest::rstest;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+fn evaluate(graph: Value) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
+    let mut engine = Engine::new();
+    engine.set_rego_v0(false);
+    engine.set_strict_builtin_errors(true);
+    let _package =
+        engine.add_policy("worktree_delete.rego".into(), include_str!("../examples/worktree_delete.rego").into())?;
+    engine.set_input_json(&json!({"graph":graph}).to_string())?;
+    let output = engine.eval_rule("data.diapason.units.worktree_delete.result".into())?;
+    Ok(serde_json::from_str(&output.to_string())?)
+}
+
+#[rstest]
+#[case(Some(json!(true)), Decision::Review)]
+#[case(Some(json!(false)), Decision::Deny)]
+#[case(None, Decision::Deny)]
+#[case(Some(Value::Null), Decision::Deny)]
+#[case(Some(json!("true")), Decision::Deny)]
+fn only_a_proven_target_set_avoids_denial(#[case] proof: Option<Value>, #[case] expected: Decision) {
+    let mut node = json!({"id":1, "operation":"delete", "recursive":true, "force":true});
+    if let Some(proof) = proof {
+        node["all_targets_inside_assigned_worktree"] = proof;
+    }
+    let result = evaluate(json!({"schema_version":2,"nodes":[node]})).expect("defined unit envelope");
+    let output = serde_json::to_vec(&result).expect("serialize envelope");
+    let effect = Effect::Known(EffectId::try_new(1).expect("nonzero ID"));
+    let unit = UnitResult { grants: &BTreeSet::new(), output: Some(&output) };
+    let reduction = reduce_units(&[effect], &[unit], Profiles::new(1));
+    pretty_assertions::assert_eq!(reduction.decision, expected);
+}
+
+#[rstest]
+fn denial_names_only_the_matching_effect() {
+    let output = evaluate(json!({"schema_version":2,"nodes":[
+        {"id":1,"operation":"delete","recursive":true,"force":false},
+        {"id":2,"operation":"delete","recursive":false,"force":true},
+        {"id":3,"operation":"delete","recursive":true,"force":true,"all_targets_inside_assigned_worktree":false},
+        {"id":4,"operation":"read","recursive":true,"force":true},
+        {"id":5,"operation":"delete","recursive":true,"force":true,"all_targets_inside_assigned_worktree":true}
+    ]}))
+    .expect("defined unit envelope");
+    pretty_assertions::assert_eq!(
+        output,
+        json!({"schema_version":1,"findings":[{
+            "kind":"deny","rule_id":"recursive-delete-worktree","node_ids":[3],
+            "reason_code":"worktree_containment_unproven"
+        }]})
+    );
+}
+
+#[rstest]
+fn guide_inputs_match_the_comparison_and_worktree_examples() {
+    let guide = include_str!("../../../../docs/guides/shell-policy-examples.md");
+    let mut samples = guide.split("```json\n").skip(1).map(|sample| {
+        let (input, _) = sample.split_once("\n```").expect("closed JSON fence");
+        serde_json::from_str::<Value>(input).expect("valid example")
+    });
+    let fixture = include_str!("fixtures/migration.jsonl")
+        .lines()
+        .nth(3)
+        .expect("fourth comparison case");
+    pretty_assertions::assert_eq!(samples.next(), Some(serde_json::from_str(fixture).expect("valid case")));
+    let input = samples.next().expect("worktree example");
+    let result = evaluate(input["graph"].clone()).expect("defined worktree policy");
+    assert_eq!(result["findings"][0]["kind"], "deny");
+    assert_eq!(result["findings"][0]["node_ids"], json!([3]));
+}
