@@ -204,6 +204,8 @@ does not yet grant workspace files authority. See design §7; RFC 0001 §§4–5
   - See [design §6][design-6].
   - [x] Replay a single Linux unit's synthetic fixtures in a supervised
     engine with semantic package checks and private data.
+  - [x] Check every parsed rule against the offline builtin profile before
+    running synthetic fixtures, including calls in unused rules.
   - Supply only that unit's modules/data and immutable host-built input.
   - Validate Rego v1, builtin profile, required result envelope, and execution
     limits against the pinned Regorus build.
