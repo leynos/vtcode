@@ -1,3 +1,5 @@
+//! Resolves runner continuation, verification and tracker ownership after a turn.
+//! Task setup configures this controller; orchestration supplies planner artefacts.
 use super::workspace_detection::infer_default_verify_commands;
 use anyhow::{Context, Result};
 use diapason_config::core::agent::{ContextResetMode, ContinuationPolicy};

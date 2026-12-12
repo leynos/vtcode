@@ -1,3 +1,5 @@
+//! Runs structured planner and evaluator requests and classifies their responses.
+//! Task setup enters this phase; continuation consumes the resulting plan and tracker.
 use super::AgentRunner;
 use super::continuation::VerificationResult;
 use super::evaluator_types::{EvaluatorResponse, GeneralizationNote, ScepticPanelAggregate, ScepticPanelEntry};
@@ -1135,6 +1137,39 @@ mod planner_parse_diagnostic_tests {
         assert!(error.contains("shape_excerpt="));
         assert!(!error.contains("PRIVATE_SECRET"));
         assert!(!error.contains("token-abc"));
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn request_id_sanitization_is_bounded_for_arbitrary_input(arbitrary in proptest::prelude::any::<String>()) {
+            if let Some(id) = safe_request_id(Some(&arbitrary)) {
+                proptest::prop_assert!(!id.is_empty());
+                proptest::prop_assert!(id.is_ascii());
+                proptest::prop_assert!(id.len() <= 128);
+                proptest::prop_assert!(!id.contains('\n'));
+            }
+            if !arbitrary.contains("PRIVATE_SECRET") {
+                let with_secret = format!("req\napi_key=PRIVATE_SECRET\n{arbitrary}");
+                let redacted = safe_request_id(Some(&with_secret)).expect("nonempty request ID");
+                proptest::prop_assert!(!redacted.contains("PRIVATE_SECRET"));
+            }
+        }
+
+        #[test]
+        fn response_shape_redacts_arbitrary_content(arbitrary in proptest::prelude::any::<String>()) {
+            let excerpt = super::safe_response_shape_excerpt(&arbitrary);
+            if arbitrary.is_empty() {
+                proptest::prop_assert!(excerpt.is_none());
+            } else {
+                let shape = excerpt.expect("nonempty content has a shape");
+                proptest::prop_assert!(shape.len() <= 96);
+                let without_newlines = shape.replace("\\n", "");
+                proptest::prop_assert!(without_newlines.chars().all(|ch| {
+                    matches!(ch, '{' | '}' | '[' | ']' | ':' | ',' | '"' | ' ' | '*')
+                }));
+                proptest::prop_assert!(!without_newlines.chars().any(char::is_alphanumeric));
+            }
+        }
     }
 
     proptest::proptest! {

@@ -159,21 +159,25 @@ impl ChildTerminalClassification {
     }
 
     pub(crate) fn from_failure(error: &anyhow::Error) -> Self {
-        let planning = error.chain().find_map(|cause| cause.downcast_ref::<PlanningDiagnostic>());
-        let provider = error.chain().any(|cause| cause.downcast_ref::<LLMError>().is_some());
-        if let Some(diagnostic) = planning {
-            match diagnostic.kind {
+        Self::failure_status(error).0
+    }
+
+    /// Classify once so the persisted class and projected message cannot drift.
+    fn failure_status(error: &anyhow::Error) -> (Self, &'static str) {
+        if let Some(diagnostic) = error.chain().find_map(|cause| cause.downcast_ref::<PlanningDiagnostic>()) {
+            let classification = match diagnostic.kind {
                 PlanningFailureKind::Empty => Self::PlanningEmpty,
                 PlanningFailureKind::Truncated => Self::PlanningTruncated,
                 PlanningFailureKind::MalformedJson => Self::PlanningMalformedJson,
                 PlanningFailureKind::SchemaMismatch => Self::PlanningSchemaMismatch,
                 PlanningFailureKind::ProviderTransport => Self::PlanningProviderTransport,
                 PlanningFailureKind::Io => Self::PlanningIo,
-            }
-        } else if provider {
-            Self::ProviderTransport
+            };
+            (classification, diagnostic.status_label())
+        } else if error.chain().any(|cause| cause.downcast_ref::<LLMError>().is_some()) {
+            (Self::ProviderTransport, "child execution failed: provider transport")
         } else {
-            Self::Unknown
+            (Self::Unknown, "child execution failed")
         }
     }
 }
@@ -217,17 +221,8 @@ impl ChildRecord {
             Err(error) => {
                 self.status = SubagentStatus::Failed;
                 self.summary = None;
-                let planning = error.chain().find_map(|cause| cause.downcast_ref::<PlanningDiagnostic>());
-                let provider = error.chain().any(|cause| cause.downcast_ref::<LLMError>().is_some());
-                self.terminal_classification = Some(ChildTerminalClassification::from_failure(&error));
-                let safe_message = planning.map_or(
-                    if provider {
-                        "child execution failed: provider transport"
-                    } else {
-                        "child execution failed"
-                    },
-                    PlanningDiagnostic::status_label,
-                );
+                let (classification, safe_message) = ChildTerminalClassification::failure_status(&error);
+                self.terminal_classification = Some(classification);
                 self.error = Some(
                     if let Some(warning) =
                         error.downcast_ref::<crate::core::agent::runner::TerminalPersistenceFailure>()

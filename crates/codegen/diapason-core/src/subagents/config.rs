@@ -1,3 +1,5 @@
+//! Derives delegated child settings from the parent configuration and agent spec.
+//! The controller uses the resolved child policy without changing the parent runner.
 use anyhow::Result;
 use diapason_config::core::permissions::AgentPermissionsConfig;
 use diapason_config::core::tools::ToolPolicy;

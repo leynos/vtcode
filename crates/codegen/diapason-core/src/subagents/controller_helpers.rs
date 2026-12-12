@@ -1,3 +1,5 @@
+//! Shared child-controller setup, archive and lifecycle helpers.
+//! Spawn and run modules use these operations to keep child records consistent.
 #![allow(
     unused_imports,
     reason = "Intentional compatibility, platform, or test-only suppression."

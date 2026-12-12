@@ -1,3 +1,5 @@
+//! Exercises runner harness modes, planning failures and terminal setup events.
+//! These tests use the shared runner fixtures to check persisted and emitted outcomes.
 #![allow(
     missing_docs,
     reason = "Intentional compatibility, platform, or test-only suppression."
