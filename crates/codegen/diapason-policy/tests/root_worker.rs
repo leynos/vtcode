@@ -18,6 +18,7 @@ fn install(root: &Path, name: &str, package: &str) -> std::io::Result<()> {
 
 #[rstest]
 #[case::empty("empty", 1, "fault:source")]
+#[case::unapproved_replacement("replace", 1, "fault:source")]
 #[case::duplicate("duplicate", 1, "fault:source")]
 #[case::wrong_expected("wrong", 1, "fault:fixtures")]
 #[case::compilation("invalid", 1, "fault:fixtures")]
@@ -30,6 +31,16 @@ fn complete_directory_verdict(#[case] mode: &str, #[case] code: i32, #[case] mes
     }
     let sibling = root.path().join("a");
     match mode {
+        "replace" => {
+            let target = diapason_policy::source::Source::load(fs::File::open(root.path().join("z")).expect("unit"))
+                .expect("load target");
+            let path = sibling.join("manifest.json");
+            let mut manifest: serde_json::Value =
+                serde_json::from_slice(&fs::read(&path).expect("manifest")).expect("parse");
+            manifest["mode"] = serde_json::json!("replace");
+            manifest["replaces"] = serde_json::json!({"unit_id":"user.advisory","digest":target.digest()});
+            fs::write(path, manifest.to_string()).expect("replacement");
+        }
         "wrong" => fs::write(sibling.join("case.json"), "{}").expect("wrong fixture"),
         "invalid" => fs::write(sibling.join("policy.rego"), "private marker").expect("invalid module"),
         "isolated" => {

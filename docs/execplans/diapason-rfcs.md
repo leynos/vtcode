@@ -293,6 +293,11 @@ inconclusive allocator results.
   Guarded debug trials with one worker per agent and 250 ms pauses at 1, 10 and
   50 agents yielded 61 complete cancellation and recovery traces. This
   exercises reader control without proving pipe saturation or a speedup.
+- [x] (2026-12-12 23:12Z) M1 inventory publication. Stage a complete
+  inventory under host authority, cap its lifetime at the earliest verified
+  replacement expiry and exercise the barrier in the offline root checker. All
+  194 policy tests passed. Live trust-store wiring, execution grants and
+  dispatch remain open.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
