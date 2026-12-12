@@ -35,11 +35,11 @@ use diapason_commons::colour_policy;
 use diapason_commons::{DiapasonPaths, env_lock};
 use diapason_core::cli::args::Cli;
 use diapason_core::config::api_keys::load_dotenv;
-use diapason_ui::tui::panic_hook;
 
 mod agent;
 mod cli; // local CLI handlers in src/cli // agent runloops (single-agent only)
 mod codex_app_server;
+mod diagnostics;
 mod main_helpers;
 mod process_hardening;
 mod startup;
@@ -49,7 +49,7 @@ mod webmcp_session;
 
 use main_helpers::{
     build_augmented_cli_command, configure_debug_session_routing, configure_runtime_relaunch_context,
-    debug_runtime_flag_enabled, initialize_default_error_tracing, initialize_tracing, initialize_tracing_from_config,
+    initialize_default_error_tracing, initialize_tracing, initialize_tracing_from_config,
     perform_queued_runtime_relaunch, resolve_runtime_colour_policy, resolve_startup_context, try_enhance_clap_error,
 };
 
@@ -68,6 +68,7 @@ fn main() -> std::process::ExitCode {
     // to Rust's built-in stack clash protection — see rustc exploit-mitigations
     // docs), removes dangerous env vars, and prevents ptrace attach.
     process_hardening::pre_main_hardening();
+    diagnostics::install_panic_hook();
 
     // The hardening layer caps RLIMIT_STACK at 8 MiB (only when unlimited).
     // The spawned thread below uses 16 MiB — this is safe because
@@ -91,15 +92,10 @@ fn main() -> std::process::ExitCode {
     match handle.join() {
         Ok(Ok(_)) => std::process::ExitCode::SUCCESS,
         Ok(Err(err)) => {
-            panic_hook::print_error_report(err);
-            // Fallback if print_error_report was a no-op (non-TUI run that
-            // still touched raw mode via palette probe).
-            let _ = panic_hook::restore_tui();
-            let _ = std::io::Write::flush(&mut std::io::stderr());
+            diagnostics::report_error(&err);
             std::process::ExitCode::FAILURE
         }
         Err(_) => {
-            let _ = panic_hook::restore_tui();
             eprintln!("Error: diapason main thread panicked");
             let _ = std::io::Write::flush(&mut std::io::stderr());
             std::process::ExitCode::FAILURE
@@ -163,13 +159,6 @@ fn bootstrap_main() -> Result<()> {
         }
     }
 
-    panic_hook::set_app_metadata(
-        env!("CARGO_PKG_NAME"),
-        env!("CARGO_PKG_VERSION"),
-        env!("CARGO_PKG_AUTHORS"),
-        Some(env!("CARGO_PKG_REPOSITORY")),
-    );
-    panic_hook::init_panic_hook();
     diapason_commons::startup_trace::record_milestone("hardening_ready");
 
     if diapason_core::maybe_run_zsh_exec_wrapper_mode()? {
@@ -234,11 +223,9 @@ fn run_command(
     bootstrap_phase: Option<std::time::Instant>,
 ) -> Result<()> {
     let startup_policy = startup::command_startup_policy(&args);
-    panic_hook::set_debug_mode(args.debug);
-    let colour_eyre_enabled = debug_runtime_flag_enabled(args.debug, "DIAPASON_COLOR_EYRE");
-    panic_hook::set_colour_eyre_enabled(colour_eyre_enabled);
-    let tui_log_capture_enabled = debug_runtime_flag_enabled(args.debug, "DIAPASON_TUI_LOGS");
-    diapason_ui::tui::log::set_tui_log_capture_enabled(tui_log_capture_enabled);
+    let _terminal = startup_policy
+        .runs_interactive_session()
+        .then(|| agent::interactive_diagnostics::TerminalGuard::install(args.debug));
 
     // A repository dotenv file must not redirect the trust store used to
     // authorize a browser listener. Pairing requires launcher credentials.
@@ -381,9 +368,6 @@ async fn run(prepared: PreparedRun) -> Result<()> {
         worker_threads_source = runtime_worker_threads_source.as_str(),
         "Tokio runtime worker budget"
     );
-
-    // Sync global diagnostics flag so TuiLogLayer respects ui.show_diagnostics_in_transcript
-    panic_hook::set_show_diagnostics(startup.config.ui.show_diagnostics_in_transcript);
 
     // Preflight update check — always fetches from GitHub (force fetch).
     // Spawned as a background task so network I/O never blocks startup.
