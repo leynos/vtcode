@@ -275,6 +275,10 @@ inconclusive allocator results.
   transports and verify exported durations with concurrent calls. The manual
   clock advanced 17 ms for WebSocket sends and stayed still during HTTP
   fallback. All 94 telemetry tests passed.
+- [x] (2026-12-12 14:06Z) M1 working directory evidence. The Linux observer
+      checks
+  the host directory against a rooted lookup before and after inspection. All
+  185 policy tests passed, including replacement and sibling cases.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
