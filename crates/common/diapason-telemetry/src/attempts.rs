@@ -17,14 +17,20 @@ pub struct AttemptScope {
     parent: Option<SpanContext>,
     metrics: Option<Arc<Metrics>>,
     index: Cell<u32>,
+    usage: Option<SharedUsage>,
 }
 
 impl AttemptScope {
-    pub(crate) fn new(parent: Option<&InferenceSpan>, metrics: Option<Arc<Metrics>>) -> Self {
+    pub(crate) fn new(
+        parent: Option<&InferenceSpan>,
+        metrics: Option<Arc<Metrics>>,
+        usage: Option<SharedUsage>,
+    ) -> Self {
         Self {
             parent: parent.map(InferenceSpan::context),
             metrics,
             index: Cell::new(0),
+            usage,
         }
     }
 
@@ -36,6 +42,11 @@ impl AttemptScope {
     fn start(&self) -> Option<Attempt> {
         let index = self.index.get().saturating_add(1);
         self.index.set(index);
+        if let Some(usage) = &self.usage {
+            let mut state = usage.lock();
+            state.index = index;
+            state.ledger.start();
+        }
         let span = self
             .parent
             .as_ref()
@@ -120,4 +131,44 @@ pub fn agent_retry() {
         metrics?.agent_retry();
         Some(())
     });
+}
+
+#[derive(Default)]
+pub(crate) struct UsageState {
+    index: u32,
+    pub(crate) ledger: crate::usage::Ledger,
+}
+pub(crate) type SharedUsage = Arc<parking_lot::Mutex<UsageState>>;
+
+/// An adapter may pass this handle to a decoder running on another task.
+/// It can report only numeric usage for the originating physical request.
+pub struct UsageRecorder {
+    state: std::sync::Weak<parking_lot::Mutex<UsageState>>,
+    index: u32,
+}
+
+/// Capture the attempt before spawning a decoder. No allocation outside a
+/// telemetry scope. Requests that never send HTTP can still report usage.
+pub fn usage_recorder() -> Option<UsageRecorder> {
+    DISPATCH
+        .try_with(|scope| {
+            Some(UsageRecorder {
+                state: Arc::downgrade(scope.usage.as_ref()?),
+                index: scope.index.get(),
+            })
+        })
+        .ok()
+        .flatten()
+}
+
+impl UsageRecorder {
+    /// Late frames cannot be charged to a subsequent attempt or operation.
+    pub fn record(&self, frame: crate::UsageFrame) {
+        if let Some(usage) = self.state.upgrade() {
+            let mut state = usage.lock();
+            if self.index == state.index {
+                state.ledger.observe(frame);
+            }
+        }
+    }
 }
