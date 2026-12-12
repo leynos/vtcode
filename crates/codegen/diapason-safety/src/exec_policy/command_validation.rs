@@ -1,3 +1,5 @@
+//! Execution-policy command validation and workspace path checks.
+
 #![expect(
     clippy::indexing_slicing,
     reason = "Command validators inspect byte-oriented option tokens after checking their lengths and delimiters."

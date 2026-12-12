@@ -1,3 +1,5 @@
+//! Shell syntax parsing shared by command safety and deletion recognition.
+
 #![expect(
     clippy::indexing_slicing,
     clippy::string_slice,
@@ -967,6 +969,22 @@ mod tests {
     }
 
     proptest! {
+        #[test]
+        fn quote_state_keeps_control_characters_literal(
+            literal in "[a-z0-9]{0,20}",
+            control in prop_oneof![Just(';'), Just('&'), Just('|'), Just('<'), Just('>'), Just('('), Just(')'), Just('\n'), Just('\r')],
+        ) {
+            let unquoted = format!("echo {literal}{control}tail");
+            let single_quoted = format!("echo '{literal}{control}'");
+            let double_quoted = format!("echo \"{literal}{control}\"");
+            prop_assert!(contains_shell_control_syntax(&unquoted));
+            prop_assert!(!contains_dynamic_shell_syntax(&unquoted));
+            prop_assert!(!contains_shell_control_syntax(&single_quoted));
+            prop_assert!(!contains_dynamic_shell_syntax(&single_quoted));
+            prop_assert!(!contains_shell_control_syntax(&double_quoted));
+            prop_assert!(!contains_dynamic_shell_syntax(&double_quoted));
+        }
+
         #[test]
         fn literal_placeholder_remains_static_across_find_exec_commands(
             root in "[a-zA-Z0-9_./-]{1,40}",

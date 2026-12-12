@@ -1,6 +1,7 @@
 //! Tests for deletion recognition and workspace target assessment.
 
 use super::*;
+use proptest::prelude::*;
 use tempfile::TempDir;
 
 fn supported(command: &str) -> DeletionPlan {
@@ -238,6 +239,31 @@ async fn allows_existing_and_missing_workspace_targets() {
     }
 }
 
+#[tokio::test]
+async fn injected_home_is_protected_without_treating_every_workspace_target_as_home() {
+    let workspace = TempDir::new().expect("workspace");
+    let home = workspace.path().join("scratch");
+    std::fs::create_dir(&home).expect("create in-workspace home fixture");
+    let operands = ["scratch".to_string()];
+
+    let denied = assess_deletion_targets_with_home(&operands, workspace.path(), workspace.path(), Some(&home)).await;
+    assert!(matches!(denied, DeletionDecision::Denied { reason, .. } if reason.contains("home directory")));
+
+    let allowed = assess_deletion_targets_with_home(&operands, workspace.path(), workspace.path(), None).await;
+    assert!(matches!(&allowed, DeletionDecision::Allowed { .. }), "{allowed:?}");
+}
+
+#[tokio::test]
+async fn missing_workspace_root_fails_closed() {
+    let workspace = TempDir::new().expect("workspace");
+    let missing_root = workspace.path().join("missing-root");
+    let result =
+        assess_deletion_targets_with_home(&["scratch".to_string()], workspace.path(), &missing_root, None).await;
+    assert!(
+        matches!(result, DeletionDecision::Denied { reason, .. } if reason.contains("cannot resolve the workspace root"))
+    );
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn denies_workspace_root_and_aliases() {
@@ -390,5 +416,60 @@ fn refuses_different_options_for_identical_deletion_operands() {
     for other in ["rm -rf scratch", "rm --recursive scratch", "rm -f -- scratch"] {
         let commands = vec!["rm -f scratch".to_owned(), other.to_owned()];
         assert!(matches!(classify_deletion_commands(&commands), DeletionCommandSet::Unsupported { .. }));
+    }
+}
+
+proptest! {
+    #[test]
+    fn stacked_documented_short_options_are_recognized(
+        flags in prop::collection::vec(prop_oneof![
+            Just('f'), Just('r'), Just('R'), Just('d'), Just('v'), Just('i'), Just('I')
+        ], 1..32),
+    ) {
+        let group: String = flags.into_iter().collect();
+        let command = format!("rm -{group} scratch");
+        prop_assert!(recognize_deletion_command(&command).is_supported(), "{command}");
+    }
+
+    #[test]
+    fn unsupported_character_in_short_option_group_is_rejected(
+        before in "[frRdviI]{0,16}",
+        after in "[frRdviI]{0,16}",
+        invalid in proptest::string::string_regex("[A-Za-z0-9]").expect("valid flag strategy").prop_filter("unsupported ASCII flag", |flag| {
+            !"frRdviI".contains(flag.as_str())
+        }),
+    ) {
+        let command = format!("rm -{before}{invalid}{after} scratch");
+        prop_assert!(matches!(recognize_deletion_command(&command), DeletionRecognition::Unsupported { .. }), "{command}");
+    }
+}
+
+#[cfg(unix)]
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+    #[test]
+    fn relative_deletion_targets_respect_workspace_and_metadata(
+        name in "[a-z]{1,8}",
+        protected in prop_oneof![Just(".git"), Just(".diapason"), Just(".codex"), Just(".agents")],
+        mode in 0_u8..3,
+    ) {
+        let workspace = TempDir::new().expect("workspace fixture");
+        let outside = TempDir::new().expect("outside fixture");
+        if mode == 2 {
+            std::os::unix::fs::symlink(outside.path(), workspace.path().join("link")).expect("outside link");
+        }
+        let operand = match mode {
+            0 => format!("scratch/{name}"),
+            1 => format!("{protected}/{name}"),
+            _ => format!("link/{name}"),
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("test runtime");
+        let decision = runtime.block_on(assess_deletion_targets_with_home(
+            &[operand], workspace.path(), workspace.path(), None,
+        ));
+        match mode {
+            0 => prop_assert!(matches!(decision, DeletionDecision::Allowed { targets } if targets.len() == 1 && targets[0].starts_with(workspace.path()))),
+            _ => prop_assert!(matches!(decision, DeletionDecision::Denied { .. })),
+        }
     }
 }

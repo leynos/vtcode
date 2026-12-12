@@ -1,3 +1,5 @@
+//! Configuration constants exported to runtime and bootstrap templates.
+
 /// ANSI escape sequence parsing constants
 pub mod ansi;
 /// Application metadata constants shared across crates

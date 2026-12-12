@@ -1,3 +1,5 @@
+//! Shipped command-policy constants shared with configuration defaults and tests.
+
 /// Deny regex for recursive `rm` spellings and the long `--force` option, in
 /// any flag order or grouping.
 ///

@@ -56,8 +56,16 @@ impl ToolRegistry {
             return Err(anyhow!("deletion via exec_command requires confirm=true"));
         }
 
+        let home = dirs::home_dir();
         for plan in &plans {
-            match commands::assess_deletion_targets(&plan.operands, working_dir, self.workspace_root()).await {
+            match commands::assess_deletion_targets_with_home(
+                &plan.operands,
+                working_dir,
+                self.workspace_root(),
+                home.as_deref(),
+            )
+            .await
+            {
                 DeletionDecision::Allowed { .. } => {}
                 DeletionDecision::Denied { target, reason } => {
                     return Err(anyhow!("refusing to delete '{target}': {reason}"));

@@ -15,7 +15,17 @@ mod recognition;
 #[cfg(test)]
 mod tests;
 
-pub use assessment::{DeletionDecision, assess_deletion_targets};
+pub use assessment::{DeletionDecision, assess_deletion_targets_with_home};
+
+/// Compatibility entrypoint; execution callers should supply the home directory.
+pub async fn assess_deletion_targets(
+    operands: &[String],
+    working_dir: &std::path::Path,
+    workspace_root: &std::path::Path,
+) -> DeletionDecision {
+    let home = dirs::home_dir();
+    assess_deletion_targets_with_home(operands, working_dir, workspace_root, home.as_deref()).await
+}
 pub use recognition::{
     DeletionCommandSet, DeletionPlan, DeletionRecognition, classify_deletion_commands, recognize_deletion_command,
 };

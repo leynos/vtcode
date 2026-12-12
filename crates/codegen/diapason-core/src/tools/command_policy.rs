@@ -1,3 +1,5 @@
+//! Configured command-policy evaluation used by registry command execution.
+
 use crate::audit::PermissionDecision;
 use crate::config::CommandsConfig;
 use crate::tools::command_cache::PermissionCache;

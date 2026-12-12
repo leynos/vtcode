@@ -1,3 +1,5 @@
+//! Command-policy configuration defaults and serialized user settings.
+
 use serde::{Deserialize, Serialize};
 
 use crate::constants::commands as command_constants;
@@ -334,4 +336,31 @@ fn default_extra_path_entries() -> Vec<String> {
         .iter()
         .map(|value| (*value).into())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shipped_default_blocks_recursive_and_long_force_rm_forms() {
+        let config = CommandsConfig::default();
+        assert!(
+            config
+                .deny_regex
+                .iter()
+                .any(|pattern| pattern == command_constants::DEFAULT_RM_DENY_REGEX)
+        );
+        let deny = regex::Regex::new(command_constants::DEFAULT_RM_DENY_REGEX).expect("shipped rm pattern compiles");
+        for command in [
+            "rm -rf scratch",
+            "rm -R scratch",
+            "rm -r scratch",
+            "rm --force scratch/tmp.txt",
+            "rm --recursive scratch",
+        ] {
+            assert!(deny.is_match(command), "default rule must match {command}");
+        }
+        assert!(!deny.is_match("rm -f scratch/tmp.txt"), "short force remains eligible for scoped assessment");
+    }
 }

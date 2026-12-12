@@ -9,7 +9,7 @@
 
 pub use crate::command_safety::validate_command_safety;
 pub use crate::exec_policy::{
-    DeletionCommandSet, DeletionDecision, DeletionPlan, DeletionRecognition, assess_deletion_targets,
+    DeletionCommandSet, DeletionDecision, DeletionPlan, DeletionRecognition, assess_deletion_targets_with_home,
     classify_deletion_commands, recognize_deletion_command,
 };
 

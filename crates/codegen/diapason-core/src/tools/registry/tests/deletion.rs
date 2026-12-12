@@ -133,3 +133,21 @@ async fn harness_refuses_different_raw_deletion_options() -> Result<()> {
     assert!(scratch.is_dir());
     Ok(())
 }
+
+#[tokio::test]
+async fn default_public_exec_refuses_unconfirmed_recursive_deletion_without_side_effects() -> Result<()> {
+    let temp_dir = TempDir::new()?;
+    let scratch = temp_dir.path().join("scratch");
+    fs::create_dir(&scratch)?;
+    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let outcome = registry
+        .execute_public_tool_request(ToolExecutionRequest::new(
+            tools::EXEC_COMMAND,
+            json!({"cmd": "rm -rf scratch", "confirm": false}),
+        ))
+        .await;
+    let error = outcome.result.expect_err("unconfirmed recursive deletion must be refused");
+    assert!(error.message.contains("requires confirm=true"), "{error:?}");
+    assert!(scratch.is_dir(), "preflight refusal must leave the directory intact");
+    Ok(())
+}

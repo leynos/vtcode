@@ -1,3 +1,5 @@
+//! Integration coverage for command execution through the public tool boundary.
+
 #![allow(
     clippy::panic_in_result_fn,
     reason = "Intentional compatibility, platform, or test-only suppression."

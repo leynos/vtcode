@@ -1,3 +1,5 @@
+//! Integration regressions for execution policy and workspace path containment.
+
 #![allow(
     missing_docs,
     clippy::expect_used,

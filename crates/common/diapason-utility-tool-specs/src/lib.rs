@@ -1,3 +1,5 @@
+//! Shared tool schemas consumed by model-facing adapters and execution validation.
+
 #![allow(
     missing_docs,
     dead_code,

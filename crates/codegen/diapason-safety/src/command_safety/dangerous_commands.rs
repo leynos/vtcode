@@ -1,3 +1,5 @@
+//! Command danger classification used before execution policy and sandbox launch.
+
 #![expect(
     clippy::indexing_slicing,
     reason = "Dangerous-command matching uses validated token lengths and fixed ASCII option prefixes."
@@ -357,6 +359,7 @@ fn extract_command_name(cmd: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     fn vec_str(args: &[&str]) -> Vec<String> {
         args.iter().map(|s| s.to_string()).collect()
@@ -430,6 +433,20 @@ mod tests {
         assert!(command_might_be_dangerous(&vec_str(&["rm", "--forc", "file"])));
         assert!(command_might_be_dangerous(&vec_str(&["rm", "--no-pre", "scratch"])));
         assert!(command_might_be_dangerous(&vec_str(&["rm", "--force=always", "file"])));
+    }
+
+    proptest! {
+        #[test]
+        fn every_nonempty_dangerous_rm_option_prefix_is_detected(
+            option in prop_oneof![Just("force"), Just("recursive"), Just("no-preserve-root")],
+            prefix_len in 1_usize..32,
+        ) {
+            let prefix = &option[..prefix_len.min(option.len())];
+            let arg = format!("--{prefix}");
+            prop_assert!(command_might_be_dangerous(&vec!["rm".into(), arg.clone(), "scratch".into()]));
+            prop_assert!(command_might_be_dangerous(&vec!["rm".into(), "-v".into(), arg.clone(), "scratch".into()]));
+            prop_assert!(!command_might_be_dangerous(&vec!["rm".into(), "--".into(), arg]));
+        }
     }
 
     #[test]

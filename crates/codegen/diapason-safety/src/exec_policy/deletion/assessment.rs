@@ -6,7 +6,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use diapason_commons::paths::{canonicalize_async, canonicalize_workspace};
+use diapason_commons::paths::canonicalize_async;
 
 use crate::sandboxing::PROTECTED_WRITABLE_ROOT_DIR_NAMES;
 
@@ -37,10 +37,11 @@ pub enum DeletionDecision {
 /// directories (`.git`, `.diapason`, `.codex`, `.agents`) are refused.
 /// Nonexistent in-workspace targets are allowed because deletion of a file
 /// that is already gone is harmless.
-pub async fn assess_deletion_targets(
+pub async fn assess_deletion_targets_with_home(
     operands: &[String],
     working_dir: &Path,
     workspace_root: &Path,
+    home_dir: Option<&Path>,
 ) -> DeletionDecision {
     let normalized_root = match normalize_workspace_root(workspace_root) {
         Ok(root) => root,
@@ -51,9 +52,25 @@ pub async fn assess_deletion_targets(
             };
         }
     };
-    let canonical_root = canonicalize_workspace(&normalized_root);
-    let canonical_home = match dirs::home_dir() {
-        Some(home) => canonicalize_async(home).await.ok(),
+    let canonical_root = match canonicalize_async(&normalized_root).await {
+        Ok(root) => root,
+        Err(error) => {
+            return DeletionDecision::Denied {
+                target: workspace_root.display().to_string(),
+                reason: format!("cannot resolve the workspace root: {error}"),
+            };
+        }
+    };
+    let canonical_home = match home_dir {
+        Some(home) => match canonicalize_async(home).await {
+            Ok(home) => Some(home),
+            Err(error) => {
+                return DeletionDecision::Denied {
+                    target: home.display().to_string(),
+                    reason: format!("cannot resolve the home directory: {error}"),
+                };
+            }
+        },
         None => None,
     };
 

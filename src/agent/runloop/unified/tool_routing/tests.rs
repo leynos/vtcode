@@ -1,3 +1,5 @@
+//! Runloop permission and tool-routing regressions for model calls.
+
 use super::{
     AutoPermissionRuntimeContext, PreToolHookPhaseResult, SessionStats, ToolPermissionFlow, ToolPermissionsContext,
     approval_learning_target, approval_persistence::shell_command_has_persisted_approval_prefix,

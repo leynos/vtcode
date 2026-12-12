@@ -33,7 +33,7 @@ pub use approval::{
 };
 pub use deletion::{
     DeletionCommandSet, DeletionDecision, DeletionPlan, DeletionRecognition, assess_deletion_targets,
-    classify_deletion_commands, recognize_deletion_command,
+    assess_deletion_targets_with_home, classify_deletion_commands, recognize_deletion_command,
 };
 pub use manager::{ExecPolicyConfig, ExecPolicyManager, SharedExecPolicyManager};
 pub use parser::{PolicyFile, PolicyParser, PolicyRule};
