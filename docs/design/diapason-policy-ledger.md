@@ -247,9 +247,7 @@ retain session grants and denials. The separate `ApprovalRecorder` stores
 approval-pattern history and supplies counts to risk context. Its
 `should_auto_approve` method has no production caller in the inspected source
 search, so it is not listed as an active grant authority. Sources:
-[tool_policy.rs](../../crates/codegen/diapason-core/src/tool_policy.rs#L447),
-[permission_cache.rs](../../crates/codegen/diapason-core/src/acp/permission_cache.rs#L120),
-[approval_recorder.rs](../../crates/codegen/diapason-core/src/tools/registry/approval_recorder.rs#L113),
+[tool_policy.rs](../../crates/codegen/diapason-core/src/tool_policy.rs#L447), [permission_cache.rs](../../crates/codegen/diapason-core/src/acp/permission_cache.rs#L120), [approval_recorder.rs](../../crates/codegen/diapason-core/src/tools/registry/approval_recorder.rs#L113),
 and
 [tool_routing/mod.rs](../../src/agent/runloop/unified/tool_routing/mod.rs#L1193).
 
