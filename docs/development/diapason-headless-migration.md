@@ -1,0 +1,60 @@
+# Headless command migration
+
+This inventory covers the WebMCP-enabled help output and the two hidden
+commands in `crates/codegen/diapason-core/src/cli/args/mod.rs` at `0ecab1abc`.
+It separates the current behaviour from the target in
+[RFC 0003](../rfcs/rfc-0003-diapason-headless-runtime.md).
+
+## Entry points
+
+A bare invocation, a workspace path alone or ordinary global settings alone now
+print usage and exit successfully before provider setup. Choose
+`diapason ask "question"` or `--print` for tool-free output, `diapason exec`
+for a task with tools, or `diapason acp standard` for an editor session.
+Explicit `--ide`, full automation, resume and fork requests still reach their
+own dispatch paths during migration. No implicit task inherits approval.
+
+| Disposition                     | Commands                                                                                                                                            | Contract                                                                                                                                             |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Keep protocol endpoints         | acp, app-server, anthropic-api, a2a                                                                                                                 | Protocol stdout only. Preserve session isolation, images, cancellation and approval channels.                                                        |
+| Keep task execution             | ask, exec, review, analyse, benchmark, background-subagent, create-project, schedule                                                                | Preserve tools and policy per command. Keep ask tool-free.                                                                                           |
+| Keep inspection and persistence | trajectory, session-store, snapshots, cleanup-snapshots, revert                                                                                     | Read existing histories. Preserve rollback and file version checks.                                                                                  |
+| Keep offline controls           | help, schema, man, check, bench-allocator                                                                                                           | Keep diagnostics separate from machine output.                                                                                                       |
+| Keep administration             | init, init-project, config, login, logout, auth, secret, tool-policy, models, mcp, pods, skills, list-skills, plugins, dependencies, update, notify | Retain line-based authentication and explicit administrative operations. Move any widget-only choice to explicit options before removing the picker. |
+| Gate at build and runtime       | webmcp                                                                                                                                              | Pair an origin inside an active session. Standalone serve cannot accept turns.                                                                       |
+| Retire presentation             | chat, chat-verbose, continue                                                                                                                        | Still available during extraction. Diagnose retirement explicitly. Ask and exec cannot resume a conversation.                                        |
+
+The migration keeps `--color` and `--no-colour` for ordinary CLI styling. Remove
+`--theme`, `--tick-rate`, `--frame-rate` and chat diff presentation with a
+migration error. Preserve saved sessions and move useful resume, fork and
+history selection to explicit identifiers. Never silently reinterpret an
+interactive picker as the latest session. Warn for one migration boundary on
+inert presentation settings. Reject explicit renderer activation and keep
+unknown-key validation. Preserve ordinary MCP and provider WebSockets in both
+WebMCP feature states.
+
+## Ownership before deletion
+
+- The binary owns startup, panic reporting, logging and progress. Move
+  preflight errors to stderr. Keep approval on the existing authorized protocol
+  path and fail closed when it is unavailable.
+- Move the active WebMCP pairing operation from the slash-command handler
+  to a headless session owner using the same prompt channel, policy and
+  `ThreadEvent` stream. This handoff remains pending.
+- Core owns PTY execution, ANSI sanitization and plain unified diffs.
+  Separate these from terminal foreground takeover, keyboard enhancement, style
+  conversion, highlighted Markdown, theme and compatibility exports. Keep image
+  codecs when needed by protocols.
+- The Ollama provider owns download and cancellation. Progress can use
+  stderr without terminal events or raw mode.
+- Delete the UI crate, widget tests, benchmarks, screenshots and packaging
+  after the shared consumers have moved. The reusable renderer proposals in
+  [#79](https://github.com/leynos/vtcode/issues/79) and
+  [#80](https://github.com/leynos/vtcode/issues/80) are superseded for this
+  product. Preserve useful lifecycle and event contracts. Observability should
+  follow the retained session boundary without depending on a TUI.
+
+Use the [offline fixture](../../scripts/acp-replay/README.md) before and after
+each extraction. Compare ordered protocol content and tool outcomes before
+interpreting timings. Debug smoke runs cannot supply release build cost, PSS or
+compiler peak memory evidence.
