@@ -1,5 +1,6 @@
 //! Fixed, non-authorizing feasibility workers. Source never enters Rego.
 use brush_parser::{Parser, ParserOptions};
+use diapason_policy::{Decision, Effect, EffectId, Profiles, UnitResult, reduce_units};
 use regorus::{Engine, Value};
 use std::io::{self, Read};
 
@@ -52,6 +53,16 @@ fn evaluate(module: &str) -> Option<Value> {
     engine.eval_rule("data.diapason.units.uncertainty.result".into()).ok()
 }
 
+fn validated_review(output: &Value) -> bool {
+    let Ok(id) = EffectId::try_new(1) else { return false };
+    let bytes = output.to_string();
+    let unit = UnitResult {
+        grants: &std::collections::BTreeSet::new(),
+        output: Some(bytes.as_bytes()),
+    };
+    reduce_units(&[Effect::Opaque(id)], &[unit], Profiles::new(1)).decision == Decision::Review
+}
+
 fn policy() -> u8 {
     let expected = Value::from_json_str(
         r#"{"schema_version":1,"findings":[{
@@ -59,7 +70,7 @@ fn policy() -> u8 {
     }]}"#,
     );
     match (evaluate(include_str!("uncertainty.rego")), expected) {
-        (Some(actual), Ok(required)) if actual == required => REVIEW,
+        (Some(actual), Ok(required)) if actual == required && validated_review(&actual) => REVIEW,
         _ => FAULT,
     }
 }
