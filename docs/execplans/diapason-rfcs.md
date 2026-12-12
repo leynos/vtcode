@@ -92,6 +92,11 @@ inconclusive allocator results.
   replace raw key entry with dialoguer. Verified hidden empty input in a
   pseudo-terminal with echo disabled. Clippy, all 2605 binary and CLI tests in
   the selected suites and resume passed.
+- [x] (2026-12-12 07:13Z) M3 headless forks. Added `exec resume --fork`
+  with parent linkage and a fresh provider thread. Fixed the fixture to
+  distinguish snapshot and event directories. The four ID and recency flows
+  preserved history and event order. Verified rejection with disabled history,
+  2606 binary and CLI tests and Clippy.
 - [x] (2026-12-12 06:14Z) M3 CLI diagnostics. Retire transcript log
   capture and isolate terminal recovery. All 153 selected binary and CLI tests
   passed, including an isolated panic.

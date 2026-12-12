@@ -52,6 +52,11 @@ order. Unknown IDs and an empty second workspace must fail without emitting any
 events. Full-auto trust applies only to the fixture processes in the temporary
 directories.
 
+The same replay exercises `--fork` with each selector. It requires a new
+session and thread, a recorded parent, both replies in the child snapshot and a
+separate event log exactly matching the child process output. It compares the
+original snapshot and event log byte for byte.
+
 ## Check a paired exec turn
 
 Build Diapason with the WebMCP feature and install VidaiMock 0.4.0. Run
