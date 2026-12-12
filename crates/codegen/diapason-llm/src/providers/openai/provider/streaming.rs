@@ -204,6 +204,7 @@ impl OpenAIProvider {
                         model: model.clone(),
                         emit_reasoning,
                         include_cached_prompt_metrics: include_metrics,
+                        allow_function_call_id_remap: self.allows_responses_function_call_id_remap(&model),
                         telemetry: process_responses_telemetry(),
                     },
                     move |value| {
@@ -247,6 +248,7 @@ impl OpenAIProvider {
                     model.clone(),
                     include_metrics,
                     self.model_supports_reasoning(&model),
+                    self.allows_responses_function_call_id_remap(&model),
                     process_responses_telemetry(),
                 ))
             }

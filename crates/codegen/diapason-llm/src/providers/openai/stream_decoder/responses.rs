@@ -15,7 +15,7 @@ use crate::providers::shared::responses_reconciler::{
     FinalInputPreference, ReasoningChannel, ResponsesItemIdentity, ResponsesStreamReconciler, ResponsesTerminalState,
     reconcile_final_input,
 };
-use crate::providers::shared::responses_tool_calls::{correlated_response_call, missing_streamed_function_arguments};
+use crate::providers::shared::responses_tool_calls::{correlate_response_calls, missing_streamed_function_arguments};
 use crate::providers::shared::responses_usage;
 use crate::providers::shared::responses_validation;
 use crate::providers::shared::responses_wire::ResponsesSseDecoder;
@@ -70,6 +70,7 @@ pub(crate) fn create_responses_stream(
     model: String,
     include_metrics: bool,
     retain_reasoning: bool,
+    allow_function_call_id_remap: bool,
     telemetry: Arc<dyn ResponsesTelemetrySink>,
 ) -> provider::LLMStream {
     let recorder = ResponsesOutcomeRecorder::new(ResponsesStreamPath::Legacy, provider_name.clone(), telemetry);
@@ -446,6 +447,7 @@ pub(crate) fn create_responses_stream(
             received_arguments,
             &response_value,
             final_output_empty,
+            allow_function_call_id_remap,
         )
         .inspect_err(|_| {
             stream_recorder.record(ResponsesStreamOutcome::ToolCallReconciliationFailed);
@@ -550,6 +552,7 @@ fn reconcile_streamed_tool_calls(
     received_arguments: &HashSet<String>,
     final_response: &Value,
     final_output_empty: bool,
+    allow_function_call_id_remap: bool,
 ) -> Result<(), provider::LLMError> {
     if final_output_empty && missing_streamed_function_arguments(streamed_calls, received_arguments) {
         return Err(StreamAssemblyError::InvalidPayload(
@@ -571,26 +574,22 @@ fn reconcile_streamed_tool_calls(
         return Ok(());
     };
 
-    let mut claimed = vec![false; response_calls.len()];
-    for streamed_call in streamed_calls {
-        let position = correlated_response_call(
-            response_calls,
-            &claimed,
-            streamed_call,
-            fabricated_tool_call_ids,
-            fabricated_output_indexes.get(streamed_call.id.as_str()).copied(),
-            final_response,
-        )
-        .ok_or_else(|| {
-            StreamAssemblyError::InvalidPayload("completed response omitted a streamed tool call".to_string())
-                .into_llm_error("OpenAI")
-        })?;
-        claimed[position] = true;
-        reconcile_tool_call(
-            &mut response_calls[position],
-            streamed_call,
-            received_arguments.contains(streamed_call.id.as_str()),
-        )?;
+    let correlations = correlate_response_calls(
+        response_calls,
+        streamed_calls,
+        fabricated_tool_call_ids,
+        fabricated_output_indexes,
+        received_arguments,
+        final_response,
+        allow_function_call_id_remap,
+    )
+    .map_err(|message| StreamAssemblyError::InvalidPayload(message.to_string()).into_llm_error("OpenAI"))?;
+    for correlation in correlations {
+        let streamed_call = &streamed_calls[correlation.streamed_index];
+        let final_call = &mut response_calls[correlation.final_index];
+        if final_call.id == streamed_call.id || fabricated_tool_call_ids.contains(streamed_call.id.as_str()) {
+            reconcile_tool_call(final_call, streamed_call, received_arguments.contains(streamed_call.id.as_str()))?;
+        }
     }
     Ok(())
 }
@@ -701,6 +700,7 @@ mod tests {
             &HashSet::new(),
             &raw,
             false,
+            false,
         )
         .expect("missing streamed arguments should use final input");
         assert_eq!(response.tool_calls.as_ref().unwrap()[0], final_call);
@@ -716,6 +716,7 @@ mod tests {
             &HashMap::new(),
             &HashSet::from(["call_1".into()]),
             &raw,
+            false,
             false,
         )
         .expect_err("explicit streamed empty object must be checked");
@@ -734,6 +735,7 @@ mod tests {
             &HashSet::new(),
             &json!({"output": []}),
             true,
+            false,
         )
         .expect_err("missing arguments cannot become executable");
         assert!(error.to_string().contains("no arguments"));
@@ -766,6 +768,7 @@ mod tests {
             &HashMap::from([("generated".into(), 1)]),
             &HashSet::from(["generated".into()]),
             &raw,
+            false,
             false,
         )
         .expect("wire index should select the second call");
@@ -855,6 +858,7 @@ mod tests {
             &HashSet::new(),
             &Value::Null,
             false,
+            false,
         )
         .expect_err("a non-empty completed output must account for streamed calls");
 
@@ -879,6 +883,7 @@ mod tests {
             &HashSet::new(),
             &Value::Null,
             true,
+            false,
         )
         .expect("an empty completed output is the documented recovery case");
 
