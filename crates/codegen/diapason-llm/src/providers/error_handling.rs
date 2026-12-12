@@ -328,8 +328,15 @@ pub(crate) async fn handle_openai_http_error(
         provider_name
     );
 
+    let status = response.status();
+    let headers = response.headers().clone();
+    let error_text = crate::providers::shared::usage::compatible_error_body(response).await;
     let rate_limit_headers = RateLimitHeaderConfig::for_provider_name(provider_name);
-    handle_provider_http_error(response, provider_name, &rate_limit_headers).await
+    Err(parse_api_error(ProviderHttpError::new(
+        ProviderFailure::new(status, &error_text, &headers),
+        provider_name,
+        &rate_limit_headers,
+    )))
 }
 
 /// Check if an error is a rate limit error based on status code and message

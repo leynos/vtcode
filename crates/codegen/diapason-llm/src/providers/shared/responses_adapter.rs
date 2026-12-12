@@ -505,6 +505,7 @@ fn optional_string_field(
 }
 
 fn response_error_message(payload: &Value) -> Option<String> {
+    super::usage::failed_response(payload);
     payload
         .get("error")
         .and_then(|error| error.get("message"))

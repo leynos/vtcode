@@ -107,10 +107,15 @@ def trial(binary: Path, server, provider, mode: str) -> None:
             capture_output=True,
             check=False,
         )
-        if result.returncode or not result.stdout.strip():
+        if mode == "failed":
+            if result.returncode == 0:
+                raise RuntimeError("failed provider invocation unexpectedly succeeded")
+        elif result.returncode or not result.stdout.strip():
             raise RuntimeError(f"invocation failed: {result.stderr[:500]!r}")
         routes = sorted(path for path, _ in server.records)
-        expected = ["/v1/metrics", "/v1/traces"] if mode == "trusted" else []
+        expected = (
+            ["/v1/metrics", "/v1/traces"] if mode in {"trusted", "failed"} else []
+        )
         if mode == "probe":
             expected = ["/v1/logs", "/v1/metrics", "/v1/traces"]
             if json.loads(result.stdout)["export_health"] != "accepted" or any(
@@ -142,6 +147,17 @@ def trial(binary: Path, server, provider, mode: str) -> None:
                 raise RuntimeError("missing logical inference span")
             if records["/v1/traces"].count(b"diapason.provider.attempt") != 1:
                 raise RuntimeError("expected one physical provider send")
+        if mode == "failed":
+            records = dict(server.records)
+            metrics = records["/v1/metrics"]
+            if (
+                b"gen_ai.client.inference.usage.input_tokens" not in metrics
+                or b"gen_ai.client.inference.usage.output_tokens" in metrics
+                or b"gen_ai.client.inference.operation." in metrics
+                or b"diapason.usage.unknown" not in metrics
+                or b"partial" not in records["/v1/traces"]
+            ):
+                raise RuntimeError("missing or fabricated failed-attempt usage")
         if mode in {"stream", "trusted"}:
             measurements = dict(server.records)["/v1/metrics"]
             for direction in ("input", "output"):
@@ -154,6 +170,7 @@ def trial(binary: Path, server, provider, mode: str) -> None:
                 value in body
                 for value in (
                     b"PROMPT_CANARY",
+                    b"PROVIDER_ERROR_CANARY",
                     b"offline-fixture",
                     b"Hello. The task is complete.",
                     directory.encode(),
@@ -163,7 +180,9 @@ def trial(binary: Path, server, provider, mode: str) -> None:
         print(f"{mode} passed ({len(routes)} requests)")
 
 
-def verify_stream_usage(records: list[tuple[str, bytes]]) -> None:
+def verify_stream_usage(
+    records: list[tuple[str, bytes]], *, failed: bool = False
+) -> None:
     """Decode the fixed VidaiMock terminal usage and check operation totals."""
     from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import (
         ExportMetricsServiceRequest,
@@ -180,6 +199,15 @@ def verify_stream_usage(records: list[tuple[str, bytes]]) -> None:
         for scope in resource.scope_metrics
         for metric in scope.metrics
     ]
+    if failed:
+        (counter,) = [
+            m for m in metrics if m.name == "gen_ai.client.inference.usage.input_tokens"
+        ]
+        (point,) = counter.sum.data_points
+        if point.as_int != 100:
+            raise RuntimeError("wrong failed-attempt token count")
+        print("decoded failure passed (100 input, unknown output)")
+        return
     for direction, expected in (("input", 15), ("output", 6)):
         prefix = "gen_ai.client.inference"
         (counter,) = [
@@ -228,6 +256,12 @@ def main():
                 trial(args.binary.resolve(strict=True), server, stream, "stream")
                 if args.decode:
                     verify_stream_usage(server.records)
+            with local_provider(
+                config_dir=Path(__file__).with_name("failed")
+            ) as failed:
+                trial(args.binary.resolve(strict=True), server, failed, "failed")
+                if args.decode:
+                    verify_stream_usage(server.records, failed=True)
         finally:
             server.shutdown()
             thread.join(5)

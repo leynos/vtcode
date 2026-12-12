@@ -140,6 +140,11 @@ inconclusive allocator results.
   tokens. Generated cumulative and incremental frame sequences matched the
   independent ledger. Price evidence and migration of session consumers remain
   open.
+- [x] (2026-12-12 05:38Z) M2 failed requests. Reproduced missing input
+  usage with a VidaiMock HTTP 400. The rebuilt CLI exported 100 input tokens
+  and a partial result without an output counter, operation histogram or
+  provider error text. The LLM and telemetry suites passed 993 tests with six
+  skipped.
 - [x] (2026-12-12 06:22Z) M3 presentation retirement. Removed terminal
   palette probing, startup theme activation and the dormant init chat launcher.
   All 163 selected tests passed, including eight migration and help checks.
