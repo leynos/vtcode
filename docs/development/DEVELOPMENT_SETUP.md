@@ -6,6 +6,12 @@ Canonical local setup for contributing to Diapason.
 
 - Rust toolchain (stable) via [rustup](https://rustup.rs/)
 - Git
+- On Linux, the [mold](https://github.com/rui314/mold) linker and a compiler
+  that accepts `-fuse-ld=mold` (GCC 12.1 or newer, or clang):
+  `.cargo/config.toml` selects it for every Linux build. Install it with your
+  package manager, for example `sudo apt-get install mold`. Without it, link
+  steps fail; assign `RUSTFLAGS` (for example `RUSTFLAGS=""`) to build without
+  it.
 - An LLM provider credential: either (a) a shell/workspace env var like
   `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`,
   `ZAI_API_KEY`, `MOONSHOT_API_KEY`, `STEPFUN_API_KEY`, or `MINIMAX_API_KEY`,
@@ -152,6 +158,9 @@ cargo doc --workspace --no-deps --document-private-items
 
 ## Troubleshooting
 
+- Link errors mentioning `mold` or `-fuse-ld=mold` on Linux:
+  - Install `mold` (see Prerequisites), or build with `RUSTFLAGS=""` to
+    bypass the Cargo configuration's linker flag.
 - `cargo nextest` missing:
   - Run `cargo install cargo-nextest --locked`
 - No provider credential found:
