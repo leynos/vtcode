@@ -17,6 +17,7 @@ regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error = "0.1"
+serde_with = { version = "3.21.0", default-features = false, features = ["std"] }
 wait-timeout = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
