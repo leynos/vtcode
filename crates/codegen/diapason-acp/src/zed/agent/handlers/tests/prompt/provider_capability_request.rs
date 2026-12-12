@@ -1,9 +1,16 @@
 //! Exercise capability snapshots through the retained ACP request path.
 use super::*;
+use tokio::sync::{Barrier, Notify};
+
+struct Overlap {
+    first_captured: Notify,
+    both_captured: Barrier,
+}
 
 struct RequestCapabilityProvider {
     tools: bool,
     reasoning_effort: bool,
+    overlap: Option<Arc<Overlap>>,
     requests: Arc<Mutex<Vec<LLMRequest>>>,
 }
 
@@ -31,11 +38,15 @@ impl LLMProvider for RequestCapabilityProvider {
 
     async fn generate(&self, request: LLMRequest) -> Result<LLMResponse, LLMError> {
         self.requests.lock().expect("captured requests").push(request);
+        if let Some(overlap) = &self.overlap {
+            overlap.first_captured.notify_one();
+            let _leader = overlap.both_captured.wait().await;
+        }
         Ok(LLMResponse::new("wire-model", "Finished."))
     }
 }
 
-async fn captured_acp_request(tools: bool, reasoning_effort: bool) -> LLMRequest {
+async fn captured_acp_request(tools: bool, overlap: Option<Arc<Overlap>>) -> LLMRequest {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let factory_requests = Arc::clone(&requests);
     let _factory_guard = PromptProviderFactoryGuard::install(
@@ -43,7 +54,8 @@ async fn captured_acp_request(tools: bool, reasoning_effort: bool) -> LLMRequest
         Arc::new(move || {
             Box::new(RequestCapabilityProvider {
                 tools,
-                reasoning_effort,
+                reasoning_effort: !tools,
+                overlap: overlap.clone(),
                 requests: Arc::clone(&factory_requests),
             })
         }),
@@ -113,27 +125,44 @@ async fn same_name_instances_shape_real_acp_requests_in_both_orders() {
 
     for first_has_tools in [true, false] {
         for tools in [first_has_tools, !first_has_tools] {
-            let request = captured_acp_request(tools, !tools).await;
-            assert_eq!(request.model, "wire-model");
-            let exposed_tools = request.tools.as_deref().is_some_and(|definitions| {
-                definitions
-                    .iter()
-                    .any(|definition| definition.function_name() == "exec_command")
-            });
-            assert_eq!(exposed_tools, tools, "tool definitions must follow this provider instance");
-            if !tools {
-                assert!(request.tools.as_deref().is_none_or(|definitions| definitions.is_empty()));
-            }
-            assert_eq!(
-                matches!(&request.tool_choice, Some(diapason_core::llm::provider::ToolChoice::Auto)),
-                tools,
-                "tool choice must follow refreshed availability"
-            );
-            assert_eq!(
-                request.reasoning_effort,
-                (!tools).then_some(ReasoningEffortLevel::Low),
-                "reasoning effort must follow this provider instance"
-            );
+            assert_request_profile(&captured_acp_request(tools, None).await, tools);
         }
     }
+
+    // The factory override is global. Only install the second profile after
+    // the first provider has accepted its request, and hold both responses
+    // until both requests have reached their respective instances.
+    let overlap = Arc::new(Overlap {
+        first_captured: Notify::new(),
+        both_captured: Barrier::new(2),
+    });
+    let (with_tools, with_reasoning) = tokio::join!(captured_acp_request(true, Some(Arc::clone(&overlap))), async {
+        overlap.first_captured.notified().await;
+        captured_acp_request(false, Some(Arc::clone(&overlap))).await
+    });
+    assert_request_profile(&with_tools, true);
+    assert_request_profile(&with_reasoning, false);
+}
+
+fn assert_request_profile(request: &LLMRequest, tools: bool) {
+    assert_eq!(request.model, "wire-model");
+    let exposed_tools = request.tools.as_deref().is_some_and(|definitions| {
+        definitions
+            .iter()
+            .any(|definition| definition.function_name() == "exec_command")
+    });
+    assert_eq!(exposed_tools, tools, "tool definitions must follow this provider instance");
+    if !tools {
+        assert!(request.tools.as_deref().is_none_or(|definitions| definitions.is_empty()));
+    }
+    assert_eq!(
+        matches!(&request.tool_choice, Some(diapason_core::llm::provider::ToolChoice::Auto)),
+        tools,
+        "tool choice must follow refreshed availability"
+    );
+    assert_eq!(
+        request.reasoning_effort,
+        (!tools).then_some(ReasoningEffortLevel::Low),
+        "reasoning effort must follow this provider instance"
+    );
 }

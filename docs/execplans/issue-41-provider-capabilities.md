@@ -55,3 +55,9 @@ the resulting request after tool availability refresh. It checks definitions,
 tool choice and reasoning effort in both orders. The new test and both earlier
 ACP cases passed locally. Registry reload alone does not replace an active
 provider client.
+
+The published revision `359c57687` passed 20 checks with two skips. Review
+identified a gap between concurrent capability lookups and concurrent ACP
+requests. The duplex regression now also holds the first provider response
+until the second provider receives its request. Both request profiles passed
+the focused locked run, and all-targets ACP Clippy passed.
