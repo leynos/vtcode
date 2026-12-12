@@ -19,7 +19,6 @@ class Collector(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         """Suppress request logging to keep diagnostic data private."""
-        pass
 
     def do_POST(self):
         """Validate the OTLP envelope before retaining a bounded test payload."""
