@@ -169,3 +169,146 @@ fn host_layout_rejects_missing_and_linked_components(#[case] component: &str) {
     symlink(other.path(), parent.path().join(component)).expect("link");
     assert!(select().is_err());
 }
+
+mod publication {
+    use super::*;
+    use diapason_policy::generation::installation::{Failure, Installed, Trust, Update};
+    use diapason_policy::generation::{Barrier, Blocked};
+    use diapason_policy::replacement::{Permission, Refusal};
+    use monotony::MonotonicClock;
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
+
+    struct Clock(Instant, std::sync::Arc<AtomicU64>);
+
+    impl MonotonicClock for Clock {
+        fn now(&self) -> Instant {
+            self.0 + Duration::from_millis(self.1.load(Ordering::SeqCst))
+        }
+    }
+
+    fn trust(sampled: Instant) -> Trust {
+        Trust {
+            workspace: NonZeroU64::MIN,
+            epoch: 7,
+            sampled,
+            unix_time: Duration::from_millis(10_750),
+            deadline: sampled + Duration::from_secs(60),
+        }
+    }
+
+    #[rstest]
+    #[case::optional(Update::Optional, true)]
+    #[case::required(Update::Required, false)]
+    fn failed_last_unit_preserves_the_complete_baseline(#[case] update: Update, #[case] live: bool) {
+        let (root, dir) = fixture();
+        let roots = [Root::User(NonZeroU64::MIN, dir.as_fd())];
+        let old = add(&root, "first", "a");
+        let now = Instant::now();
+        let barrier = Barrier::<Installed, _>::new(Clock(now, Default::default()), 7);
+        barrier
+            .install(Update::Required, trust(now), &roots, |_| None, |_| Ok::<_, ()>(()))
+            .expect("baseline");
+        let prior = barrier.pin().expect("live");
+        let _ = add(&root, "second", "b");
+        let calls = Cell::new(0);
+        let result = barrier.install(
+            update,
+            trust(now),
+            &roots,
+            |_| None,
+            |source| {
+                calls.set(calls.get() + 1);
+                if source.digest() == old { Ok(()) } else { Err("second") }
+            },
+        );
+        assert_eq!(result, Err(Failure::Validation("second")));
+        assert_eq!(calls.get(), 2);
+        let pin = barrier.baseline().expect("retained");
+        let active = pin
+            .retained()
+            .expect("inventory")
+            .active()
+            .map(Source::digest)
+            .collect::<Vec<_>>();
+        assert_eq!(active, [old.as_str()]);
+        assert_eq!(barrier.pin().is_ok(), live);
+        assert_eq!(barrier.commit(prior, || true).is_ok(), live);
+    }
+
+    #[rstest]
+    fn optional_refresh_cannot_revive_revoked_authority() {
+        let (root, dir) = fixture();
+        let _ = add(&root, "first", "a");
+        let roots = [Root::User(NonZeroU64::MIN, dir.as_fd())];
+        let now = Instant::now();
+        let barrier = Barrier::<Installed, _>::new(Clock(now, Default::default()), 7);
+        let verify = |_: &Source| Ok::<_, ()>(());
+        barrier
+            .install(Update::Required, trust(now), &roots, |_| None, verify)
+            .expect("baseline");
+        let prior = barrier.pin().expect("live");
+        let current = || Trust { epoch: 8, ..trust(now) };
+        assert_eq!(
+            barrier.install(Update::Optional, current(), &roots, |_| None, verify),
+            Err(Failure::Publication(Blocked::Changed))
+        );
+        assert_eq!(barrier.commit(prior, || true), Err(Blocked::Changed));
+        assert_eq!(
+            barrier.install(Update::Optional, current(), &roots, |_| None, verify),
+            Err(Failure::Publication(Blocked::Frozen))
+        );
+        barrier
+            .install(Update::Required, current(), &roots, |_| None, verify)
+            .expect("revalidated");
+        assert_eq!(
+            barrier.install(Update::Required, trust(now), &roots, |_| None, verify),
+            Err(Failure::Publication(Blocked::Changed))
+        );
+        assert_eq!(barrier.pin().expect("new generation").epoch(), 8);
+    }
+
+    #[rstest]
+    fn replacement_expiry_limits_the_entire_inventory() {
+        let (root, dir) = fixture();
+        let roots = [Root::User(NonZeroU64::MIN, dir.as_fd())];
+        let original = add(&root, "first", "z");
+        let _ = add(&root, "second", "a");
+        let path = root.path().join("second/manifest.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).expect("manifest")).expect("parse");
+        manifest["mode"] = json!("replace");
+        manifest["replaces"] = json!({"unit_id":"z", "digest":original});
+        fs::write(path, manifest.to_string()).expect("replacement");
+        let next = Source::load(File::open(root.path().join("second")).expect("unit")).expect("source");
+        let now = Instant::now();
+        let elapsed = std::sync::Arc::new(AtomicU64::new(0));
+        let barrier = Barrier::<Installed, _>::new(Clock(now, elapsed.clone()), 7);
+        let owner = Owner::User(NonZeroU64::MIN);
+        let grant = Permission {
+            issuer: owner,
+            subject: owner,
+            target: &original,
+            replacement: next.digest(),
+            workspace: NonZeroU64::MIN,
+            epoch: 7,
+            expires: 11,
+        };
+        let verify = |_: &Source| Ok::<_, ()>(());
+        assert_eq!(
+            barrier.install(Update::Required, trust(now), &roots, |_| None, verify),
+            Err(Failure::Authority(Refusal::Permission))
+        );
+        barrier
+            .install(Update::Required, trust(now), &roots, |_| Some(grant), verify)
+            .expect("replace");
+        elapsed.store(249, Ordering::SeqCst);
+        let pin = barrier.pin().expect("before expiry");
+        let installed = pin.retained().expect("inventory");
+        assert_eq!(installed.inventory().catalogue().sources().len(), 2);
+        assert_eq!(installed.active().map(Source::digest).collect::<Vec<_>>(), [next.digest()]);
+        elapsed.store(250, Ordering::SeqCst);
+        assert_eq!(barrier.commit(pin, || true), Err(Blocked::Expired));
+    }
+}
