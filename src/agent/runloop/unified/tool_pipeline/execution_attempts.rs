@@ -1,10 +1,15 @@
+//! Tool-execution attempts and their retry loop.
+//!
+//! Runs one tool call under its timeout, decides retry safety, and records
+//! outcome metrics; the module's tests cover the backoff and safety gates.
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Error;
 use diapason_core::retry::RetryPolicy;
 #[cfg(test)]
-use diapason_core::retry::RetryPolicyCoreExt;
+use diapason_core::retry::{AttemptIndex, RetryPolicyCoreExt};
 use diapason_core::tools::registry::ToolTimeoutCategory;
 use diapason_core::tools::registry::{
     ExecSettlementMode, ExecutionPolicySnapshot, ToolExecutionError, ToolExecutionRequest, ToolRegistry,
@@ -556,7 +561,8 @@ mod tests {
 
     #[test]
     fn first_retry_backoff_is_non_zero_and_meaningful() {
-        let delay = RetryPolicy::from_retries(2, RETRY_BACKOFF_BASE, MAX_RETRY_BACKOFF, 2.0).delay_for_attempt(0);
+        let delay = RetryPolicy::from_retries(2, RETRY_BACKOFF_BASE, MAX_RETRY_BACKOFF, 2.0)
+            .delay_for_attempt(AttemptIndex::new(0));
         assert!(delay >= RETRY_BACKOFF_BASE);
         assert!(delay <= MAX_RETRY_BACKOFF);
     }

@@ -8,6 +8,7 @@
 - [ACP protocol contracts](./acp/ACP_INTEGRATION.md)
 - [ACP quick reference](./acp/ACP_QUICK_REFERENCE.md)
 - [Custom-provider request policy](./development/CUSTOM_PROVIDER_REQUEST_POLICY.md)
+- [Provider rate-limit headers](./development/provider-rate-limit-headers.md)
 - [Apply-patch safety contract](./development/patch-safety-contract.md)
 - [Diapason shell-policy proposal](./rfcs/rfc-0001-diapason-shell-policy.md):
   a proposal that changes no runtime APIs or dependencies. The
@@ -15,7 +16,9 @@
   for the architecture; the
   [roadmap](./project/diapason-shell-policy-roadmap.md) tracks feasibility and
   delivery.
-- [Testing](./development/testing.md)
+- [Testing](./development/testing.md), including the
+  [build requirements](./development/testing.md#test-and-build-requirements)
+  for feature-gated recorders and paused-clock timing.
   - [Git fixture route](./development/testing.md#git-fixture-route)
 - [Instruction discovery boundary](./development/instruction-discovery.md)
 - [Configuration field reference](./config/CONFIG_FIELD_REFERENCE.md)

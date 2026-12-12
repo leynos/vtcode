@@ -3,16 +3,44 @@
 //! supplied and never a fabricated quota window.
 
 use crate::acp;
+use diapason_commons::llm::RateLimitMetadata;
 use diapason_core::llm::provider::{LLMError, LLMErrorMetadata};
 use serde_json::{Map, Value};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tracing::{Instrument, field, info_span};
 
 use super::ZedAgent;
+use super::provider_telemetry::{ProviderMetricContext, ProviderMetricObservation, ProviderMetricSink};
 use super::redaction::{elapsed_millis, log_notice_publish_failure, session_correlation};
+use crate::zed::provider_runtime::ProviderClass;
+
+const NOTICE_OPERATION: &str = "rate_limit_notice";
+
+/// Request-local inputs for a bounded ACP rate-limit notification.
+pub(super) struct RateLimitNotice<'a> {
+    pub(super) session_id: &'a acp::SessionId,
+    pub(super) provider: &'a str,
+    pub(super) model: &'a str,
+    pub(super) error: &'a LLMError,
+    pub(super) retry_delay: Option<Duration>,
+    pub(super) observed_at: SystemTime,
+    pub(super) metric_sink: &'a ProviderMetricSink,
+    pub(super) provider_class: ProviderClass,
+}
+
+/// A rate-limit observation published outside a provider turn's telemetry context.
+pub(super) struct ObservedRateLimitNotice<'a> {
+    pub(super) session_id: &'a acp::SessionId,
+    pub(super) provider: &'a str,
+    pub(super) model: &'a str,
+    pub(super) error: &'a LLMError,
+    pub(super) retry_delay: Option<Duration>,
+    pub(super) observed_at: SystemTime,
+}
 
 impl ZedAgent {
-    /// Publish a warning notice when `error` reports a provider rate limit.
+    /// Publish a warning notice for an observation made outside a provider
+    /// turn's telemetry context.
     ///
     /// `retry_delay` is the delay Diapason actually scheduled, or `None` when no
     /// further attempt will be made. Errors that report no rate limit publish
@@ -21,11 +49,72 @@ impl ZedAgent {
         &self,
         session_id: &acp::SessionId,
         provider: &str,
+        model: &str,
         error: &LLMError,
         retry_delay: Option<Duration>,
     ) {
         // An error that reports no rate limit publishes nothing, so it is not
         // an attempt and must not move the failure ratio.
+        self.publish_rate_limit_notice_at(ObservedRateLimitNotice {
+            session_id,
+            provider,
+            model,
+            error,
+            retry_delay,
+            observed_at: SystemTime::now(),
+        })
+        .await;
+    }
+
+    pub(super) async fn publish_rate_limit_notice_at(&self, notice: ObservedRateLimitNotice<'_>) {
+        let ObservedRateLimitNotice {
+            session_id,
+            provider,
+            model,
+            error,
+            retry_delay,
+            observed_at,
+        } = notice;
+        self.publish_rate_limit_notice_with_context(RateLimitNotice {
+            session_id,
+            provider,
+            model,
+            error,
+            retry_delay,
+            observed_at,
+            metric_sink: &ProviderMetricSink::production(),
+            provider_class: ProviderClass::Unknown,
+        })
+        .await;
+    }
+
+    pub(super) async fn publish_rate_limit_notice_with_context(&self, notice: RateLimitNotice<'_>) {
+        let RateLimitNotice {
+            session_id,
+            provider,
+            model,
+            error,
+            retry_delay,
+            observed_at,
+            metric_sink,
+            provider_class,
+        } = notice;
+        let observed_epoch_seconds = observed_at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        if let Some(limits) = rate_limit_metadata(error)
+            .flatten()
+            .and_then(|metadata| metadata.rate_limit.as_ref())
+        {
+            self.publish_lody_rate_limits_at(super::lody_rate_limits::LodyRateLimitObservation {
+                session_id,
+                provider,
+                model,
+                limits,
+                observed_epoch_seconds,
+                metric_sink,
+                provider_class,
+            })
+            .await;
+        }
         let Some(update) = rate_limit_notice_update(provider, error, retry_delay) else {
             return;
         };
@@ -51,6 +140,11 @@ impl ZedAgent {
             let _elapsed_ms_recorded = publish_span.record("elapsed_ms", elapsed_millis(started_at, finished_at));
             self.notice_recorder.record(sent);
             if let Err(error) = &result {
+                metric_sink
+                    .record(ProviderMetricObservation::RateLimitNotificationFailure(
+                        ProviderMetricContext::rate_limit_notification_failure(provider_class, NOTICE_OPERATION),
+                    ))
+                    .await;
                 // The transport error and the raw session id are both
                 // operator-sensitive, so only fixed fields and a bounded
                 // correlation digest reach the log.
@@ -76,6 +170,9 @@ fn rate_limit_notice_update(
     };
     if let Some(retry_after) = retry_after.filter(|value| is_safe_retry_after(value)) {
         message.push_str(&format!("; provider Retry-After: {retry_after}"));
+    }
+    if let Some(limits) = metadata.and_then(|metadata| metadata.rate_limit.as_ref()) {
+        append_rate_limit_details(&mut message, limits);
     }
     if let Some(delay) = retry_delay {
         message.push_str(&format!("; Diapason will retry in {:.1}s", delay.as_secs_f64()));
@@ -143,6 +240,31 @@ fn is_retry_after_delay(value: &str) -> bool {
         && fraction.is_none_or(|fraction| !fraction.is_empty() && fraction.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
+fn append_rate_limit_details(message: &mut String, limits: &RateLimitMetadata) {
+    for (label, value) in [
+        ("request limit/min", limits.requests_limit_per_minute),
+        ("requests remaining/min", limits.requests_remaining_per_minute),
+        ("token limit/min", limits.tokens_limit_per_minute),
+        ("tokens remaining/min", limits.tokens_remaining_per_minute),
+        ("request limit/s", limits.requests_limit_per_second),
+        ("requests remaining/s", limits.requests_remaining_per_second),
+        ("token limit/s", limits.tokens_limit_per_second),
+        ("tokens remaining/s", limits.tokens_remaining_per_second),
+        ("prompt token limit/s", limits.prompt_tokens_limit_per_second),
+        ("cache-adjusted prompt token limit/s", limits.cache_adjusted_prompt_tokens_limit_per_second),
+        ("generated token limit/s", limits.generated_tokens_limit_per_second),
+        ("request prompt tokens", limits.prompt_tokens),
+        ("request cached prompt tokens", limits.cached_prompt_tokens),
+    ] {
+        if let Some(value) = value {
+            message.push_str(&format!("; {label}: {value}"));
+        }
+    }
+    if let Some(millis) = limits.reset_after_millis {
+        message.push_str(&format!("; provider reset interval: {:.3}s", Duration::from_millis(millis).as_secs_f64()));
+    }
+}
+
 /// Classify `error` as a rate limit.
 ///
 /// The outer option says whether the error is a rate limit at all; the inner
@@ -164,165 +286,4 @@ fn rate_limit_metadata(error: &LLMError) -> Option<Option<&LLMErrorMetadata>> {
 }
 
 #[cfg(test)]
-mod tests {
-    //! Covers the rate-limit notice body built from a provider error.
-    //!
-    //! A notice may describe only what the provider supplied and what VT Code
-    //! actually scheduled, so these tests pin the status, the `Retry-After`
-    //! echo, the retry claim, and the errors that publish nothing.
-
-    use super::*;
-    use diapason_core::llm::provider::LLMErrorMetadata;
-
-    /// Assert retry metadata is reported without inventing a quota window.
-    #[test]
-    fn rate_limit_notice_preserves_retry_after_without_fabricating_a_window() {
-        let error = LLMError::RateLimit {
-            metadata: Some(LLMErrorMetadata::new(
-                "baseten",
-                Some(429),
-                Some("rate_limit_error".to_string()),
-                None,
-                None,
-                Some("17".to_string()),
-                None,
-            )),
-        };
-        let update =
-            rate_limit_notice_update("baseten", &error, Some(Duration::from_secs(20))).expect("rate-limit notice");
-        let value = serde_json::to_value(update).expect("notice JSON");
-
-        assert_eq!(value["sessionUpdate"], "session_info_update");
-        assert_eq!(value["_meta"]["lody"]["notice"]["level"], "warning");
-        assert_eq!(value["_meta"]["lody"]["notice"]["source"], "provider_rate_limit");
-        let message = value["_meta"]["lody"]["notice"]["message"].as_str().expect("notice message");
-        assert!(message.contains("HTTP 429"));
-        assert!(message.contains("Retry-After: 17"));
-        assert!(message.contains("retry in 20.0s"));
-        assert!(value["_meta"]["lody"].get("rateLimits").is_none());
-    }
-
-    /// Assert an unsafe provider `Retry-After` hint is omitted from the notice.
-    #[test]
-    fn unsafe_retry_after_hint_is_omitted() {
-        let cases = [
-            ("x".repeat(RETRY_AFTER_MAX_BYTES + 1), "over-long hint"),
-            ("17\r\nforged: yes".to_string(), "control characters"),
-            ("not available".to_string(), "free text that is not a delay or date"),
-        ];
-
-        for (hint, label) in cases {
-            let error = LLMError::RateLimit {
-                metadata: Some(LLMErrorMetadata::new(
-                    "baseten",
-                    Some(429),
-                    Some("rate_limit_error".to_string()),
-                    None,
-                    None,
-                    Some(hint.clone()),
-                    None,
-                )),
-            };
-            let update = rate_limit_notice_update("baseten", &error, None).expect("rate-limit notice");
-            let value = serde_json::to_value(update).expect("notice JSON");
-            let message = value["_meta"]["lody"]["notice"]["message"].as_str().expect("notice message");
-
-            assert!(!message.contains("Retry-After"), "{label} must be omitted: {message}");
-            assert!(!message.contains(&hint), "{label} must not be echoed: {message}");
-            assert!(message.contains("no further automatic retry is scheduled"));
-        }
-    }
-
-    /// Assert only HTTP-grammar retry hints are safe to echo.
-    #[test]
-    fn retry_after_hint_accepts_delays_and_http_dates_only() {
-        for hint in ["17", "0.5", "0.2", "Sun, 06 Nov 1994 08:49:37 GMT"] {
-            assert!(is_safe_retry_after(hint), "{hint} must be a valid retry hint");
-        }
-        for hint in ["not available", "1e5", "-1", "+1", ".5", "1.", "", "17 30"] {
-            assert!(!is_safe_retry_after(hint), "{hint} must not be echoed as a retry hint");
-        }
-    }
-
-    /// Assert the two obsolete HTTP-date formats RFC 9110 still requires a
-    /// recipient to accept are recognized as retry hints.
-    #[test]
-    fn retry_after_hint_accepts_obsolete_http_date_formats() {
-        for hint in [
-            "Sun, 06 Nov 1994 08:49:37 GMT",
-            "Sunday, 06-Nov-94 08:49:37 GMT",
-            "Sun Nov  6 08:49:37 1994",
-        ] {
-            assert!(is_safe_retry_after(hint), "{hint} is an HTTP-date retry hint");
-        }
-        for hint in ["Sun Nov  6 08:49:37", "Sunday, 06-Nov-94", "Sun, 06 Nov 1994"] {
-            assert!(!is_safe_retry_after(hint), "{hint} is not a complete HTTP-date");
-        }
-    }
-
-    /// Assert a rate limit without metadata still publishes a notice.
-    #[test]
-    fn rate_limit_without_metadata_still_publishes_a_notice() {
-        let error = LLMError::RateLimit { metadata: None };
-        let update = rate_limit_notice_update("baseten", &error, None).expect("generic rate-limit notice");
-        let value = serde_json::to_value(update).expect("notice JSON");
-        let message = value["_meta"]["lody"]["notice"]["message"].as_str().expect("notice message");
-
-        assert_eq!(value["_meta"]["lody"]["notice"]["source"], "provider_rate_limit");
-        assert!(message.contains("rate limit"));
-        assert!(!message.contains("HTTP"), "a missing status must not be reported as HTTP 429: {message}");
-        assert!(!message.contains("Retry-After"));
-        assert!(message.contains("no further automatic retry is scheduled"));
-    }
-
-    /// Assert a missing HTTP status is not reported as a 429.
-    #[test]
-    fn rate_limit_without_status_does_not_claim_http_429() {
-        let error = LLMError::RateLimit {
-            metadata: Some(LLMErrorMetadata::new(
-                "baseten",
-                None,
-                Some("rate_limit_error".to_string()),
-                None,
-                None,
-                None,
-                None,
-            )),
-        };
-        let update = rate_limit_notice_update("baseten", &error, None).expect("generic rate-limit notice");
-        let value = serde_json::to_value(update).expect("notice JSON");
-        let message = value["_meta"]["lody"]["notice"]["message"].as_str().expect("notice message");
-
-        assert!(!message.contains("HTTP 429"), "an unstated status must not be named: {message}");
-        assert!(!message.contains("Retry-After"));
-    }
-
-    /// Assert non-rate-limit errors publish no notice.
-    #[test]
-    fn non_rate_limit_errors_do_not_emit_rate_limit_notices() {
-        let error = LLMError::Network {
-            message: "connection reset".to_string(),
-            metadata: None,
-        };
-        assert!(rate_limit_notice_update("baseten", &error, None).is_none());
-    }
-
-    /// Assert a metadata status of 429 is reported even for an unclassified error.
-    #[test]
-    fn metadata_status_429_is_reported_even_when_error_is_not_reclassified() {
-        let error = LLMError::Provider {
-            message: "provider capacity exhausted".to_string(),
-            metadata: Some(LLMErrorMetadata::new(
-                "baseten",
-                Some(429),
-                Some("capacity_exhausted".to_string()),
-                None,
-                None,
-                Some("10".to_string()),
-                None,
-            )),
-        };
-
-        assert!(rate_limit_notice_update("baseten", &error, None).is_some());
-    }
-}
+mod tests;

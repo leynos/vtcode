@@ -1,3 +1,8 @@
+//! OpenAI generation over the Responses and Chat Completions backends.
+//!
+//! `generate_request` prefers Responses, falls back to Chat Completions when
+//! the API is unsupported, and returns a parsed `LLMResponse`.
+
 use super::super::errors::{
     fallback_model_if_not_found, format_openai_error, is_flex_service_tier_unsupported, is_model_not_found,
     is_responses_api_unsupported,
@@ -8,7 +13,7 @@ use super::OpenAIProvider;
 use crate::error_display;
 use crate::provider;
 use crate::provider::LLMProvider;
-use crate::providers::error_handling::{is_rate_limit_error, parse_api_error};
+use crate::providers::error_handling::{ProviderFailure, is_rate_limit_error};
 use crate::providers::shared::parse_compacted_output_messages;
 use diapason_commons::sanitizer::sanitize_provider_diagnostic;
 use futures::StreamExt;
@@ -251,7 +256,7 @@ impl OpenAIProvider {
                     Some(&client_request_id),
                 ),
             );
-            return Err(provider::LLMError::Provider { message: formatted_error, metadata: None });
+            return Err(self.provider_error(formatted_error, ProviderFailure::new(status, &error_text, &headers)));
         }
 
         let response_json: Value = response.json().await.map_err(|e| {
@@ -359,14 +364,14 @@ impl OpenAIProvider {
                             provider::LLMError::Provider { message: formatted_error, metadata: None }
                         })?;
 
-                        let response = self.parse_openai_responses_response(openai_response, model.clone())?;
-                        return Ok(response);
+                        return self.parse_openai_responses_response(openai_response, model.clone());
                     }
 
                     status = retry_response.status();
                     headers = retry_response.headers().clone();
                     error_text = crate::providers::common::read_provider_error_body(retry_response).await;
                 }
+                let failure = ProviderFailure::new(status, &error_text, &headers);
                 let lower_error = error_text.to_ascii_lowercase();
                 if status == reqwest::StatusCode::BAD_REQUEST
                     && lower_error.contains("invalid_request_error")
@@ -413,6 +418,23 @@ impl OpenAIProvider {
                                 let response = self.parse_openai_responses_response(openai_response, model.clone())?;
                                 return Ok(response);
                             }
+                            let status = retry_response.status();
+                            let headers = retry_response.headers().clone();
+                            let body = crate::providers::common::read_provider_error_body(retry_response).await;
+                            let terminal = ProviderFailure::new(status, &body, &headers);
+                            if is_rate_limit_error(status.as_u16(), &body) {
+                                return Err(self.rate_limit_error(terminal));
+                            }
+                            let message = format_openai_error(
+                                status,
+                                &body,
+                                &headers,
+                                "Responses API error",
+                                Some(&retry_client_request_id),
+                            );
+                            return Err(
+                                self.provider_error(error_display::format_llm_error("OpenAI", &message), terminal)
+                            );
                         }
                     }
                     let formatted_error = error_display::format_llm_error(
@@ -425,7 +447,7 @@ impl OpenAIProvider {
                             Some(&effective_client_request_id),
                         ),
                     );
-                    return Err(provider::LLMError::Provider { message: formatted_error, metadata: None });
+                    return Err(self.provider_error(formatted_error, failure));
                 } else if matches!(responses_state, ResponsesApiState::Allowed)
                     && is_responses_api_unsupported(status, &error_text)
                 {
@@ -444,9 +466,9 @@ impl OpenAIProvider {
                             Some(&effective_client_request_id),
                         ),
                     );
-                    return Err(provider::LLMError::Provider { message: formatted_error, metadata: None });
+                    return Err(self.provider_error(formatted_error, failure));
                 } else if is_rate_limit_error(status.as_u16(), &error_text) {
-                    return Err(parse_api_error("OpenAI", status, &error_text));
+                    return Err(self.rate_limit_error(ProviderFailure::new(status, &error_text, &headers)));
                 } else {
                     let formatted_error = error_display::format_llm_error(
                         "OpenAI",
@@ -458,7 +480,7 @@ impl OpenAIProvider {
                             Some(&effective_client_request_id),
                         ),
                     );
-                    return Err(provider::LLMError::Provider { message: formatted_error, metadata: None });
+                    return Err(self.provider_error(formatted_error, failure));
                 }
             } else {
                 let openai_response: Value = response.json().await.map_err(|e| {
@@ -467,8 +489,7 @@ impl OpenAIProvider {
                     provider::LLMError::Provider { message: formatted_error, metadata: None }
                 })?;
 
-                let response = self.parse_openai_responses_response(openai_response, model.clone())?;
-                return Ok(response);
+                return self.parse_openai_responses_response(openai_response, model.clone());
             }
         }
 
@@ -535,7 +556,7 @@ impl OpenAIProvider {
             }
 
             if is_rate_limit_error(status.as_u16(), &error_text) {
-                return Err(parse_api_error("OpenAI", status, &error_text));
+                return Err(self.rate_limit_error(ProviderFailure::new(status, &error_text, &headers)));
             }
 
             let formatted_error = error_display::format_llm_error(
@@ -548,7 +569,7 @@ impl OpenAIProvider {
                     Some(&effective_client_request_id),
                 ),
             );
-            return Err(provider::LLMError::Provider { message: formatted_error, metadata: None });
+            return Err(self.provider_error(formatted_error, ProviderFailure::new(status, &error_text, &headers)));
         }
 
         let openai_response: Value = response.json().await.map_err(|e| {

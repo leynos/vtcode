@@ -9,16 +9,50 @@
 
 use std::future::Future;
 use std::result::Result as StdResult;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use crate::error::{DiapasonError, ErrorCategory};
-use crate::retry_after::retry_after_from_llm_metadata;
+use crate::retry_after::{
+    retry_after_from_llm_metadata_at, retry_after_from_llm_metadata_clock_free, retry_after_is_http_date,
+};
 use crate::tools::registry::ToolExecutionError;
 use crate::tools::tool_intent::is_command_tool;
 use crate::tools::unified_error::UnifiedToolError;
 use diapason_commons::llm::{LLMError, LLMErrorMetadata};
 
-pub use diapason_commons::retry::{RetryDecision, RetryPolicy};
+pub use diapason_commons::retry::{AttemptIndex, RetryAttempt, RetryBackoff, RetryDecision, RetryPolicy};
+
+/// One LLM retry attempt paired with the wall-clock instant it was observed.
+///
+/// A provider `Retry-After` value may be an absolute HTTP date, which is only
+/// meaningful relative to the moment the failure was seen, so the ordinal and
+/// the observation travel together.
+#[derive(Debug, Clone, Copy)]
+pub struct LlmRetryAttempt {
+    attempt_index: u32,
+    observed_at: SystemTime,
+}
+
+impl LlmRetryAttempt {
+    #[must_use]
+    pub const fn new(attempt_index: u32, observed_at: SystemTime) -> Self {
+        Self { attempt_index, observed_at }
+    }
+
+    /// Pair an attempt ordinal with the current wall-clock time.
+    #[must_use]
+    pub fn now(attempt_index: u32) -> Self {
+        Self::new(attempt_index, SystemTime::now())
+    }
+
+    const fn index(self) -> AttemptIndex {
+        AttemptIndex::new(self.attempt_index)
+    }
+
+    const fn observed_at(self) -> SystemTime {
+        self.observed_at
+    }
+}
 
 /// Domain-aware retry decisions layered over the shared [`RetryPolicy`].
 ///
@@ -34,7 +68,50 @@ pub trait RetryPolicyCoreExt {
 
     fn decision_for_anyhow(&self, error: &anyhow::Error, attempt_index: u32, tool_name: Option<&str>) -> RetryDecision;
 
+    /// Report whether an `anyhow::Error` is retryable without reading the clock.
+    ///
+    /// Retry eligibility is a property of the error category (and the remaining
+    /// attempt budget); only the delay depends on the instant a failure was
+    /// observed. This predicate mirrors [`Self::decision_for_anyhow`]'s typed
+    /// downcast chain but never extracts a provider `Retry-After` value.
+    fn is_retryable_anyhow(&self, error: &anyhow::Error, attempt_index: u32, tool_name: Option<&str>) -> bool;
+
+    /// Classify an LLM error without reading the wall clock.
+    ///
+    /// A numeric `Retry-After` delta and a configured reset interval set the
+    /// retry floor, but an absolute HTTP date is ignored because it cannot be
+    /// interpreted without an observation instant. Callers that know when the
+    /// failure was observed must use [`Self::decision_for_llm_error_at`] (or the
+    /// backoff variant) so the date contributes to the delay.
     fn decision_for_llm_error(&self, error: &LLMError, attempt_index: u32) -> RetryDecision;
+
+    /// Classify an LLM error against the time at which it was observed.
+    ///
+    /// Existing implementers inherit a compatibility fallback that delegates
+    /// to [`Self::decision_for_llm_error`] and ignores `observed_at`.
+    /// [`RetryPolicy`] overrides this method to honour the supplied time.
+    fn decision_for_llm_error_at(
+        &self,
+        error: &LLMError,
+        attempt_index: u32,
+        observed_at: SystemTime,
+    ) -> RetryDecision {
+        let _ = observed_at;
+        self.decision_for_llm_error(error, attempt_index)
+    }
+
+    /// Classify an LLM error while retaining a provider retry floor across
+    /// attempts in the current logical segment.
+    ///
+    /// Implementers must honour the observation carried by
+    /// [`LlmRetryAttempt`]: an absolute `Retry-After` date is meaningless
+    /// without the instant the failure was observed.
+    fn decision_for_llm_error_with_backoff_at(
+        &self,
+        error: &LLMError,
+        attempt: LlmRetryAttempt,
+        backoff: &mut RetryBackoff,
+    ) -> RetryDecision;
 
     fn decision_for_tool_error(&self, error: &UnifiedToolError, attempt_index: u32) -> RetryDecision;
 
@@ -88,9 +165,54 @@ impl RetryPolicyCoreExt for RetryPolicy {
         decision_for_category_with_tool(self, category, attempt_index, None, tool_name)
     }
 
+    fn is_retryable_anyhow(&self, error: &anyhow::Error, attempt_index: u32, tool_name: Option<&str>) -> bool {
+        if let Some(diapason_error) = error.downcast_ref::<DiapasonError>() {
+            return decision_for_category_with_tool(self, diapason_error.category, attempt_index, None, tool_name)
+                .retryable;
+        }
+        if let Some(llm_error) = error.downcast_ref::<LLMError>() {
+            return decision_for_category_with_tool(self, ErrorCategory::from(llm_error), attempt_index, None, None)
+                .retryable;
+        }
+        if let Some(tool_error) = error.downcast_ref::<UnifiedToolError>() {
+            let tool_name = tool_name.or_else(|| {
+                tool_error
+                    .debug_context
+                    .as_ref()
+                    .map(|ctx| ctx.tool_name.as_str())
+                    .filter(|tool_name| !tool_name.is_empty())
+            });
+            return decision_for_category_with_tool(self, tool_error.category(), attempt_index, None, tool_name)
+                .retryable;
+        }
+
+        let category = diapason_commons::classify_anyhow_error(error);
+        decision_for_category_with_tool(self, category, attempt_index, None, tool_name).retryable
+    }
+
     fn decision_for_llm_error(&self, error: &LLMError, attempt_index: u32) -> RetryDecision {
-        let retry_after = llm_metadata(error).and_then(retry_after_from_llm_metadata);
+        let retry_after = llm_metadata(error).and_then(retry_after_from_llm_metadata_clock_free);
         decision_for_category_with_tool(self, ErrorCategory::from(error), attempt_index, retry_after, None)
+    }
+
+    fn decision_for_llm_error_at(
+        &self,
+        error: &LLMError,
+        attempt_index: u32,
+        observed_at: SystemTime,
+    ) -> RetryDecision {
+        let retry_after =
+            llm_metadata(error).and_then(|metadata| retry_after_from_llm_metadata_at(metadata, observed_at));
+        decision_for_category_with_tool(self, ErrorCategory::from(error), attempt_index, retry_after, None)
+    }
+
+    fn decision_for_llm_error_with_backoff_at(
+        &self,
+        error: &LLMError,
+        attempt: LlmRetryAttempt,
+        backoff: &mut RetryBackoff,
+    ) -> RetryDecision {
+        decision_for_llm_error_with_backoff_at_impl(self, error, attempt, backoff)
     }
 
     fn decision_for_tool_error(&self, error: &UnifiedToolError, attempt_index: u32) -> RetryDecision {
@@ -115,7 +237,9 @@ impl RetryPolicyCoreExt for RetryPolicy {
     fn step_for_diapason_error(&self, error: DiapasonError, attempt_index: u32, tool_name: Option<&str>) -> RetryStep {
         let decision = self.decision_for_diapason_error(&error, attempt_index, tool_name);
         if decision.retryable {
-            let delay = decision.delay.unwrap_or_else(|| self.delay_for_attempt(attempt_index));
+            let delay = decision
+                .delay
+                .unwrap_or_else(|| self.delay_for_attempt(AttemptIndex::new(attempt_index)));
             RetryStep::Backoff { delay, decision, error }
         } else {
             RetryStep::GiveUp { decision, error }
@@ -139,6 +263,43 @@ impl RetryPolicyCoreExt for RetryPolicy {
     }
 }
 
+fn decision_for_llm_error_with_backoff_at_impl(
+    policy: &RetryPolicy,
+    error: &LLMError,
+    attempt: LlmRetryAttempt,
+    backoff: &mut RetryBackoff,
+) -> RetryDecision {
+    let category = ErrorCategory::from(error);
+    let Some(metadata) = llm_metadata(error) else {
+        return policy.decision_for_category_with_backoff(RetryAttempt::new(category, attempt.index(), None, backoff));
+    };
+    let retry_after = retry_after_from_llm_metadata_at(metadata, attempt.observed_at());
+    if !retry_after_is_http_date(metadata) {
+        return policy.decision_for_category_with_backoff(RetryAttempt::new(
+            category,
+            attempt.index(),
+            retry_after,
+            backoff,
+        ));
+    }
+
+    let reset_floor = metadata
+        .rate_limit
+        .as_ref()
+        .and_then(|rate_limit| rate_limit.reset_after_millis)
+        .map(Duration::from_millis);
+    let mut decision =
+        policy.decision_for_category_with_backoff(RetryAttempt::new(category, attempt.index(), reset_floor, backoff));
+    if let Some(retry_after) = retry_after
+        && decision.retryable
+    {
+        let local_delay = decision.delay.unwrap_or(Duration::ZERO);
+        decision.delay = Some(local_delay.max(retry_after));
+        decision.retry_after = Some(retry_after);
+    }
+    decision
+}
+
 fn decision_for_category_with_tool(
     policy: &RetryPolicy,
     category: ErrorCategory,
@@ -155,7 +316,7 @@ fn decision_for_category_with_tool(
         };
     }
 
-    policy.decision_for_category(category, attempt_index, retry_after)
+    policy.decision_for_category(category, AttemptIndex::new(attempt_index), retry_after)
 }
 
 /// The single tool-aware retry rule: command tool timeouts are never
@@ -335,195 +496,13 @@ pub fn decision_for_anyhow_error(
     policy.decision_for_anyhow(error, attempt_index, tool_name)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::config::constants::tools;
-    use crate::error::{DiapasonError, ErrorCode};
-
-    #[test]
-    fn non_retryable_categories_stop_immediately() {
-        let policy = RetryPolicy::from_retries(2, Duration::from_secs(1), Duration::from_secs(8), 2.0);
-        let err = DiapasonError::security(ErrorCode::PermissionDenied, "blocked by policy");
-
-        let decision = policy.decision_for_diapason_error(&err, 0, None);
-        assert_eq!(decision.category, ErrorCategory::PolicyViolation);
-        assert!(!decision.retryable);
-        assert!(decision.delay.is_none());
-    }
-
-    #[test]
-    fn retry_after_header_overrides_backoff_delay() {
-        let policy = RetryPolicy::from_retries(3, Duration::from_secs(1), Duration::from_secs(8), 2.0);
-        let err = LLMError::RateLimit {
-            metadata: Some(LLMErrorMetadata::new(
-                "Anthropic",
-                Some(429),
-                Some("rate_limit_error".to_string()),
-                None,
-                None,
-                Some("7".to_string()),
-                Some("too many requests".to_string()),
-            )),
-        };
-
-        let decision = policy.decision_for_llm_error(&err, 0);
-        assert!(decision.retryable);
-        assert_eq!(decision.retry_after, Some(Duration::from_secs(7)));
-        assert_eq!(decision.delay, Some(Duration::from_secs(7)));
-    }
-
-    #[test]
-    fn quota_exhaustion_is_not_retryable() {
-        let policy = RetryPolicy::from_retries(3, Duration::from_secs(1), Duration::from_secs(8), 2.0);
-        let err = LLMError::RateLimit {
-            metadata: Some(LLMErrorMetadata::new(
-                "OpenAI",
-                Some(429),
-                Some("insufficient_quota".to_string()),
-                None,
-                None,
-                None,
-                Some("quota exceeded".to_string()),
-            )),
-        };
-
-        let decision = policy.decision_for_llm_error(&err, 0);
-        assert_eq!(decision.category, ErrorCategory::ResourceExhausted);
-        assert!(!decision.retryable);
-    }
-
-    #[test]
-    fn anyhow_fallback_uses_shared_classifier() {
-        let policy = RetryPolicy::from_retries(1, Duration::from_secs(1), Duration::from_secs(8), 2.0);
-
-        let decision = policy.decision_for_anyhow(&anyhow::anyhow!("HTTP 503 Service Unavailable"), 0, None);
-        assert_eq!(decision.category, ErrorCategory::ServiceUnavailable);
-        assert!(decision.retryable);
-        assert_eq!(decision.delay, Some(Duration::from_secs(1)));
-    }
-
-    #[test]
-    fn anyhow_prefers_typed_llm_errors() {
-        let policy = RetryPolicy::from_retries(3, Duration::from_secs(1), Duration::from_secs(8), 2.0);
-        let err = anyhow::Error::new(LLMError::RateLimit {
-            metadata: Some(LLMErrorMetadata::new(
-                "Anthropic",
-                Some(429),
-                Some("rate_limit_error".to_string()),
-                None,
-                None,
-                Some("9".to_string()),
-                Some("too many requests".to_string()),
-            )),
-        });
-
-        let decision = policy.decision_for_anyhow(&err, 0, None);
-        assert!(decision.retryable);
-        assert_eq!(decision.retry_after, Some(Duration::from_secs(9)));
-        assert_eq!(decision.delay, Some(Duration::from_secs(9)));
-    }
-
-    #[test]
-    fn canonical_exec_aliases_are_command_tools() {
-        for alias in [
-            tools::RUN_PTY_CMD,
-            tools::EXEC_COMMAND,
-            tools::WRITE_STDIN,
-            tools::UNIFIED_EXEC,
-            "shell",
-            "bash",
-            "container.exec",
-        ] {
-            assert!(is_command_tool(alias), "expected {alias} to be a command tool");
-        }
-    }
-
-    #[test]
-    fn typed_tool_timeout_for_command_tools_is_not_retryable() {
-        let policy = RetryPolicy::from_retries(2, Duration::from_secs(1), Duration::from_secs(8), 2.0);
-        let err = UnifiedToolError::new(crate::tools::unified_error::UnifiedErrorKind::Timeout, "timed out")
-            .with_tool_name(tools::RUN_PTY_CMD);
-
-        let decision = policy.decision_for_tool_error(&err, 0);
-        assert_eq!(decision.category, ErrorCategory::Timeout);
-        assert!(!decision.retryable);
-    }
-
-    #[test]
-    fn anyhow_typed_tool_timeout_uses_fallback_tool_name() {
-        let policy = RetryPolicy::from_retries(2, Duration::from_secs(1), Duration::from_secs(8), 2.0);
-        let err = anyhow::Error::new(UnifiedToolError::new(
-            crate::tools::unified_error::UnifiedErrorKind::Timeout,
-            "timed out",
-        ));
-
-        let decision = policy.decision_for_anyhow(&err, 0, Some(tools::RUN_PTY_CMD));
-        assert_eq!(decision.category, ErrorCategory::Timeout);
-        assert!(!decision.retryable);
-    }
-
-    #[test]
-    fn command_timeouts_do_not_retry() {
-        let policy = RetryPolicy::from_retries(2, Duration::from_secs(1), Duration::from_secs(8), 2.0);
-        let err = DiapasonError::new(ErrorCategory::Timeout, ErrorCode::Timeout, "timed out");
-
-        let decision = policy.decision_for_diapason_error(&err, 0, Some(tools::RUN_PTY_CMD));
-        assert_eq!(decision.category, ErrorCategory::Timeout);
-        assert!(!decision.retryable);
-    }
-
-    #[tokio::test]
-    async fn run_with_retry_returns_first_success() {
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicU32, Ordering};
-        let policy = RetryPolicy::from_retries(3, Duration::from_millis(0), Duration::from_millis(1), 2.0);
-        let attempts = Arc::new(AtomicU32::new(0));
-        let attempts_for_op = attempts.clone();
-        let result: crate::error::Result<String> = run_with_retry(
-            &policy,
-            &mut (),
-            |_: &mut (), _| {},
-            |_| {
-                let attempts = attempts_for_op.clone();
-                Box::pin(async move {
-                    let n = attempts.fetch_add(1, Ordering::SeqCst) + 1;
-                    if n < 2 {
-                        Err(DiapasonError::network(ErrorCode::ConnectionFailed, "transient"))
-                    } else {
-                        Ok("ok".to_string())
-                    }
-                })
-            },
-            |_: &RetryPolicy| DiapasonError::execution(ErrorCode::ToolExecutionFailed, "exhausted"),
-        )
-        .await;
-        assert_eq!(result.unwrap(), "ok");
-        assert_eq!(attempts.load(Ordering::SeqCst), 2);
-    }
-
-    #[tokio::test]
-    async fn run_with_retry_surfaces_give_up_immediately() {
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicU32, Ordering};
-        let policy = RetryPolicy::from_retries(5, Duration::from_millis(0), Duration::from_millis(1), 2.0);
-        let attempts = Arc::new(AtomicU32::new(0));
-        let attempts_for_op = attempts.clone();
-        let result: crate::error::Result<String> = run_with_retry(
-            &policy,
-            &mut (),
-            |_: &mut (), _| {},
-            |_| {
-                let attempts = attempts_for_op.clone();
-                Box::pin(async move {
-                    attempts.fetch_add(1, Ordering::SeqCst);
-                    Err::<String, _>(DiapasonError::input(ErrorCode::InvalidArgument, "bad input"))
-                })
-            },
-            |_: &RetryPolicy| DiapasonError::execution(ErrorCode::ToolExecutionFailed, "exhausted"),
-        )
-        .await;
-        assert!(result.is_err());
-        assert_eq!(attempts.load(Ordering::SeqCst), 1, "GiveUp should short-circuit retries");
-    }
+/// Report whether an `anyhow::Error` is retryable under the default policy.
+///
+/// This predicate never reads the wall clock: retry eligibility depends only on
+/// the typed error category, so a provider `Retry-After` date cannot change it.
+pub fn is_retryable_anyhow_error(error: &anyhow::Error) -> bool {
+    RetryPolicy::DEFAULT.is_retryable_anyhow(error, 0, None)
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,3 +1,8 @@
+//! The Gemini `LLMProvider` implementation: generation and streaming.
+//!
+//! Reports model capabilities, performs one-shot generation, and assembles
+//! streamed responses, using the constructors and fields in `provider.rs`.
+
 use super::helpers::InteractionStreamState;
 use super::*;
 use crate::providers::shared::{StreamAssemblyError, extract_data_payload, find_sse_boundary_bytes};
@@ -61,11 +66,7 @@ impl LLMProvider for GeminiProvider {
                 .await
                 .map_err(|e| format_network_error("Gemini", &e))?;
 
-            if !response.status().is_success() {
-                let status = response.status();
-                let error_text = crate::providers::common::read_provider_error_body(response).await;
-                return Err(Self::handle_http_error(status, &error_text));
-            }
+            let response = handle_provider_http_error(response, "Gemini", &NO_RATE_LIMIT_HEADERS).await?;
 
             let interaction_response: Interaction =
                 response.json().await.map_err(|e| format_parse_error("Gemini", &e))?;
@@ -86,11 +87,7 @@ impl LLMProvider for GeminiProvider {
             .await
             .map_err(|e| format_network_error("Gemini", &e))?;
 
-        if !response.status().is_success() {
-            let status = response.status();
-            let error_text = crate::providers::common::read_provider_error_body(response).await;
-            return Err(Self::handle_http_error(status, &error_text));
-        }
+        let response = handle_provider_http_error(response, "Gemini", &NO_RATE_LIMIT_HEADERS).await?;
 
         let gemini_response: GenerateContentResponse =
             response.json().await.map_err(|e| format_parse_error("Gemini", &e))?;
@@ -112,11 +109,7 @@ impl LLMProvider for GeminiProvider {
                 .await
                 .map_err(|e| format_network_error("Gemini", &e))?;
 
-            if !response.status().is_success() {
-                let status = response.status();
-                let error_text = crate::providers::common::read_provider_error_body(response).await;
-                return Err(Self::handle_http_error(status, &error_text));
-            }
+            let response = handle_provider_http_error(response, "Gemini", &NO_RATE_LIMIT_HEADERS).await?;
 
             let stream = {
                 try_stream! {
@@ -199,11 +192,7 @@ impl LLMProvider for GeminiProvider {
             .await
             .map_err(|e| format_network_error("Gemini", &e))?;
 
-        if !response.status().is_success() {
-            let status = response.status();
-            let error_text = crate::providers::common::read_provider_error_body(response).await;
-            return Err(Self::handle_http_error(status, &error_text));
-        }
+        let response = handle_provider_http_error(response, "Gemini", &NO_RATE_LIMIT_HEADERS).await?;
 
         let (event_tx, event_rx) = mpsc::unbounded_channel::<Result<LLMStreamEvent, LLMError>>();
         let completion_sender = event_tx.clone();

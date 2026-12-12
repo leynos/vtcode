@@ -4,8 +4,10 @@
 //! contextual information while reusing the shared `diapason_commons`
 //! classification system.
 
-use crate::llm::provider::LLMError;
-use crate::retry_after::retry_after_from_llm_metadata;
+use crate::llm::provider::{LLMError, LLMErrorMetadata};
+use std::time::SystemTime;
+
+use crate::retry_after::{retry_after_from_llm_metadata_at, retry_after_from_llm_metadata_clock_free};
 use crate::tools::registry::{ToolErrorType, ToolExecutionError};
 use crate::tools::unified_error::{UnifiedErrorKind, UnifiedToolError};
 pub use diapason_commons::{BackoffStrategy, ErrorCategory, Retryability};
@@ -278,52 +280,74 @@ impl From<anyhow::Error> for DiapasonError {
     }
 }
 
+/// Boundary adapter converting an [`LLMError`] into a [`DiapasonError`].
+///
+/// A `From` implementation cannot accept an observation instant, so this
+/// adapter never reads the wall clock: numeric `Retry-After` deltas and
+/// configured reset intervals are copied, while an absolute HTTP date is
+/// ignored. Callers that know when the failure was observed use
+/// [`DiapasonError::from_llm_error_at`] so the date contributes to the delay.
 impl From<LLMError> for DiapasonError {
     fn from(err: LLMError) -> Self {
-        let category = ErrorCategory::from(&err);
-        let code = match &err {
-            LLMError::Authentication { .. } => ErrorCode::AuthenticationFailed,
-            LLMError::RateLimit { .. } => {
-                if category == ErrorCategory::ResourceExhausted {
-                    ErrorCode::from_category(category)
-                } else {
-                    ErrorCode::RateLimited
-                }
-            }
-            LLMError::InvalidRequest { .. } => ErrorCode::ValidationFailed,
-            LLMError::Network { message, .. } => {
-                if diapason_commons::classify_error_message(message) == ErrorCategory::Timeout {
-                    ErrorCode::Timeout
-                } else {
-                    ErrorCode::ConnectionFailed
-                }
-            }
-            LLMError::Provider { metadata, .. } => {
-                if category == ErrorCategory::ResourceExhausted {
-                    ErrorCode::from_category(category)
-                } else {
-                    metadata
-                        .as_ref()
-                        .and_then(|meta| meta.status)
-                        .map(|status| match status {
-                            408 => ErrorCode::Timeout,
-                            429 => ErrorCode::RateLimited,
-                            500 | 502 | 503 | 504 | 529 => ErrorCode::ServiceUnavailable,
-                            _ => ErrorCode::LLMProviderError,
-                        })
-                        .unwrap_or(ErrorCode::LLMProviderError)
-                }
-            }
-        };
-        let message = llm_error_message(&err);
-        let retry_after = llm_retry_after(&err);
+        let retry_after = llm_retry_after_clock_free(&err);
+        from_llm_error(err, retry_after)
+    }
+}
 
-        let error = DiapasonError::new(category, code, message).with_source(err);
-        if let Some(retry_after) = retry_after {
-            error.with_retry_after(retry_after)
-        } else {
-            error
+impl DiapasonError {
+    /// Convert an [`LLMError`] using an explicit observation instant.
+    ///
+    /// `observed_at` anchors absolute `Retry-After` HTTP dates; numeric deltas
+    /// and configured reset intervals are unaffected.
+    pub fn from_llm_error_at(err: LLMError, observed_at: SystemTime) -> DiapasonError {
+        let retry_after = llm_retry_after(&err, observed_at);
+        from_llm_error(err, retry_after)
+    }
+}
+
+fn from_llm_error(err: LLMError, retry_after: Option<std::time::Duration>) -> DiapasonError {
+    let category = ErrorCategory::from(&err);
+    let code = match &err {
+        LLMError::Authentication { .. } => ErrorCode::AuthenticationFailed,
+        LLMError::RateLimit { .. } => {
+            if category == ErrorCategory::ResourceExhausted {
+                ErrorCode::from_category(category)
+            } else {
+                ErrorCode::RateLimited
+            }
         }
+        LLMError::InvalidRequest { .. } => ErrorCode::ValidationFailed,
+        LLMError::Network { message, .. } => {
+            if diapason_commons::classify_error_message(message) == ErrorCategory::Timeout {
+                ErrorCode::Timeout
+            } else {
+                ErrorCode::ConnectionFailed
+            }
+        }
+        LLMError::Provider { metadata, .. } => {
+            if category == ErrorCategory::ResourceExhausted {
+                ErrorCode::from_category(category)
+            } else {
+                metadata
+                    .as_ref()
+                    .and_then(|meta| meta.status)
+                    .map(|status| match status {
+                        408 => ErrorCode::Timeout,
+                        429 => ErrorCode::RateLimited,
+                        500 | 502 | 503 | 504 | 529 => ErrorCode::ServiceUnavailable,
+                        _ => ErrorCode::LLMProviderError,
+                    })
+                    .unwrap_or(ErrorCode::LLMProviderError)
+            }
+        }
+    };
+    let message = llm_error_message(&err);
+
+    let error = DiapasonError::new(category, code, message).with_source(err);
+    if let Some(retry_after) = retry_after {
+        error.with_retry_after(retry_after)
+    } else {
+        error
     }
 }
 
@@ -382,16 +406,22 @@ fn llm_error_message(error: &LLMError) -> String {
     }
 }
 
-fn llm_retry_after(error: &LLMError) -> Option<std::time::Duration> {
-    let metadata = match error {
+fn llm_metadata(error: &LLMError) -> Option<&LLMErrorMetadata> {
+    match error {
         LLMError::Authentication { metadata, .. }
         | LLMError::RateLimit { metadata }
         | LLMError::InvalidRequest { metadata, .. }
         | LLMError::Network { metadata, .. }
-        | LLMError::Provider { metadata, .. } => metadata.as_ref(),
-    }?;
+        | LLMError::Provider { metadata, .. } => metadata.as_deref(),
+    }
+}
 
-    retry_after_from_llm_metadata(metadata)
+fn llm_retry_after(error: &LLMError, observed_at: SystemTime) -> Option<std::time::Duration> {
+    llm_metadata(error).and_then(|metadata| retry_after_from_llm_metadata_at(metadata, observed_at))
+}
+
+fn llm_retry_after_clock_free(error: &LLMError) -> Option<std::time::Duration> {
+    llm_metadata(error).and_then(retry_after_from_llm_metadata_clock_free)
 }
 
 #[cfg(test)]
@@ -486,6 +516,39 @@ mod tests {
 
         let converted = DiapasonError::from(err);
         assert_eq!(converted.retry_after(), Some(std::time::Duration::from_millis(500)));
+    }
+
+    fn llm_error_with_http_retry_after(observed_at: SystemTime) -> LLMError {
+        let retry_at = httpdate::fmt_http_date(observed_at + std::time::Duration::from_secs(60));
+        LLMError::RateLimit {
+            metadata: Some(LLMErrorMetadata::new(
+                "OpenAI",
+                Some(429),
+                Some("rate_limit".to_string()),
+                None,
+                None,
+                Some(retry_at),
+                Some("try again later".to_string()),
+            )),
+        }
+    }
+
+    #[test]
+    fn explicit_llm_conversion_interprets_http_date_at_its_observation_time() {
+        let observed_at = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_445_412_420);
+
+        let converted = DiapasonError::from_llm_error_at(llm_error_with_http_retry_after(observed_at), observed_at);
+
+        assert_eq!(converted.retry_after(), Some(std::time::Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn llm_conversion_ignores_http_dates_without_an_observation_time() {
+        let observed_at = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_445_412_420);
+
+        let converted = DiapasonError::from(llm_error_with_http_retry_after(observed_at));
+
+        assert_eq!(converted.retry_after(), None);
     }
 
     #[test]

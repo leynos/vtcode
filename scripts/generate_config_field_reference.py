@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -19,6 +20,7 @@ DEFAULT_OUTPUT = REPO_ROOT / "docs" / "config" / "CONFIG_FIELD_REFERENCE.md"
 CARGO_SCHEMA_CMD = [
     "cargo",
     "run",
+    "--locked",
     "-q",
     "-p",
     "diapason-config",
@@ -64,6 +66,59 @@ class FieldEntry:
     description: str
 
 
+_MAX_WALK_DEPTH = 32
+
+# Field rows the schema walk cannot produce.
+#
+# The walker emits a row for every leaf and for each branch of a union, but not
+# for an object that has properties: those contribute only their children. The
+# custom-provider pricing objects are exactly that shape, so their parent rows
+# exist only because they are handwritten in the reference. Emitting them here
+# keeps the reference complete across regeneration, for the same reason
+# ``STATE_LOCATIONS_SECTION`` is emitted rather than appended.
+#
+# The type names, defaults and descriptions mirror the committed reference so a
+# regeneration reproduces those rows unchanged. The description of
+# `custom_providers[].pricing` is the one the reference has carried since the
+# field was introduced, which is why it differs from the shorter Rust doc
+# comment on the field itself.
+REFERENCE_SUPPLEMENT_ROWS = [
+    FieldEntry(
+        path="custom_providers[].rate_limit_headers",
+        type_name="object",
+        required=False,
+        default="By provider name",
+        description=(
+            "Names containing anthropic, fireworks or together select their provider mappings. "
+            "Other names use four Baseten per-minute headers. "
+            "See [mappings and units](../development/provider-rate-limit-headers.md)."
+        ),
+    ),
+    FieldEntry(
+        path="custom_providers[].pricing",
+        type_name="CustomProviderPricingConfig",
+        required=False,
+        default="",
+        description=(
+            "Optional explicit pricing for ACP usage cost reporting. Rates are "
+            "USD per million tokens; `costUSD` is emitted only when both input "
+            "and output rates resolve."
+        ),
+    ),
+    FieldEntry(
+        path="custom_providers[].profiles.*.pricing",
+        type_name="CustomProviderPricingConfig",
+        required=False,
+        default="",
+        description=(
+            "Optional per-model pricing override in USD per million tokens. It "
+            "is merged field-by-field over provider pricing; ACP `costUSD` "
+            "requires resolved input and output rates."
+        ),
+    ),
+]
+
+
 def parse_args() -> argparse.Namespace:
     """Parse the command-line arguments for the reference generator."""
     parser = argparse.ArgumentParser(
@@ -74,6 +129,20 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=DEFAULT_OUTPUT,
         help=f"Output markdown file path (default: {DEFAULT_OUTPUT}).",
+    )
+    parser.add_argument(
+        "--schema",
+        type=Path,
+        help="Read a previously captured schema JSON instead of invoking Cargo.",
+    )
+    parser.add_argument(
+        "--home-dir",
+        type=Path,
+        help=(
+            "Home directory to normalize absolute defaults against. Supply the "
+            "snapshot host's home when --schema was captured elsewhere; defaults "
+            "to the current user's home."
+        ),
     )
     return parser.parse_args()
 
@@ -97,7 +166,7 @@ def load_schema_from_cargo() -> dict[str, Any]:
             "Failed to export configuration schema.\n"
             "Remediation:\n"
             "1. Ensure Rust toolchain is installed and `cargo` is available.\n"
-            "2. Run: cargo run -p diapason-config --features schema --example schema_dump\n"
+            "2. Run: cargo run --locked -p diapason-config --features schema --example schema_dump\n"
             f"3. Cargo stderr:\n{stderr}"
         )
 
@@ -109,6 +178,36 @@ def load_schema_from_cargo() -> dict[str, Any]:
             "Remediation:\n"
             "1. Re-run cargo command directly to inspect output.\n"
             "2. Ensure diapason-config example `schema_dump` prints JSON only."
+        ) from exc
+
+
+def load_schema_from_snapshot(schema_path: Path) -> dict[str, Any]:
+    """Load a configuration schema snapshot captured from `vtcode-config`.
+
+    Parameters
+    ----------
+    schema_path : Path
+        Path to a JSON schema snapshot.
+
+    Returns
+    -------
+    dict[str, Any]
+        The decoded schema document.
+
+    Raises
+    ------
+    RuntimeError
+        If the snapshot cannot be read or is not valid JSON.
+    """
+    try:
+        return json.loads(schema_path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise RuntimeError(
+            f"Failed to read schema snapshot {schema_path}: {exc}"
+        ) from exc
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(
+            f"Schema snapshot {schema_path} was not valid JSON: {exc}"
         ) from exc
 
 
@@ -188,7 +287,35 @@ def normalize_schema_node(
     return normalized
 
 
-def format_default(value: Any, float_format: str | None = None) -> str:
+def _normalize_home_prefix(value: Any, home_dir: str) -> Any:
+    """Replace complete home path prefixes recursively in structured defaults."""
+    home_root = Path(home_dir).absolute()
+    if isinstance(value, str):
+        try:
+            relative = Path(value).relative_to(home_root)
+        except ValueError:
+            return value
+        if not relative.parts:
+            return "$HOME"
+        return f"$HOME/{relative.as_posix()}"
+    if isinstance(value, list):
+        return [_normalize_home_prefix(item, home_dir) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: _normalize_home_prefix(item, home_dir) for key, item in value.items()
+        }
+    return value
+
+
+def format_default(
+    value: Any, float_format: str | None = None, home_dir: str | None = None
+) -> str:
+    """Render a default using the snapshot host's home directory."""
+    value = _normalize_home_prefix(value, home_dir or os.path.expanduser("~"))
+    return _format_default_value(value, float_format)
+
+
+def _format_default_value(value: Any, float_format: str | None) -> str:
     """Render a schema default as JSON text, truncated to 120 characters.
 
     Floats marked with ``float_format == "float"`` are shortened to the
@@ -205,6 +332,7 @@ def format_default(value: Any, float_format: str | None = None) -> str:
             text = json.dumps(value, ensure_ascii=True)
     else:
         text = json.dumps(value, ensure_ascii=True)
+
     return text
 
 
@@ -271,144 +399,196 @@ def normalize_description(text: str | None) -> str:
     return " ".join(text.strip().split())
 
 
-def collect_fields(root_schema: dict[str, Any]) -> list[FieldEntry]:
-    """Flatten the schema into FieldEntry rows sorted by dotted path.
+def _is_union_schema(node: dict[str, Any]) -> bool:
+    """Recognize either supported set of alternative schemas."""
+    return "oneOf" in node or "anyOf" in node
 
-    Entries sharing a path are merged, and entries with an empty path are
-    dropped.
-    """
-    field_map: dict[str, FieldEntry] = {}
 
-    def upsert(entry: FieldEntry) -> None:
-        """Insert an entry, or merge it into the existing entry for its path."""
-        existing = field_map.get(entry.path)
+def _is_object_schema(node: dict[str, Any]) -> bool:
+    """Recognize objects even when the schema omits the type keyword."""
+    return node.get("type") == "object" or "properties" in node
+
+
+def _is_array_schema(node: dict[str, Any]) -> bool:
+    """Recognize arrays by their type or item declaration."""
+    return node.get("type") == "array" or "items" in node
+
+
+def _prefer_non_empty(primary: str, fallback: str) -> str:
+    """Use the fallback for missing field text."""
+    if not primary and fallback:
+        return fallback
+    return primary
+
+
+def _prefer_known_type_name(primary: str, fallback: str) -> str:
+    """Keep a known type when another branch lacks type information."""
+    if primary == "unknown" and fallback != "unknown":
+        return fallback
+    return primary
+
+
+class _FieldCollector:
+    """Collect one field per path across nested and alternative schemas."""
+    def __init__(self, root_schema: dict[str, Any], home_dir: str | None = None) -> None:
+        """Retain the definition root and optional snapshot home for this traversal."""
+        self.root_schema = root_schema
+        self.home_dir = home_dir
+        self.field_map: dict[str, FieldEntry] = {}
+
+    def collect(self) -> list[FieldEntry]:
+        """Walk the root and return named entries in reference order."""
+        self._walk_field(self.root_schema, "", required=False, depth=0)
+        entries = [entry for entry in self.field_map.values() if entry.path]
+        entries.sort(key=lambda item: item.path)
+        return entries
+
+    def _upsert_field(self, entry: FieldEntry) -> None:
+        """Combine repeated paths without discarding known field metadata."""
+        existing = self.field_map.get(entry.path)
         if existing is None:
-            field_map[entry.path] = entry
+            self.field_map[entry.path] = entry
             return
 
-        description = existing.description
-        if not description and entry.description:
-            description = entry.description
-        default = existing.default
-        if default == "" and entry.default:
-            default = entry.default
-        type_name = existing.type_name
-        if type_name == "unknown" and entry.type_name != "unknown":
-            type_name = entry.type_name
-        field_map[entry.path] = FieldEntry(
+        self.field_map[entry.path] = FieldEntry(
             path=existing.path,
-            type_name=type_name,
+            type_name=_prefer_known_type_name(existing.type_name, entry.type_name),
             required=existing.required or entry.required,
+            default=_prefer_non_empty(existing.default, entry.default),
+            description=_prefer_non_empty(existing.description, entry.description),
+        )
+
+    def _build_field_entry(
+        self, node: dict[str, Any], path: str, required: bool
+    ) -> tuple[dict[str, Any], FieldEntry]:
+        """Resolve a node and render its reference entry together."""
+        normalized = normalize_schema_node(node, self.root_schema)
+        description = normalize_description(normalized.get("description"))
+        default = (
+            format_default(
+                normalized["default"], normalized.get("format"), self.home_dir
+            )
+            if "default" in normalized
+            else ""
+        )
+        entry = FieldEntry(
+            path=path,
+            type_name=format_type_name(normalized),
+            required=required,
             default=default,
             description=description,
         )
+        return normalized, entry
 
-    MAX_WALK_DEPTH = 32
-
-    def walk_properties(node: dict[str, Any], path: str, depth: int) -> None:
-        """Walk each property of an object node in sorted name order."""
+    def _walk_properties(
+        self, node: dict[str, Any], entry: FieldEntry, depth: int
+    ) -> None:
+        """Visit each named property with its required status."""
+        path = entry.path
+        parent_required = entry.required or not path
         properties = node.get("properties", {})
         required_set = set(node.get("required", []))
         for prop_name in sorted(properties):
             child_path = f"{path}.{prop_name}" if path else prop_name
-            walk(properties[prop_name], child_path, prop_name in required_set, depth)
+            self._walk_field(
+                properties[prop_name],
+                child_path,
+                parent_required and prop_name in required_set,
+                depth,
+            )
 
-    def walk(node: dict[str, Any], path: str, required: bool, depth: int) -> None:
-        """Record a schema node as field entries and recurse into its children."""
-        # Real config nesting stays under ~10 levels; the cap only guards
-        # against pathological self-referential `$ref` schemas.
-        if depth > MAX_WALK_DEPTH:
-            return
-        normalized = normalize_schema_node(node, root_schema)
-        description = normalize_description(normalized.get("description"))
-        default = (
-            format_default(normalized["default"], normalized.get("format"))
-            if "default" in normalized
-            else ""
-        )
-        type_name = format_type_name(normalized)
+    def _union_object_branches(self, node: dict[str, Any]) -> list[dict[str, Any]]:
+        """Resolve object alternatives that may contribute nested fields."""
+        branches = [node] if "properties" in node else []
+        for key in ("oneOf", "anyOf"):
+            for option in node.get(key, []):
+                resolved = normalize_schema_node(option, self.root_schema)
+                if _is_object_schema(resolved):
+                    branches.append(resolved)
+        return branches
 
-        if "oneOf" in normalized or "anyOf" in normalized:
-            upsert(
+    def _walk_union(self, node: dict[str, Any], entry: FieldEntry, depth: int) -> None:
+        """Record the union and collect the fields of each object branch."""
+        self._upsert_field(entry)
+        # Optional/enum-wrapped objects (`Option<T>`, untagged variants) still
+        # define concrete child fields; walk their object branches.
+        for branch in self._union_object_branches(node):
+            self._walk_properties(branch, entry, depth + 1)
+
+    def _walk_additional_properties(
+        self, node: dict[str, Any], entry: FieldEntry, depth: int
+    ) -> None:
+        """Describe map values beneath the wildcard key path."""
+        additional = node.get("additionalProperties")
+        if isinstance(additional, dict):
+            map_path = f"{entry.path}.*" if entry.path else "*"
+            self._walk_field(additional, map_path, required=False, depth=depth + 1)
+        elif additional is True and entry.path:
+            self._upsert_field(
                 FieldEntry(
-                    path=path,
-                    type_name=type_name,
-                    required=required,
-                    default=default,
-                    description=description,
+                    path=f"{entry.path}.*",
+                    type_name="any",
+                    required=False,
+                    default="",
+                    description="Additional map entries.",
                 )
             )
-            # Optional/enum-wrapped objects (`Option<T>`, untagged variants)
-            # still define concrete child fields; walk their object branches.
-            branches = [normalized] if "properties" in normalized else []
-            for key in ("oneOf", "anyOf"):
-                for option in normalized.get(key, []):
-                    resolved = normalize_schema_node(option, root_schema)
-                    if resolved.get("type") == "object" or "properties" in resolved:
-                        branches.append(resolved)
-            for branch in branches:
-                walk_properties(branch, path, depth + 1)
+
+    def _walk_object(self, node: dict[str, Any], entry: FieldEntry, depth: int) -> None:
+        """Collect fixed properties and any additional map values."""
+        properties = node.get("properties", {})
+        if not properties:
+            self._upsert_field(entry)
+        self._walk_properties(node, entry, depth + 1)
+        self._walk_additional_properties(node, entry, depth)
+
+    def _walk_array(self, node: dict[str, Any], entry: FieldEntry, depth: int) -> None:
+        """Record the array and visit its item schema under the array path."""
+        self._upsert_field(entry)
+        items = node.get("items")
+        if isinstance(items, dict):
+            self._walk_field(items, f"{entry.path}[]", required=False, depth=depth + 1)
+
+    def _walk_field(
+        self, node: dict[str, Any], path: str, required: bool, depth: int
+    ) -> None:
+        # Real config nesting stays under ~10 levels; the cap only guards against
+        # pathological self-referential `$ref` schemas.
+        """Dispatch a resolved field to its schema-specific traversal."""
+        if depth > _MAX_WALK_DEPTH:
             return
-
-        if normalized.get("type") == "object" or "properties" in normalized:
-            properties = normalized.get("properties", {})
-            if not properties:
-                upsert(
-                    FieldEntry(
-                        path=path,
-                        type_name=type_name,
-                        required=required,
-                        default=default,
-                        description=description,
-                    )
-                )
-            walk_properties(normalized, path, depth + 1)
-
-            additional = normalized.get("additionalProperties")
-            if isinstance(additional, dict):
-                map_path = f"{path}.*" if path else "*"
-                walk(additional, map_path, required=False, depth=depth + 1)
-            elif additional is True and path:
-                upsert(
-                    FieldEntry(
-                        path=f"{path}.*",
-                        type_name="any",
-                        required=False,
-                        default="",
-                        description="Additional map entries.",
-                    )
-                )
+        normalized, entry = self._build_field_entry(node, path, required)
+        if _is_union_schema(normalized):
+            self._walk_union(normalized, entry, depth)
             return
-
-        if normalized.get("type") == "array" or "items" in normalized:
-            upsert(
-                FieldEntry(
-                    path=path,
-                    type_name=type_name,
-                    required=required,
-                    default=default,
-                    description=description,
-                )
-            )
-            items = normalized.get("items")
-            if isinstance(items, dict):
-                walk(items, f"{path}[]", required=False, depth=depth + 1)
+        if _is_object_schema(normalized):
+            self._walk_object(normalized, entry, depth)
             return
+        if _is_array_schema(normalized):
+            self._walk_array(normalized, entry, depth)
+            return
+        self._upsert_field(entry)
 
-        upsert(
-            FieldEntry(
-                path=path,
-                type_name=type_name,
-                required=required,
-                default=default,
-                description=description,
-            )
-        )
 
-    walk(root_schema, "", required=False, depth=0)
-    entries = [entry for entry in field_map.values() if entry.path]
-    entries.sort(key=lambda item: item.path)
-    return entries
+def collect_fields(
+    root_schema: dict[str, Any], home_dir: str | None = None
+) -> list[FieldEntry]:
+    """Collect every documented field from a schema.
+
+    Parameters
+    ----------
+    root_schema : dict[str, Any]
+        Decoded `vtcode-config` schema, either exported or read from a snapshot.
+    home_dir : str or None, optional
+        Home directory used to normalize absolute defaults. When omitted, the
+        generator host's home is used.
+
+    Returns
+    -------
+    list[FieldEntry]
+        Field entries sorted by configuration path.
+    """
+    return _FieldCollector(root_schema, home_dir).collect()
 
 
 def apply_reference_overrides(entries: list[FieldEntry]) -> None:
@@ -455,11 +635,38 @@ def apply_reference_overrides(entries: list[FieldEntry]) -> None:
         raise RuntimeError(f"Configuration reference overrides do not match schema fields: {paths}")
 
 
+def apply_reference_supplements(entries: list[FieldEntry]) -> list[FieldEntry]:
+    """Add the rows in :data:`REFERENCE_SUPPLEMENT_ROWS` to collected fields.
+
+    A supplement replaces any schema-derived entry for the same path, so the
+    rendered table always holds exactly one authoritative row there. That
+    matters if the walk later learns to emit these parent objects: the
+    reference keeps the documented row instead of gaining a duplicate or
+    silently changing shape.
+
+    Parameters
+    ----------
+    entries : list[FieldEntry]
+        Collected configuration fields, already carrying reference overrides.
+
+    Returns
+    -------
+    list[FieldEntry]
+        The entries plus the supplements, sorted by configuration path.
+    """
+    supplemented = {entry.path for entry in REFERENCE_SUPPLEMENT_ROWS}
+    merged = [entry for entry in entries if entry.path not in supplemented]
+    merged.extend(REFERENCE_SUPPLEMENT_ROWS)
+    merged.sort(key=lambda item: item.path)
+    return merged
+
+
 def escape_cell(value: str) -> str:
     """Escape pipes and newlines so a value fits in a Markdown table cell."""
     return value.replace("|", "\\|").replace("\n", " ").strip()
 
 
+# refused_by: modify_delete_guard · collision: none (no common ancestor text)
 def format_code_span(value: str) -> str:
     """Render ``value`` as an inline Markdown code span.
 
@@ -524,6 +731,7 @@ def render_markdown(entries: list[FieldEntry]) -> str:
         default = entry.default or "-"
         description = entry.description or "-"
         lines.append(
+# refused_by: statement_fold · collision: `f"| `{escape_cell(entry.path)}` | `{escape_cell(entry.type_name…` +1 more
             f"| {format_code_span(escape_cell(entry.path))} | "
             f"{format_code_span(escape_cell(entry.type_name))} | "
             f"{required} | {format_code_span(escape_cell(default))} | "
@@ -544,9 +752,17 @@ def main() -> int:
         output_path = REPO_ROOT / output_path
 
     try:
-        schema = load_schema_from_cargo()
-        entries = collect_fields(schema)
+        if args.schema is None:
+            schema = load_schema_from_cargo()
+        else:
+            schema_path = args.schema
+            if not schema_path.is_absolute():
+                schema_path = REPO_ROOT / schema_path
+            schema = load_schema_from_snapshot(schema_path)
+        home_dir = str(args.home_dir.expanduser().absolute()) if args.home_dir else None
+        entries = collect_fields(schema, home_dir=home_dir)
         apply_reference_overrides(entries)
+        entries = apply_reference_supplements(entries)
         markdown = render_markdown(entries)
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
@@ -554,7 +770,11 @@ def main() -> int:
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(markdown, encoding="utf-8")
-    print(f"Wrote {len(entries)} config fields to {output_path.relative_to(REPO_ROOT)}")
+    try:
+        display_path = output_path.relative_to(REPO_ROOT)
+    except ValueError:
+        display_path = output_path
+    print(f"Wrote {len(entries)} config fields to {display_path}")
     return 0
 
 

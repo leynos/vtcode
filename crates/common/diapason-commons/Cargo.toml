@@ -66,6 +66,7 @@ page_size = "0.6.0"
 sysinfo = { version = "0.38.4", default-features = false, features = ["system"] }
 
 [dev-dependencies]
+proptest = "1.11"
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt"] }
 

@@ -162,6 +162,61 @@ and its `code` is free-form, so the warning records a code only when it appears
 in the fixed allowlist, and reports `other` for anything else. ACP timeout
 codes are reported through `provider_timeout_phase` instead.
 
+### Provider rate limits and retry floors
+
+Provider quota headers become typed `RateLimitMetadata` in `diapason-llm`
+rather than free-form diagnostics. Custom providers map response header names
+under `[custom_providers.rate_limit_headers]`, and known provider names supply
+their provider-specific defaults. Mapping precedence, provider vocabulary, and
+malformed-value handling are in the
+[provider rate-limit header reference](./provider-rate-limit-headers.md); the
+user-facing configuration is in the
+[rate-limit guide](../user-guide/provider-rate-limits.md).
+
+Numeric `Retry-After` values and configured reset intervals produce a retry
+floor. The decision delay is the larger of the ordinary exponential backoff and
+a second exponential curve whose base is the larger of the provider minimum and
+the policy's initial delay. The provider curve grows with the same multiplier
+and is not reduced by the local maximum backoff, so it is a floor that keeps
+climbing rather than a fixed wait. With a one-second initial delay, a
+ten-second local cap, and a fifteen-second provider minimum, the first retry
+waits fifteen seconds and the second waits thirty. `RetryBackoff` owns that
+floor for one logical retry generation. It retains the largest provider minimum
+seen so far across later failures that omit the header, and resets at the start
+of the next generation, including the next tool-loop segment. Jitter can
+lengthen a wait but never shorten the floor, and the local maximum backoff
+cannot undercut it.
+
+An absolute HTTP date raises the current wait only. Later attempts do not
+retain it as an exponential floor. Absolute `Retry-After` HTTP dates are
+meaningful only relative to the instant the failure was observed, so retry
+decisions take an explicit observation time.
+`RetryPolicyCoreExt::decision_for_llm_error_at` and
+`decision_for_llm_error_with_backoff_at` accept a `SystemTime` or
+`LlmRetryAttempt`, and `DiapasonError::from_llm_error_at` converts with the
+same instant. The clock-free compatibility adapters (`decision_for_llm_error`,
+`decision_for_anyhow`, and `From<LLMError> for DiapasonError`) honour numeric
+deltas and configured reset intervals but ignore absolute dates: reading the
+wall clock inside a decision would classify the same error differently across
+calls. New code at a boundary that knows the observation time must use the
+explicit-time method. In the ACP provider path that instant arrives through
+`RetryObservationClock`, a `Fn() -> SystemTime` seam threaded through
+`RetryRequest` and the buffered and streaming attempt helpers, so a retry
+decision and the failure telemetry recorded for it read the same observation
+time, and tests can supply a fixed one.
+
+ACP projects the same metadata twice. The warning notice carries the retry
+instruction and configured quota values in `_meta.lody.notice`; the optional
+push-only `_lody/rate_limits/update` notification carries a snapshot with a
+stable `limitId`, provider/model scope, and bounded utilization. Neither path
+infers an account identity, a quota query API, or a reset time from
+`Retry-After`. Failures to deliver either notification are counted by the
+bounded `diapason.acp.rate_limit_notification_failure_total` metric, tagged by
+provider class and notification operation, and never logged with a provider
+name or response body. The class tag is `ProviderClass` — `Builtin`, `Custom`,
+or `Unknown`, resolved once from the configured provider name — so an arbitrary
+provider name never becomes an open metric tag.
+
 ## MCP, tools and audit
 
 ACP initializes the session's enabled MCP providers before the first prompt, so
@@ -193,10 +248,12 @@ repository-wide claim that every ACP client response is detail-free. Any
 surface that turns a failure into a client error — REST error bodies as well as
 logs — needs the same treatment; sanitizing only the log line still leaks.
 
-Provider incomplete-turn notices are outside that scope. They deliberately
-include the provider error text so the caller can see what failed, and the
-notice strips ANSI escape codes as presentation hygiene rather than privacy
-redaction.
+Provider incomplete-turn notices use the same bounded projection. The notice
+and the incomplete assistant message carry a fixed failure category and, when
+the provider supplied one, the HTTP status; the provider's message, response
+body, and request identifiers are never rendered into the client-visible text.
+There is no provider text to strip, so the notice does not rely on ANSI
+stripping as a privacy control.
 
 At every repaired ACP failure boundary the originating error never reaches the
 operator-visible record at any level. `log_suppressed_error` emits the fixed
@@ -538,14 +595,15 @@ client that stops reading can remain undetected.
 Provider retry orchestration reports attempt failures through the narrow
 `AttemptFailureSink` port rather than through ACP types. The buffered
 generation path constructs a `RateLimitNoticeSink`, the ACP adapter that
-implements the port, and passes it into `generate_with_retry`; the streaming
-path calls the same `publish_rate_limit_notice` helper directly. The adapter
-turns a classified retryable or terminal rate limit into a session-info notice
-carrying `_meta.lody.notice`. The HTTP status and the `Retry-After` value are
-reported only when the provider supplied them. The retry delay is a separate
-fact: it is reported only when `RetryPolicy::decision_for_category` chose to
-schedule another attempt, and the notice says when no further automatic retry
-is scheduled. A delivery failure logs the fixed `operation`, `stage`, and
+implements the port, and attaches it to the `RetryRequest` that
+`generate_with_retry` consumes; the streaming path calls
+`publish_rate_limit_notice_with_context` directly. The adapter turns a
+classified retryable or terminal rate limit into a session-info notice carrying
+`_meta.lody.notice`. The HTTP status and the `Retry-After` value are reported
+only when the provider supplied them. The retry delay is a separate fact: it is
+reported only when `RetryPolicy::decision_for_category` chose to schedule
+another attempt, and the notice says when no further automatic retry is
+scheduled. A delivery failure logs the fixed `operation`, `stage`, and
 `error_category`, the session correlation key, the error rendering's byte
 length as `error_bytes`, and `detail_correlation`, a deterministic truncated
 SHA-256 digest of that rendering. The rendering itself and the raw session

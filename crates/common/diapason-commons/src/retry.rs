@@ -25,6 +25,75 @@ fn saturating_float_to_u64(value: f64) -> u64 {
     value.to_u64().unwrap_or(u64::MAX)
 }
 
+/// Zero-based ordinal of an attempt inside one retry segment.
+///
+/// Keeping the ordinal in its own type stops bare integers standing in for it
+/// at policy boundaries, where an off-by-one shifts the whole backoff curve.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct AttemptIndex(u32);
+
+impl AttemptIndex {
+    /// Ordinal of the first attempt in a segment.
+    pub const INITIAL: Self = Self(0);
+
+    /// Wrap a zero-based attempt number.
+    #[must_use]
+    pub const fn new(index: u32) -> Self {
+        Self(index)
+    }
+
+    /// Return the zero-based attempt number.
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    /// Ordinal of the following attempt, saturating at [`u32::MAX`].
+    #[must_use]
+    pub const fn next(self) -> Self {
+        Self(self.0.saturating_add(1))
+    }
+}
+
+impl From<u32> for AttemptIndex {
+    fn from(index: u32) -> Self {
+        Self(index)
+    }
+}
+
+impl From<AttemptIndex> for u32 {
+    fn from(index: AttemptIndex) -> Self {
+        index.0
+    }
+}
+
+/// Inputs for one category-based retry decision.
+///
+/// Bundles the attempt ordinal, the classified failure category, the wait the
+/// provider advertised for this attempt, and the segment's retained floor so a
+/// decision takes one domain value instead of four loosely related parameters.
+#[derive(Debug)]
+pub struct RetryAttempt<'a> {
+    category: ErrorCategory,
+    index: AttemptIndex,
+    retry_after: Option<Duration>,
+    backoff: &'a mut RetryBackoff,
+}
+
+impl<'a> RetryAttempt<'a> {
+    /// Borrow the backoff state for a single observed failure.
+    #[must_use]
+    pub const fn new(
+        category: ErrorCategory,
+        index: AttemptIndex,
+        retry_after: Option<Duration>,
+        backoff: &'a mut RetryBackoff,
+    ) -> Self {
+        Self { category, index, retry_after, backoff }
+    }
+}
+
 /// Typed retry policy shared across runtime layers.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RetryPolicy {
@@ -66,44 +135,64 @@ impl RetryPolicy {
     /// [`Self::delay_for_attempt`] reproduces the classic
     /// `base_ms << attempt` doubling curve capped at `max_delay_ms`.
     #[cfg(test)]
-    fn simple(max_retries: u32, base_delay_ms: u64, max_delay_ms: u64) -> Self {
-        Self::from_retries(max_retries, Duration::from_millis(base_delay_ms), Duration::from_millis(max_delay_ms), 2.0)
+    fn simple(max_retries: u32, base_delay: Duration, max_delay: Duration) -> Self {
+        Self::from_retries(max_retries, base_delay, max_delay, 2.0)
     }
 
+    /// Return the delay to wait before the given zero-based retry attempt.
+    pub fn delay_for_attempt(&self, attempt_index: AttemptIndex) -> Duration {
+        self.delay_for_attempt_with_floor(attempt_index, None)
+    }
+
+    /// Calculate the delay for an attempt while respecting a provider's
+    /// minimum wait.
+    ///
+    /// The ordinary policy curve remains capped by [`Self::max_delay`]. When
+    /// a provider supplies a positive floor, its curve starts at the larger
+    /// of that floor and [`Self::initial_delay`] and grows without being
+    /// reduced by the local cap. Jitter is additive, so it can never shorten
+    /// either minimum.
     #[expect(
         clippy::float_arithmetic,
-        reason = "Retry delay policy intentionally uses f64 exponent and jitter math before duration conversion."
+        reason = "The policy scales delay jitter before duration conversion."
     )]
-    /// Return the delay to wait before the given zero-based retry attempt.
-    pub fn delay_for_attempt(&self, attempt_index: u32) -> Duration {
-        let multiplier = self.multiplier.powi(i32::try_from(attempt_index).unwrap_or(i32::MAX));
-        let base_delay = Duration::try_from_secs_f64(self.initial_delay.as_secs_f64() * multiplier)
-            .unwrap_or(self.max_delay)
-            .min(self.max_delay);
+    pub fn delay_for_attempt_with_floor(
+        &self,
+        attempt_index: AttemptIndex,
+        provider_floor: Option<Duration>,
+    ) -> Duration {
+        let policy_delay = exponential_delay(self.initial_delay, self.multiplier, attempt_index).min(self.max_delay);
+        let minimum_delay =
+            provider_floor
+                .filter(|provider_floor| !provider_floor.is_zero())
+                .map_or(policy_delay, |provider_floor| {
+                    let provider_base = self.initial_delay.max(provider_floor);
+                    policy_delay.max(exponential_delay(provider_base, self.multiplier, attempt_index))
+                });
 
         if !self.jitter.is_finite() || self.jitter <= 0.0 {
-            return base_delay;
+            return minimum_delay;
         }
 
-        let base_delay_ms = base_delay.as_millis().to_f64().unwrap_or(f64::MAX);
-        let jitter_ms = (base_delay_ms * self.jitter).round();
+        let minimum_delay_ms = minimum_delay.as_millis().to_f64().unwrap_or(f64::MAX);
+        let jitter_ms = (minimum_delay_ms * self.jitter).round();
         let max_jitter_ms = saturating_float_to_u64(jitter_ms);
         if max_jitter_ms == 0 {
-            return base_delay;
+            return minimum_delay;
         }
 
-        let offset = (u64::from(attempt_index) * 31) % max_jitter_ms.saturating_add(1);
-        base_delay.saturating_add(Duration::from_millis(offset))
+        let offset = (u64::from(attempt_index.get()) * 31) % max_jitter_ms.saturating_add(1);
+        minimum_delay.saturating_add(Duration::from_millis(offset))
     }
 
     /// Classify a failure and decide whether, and after how long, to retry.
     pub fn decision_for_category(
         &self,
         category: ErrorCategory,
-        attempt_index: u32,
+        attempt_index: AttemptIndex,
         retry_after: Option<Duration>,
     ) -> RetryDecision {
-        let has_remaining_attempts = attempt_index.saturating_add(1) < self.max_attempts;
+        let has_remaining_attempts = attempt_index.get().saturating_add(1) < self.max_attempts;
         if !category.is_retryable() || !has_remaining_attempts {
             return RetryDecision {
                 category,
@@ -113,13 +202,32 @@ impl RetryPolicy {
             };
         }
 
-        let delay = retry_after.unwrap_or_else(|| self.delay_for_attempt(attempt_index));
+        let delay = self.delay_for_attempt_with_floor(attempt_index, retry_after);
+        // An overflowing deadline must never turn into an earlier retry.
+        let schedulable = std::time::Instant::now().checked_add(delay).is_some();
         RetryDecision {
             category,
-            retryable: true,
-            delay: Some(delay),
+            retryable: schedulable,
+            delay: schedulable.then_some(delay),
             retry_after,
         }
+    }
+
+    /// Make a retry decision while retaining provider backoff state across
+    /// attempts. Later, larger floors raise the retained minimum; missing or
+    /// smaller floors do not lower it.
+    pub fn decision_for_category_with_backoff(&self, attempt: RetryAttempt<'_>) -> RetryDecision {
+        let RetryAttempt {
+            category,
+            index: attempt_index,
+            retry_after,
+            backoff,
+        } = attempt;
+        backoff.observe(retry_after);
+
+        let mut decision = self.decision_for_category(category, attempt_index, backoff.provider_floor);
+        decision.retry_after = retry_after;
+        decision
     }
 
     /// Classify an `anyhow::Error` for retry eligibility.
@@ -158,6 +266,52 @@ impl RetryPolicy {
     }
 }
 
+fn exponential_delay(base: Duration, multiplier: f64, attempt_index: AttemptIndex) -> Duration {
+    let exponent = i32::try_from(attempt_index.get()).unwrap_or(i32::MAX);
+    let multiplier = if multiplier.is_finite() && multiplier >= 1.0 {
+        multiplier
+    } else {
+        1.0
+    };
+    Duration::try_from_secs_f64(base.as_secs_f64() * multiplier.powi(exponent))
+        .unwrap_or(Duration::MAX)
+        .max(base)
+}
+
+/// Provider-supplied retry floor retained for one logical retry segment.
+///
+/// Reuse this value across the attempts belonging to one generation or tool
+/// segment, then call [`Self::reset`] before starting the next segment.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RetryBackoff {
+    provider_floor: Option<Duration>,
+}
+
+impl RetryBackoff {
+    /// Create empty backoff state for a new logical retry segment.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self { provider_floor: None }
+    }
+
+    /// Return the largest provider floor observed in this segment.
+    #[must_use]
+    pub const fn provider_floor(&self) -> Option<Duration> {
+        self.provider_floor
+    }
+
+    /// Clear the retained floor before a new generation or tool segment.
+    pub fn reset(&mut self) {
+        self.provider_floor = None;
+    }
+
+    fn observe(&mut self, retry_after: Option<Duration>) {
+        if let Some(retry_after) = retry_after {
+            self.provider_floor = Some(self.provider_floor.map_or(retry_after, |floor| floor.max(retry_after)));
+        }
+    }
+}
+
 impl Default for RetryPolicy {
     fn default() -> Self {
         Self::from_retries(2, Duration::from_secs(1), Duration::from_secs(60), 2.0)
@@ -178,158 +332,4 @@ pub struct RetryDecision {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn default_policy_allows_two_retries() {
-        let policy = RetryPolicy::default();
-        assert_eq!(policy.max_attempts, 3);
-        assert_eq!(policy.initial_delay, Duration::from_secs(1));
-        assert_eq!(policy.max_delay, Duration::from_secs(60));
-    }
-
-    #[test]
-    fn classify_status_rate_limit() {
-        let policy = RetryPolicy::default();
-        let decision = policy.classify_status(429);
-        assert!(decision.retryable);
-        assert_eq!(decision.category, ErrorCategory::RateLimit);
-    }
-
-    #[test]
-    fn classify_status_server_error() {
-        let policy = RetryPolicy::default();
-        let decision = policy.classify_status(503);
-        assert!(decision.retryable);
-        assert_eq!(decision.category, ErrorCategory::ServiceUnavailable);
-    }
-
-    #[test]
-    fn classify_status_auth_not_retryable() {
-        let policy = RetryPolicy::default();
-        let decision = policy.classify_status(401);
-        assert!(!decision.retryable);
-        assert_eq!(decision.category, ErrorCategory::Authentication);
-    }
-
-    #[test]
-    fn classify_anyhow_network_error() {
-        let policy = RetryPolicy::default();
-        let err = anyhow::anyhow!("connection refused");
-        let decision = policy.classify_anyhow(&err);
-        assert!(decision.retryable);
-    }
-
-    #[test]
-    fn simple_policy_matches_bit_shift_doubling() {
-        // Parity with the historical `base_ms << attempt` curve used by
-        // wire clients before consolidation.
-        let policy = RetryPolicy::simple(10, 1000, 5000);
-        let legacy = |attempt: u32| -> u64 { 1000u64.saturating_mul(1u64 << attempt.min(16)).min(5000) };
-        for attempt in 0..6 {
-            assert_eq!(
-                policy.delay_for_attempt(attempt),
-                Duration::from_millis(legacy(attempt)),
-                "delay mismatch at attempt {attempt}"
-            );
-        }
-    }
-
-    #[test]
-    fn delay_for_attempt_clamps_overflowing_backoff_to_max_delay() {
-        let policy = RetryPolicy::from_retries(3, Duration::from_secs(1), Duration::from_secs(8), f64::MAX);
-
-        assert_eq!(policy.delay_for_attempt(2), Duration::from_secs(8));
-    }
-
-    #[test]
-    fn delay_for_attempt_ignores_non_finite_jitter() {
-        let mut policy = RetryPolicy::from_retries(3, Duration::from_secs(1), Duration::from_secs(8), 2.0);
-        policy.jitter = f64::INFINITY;
-
-        assert_eq!(policy.delay_for_attempt(1), Duration::from_secs(2));
-    }
-
-    #[test]
-    fn delay_for_attempt_handles_huge_finite_jitter() {
-        let mut policy = RetryPolicy::from_retries(3, Duration::from_secs(1), Duration::from_secs(8), 2.0);
-        policy.jitter = f64::MAX;
-
-        assert_eq!(
-            policy.delay_for_attempt(1),
-            Duration::from_secs(2) + Duration::from_millis(31),
-            "maximum finite jitter saturates without changing the deterministic offset"
-        );
-    }
-
-    #[test]
-    fn delay_for_attempt_truncates_submillisecond_base_before_jitter() {
-        let mut policy = RetryPolicy::new(4, Duration::from_micros(1500), Duration::from_secs(1), 1.0);
-        policy.jitter = 1.0;
-
-        assert_eq!(
-            policy.delay_for_attempt(2),
-            Duration::from_micros(1500),
-            "jitter uses the original whole-millisecond base before multiplying"
-        );
-    }
-
-    #[test]
-    fn saturating_float_to_u64_handles_boundaries() {
-        assert_eq!(saturating_float_to_u64(-1.0), 0, "negative values saturate at zero");
-        assert_eq!(saturating_float_to_u64(f64::NAN), 0, "NaN values saturate at zero");
-        assert_eq!(saturating_float_to_u64(12.75), 12, "finite values truncate toward zero");
-        assert_eq!(saturating_float_to_u64(f64::MAX), u64::MAX, "maximum floats saturate at u64::MAX");
-    }
-
-    #[test]
-    fn saturating_float_to_u64_handles_large_representable_boundary() {
-        // `2^64` is the first `f64` above `u64::MAX`, and the largest `f64`
-        // below it is exactly `2^64 - 2^11`. Derive both from an exact integer
-        // instead of writing decimal float literals that clippy reports as
-        // lossy (`clippy::lossy_float_literal`).
-        let two_pow_64 = (1u128 << 64) as f64;
-        let largest_f64_below_two_pow_64 = two_pow_64 - 2048.0;
-
-        assert_eq!(
-            saturating_float_to_u64(largest_f64_below_two_pow_64),
-            18_446_744_073_709_549_568_u64,
-            "largest representable f64 below 2^64 converts without premature saturation"
-        );
-        assert_eq!(saturating_float_to_u64(two_pow_64), u64::MAX, "2^64 saturates at u64::MAX");
-    }
-
-    #[test]
-    fn large_duration_milliseconds_convert_without_u64_narrowing() {
-        let milliseconds = Duration::new(u64::MAX, 999_999_999).as_millis();
-        let converted = milliseconds.to_f64().expect("u128 millisecond count converts to f64");
-
-        let two_pow_64 = (1u128 << 64) as f64;
-
-        assert!(converted > two_pow_64, "full u128 millisecond range reaches beyond u64");
-    }
-
-    #[test]
-    fn decision_for_category_respects_attempt_budget() {
-        let policy = RetryPolicy::from_retries(1, Duration::from_secs(1), Duration::from_secs(8), 2.0);
-
-        let first = policy.decision_for_category(ErrorCategory::Network, 0, None);
-        assert!(first.retryable);
-        assert_eq!(first.delay, Some(Duration::from_secs(1)));
-
-        let exhausted = policy.decision_for_category(ErrorCategory::Network, 1, None);
-        assert!(!exhausted.retryable);
-        assert!(exhausted.delay.is_none());
-    }
-
-    #[test]
-    fn decision_for_category_prefers_retry_after() {
-        let policy = RetryPolicy::from_retries(3, Duration::from_secs(1), Duration::from_secs(8), 2.0);
-
-        let decision = policy.decision_for_category(ErrorCategory::RateLimit, 0, Some(Duration::from_secs(7)));
-        assert!(decision.retryable);
-        assert_eq!(decision.delay, Some(Duration::from_secs(7)));
-        assert_eq!(decision.retry_after, Some(Duration::from_secs(7)));
-    }
-}
+mod tests;
