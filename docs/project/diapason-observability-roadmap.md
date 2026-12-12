@@ -144,6 +144,8 @@ signals through a collector. Its outcome informs where deeper spans belong.
   - See [design §§8.2, 10](../design/diapason-observability-design.md).
 
 - [ ] 2.2.3. Instrument interaction and turn completion with owned spans.
+  - [x] Share terminal outcomes between one-shot command metrics and spans.
+    Bound nested turn capture and test overlapping tasks and local abandonment.
   - Use async-safe `Instrument`; prove each operation reaches one terminal
     state under success, error, cancellation and drop.
   - Success: interleaved interactions never inherit each other's IDs, and
