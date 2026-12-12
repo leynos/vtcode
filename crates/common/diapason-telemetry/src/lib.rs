@@ -1,6 +1,15 @@
 //! Bounded, best-effort observation. Runtime owners retain authority over
 //! durable storage and supply event identity before fan-out.
 
+mod logs;
+mod metrics;
+mod probe;
+mod runtime;
+mod traces;
+pub mod transport;
+pub use runtime::{LogOptions, MetricOptions, TelemetryRuntime, TraceOptions, observe};
+#[cfg(test)]
+mod runtime_tests;
 use std::collections::VecDeque;
 use std::io::Cursor;
 use std::sync::atomic::{AtomicU64, Ordering};

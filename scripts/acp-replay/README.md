@@ -78,6 +78,14 @@ session and thread, a recorded parent, both replies in the child snapshot and a
 separate event log exactly matching the child process output. It compares the
 original snapshot and event log byte for byte.
 
+## One-shot telemetry check
+
+With VidaiMock on PATH, run
+`python3 -B scripts/acp-replay/verify_telemetry.py target/debug/diapason`
+from the repository root. The script starts a loopback collector, checks
+workspace and command vetoes, then inspects trusted export for prompt, path
+and credential canaries. It does not measure ACP throughput.
+
 ## Check a paired exec turn
 
 Build Diapason with the WebMCP feature and install VidaiMock 0.4.0. Run

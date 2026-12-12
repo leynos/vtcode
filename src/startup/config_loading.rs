@@ -9,6 +9,7 @@ use diapason_core::utils::validation::validate_path_exists;
 use super::validation::{parse_cli_config_entries, resolve_config_path, resolve_workspace_path};
 
 pub(super) struct LoadedStartupConfig {
+    pub(super) telemetry_settings: Option<super::observation::Settings>,
     pub(super) workspace: PathBuf,
     pub(super) config: DiapasonConfig,
     pub(super) full_auto_requested: bool,
@@ -70,6 +71,7 @@ pub(super) async fn load_startup_config(args: &Cli) -> Result<LoadedStartupConfi
             // model validation, or any agent runtime initialization.
             tracing::warn!("Configuration could not be loaded before reset: {error:#}");
             return Ok(LoadedStartupConfig {
+                telemetry_settings: None,
                 workspace,
                 config: DiapasonConfig::default(),
                 full_auto_requested: false,
@@ -104,6 +106,7 @@ pub(super) async fn load_startup_config(args: &Cli) -> Result<LoadedStartupConfi
     if let Some(warning) = presentation_warning(&effective)? {
         eprintln!("Configuration warning: {warning}");
     }
+    let telemetry_settings = super::observation::Settings::trusted(&effective);
     let primary_agent_explicitly_configured = has_explicit_default_primary_agent(&effective);
     let config = manager.config().clone();
     super::ensure_webmcp_feature_available(config.webmcp.enabled || config.webmcp.remote_mcp.enabled)?;
@@ -119,6 +122,7 @@ pub(super) async fn load_startup_config(args: &Cli) -> Result<LoadedStartupConfi
     }
 
     Ok(LoadedStartupConfig {
+        telemetry_settings,
         workspace,
         config,
         full_auto_requested,

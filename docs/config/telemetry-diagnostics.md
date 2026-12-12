@@ -26,10 +26,34 @@ The `sources` map identifies explicit settings by layer. The
 
 The diagnostic reports `export_health` as unavailable when it has no
 observations. A valid configuration cannot establish collector reachability.
-This build has no live SDK exporter or synthetic send operation yet. Local
-trajectory, dashboard and debug-tracing switches remain independent.
+Local trajectory, dashboard and debug-tracing switches remain independent.
+
+To check delivery explicitly, run `diapason telemetry doctor --send-test`.
+This sends one synthetic `diapason.telemetry.test` record per selected signal
+to its trusted destination. No provider key is required. An acknowledgement
+reports `accepted`. Rejection or transport failure reports `failed` and exits
+non-zero. Disabled export or an empty selection prevents the test.
 
 A configuration validation error returns a non-zero exit code with
 `valid=false`. Check for unknown fields, invalid limits and credentials or
 query strings embedded in endpoint URLs. HTTPS is required for non-loopback
 destinations. Each explicitly selected OTLP signal needs a complete URL.
+
+## Export one interaction
+
+For a one-shot ask, print, exec, review or automation prompt, select the
+signals you need in a trusted configuration. Supply each complete HTTP/protobuf
+URL, including its signal path. Keep headers in the launch environment.
+Diapason removes OTLP exporter variables before starting tools. Use
+`--no-otel` for a single invocation without export.
+
+A sampled trace represents the command. Metrics include completion and elapsed
+time. Log records require an observed runtime event on the dispatch task. A
+simple ask can therefore produce a trace and metrics without logs. Detached
+tasks and long-lived ACP sessions are outside this scope. Use an ASCII service
+name starting with a letter or digit and containing only letters, digits,
+dots, hyphens and underscores. Other names and names over 64 bytes fall back
+to `diapason`.
+
+A slow collector can delay shutdown by up to two seconds. Rejected records
+and timeouts can lose telemetry. They do not change the command result.

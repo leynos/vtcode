@@ -122,6 +122,7 @@ mod tests {
         let args = Cli::parse_from(["diapason", "exec", "resume", "session-456", "continue"]);
         let (_user_dirs, stores) = temp_user_stores();
         let startup = StartupContext {
+            telemetry_settings: None,
             workspace: PathBuf::from("."),
             agent_config: startup_agent_config(),
             config: DiapasonConfig::default(),

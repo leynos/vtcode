@@ -148,6 +148,7 @@ mod tests {
     fn startup_context() -> (TempDir, StartupContext) {
         let (user_dirs, stores) = temp_user_stores();
         let startup = StartupContext {
+            telemetry_settings: None,
             workspace: PathBuf::from("."),
             config: DiapasonConfig::default(),
             agent_config: runtime_config(),

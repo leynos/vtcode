@@ -54,6 +54,7 @@ use main_helpers::{
 };
 
 struct PreparedRun {
+    observation: startup::observation::Launch,
     args: Cli,
     startup: startup::StartupContext,
     print_mode: Option<String>,
@@ -182,8 +183,9 @@ fn bootstrap_main() -> Result<()> {
         }
     }
     let args = Cli::from_arg_matches(&matches)?;
+    let no_otel = matches.get_flag("no_otel");
     if let Some(diapason_core::cli::args::Commands::Telemetry { command }) = &args.command {
-        startup::telemetry::inspect(&args, command)?;
+        startup::telemetry::inspect(&args, command, no_otel)?;
         return Ok(());
     }
     cli::reject_retired_session(&args)?;
@@ -199,8 +201,10 @@ fn bootstrap_main() -> Result<()> {
         )
     ))?;
     diapason_commons::startup_trace::record_phase("cli_parsing", cli_phase);
+    let observation = startup::observation::Launch::capture(no_otel);
+    startup::observation::Launch::clear_exporter_environment();
 
-    run_command(args, trusted_worker_threads, bootstrap_start, bootstrap_phase)
+    run_command(args, observation, trusted_worker_threads, bootstrap_start, bootstrap_phase)
 }
 
 // The profiling guard owns a listener and writes a report at shutdown.
@@ -208,6 +212,7 @@ fn bootstrap_main() -> Result<()> {
 #[cfg_attr(feature = "profiling", hotpath::main)]
 fn run_command(
     args: Cli,
+    observation: startup::observation::Launch,
     trusted_worker_threads: Option<std::ffi::OsString>,
     bootstrap_start: std::time::Instant,
     bootstrap_phase: Option<std::time::Instant>,
@@ -224,6 +229,7 @@ fn run_command(
             && !args.quiet
         {}
 
+        startup::observation::Launch::clear_exporter_environment();
         diapason_commons::startup_trace::record_phase("dotenv", environment_phase);
     }
 
@@ -280,6 +286,7 @@ fn run_command(
     );
 
     runtime.block_on(run(PreparedRun {
+        observation,
         args,
         startup,
         print_mode,
@@ -290,6 +297,7 @@ fn run_command(
 
 async fn run(prepared: PreparedRun) -> Result<()> {
     let PreparedRun {
+        observation,
         args,
         startup,
         print_mode,
@@ -320,7 +328,25 @@ async fn run(prepared: PreparedRun) -> Result<()> {
         "Tokio runtime worker budget"
     );
 
-    let dispatch_result = cli::dispatch(&args, &startup, print_mode).await;
+    use diapason_core::cli::args::Commands;
+    let one_shot = print_mode.is_some()
+        || startup.automation_prompt.is_some()
+        || matches!(args.command, Some(Commands::Ask { .. } | Commands::Exec { .. } | Commands::Review(_)));
+    let telemetry = if one_shot {
+        observation
+            .runtime(startup.telemetry_settings.as_ref())
+            .unwrap_or_else(|_redacted| {
+                eprintln!("warning: telemetry initialization failed");
+                None
+            })
+    } else {
+        None
+    };
+    let dispatch = cli::dispatch(&args, &startup, print_mode);
+    let dispatch_result = match telemetry {
+        Some(runtime) => runtime.run(dispatch).await,
+        None => dispatch.await,
+    };
     diapason_core::utils::trace_writer::flush_trace_log();
     dispatch_result?;
 
