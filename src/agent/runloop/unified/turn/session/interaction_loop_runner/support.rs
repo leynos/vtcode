@@ -781,7 +781,7 @@ async fn try_resume_archived_session(
 ) -> Result<Option<InteractionOutcome>> {
     renderer.line(MessageStyle::Info, &format!("{loading_message}: {session_id}"))?;
 
-    match crate::agent::agents::load_resume_session(session_id, intent).await {
+    match crate::session::load_resume_session(session_id, intent).await {
         Ok(Some(resume)) => {
             renderer.line(MessageStyle::Info, &format!("{success_message}: {session_id}"))?;
             Ok(Some(InteractionOutcome::Resume { resume_session: Box::new(resume) }))

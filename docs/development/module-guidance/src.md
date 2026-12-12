@@ -38,6 +38,9 @@ approval overlay
 - Keep headless errors and panic diagnostics on stderr. Install terminal
   recovery only for interactive sessions. File tracing and session error
   collection must work independently of terminal rendering.
+- `session/` owns shared archive selection, provider overrides and primary
+  agent resolution. Keep exec independent of the interactive setup modules. Use
+  the same selected archive ID for debug logging and resume.
 - `agent/runloop/` is the single-agent loop;
   `unified/turn/session_loop_runner/mod.rs` is its facade and
   `orchestration.rs` owns the loop body.

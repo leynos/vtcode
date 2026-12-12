@@ -56,6 +56,17 @@ a cancellation notification 25 ms after submitting the first prompt and before
 reading output. It requires a cancelled result and a successful follow-up turn.
 An already completed first turn invalidates the trial.
 
+## Resume an exec session
+
+Run `python3 -B scripts/acp-replay/verify_resume.py target/debug/diapason` from
+the repository root. For each selector, the script starts a fresh workspace,
+runs a successful exec turn, and follows up in a new process. VidaiMock sends
+distinct answers so normal repetition checks stay enabled. Both terminal
+outcomes must succeed. The canonical log must equal the two stdout streams in
+order. Unknown IDs and an empty second workspace must fail without emitting any
+events. Full-auto trust applies only to the fixture processes in the temporary
+directories.
+
 ## One-shot telemetry check
 
 With VidaiMock on PATH, run

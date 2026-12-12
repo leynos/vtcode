@@ -65,6 +65,7 @@ pub(crate) struct StartupContext {
     pub(crate) full_auto_requested: bool,
     pub(crate) automation_prompt: Option<String>,
     pub(crate) primary_agent_explicitly_configured: bool,
+    pub(crate) latest_exec_id: Option<String>,
     pub(crate) session_resume: Option<SessionResumeMode>,
     pub(crate) resume_show_all: bool,
     pub(crate) custom_session_id: Option<String>,
@@ -466,6 +467,7 @@ impl StartupContext {
         }
 
         Ok(StartupContext {
+            latest_exec_id: crate::session::latest_exec_id(args, &loaded.workspace).await?,
             telemetry_settings: loaded.telemetry_settings,
             workspace: loaded.workspace,
             config,
