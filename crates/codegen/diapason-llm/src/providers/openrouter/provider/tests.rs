@@ -335,7 +335,7 @@ async fn generate_preserves_openrouter_rate_limit_metadata() {
 ///
 /// OpenRouter reports exhausted quota with 401 and 403 as well as 429. The
 /// status-based classifier would surface those as authentication failures,
-/// which the retry policy treats as terminal, so the recognised quota signal
+/// which the retry policy treats as terminal, so the recognized quota signal
 /// must decide the category while the mapped headers still supply the floor.
 #[tokio::test]
 async fn quota_failure_on_forbidden_status_keeps_the_rate_limit_category() {

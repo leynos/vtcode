@@ -232,7 +232,7 @@ fn assert_http_date_then_local_backoff(attempts: &[Instant]) {
 }
 
 #[tokio::test(start_paused = true)]
-async fn buffered_acp_retry_uses_fixed_http_date_observation_and_drops_it_afterward() {
+async fn buffered_acp_retry_uses_fixed_http_date_observation_and_drops_it_afterwards() {
     let provider = FixedObservationBufferedProvider { attempts: Mutex::new(Vec::new()) };
     let runtime = fixed_observation_runtime();
     let cancellation = SessionCancellation::default();
@@ -247,7 +247,7 @@ async fn buffered_acp_retry_uses_fixed_http_date_observation_and_drops_it_afterw
 }
 
 #[tokio::test(start_paused = true)]
-async fn streaming_acp_retry_uses_fixed_http_date_observation_and_drops_it_afterward() {
+async fn streaming_acp_retry_uses_fixed_http_date_observation_and_drops_it_afterwards() {
     let _test_lock = PROMPT_PROVIDER_TEST_LOCK.lock().await;
     let attempts = Arc::new(Mutex::new(Vec::new()));
     let attempts_for_factory = Arc::clone(&attempts);

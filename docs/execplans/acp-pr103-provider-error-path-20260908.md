@@ -2,7 +2,7 @@
 
 ## Status
 
-**COMPLETE.** Execution was authorised by the ACP hardening stack lead on
+**COMPLETE.** Execution was authorized by the ACP hardening stack lead on
 2026-09-08. The baseline is `6bb55a65fd4dc261d0881deb5bda1c3cd7d1477f`; that
 plateau passed focused deterministic gates, immutable CodeScene review, and
 CodeRabbit CLI. The provider error-path work landed on the PR #103 rate-limit

@@ -338,7 +338,7 @@ def test_reference_supplement_replaces_a_collected_row() -> None:
     assert pricing.type_name == "CustomProviderPricingConfig", "the supplement must win over the walk"
 
 
-def test_snapshot_host_home_normalises_absolute_defaults() -> None:
+def test_snapshot_host_home_normalizes_absolute_defaults() -> None:
     """Render the same home-relative default on a different host."""
     schema = {
         "type": "object",

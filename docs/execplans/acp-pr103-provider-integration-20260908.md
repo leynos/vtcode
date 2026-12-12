@@ -114,7 +114,7 @@ contracts.
   `parse_fractional_millis` helpers. The former is shared by the existing
   whole-second header extractor and reset parser; the latter owns the existing
   strict fractional digit validation, three-digit truncation, ceiling rounding,
-  and overflow behavior. This repair modifies only
+  and overflow behaviour. This repair modifies only
   `crates/codegen/vtcode-llm/src/providers/error_handling.rs` and this plan.
   The serial runner owns all gates; they are delegated and were not run by the
   artisan. The separate five-argument `decision_for_llm_error_with_backoff_at`
