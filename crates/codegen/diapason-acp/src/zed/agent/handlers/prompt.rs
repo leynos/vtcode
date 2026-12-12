@@ -25,12 +25,10 @@ mod provider_context;
 mod rate_limit_sink;
 
 mod streaming;
-
 mod tool_round;
 
 mod tool_state;
 
-pub(super) use buffered::response_reasoning_update;
 #[cfg(test)]
 pub(crate) use cancelled::commit_cancelled_draft_for_test;
 pub(super) use cancelled::{finish_cancelled_output, finish_failed_or_cancelled_output};
@@ -117,6 +115,7 @@ pub(super) struct PromptExecution {
     /// that ends without visible assistant content is a failure, not a silent
     /// `EndTurn`.
     assistant_emitted: bool,
+    provider_iteration: usize,
     stop_hook_active: bool,
     stop_hook_checked: bool,
 }
@@ -149,6 +148,7 @@ async fn initialize_prompt_execution(input: PromptInput) -> Result<PromptExecuti
         assistant_message: String::with_capacity(4096),
         assistant_reasoning: String::with_capacity(2048),
         assistant_emitted: false,
+        provider_iteration: 0,
         stop_hook_active: false,
         stop_hook_checked: false,
     })
