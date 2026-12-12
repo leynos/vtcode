@@ -153,11 +153,8 @@ async fn native_stream_prefers_sse_event_name_over_payload_kind() {
     ));
 }
 
-#[tokio::test]
-async fn native_stream_fallback_restart_discards_previous_snapshot() {
-    let server = MockServer::start().await;
-    let provider = test_provider(&server.uri());
-
+/// Replay an abandoned snapshot with reasoning usage and a clean fallback.
+fn fallback_restart_stream() -> String {
     let old_response = json!({
         "id": "resp_old",
         "object": "response",
@@ -189,25 +186,23 @@ async fn native_stream_fallback_restart_discards_previous_snapshot() {
             "finish_reason": "stop"
         }]
     });
-    let new_terminal_response = json!({
-        "id": "resp_new",
-        "object": "response",
-        "model": "xai/grok-4.6",
-        "output": [{
-            "type": "message",
-            "role": "assistant",
-            "content": [{"type": "text", "text": "new"}],
-            "finish_reason": "stop"
-        }],
-        "usage": {"input_tokens": 3, "output_tokens": 1, "total_tokens": 4}
-    });
-    let stream_body = [
+    let mut new_terminal_response = new_response.clone();
+    new_terminal_response["usage"] = json!({"input_tokens": 3, "output_tokens": 1, "total_tokens": 4});
+    [
         sse("response.stream", old_response),
         sse_data(json!({"fallback_restart": true, "model": "xai/grok-4.6", "vendor": "xai"})),
         sse("response.stream", new_response),
         sse("response.done", new_terminal_response),
     ]
-    .concat();
+    .concat()
+}
+
+#[tokio::test]
+async fn native_stream_fallback_restart_discards_previous_snapshot() {
+    let server = MockServer::start().await;
+    let provider = test_provider(&server.uri());
+
+    let stream_body = fallback_restart_stream();
 
     Mock::given(method("POST"))
         .and(path("/responses"))
