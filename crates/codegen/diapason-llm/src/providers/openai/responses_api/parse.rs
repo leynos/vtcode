@@ -209,6 +209,9 @@ pub(crate) fn parse_responses_payload(
         Some(tool_calls_vec)
     };
 
+    if let Some(usage_value) = response_json.get("usage") {
+        crate::providers::shared::usage::openai(usage_value, include_cached_prompt_metrics);
+    }
     let usage = crate::providers::common::parse_usage_openai_format_for(
         crate::providers::common::OpenAiUsageWireFormat::Responses,
         &response_json,

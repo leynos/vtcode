@@ -192,6 +192,11 @@ and workflow totals rely on them. See
     [design §5](../design/diapason-observability-design.md#5-trace-topology-and-operation-semantics).
 
 - [ ] 3.1.3. Normalize token usage exactly once across provider frames.
+  - [x] Check the
+        [bounded ledger](../config/telemetry-diagnostics.md#token-accounting)
+    against generated frame sequences. Exercise retry totals and late
+    decoder frames in decoded OTLP tests. Extend to further adapters as
+    their dispatch boundaries are instrumented.
   - Handle cumulative and incremental snapshots, duplicate final frames,
     partial failed attempts, cached and reasoning subsets, and unknown modality.
   - Success: generated frame sequences match an independent attempt ledger;
