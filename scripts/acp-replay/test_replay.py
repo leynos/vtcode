@@ -14,6 +14,7 @@ from replay import Client, process_sample, validate_turn
 
 class ClientTests(unittest.IsolatedAsyncioTestCase):
     """Exercise bounded replies, approval scope and cancellation."""
+
     def setUp(self):
         """Prepare an isolated in-memory client for each protocol case."""
         self.stream = asyncio.StreamReader()
@@ -58,6 +59,48 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
             },
         )
 
+    async def test_cancel_writes_while_pipe_reads_are_stopped(self):
+        """Send both messages before resuming a real pipe transport."""
+        read_fd, write_fd = os.pipe()
+        loop = asyncio.get_running_loop()
+        transport, _ = await loop.connect_read_pipe(
+            lambda: asyncio.StreamReaderProtocol(self.stream),
+            os.fdopen(read_fd, "rb"),
+        )
+        self.client.reader = transport
+        try:
+
+            def on_write(payload):
+                """Reply to the cancellation while the transport is paused."""
+                self.assertFalse(transport.is_reading())
+                if json.loads(payload)["method"] == "session/cancel":
+                    os.write(
+                        write_fd,
+                        b'{"jsonrpc":"2.0","id":1,"result":{"stopReason":"cancelled"}}\n',
+                    )
+
+            self.stdin.write.side_effect = on_write
+            result = await self.client.call(
+                "session/prompt", {"sessionId": "one"}, pause=0.001, cancel=True
+            )
+            self.assertEqual(result["stopReason"], "cancelled")
+            self.assertTrue(transport.is_reading())
+            self.assertEqual(
+                [json.loads(row)["kind"] for row in self.log.getvalue().splitlines()],
+                ["request", "reader_paused", "cancel", "reader_resumed", "received"],
+            )
+        finally:
+            transport.close()
+            os.close(write_fd)
+
+    async def test_failed_write_resumes_reader(self):
+        """Allow cleanup to drain the pipe after a failed prompt."""
+        reader = self.client.reader = Mock()
+        self.stdin.drain.side_effect = BrokenPipeError
+        with self.assertRaises(BrokenPipeError):
+            await self.client.call("session/prompt", {}, pause=1)
+        reader.resume_reading.assert_called_once_with()
+
     async def test_fixture_permission_is_scoped_to_empty_listing(self):
         """Check fixture permission is scoped to empty listing."""
         params = {
@@ -101,7 +144,9 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         self.emit(id=1, result={})
         self.emit(id=2, error={"code": -32603})
         with self.assertRaisesRegex(RuntimeError, "session/load failed"):
-            await self.client.exercise("/fixture", SimpleNamespace(restart=True), "saved")
+            await self.client.exercise(
+                "/fixture", SimpleNamespace(restart=True), "saved"
+            )
         requests = [
             json.loads(call.args[0]) for call in self.stdin.write.call_args_list
         ]
@@ -143,6 +188,7 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
 
 class TranscriptTests(unittest.TestCase):
     """Check semantic equality independently of chunk boundaries."""
+
     def test_rechunked_answer_and_truncation(self):
         """Check rechunked answer and truncation."""
         frames = [

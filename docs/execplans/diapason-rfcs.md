@@ -136,6 +136,11 @@ inconclusive allocator results.
   and resolved Cargo packages. The five product feature combinations and three
   headless regression tests passed. The application integration also passed all
   five boundary tests with the same catalogue.
+- [x] (2026-12-12 15:49Z) M4 paused readers. Stop transport reads before
+  writing the prompt. All 21 driver tests and four VidaiMock scenarios passed.
+  Guarded debug trials with one worker per agent and 250 ms pauses at 1, 10 and
+  50 agents yielded 61 complete cancellation and recovery traces. This
+  exercises reader control without proving pipe saturation or a speedup.
 - [x] (2026-12-13 03:05Z) M3 inline previews. Retire the chat-only PTY
   preview renderer and its export. The headless source check and 77 selected
   session, screen, Unicode and command tests passed.
