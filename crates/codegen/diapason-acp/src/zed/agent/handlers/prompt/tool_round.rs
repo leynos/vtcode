@@ -6,9 +6,11 @@
 
 use super::*;
 use super::{
-    assistant_tool_call_message, persist_session_checkpoint, persist_terminal_tool_results, require_session_checkpoint,
+    assistant_tool_call_message, checkpoint::require_terminal_tool_results, persist_session_checkpoint,
+    require_session_checkpoint,
 };
 use crate::zed::agent::tool_recovery::{replace_thread_tool_results, stage_thread_tool_calls};
+use diapason_core::durable_turn::DurableTurn;
 use diapason_core::metrics::ToolRecoveryEvent;
 use std::collections::HashSet;
 
@@ -112,14 +114,25 @@ pub(in crate::zed::agent::handlers) async fn execute_tool_round(
         Message::assistant_with_tools(assistant_message.to_string(), tool_calls.to_vec())
     };
     let thread = session.data.lock().map_err(|_err| SdkError::internal_error())?.thread.clone();
+    let mut durable_turn = DurableTurn::new();
     drop(stage_thread_tool_calls(&thread, assistant_tool_message));
+    durable_turn.stage().map_err(|_transition| SdkError::internal_error())?;
     let tool_call_count = tool_calls.len();
     agent
         .recovery_metrics()
         .record_tool_recovery_events(ToolRecoveryEvent::StagedCall, tool_call_count);
     info!(session_id = %session_id, tool_call_count, tool_loop_count = *tool_loop_count,
           tool_recovery_outcome = "placeholders_staged", "ACP tool recovery placeholders staged");
-    require_session_checkpoint(agent, session, "assistant_tool_calls_write_ahead").await?;
+    if let Err(error) = require_session_checkpoint(agent, session, "assistant_tool_calls_write_ahead").await {
+        durable_turn
+            .pre_dispatch_checkpoint(false)
+            .map_err(|_transition| SdkError::internal_error())?;
+        return Err(error);
+    }
+    durable_turn
+        .pre_dispatch_checkpoint(true)
+        .map_err(|_transition| SdkError::internal_error())?;
+    durable_turn.dispatch().map_err(|_transition| SdkError::internal_error())?;
 
     let execution_span = tracing::info_span!(
         "acp_tool_execution",
@@ -151,6 +164,7 @@ pub(in crate::zed::agent::handlers) async fn execute_tool_round(
                     tool_recovery_outcome = "execution_interrupted",
                     "Tool execution failed"
                 );
+                durable_turn.interrupted().map_err(|_transition| SdkError::internal_error())?;
                 persist_session_checkpoint(agent, session, "interrupted_tool_results").await;
                 return Err(error);
             }
@@ -167,7 +181,21 @@ pub(in crate::zed::agent::handlers) async fn execute_tool_round(
               finalized_tool_count, tool_recovery_outcome = "results_replaced", "ACP tool recovery results replaced");
         // The placeholders are now terminal results, so the batch is resolved
         // once this checkpoint proves the archive still carries it.
-        persist_terminal_tool_results(agent, session, "tool_results").await;
+        durable_turn.outcome_ready().map_err(|_transition| SdkError::internal_error())?;
+        if let Err(error) = require_terminal_tool_results(agent, session, "tool_results").await {
+            durable_turn
+                .outcome_checkpoint(false)
+                .map_err(|_transition| SdkError::internal_error())?;
+            return Err(error);
+        }
+        durable_turn
+            .outcome_checkpoint(true)
+            .map_err(|_transition| SdkError::internal_error())?;
+
+        // Publish terminal reports only once read-back verifies the batch.
+        for update in tool_results.into_iter().flat_map(|result| result.terminal_updates) {
+            agent.send_update(session_id, update).await?;
+        }
 
         Ok(if session.cancellation.is_cancelled() {
             ToolRoundOutcome::Cancelled

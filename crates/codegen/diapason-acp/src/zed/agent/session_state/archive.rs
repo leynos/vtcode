@@ -6,7 +6,7 @@
 use anyhow::Context;
 use diapason_core::core::threads::messages_from_session_listing;
 use diapason_core::utils::session_archive::{
-    SessionListing, SessionMessage, history_persistence_enabled, list_recent_sessions, session_workspace_path,
+    SessionListing, SessionMessage, history_persistence_enabled, session_workspace_path,
 };
 use futures::future::BoxFuture;
 use std::future::Future;
@@ -180,7 +180,7 @@ impl ZedAgent {
                 return Ok(acp::ListSessionsResponse::new(Vec::new()));
             }
 
-            let listings = list_recent_sessions(0).await.map_err(|error| {
+            let listings = self.repository.list_recent(0).await.map_err(|error| {
                 log_suppressed_error(&error, "session_list", "archive_read_failed");
                 safe_internal_error("session_list", "archive_read_failed", "Unable to list archived ACP sessions")
             })?;

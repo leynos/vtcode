@@ -6,9 +6,7 @@
 use diapason_core::core::agent::snapshots::SnapshotTurnDiagnostics;
 use diapason_core::llm::provider::MessageRole;
 use diapason_core::metrics::ToolRecoveryEvent;
-use diapason_core::utils::session_archive::{
-    SessionArchive, SessionMessage, SessionProgressArgs, history_persistence_enabled,
-};
+use diapason_core::utils::session_archive::{SessionMessage, SessionProgressArgs, history_persistence_enabled};
 use tracing::{debug, warn};
 
 use crate::zed::agent::session_state::ZedAgent;
@@ -146,16 +144,25 @@ impl ZedAgent {
         &self,
         session: &SessionHandle,
     ) -> anyhow::Result<()> {
+        self.finish_checkpoint(session, CheckpointDurability::BestEffort).await
+    }
+
+    /// Commit terminal outcomes before acknowledging a mutating tool round.
+    /// The required retention check preserves both request and result; the
+    /// write-ahead guard is released only after a verified durable commit.
+    pub(in crate::zed::agent) async fn checkpoint_terminal_tool_results_required(
+        &self,
+        session: &SessionHandle,
+    ) -> anyhow::Result<()> {
+        self.finish_checkpoint(session, CheckpointDurability::Required).await
+    }
+
+    async fn finish_checkpoint(&self, session: &SessionHandle, durability: CheckpointDurability) -> anyhow::Result<()> {
+        let _guard = session.checkpoint_gate.lock().await;
         let retention = self
-            .checkpoint_session_with_turn_diagnostics(
-                session,
-                None,
-                CheckpointDurability::BestEffort,
-                &[],
-                &SessionArchiveCheckpointReader,
-            )
+            .checkpoint_locked(session, None, durability, &[], &SessionArchiveCheckpointReader)
             .await?;
-        if retention == WriteAheadRetention::Retained {
+        if durability == CheckpointDurability::Required || retention == WriteAheadRetention::Retained {
             session
                 .data
                 .lock()
@@ -199,6 +206,20 @@ impl ZedAgent {
     /// inject a failing reader to observe how the checkpoint boundary reports a
     /// storage read failure.
     pub(in crate::zed::agent::session_state) async fn checkpoint_session_with_turn_diagnostics(
+        &self,
+        session: &SessionHandle,
+        turn_diagnostics: Option<SnapshotTurnDiagnostics>,
+        durability: CheckpointDurability,
+        required_evidence: &[RetainedEvidence],
+        reader: &dyn CheckpointReader,
+    ) -> anyhow::Result<WriteAheadRetention> {
+        let _guard = session.checkpoint_gate.lock().await;
+        self.checkpoint_locked(session, turn_diagnostics, durability, required_evidence, reader)
+            .await
+    }
+
+    /// The caller holds the session checkpoint gate through write-ahead bookkeeping.
+    async fn checkpoint_locked(
         &self,
         session: &SessionHandle,
         turn_diagnostics: Option<SnapshotTurnDiagnostics>,
@@ -255,7 +276,9 @@ impl ZedAgent {
         let mut archive = match existing_archive {
             Some(archive) => archive,
             None => {
-                let archive = SessionArchive::new_with_identifier(metadata.clone(), session_identifier.clone())
+                let archive = self
+                    .repository
+                    .create(metadata.clone(), session_identifier.clone())
                     .await
                     .map_err(write_failure)?;
                 let mut data = session
@@ -277,6 +300,11 @@ impl ZedAgent {
         } else {
             Vec::new()
         };
+        let mut evidence = required_evidence.to_vec();
+        if !staged_call_ids.is_empty() {
+            evidence.extend(super::retention::staged_results(&snapshot.messages));
+        }
+        let required_evidence = evidence.as_slice();
         let retained_call_ids = if durability == CheckpointDurability::Required {
             let mut ids = staged_call_ids.clone();
             ids.extend(
@@ -416,8 +444,9 @@ impl ZedAgent {
             }
         }
 
-        let persisted_path = archive
-            .write_prepared_checkpoint_async(prepared_snapshot)
+        let persisted_path = self
+            .repository
+            .commit(&archive, prepared_snapshot)
             .await
             .map_err(write_failure)?;
         debug!(persistence_outcome = "persisted", "Processed ACP session checkpoint");

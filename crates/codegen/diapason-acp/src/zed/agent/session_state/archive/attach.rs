@@ -6,9 +6,7 @@ use anyhow::Context;
 use diapason_core::core::threads::ThreadBootstrap;
 use diapason_core::hooks::SessionStartTrigger;
 use diapason_core::metrics::ToolRecoveryEvent;
-use diapason_core::utils::session_archive::{
-    SessionArchive, SessionListing, find_session_by_identifier, history_persistence_enabled,
-};
+use diapason_core::utils::session_archive::{SessionListing, history_persistence_enabled};
 use std::path::Path;
 use std::sync::Arc;
 use tracing::warn;
@@ -44,7 +42,9 @@ impl ZedAgent {
             if let Some(existing) = self.session_handle(session_id)? {
                 return Ok(existing);
             }
-            let listing = find_session_by_identifier(identifier)
+            let listing = self
+                .repository
+                .find(identifier)
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("unknown archived session '{identifier}'"))?;
             // The attach path carries the whole resumed session (controller,
@@ -97,13 +97,14 @@ impl ZedAgent {
             .progress
             .as_ref()
             .and_then(|progress| progress.turn_diagnostics.clone());
+        // Capture the on-disk revision before in-memory recovery changes the listing.
+        let archive = self.repository.resume(&listing, listing.snapshot.metadata.clone());
         let recovery = repair_archived_tool_calls(&mut listing).map_err(|error| {
             self.recovery_metrics().record_tool_recovery(ToolRecoveryEvent::AmbiguousHistory);
             warn!(session_id = %session_id, tool_recovery_outcome = "ambiguous_history_rejected",
                   "Rejected archived ACP session with ambiguous tool-result history");
             anyhow::anyhow!("Archived ACP session has ambiguous tool-result history and was not resumed; inspect the archive before continuing: {error}")
         })?;
-        let archive = SessionArchive::resume_from_listing(&listing, listing.snapshot.metadata.clone());
         let thread = self
             .thread_manager
             .start_thread_with_identifier(identifier, ThreadBootstrap::from_listing(listing));

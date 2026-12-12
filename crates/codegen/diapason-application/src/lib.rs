@@ -7,6 +7,8 @@ pub mod approval;
 
 use serde_json::{Map, Value, json};
 
+pub mod durable_turn;
+
 /// Command source retains whether the caller supplied shell text or an argv vector.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandSource {

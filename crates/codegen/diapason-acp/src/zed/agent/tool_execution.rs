@@ -68,18 +68,27 @@ impl ZedAgent {
 
         let mut results = Vec::with_capacity(calls.len());
 
-        for call in calls {
+        for (index, call) in calls.iter().enumerate() {
             self.pace_tool_call(session).await?;
-            results.push(
-                self.execute_tool_call(ToolCallInvocation {
+            let result = self
+                .execute_tool_call(ToolCallInvocation {
                     session,
                     session_id,
                     turn_id: &turn_id,
                     call,
                     client: client.as_ref(),
                 })
-                .await?,
-            );
+                .await?;
+            // Keep later calls staged until their own results are known.
+            // A failed checkpoint must stop the batch before the next effect.
+            if index + 1 < calls.len() {
+                let thread = session.data.lock().map_err(|_err| SdkError::internal_error())?.thread.clone();
+                let _ = super::tool_recovery::replace_thread_tool_results(&thread, std::slice::from_ref(&result));
+                self.checkpoint_session_required(session)
+                    .await
+                    .map_err(|_err| SdkError::internal_error())?;
+            }
+            results.push(result);
         }
 
         Ok(results)

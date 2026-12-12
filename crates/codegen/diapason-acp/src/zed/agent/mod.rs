@@ -285,6 +285,7 @@ mod acp_logging_tests {
 /// SACP-style agent bridge. `Send + Sync` so it can be moved into SACP
 /// `cx.spawn` tasks and held inside the global connection registry.
 pub(crate) struct ZedAgent {
+    repository: Arc<dyn diapason_core::core::threads::SessionRepository>,
     config: CoreAgentConfig,
     credential_storage_mode: AuthCredentialsStoreMode,
     system_prompt: String,
@@ -335,7 +336,14 @@ static APPROVAL_PORT: std::sync::LazyLock<diapason_core::tools::registry::Approv
     std::sync::LazyLock::new(Default::default);
 
 impl ZedAgent {
-    pub(crate) async fn new(mut setup: ZedAgentSetup<'_>) -> anyhow::Result<Self> {
+    pub(crate) async fn new(setup: ZedAgentSetup<'_>) -> anyhow::Result<Self> {
+        Self::with_repository(setup, Arc::new(diapason_core::core::threads::FileSessionRepository)).await
+    }
+
+    pub(crate) async fn with_repository(
+        mut setup: ZedAgentSetup<'_>,
+        repository: Arc<dyn diapason_core::core::threads::SessionRepository>,
+    ) -> anyhow::Result<Self> {
         if let Ok(workspace_root) = diapason_commons::canonicalize(&setup.config.workspace) {
             setup.config.workspace = workspace_root;
         }
@@ -366,6 +374,7 @@ impl ZedAgent {
             config: setup.config,
             credential_storage_mode: setup.credential_storage_mode,
             system_prompt: setup.system_prompt,
+            repository,
             sessions: Arc::new(Mutex::new(HashMap::with_capacity(10))),
             resume_locks: Mutex::new(HashMap::new()),
             next_session_id: AtomicU64::new(0),

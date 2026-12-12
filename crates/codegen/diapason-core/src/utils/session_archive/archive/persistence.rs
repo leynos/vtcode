@@ -13,8 +13,12 @@ use crate::utils::session_transcript_norm::normalize_distinct_tools_for_summary;
 use anyhow::{Context, Result};
 use chrono::Utc;
 use diapason_commons::DiapasonPaths;
+#[cfg(test)]
 use diapason_commons::fs::write_private_json_file;
+use fs2::FileExt;
 use serde::Serialize;
+use std::fs::OpenOptions;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -26,11 +30,53 @@ struct SessionSnapshotContent {
     progress: Option<SessionProgress>,
 }
 
-fn write_private_json_file_sync<T: Serialize>(path: &Path, value: &T) -> Result<()> {
-    let contents = serde_json::to_vec_pretty(value).context("failed to serialize private session archive")?;
-    DiapasonPaths::write_private_file_atomic(path, &contents).context("failed to write private session archive")
+/// A compacted checkpoint bound to the archive revision observed at preparation.
+/// The revision is never serialized into the archive payload.
+pub struct PreparedCheckpoint {
+    archive_path: PathBuf,
+    snapshot: SessionSnapshot,
+    expected_revision: Option<SessionSnapshot>,
 }
 
+impl PreparedCheckpoint {
+    /// Revision this checkpoint is allowed to replace.
+    pub fn expected_revision(&self) -> Option<&SessionSnapshot> {
+        self.expected_revision.as_ref()
+    }
+
+    /// Consume the compacted archive payload when a caller needs to inspect ownership.
+    pub fn into_snapshot(self) -> SessionSnapshot {
+        self.snapshot
+    }
+}
+
+impl Deref for PreparedCheckpoint {
+    type Target = SessionSnapshot;
+
+    fn deref(&self) -> &Self::Target {
+        &self.snapshot
+    }
+}
+
+fn write_private_json_file_sync<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    let contents = serde_json::to_vec_pretty(value).context("failed to serialize private session archive")?;
+    DiapasonPaths::write_private_file_atomic(path, &contents).context("failed to write private session archive")?;
+    // File sync covers the bytes. Persist the directory entry as well on
+    // Unix. A failure after rename is uncertain and must reach the caller.
+    #[cfg(unix)]
+    {
+        let parent = path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        std::fs::File::open(parent)
+            .and_then(|directory| directory.sync_all())
+            .context("could not sync session archive directory after replacement")?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 async fn write_private_json_file_async<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     write_private_json_file(path, value)
         .await
@@ -136,18 +182,20 @@ impl SessionArchive {
         messages: Vec<SessionMessage>,
         turn_diagnostics: Option<SnapshotTurnDiagnostics>,
     ) -> Result<PathBuf> {
-        let snapshot = self.build_snapshot(SessionSnapshotContent {
-            total_messages,
-            distinct_tools: normalize_distinct_tools_for_summary(&distinct_tools),
-            transcript: clean_transcript_lines(&transcript),
-            messages,
-            progress: turn_diagnostics.map(|turn_diagnostics| SessionProgress {
-                turn_diagnostics: Some(turn_diagnostics),
-                ..SessionProgress::default()
-            }),
-        });
+        let prepared = self.prepare_snapshot_with_revision(|| {
+            self.build_snapshot(SessionSnapshotContent {
+                total_messages,
+                distinct_tools: normalize_distinct_tools_for_summary(&distinct_tools),
+                transcript: clean_transcript_lines(&transcript),
+                messages,
+                progress: turn_diagnostics.map(|turn_diagnostics| SessionProgress {
+                    turn_diagnostics: Some(turn_diagnostics),
+                    ..SessionProgress::default()
+                }),
+            })
+        })?;
 
-        let path = self.write_snapshot(snapshot)?;
+        let path = self.write_snapshot(prepared)?;
         if let Some(parent) = path.parent() {
             apply_session_retention_best_effort(parent);
         }
@@ -159,9 +207,9 @@ impl SessionArchive {
         let mut perf = PerfSpan::new("diapason.perf.session_progress_write_ms");
         perf.tag("mode", "sync");
 
-        let snapshot = self.build_progress_snapshot(args);
+        let prepared = self.prepare_snapshot_with_revision(|| self.build_progress_snapshot(args))?;
 
-        self.write_snapshot(snapshot)
+        self.write_snapshot(prepared)
     }
 
     /// Persist progress asynchronously and report whether this call wrote a
@@ -192,8 +240,8 @@ impl SessionArchive {
             return Ok(SessionProgressPersistenceStatus::Throttled(self.path.clone()));
         }
 
-        let snapshot = self.build_progress_snapshot(args);
-        let path = self.write_snapshot_async(snapshot).await?;
+        let prepared = self.prepare_snapshot_with_revision(|| self.build_progress_snapshot(args))?;
+        let path = self.write_snapshot_async(prepared).await?;
         Ok(SessionProgressPersistenceStatus::Persisted(path))
     }
 
@@ -227,17 +275,28 @@ impl SessionArchive {
     /// [`Self::write_prepared_checkpoint_async`]. That keeps a rejected
     /// snapshot from overwriting the evidence an earlier checkpoint made
     /// durable. Returns `None` when history persistence is disabled.
-    pub fn prepare_checkpoint_snapshot(&self, args: SessionProgressArgs) -> Result<Option<SessionSnapshot>> {
-        prepare_snapshot_for_write(self.build_progress_snapshot(args))
+    pub fn prepare_checkpoint_snapshot(&self, args: SessionProgressArgs) -> Result<Option<PreparedCheckpoint>> {
+        let expected_revision = self
+            .revision
+            .lock()
+            .map_err(|error| anyhow::anyhow!("session revision lock poisoned: {error}"))?
+            .clone();
+        Ok(prepare_snapshot_for_write(self.build_progress_snapshot(args))?.map(|snapshot| PreparedCheckpoint {
+            archive_path: self.path.clone(),
+            snapshot,
+            expected_revision,
+        }))
     }
 
     /// Writes a snapshot prepared by [`Self::prepare_checkpoint_snapshot`].
     ///
     /// The snapshot is already compacted, so this writes exactly the payload
     /// the caller inspected.
-    pub async fn write_prepared_checkpoint_async(&self, snapshot: SessionSnapshot) -> Result<PathBuf> {
-        write_private_json_file_async(&self.path, &snapshot).await?;
-        Ok(self.path.clone())
+    pub async fn write_prepared_checkpoint_async(&self, prepared: PreparedCheckpoint) -> Result<PathBuf> {
+        let archive = self.clone();
+        tokio::task::spawn_blocking(move || archive.commit_snapshot_if_revision(prepared))
+            .await
+            .context("session checkpoint writer stopped")?
     }
 
     /// Persist progress asynchronously and return the archive path.
@@ -248,21 +307,81 @@ impl SessionArchive {
         Ok(self.persist_progress_async_with_status(args).await?.path().to_path_buf())
     }
 
-    fn write_snapshot(&self, snapshot: SessionSnapshot) -> Result<PathBuf> {
-        let Some(snapshot) = prepare_snapshot_for_write(snapshot)? else {
+    fn write_snapshot(&self, prepared: Option<PreparedCheckpoint>) -> Result<PathBuf> {
+        let Some(prepared) = prepared else {
             return Ok(self.path.clone());
         };
 
-        write_private_json_file_sync(&self.path, &snapshot)?;
-        Ok(self.path.clone())
+        self.commit_snapshot_if_revision(prepared)
     }
 
-    async fn write_snapshot_async(&self, snapshot: SessionSnapshot) -> Result<PathBuf> {
-        let Some(snapshot) = prepare_snapshot_for_write(snapshot)? else {
+    async fn write_snapshot_async(&self, prepared: Option<PreparedCheckpoint>) -> Result<PathBuf> {
+        let Some(prepared) = prepared else {
             return Ok(self.path.clone());
         };
 
-        write_private_json_file_async(&self.path, &snapshot).await?;
+        self.write_prepared_checkpoint_async(prepared).await
+    }
+
+    /// Capture the observed revision before constructing or compacting the payload.
+    /// A clone committing during either operation makes this checkpoint stale.
+    fn prepare_snapshot_with_revision(
+        &self,
+        build: impl FnOnce() -> SessionSnapshot,
+    ) -> Result<Option<PreparedCheckpoint>> {
+        let expected_revision = self
+            .revision
+            .lock()
+            .map_err(|error| anyhow::anyhow!("session revision lock poisoned: {error}"))?
+            .clone();
+        Ok(prepare_snapshot_for_write(build())?.map(|snapshot| PreparedCheckpoint {
+            archive_path: self.path.clone(),
+            snapshot,
+            expected_revision,
+        }))
+    }
+
+    /// Compare-and-commit under an archive-specific lock shared by independent handles.
+    /// A stale handle cannot replace a newer snapshot, including a staged tool call.
+    #[cfg(test)]
+    fn commit_snapshot(&self, snapshot: SessionSnapshot) -> Result<PathBuf> {
+        self.write_snapshot(self.prepare_snapshot_with_revision(|| snapshot)?)
+    }
+
+    fn commit_snapshot_if_revision(&self, prepared: PreparedCheckpoint) -> Result<PathBuf> {
+        let PreparedCheckpoint { archive_path, snapshot, expected_revision } = prepared;
+        anyhow::ensure!(archive_path == self.path, "checkpoint belongs to a different archive");
+        let mut expected = self
+            .revision
+            .lock()
+            .map_err(|error| anyhow::anyhow!("session revision lock poisoned: {error}"))?;
+        anyhow::ensure!(*expected == expected_revision, "stale session revision");
+        let lock_path = self.path.with_extension("json.lock");
+        let lock_file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .context("failed to open session revision lock")?;
+        lock_file.lock_exclusive().context("failed to lock session revision")?;
+        let current = match std::fs::read(&self.path) {
+            Ok(bytes) => Some(
+                serde_json::from_slice::<SessionSnapshot>(&bytes)
+                    .context("failed to decode current session revision")?,
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error).context("failed to read current session revision"),
+        };
+        anyhow::ensure!(current == expected_revision, "stale session revision");
+        if let Some(previous) = current.as_ref() {
+            anyhow::ensure!(
+                previous.metadata.workspace_path == snapshot.metadata.workspace_path,
+                "session workspace ownership changed"
+            );
+        }
+        write_private_json_file_sync(&self.path, &snapshot)?;
+        *expected = Some(snapshot);
         Ok(self.path.clone())
     }
 
@@ -340,5 +459,187 @@ mod tests {
             assert_eq!(error.root_cause().to_string(), "archive serialization sentinel failure");
             assert!(error.downcast_ref::<serde_json::Error>().is_some());
         }
+    }
+}
+
+#[cfg(test)]
+mod revision_tests {
+    use super::*;
+    use crate::utils::session_archive::{SessionArchiveMetadata, SessionListing, SessionProgressArgs};
+    use chrono::Utc;
+
+    fn snapshot(workspace: &Path) -> SessionSnapshot {
+        SessionSnapshot {
+            metadata: SessionArchiveMetadata::new(
+                "workspace",
+                workspace.to_string_lossy(),
+                "model",
+                "provider",
+                "theme",
+                "low",
+            ),
+            started_at: Utc::now(),
+            ended_at: Utc::now(),
+            total_messages: 0,
+            distinct_tools: Vec::new(),
+            transcript: Vec::new(),
+            messages: Vec::new(),
+            progress: None,
+            error_logs: Vec::new(),
+        }
+    }
+
+    fn progress_args(total_messages: usize) -> SessionProgressArgs {
+        SessionProgressArgs {
+            total_messages,
+            distinct_tools: Vec::new(),
+            messages: Vec::new(),
+            recent_messages: Vec::new(),
+            turn_number: 1,
+            token_usage: None,
+            max_context_tokens: None,
+            loaded_skills: None,
+            turn_diagnostics: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn stale_prepared_checkpoint_from_clone_cannot_replace_newer_history() {
+        let dir = tempfile::tempdir().expect("archive root");
+        let path = dir.path().join("session-issue-47.json");
+        let initial = snapshot(dir.path());
+        write_private_json_file_sync(&path, &initial).expect("seed existing archive");
+        let listing = SessionListing { path: path.clone(), snapshot: initial.clone() };
+        let archive = SessionArchive::resume_from_listing(&listing, initial.metadata.clone());
+        let other_path = dir.path().join("other-session.json");
+        write_private_json_file_sync(&other_path, &initial).expect("seed identical independent archive");
+        let other_listing = SessionListing {
+            path: other_path.clone(),
+            snapshot: initial.clone(),
+        };
+        let other = SessionArchive::resume_from_listing(&other_listing, initial.metadata.clone());
+        let misplaced = archive
+            .prepare_checkpoint_snapshot(progress_args(2))
+            .expect("prepare")
+            .expect("enabled");
+        let error = other
+            .write_prepared_checkpoint_async(misplaced)
+            .await
+            .expect_err("different archive");
+        assert!(error.to_string().contains("different archive"));
+        assert_eq!(std::fs::read(&other_path).expect("independent"), std::fs::read(&path).expect("original"));
+        let stale_clone = archive.clone();
+        let stale = stale_clone
+            .prepare_checkpoint_snapshot(progress_args(2))
+            .expect("prepare stale checkpoint")
+            .expect("history enabled");
+        let newer = archive
+            .prepare_checkpoint_snapshot(progress_args(3))
+            .expect("prepare newer checkpoint")
+            .expect("history enabled");
+        archive
+            .write_prepared_checkpoint_async(newer)
+            .await
+            .expect("commit newer checkpoint");
+        let persisted_newer = std::fs::read(&path).expect("read newer checkpoint");
+
+        let error = stale_clone
+            .write_prepared_checkpoint_async(stale)
+            .await
+            .expect_err("old prepared checkpoint must fail");
+        assert!(error.to_string().contains("stale session revision"));
+        assert_eq!(std::fs::read(&path).expect("read surviving checkpoint"), persisted_newer);
+        let surviving: SessionSnapshot = serde_json::from_slice(&persisted_newer).expect("decode surviving checkpoint");
+        assert_eq!(surviving.total_messages, 3);
+    }
+
+    #[test]
+    fn progress_payload_cannot_bind_to_revision_committed_during_build() {
+        let dir = tempfile::tempdir().expect("archive root");
+        let path = dir.path().join("session-progress-race.json");
+        let initial = snapshot(dir.path());
+        write_private_json_file_sync(&path, &initial).expect("seed archive");
+        let listing = SessionListing { path: path.clone(), snapshot: initial.clone() };
+        let archive = SessionArchive::resume_from_listing(&listing, initial.metadata.clone());
+        let newer = archive.clone();
+
+        let stale = archive
+            .prepare_snapshot_with_revision(|| {
+                newer.persist_progress(progress_args(3)).expect("commit newer progress");
+                archive.build_progress_snapshot(progress_args(2))
+            })
+            .expect("prepare stale progress")
+            .expect("history enabled");
+        let committed = std::fs::read(&path).expect("read newer progress");
+        let error = archive
+            .write_snapshot(Some(stale))
+            .expect_err("stale progress cannot replace newer history");
+        assert!(error.to_string().contains("stale session revision"));
+        assert_eq!(std::fs::read(&path).expect("read surviving progress"), committed);
+    }
+
+    #[tokio::test]
+    async fn final_payload_cannot_bind_to_revision_committed_during_build() {
+        let dir = tempfile::tempdir().expect("archive root");
+        let path = dir.path().join("session-final-race.json");
+        let initial = snapshot(dir.path());
+        write_private_json_file_sync(&path, &initial).expect("seed archive");
+        let listing = SessionListing { path: path.clone(), snapshot: initial.clone() };
+        let archive = SessionArchive::resume_from_listing(&listing, initial.metadata.clone());
+        let newer = archive.clone();
+
+        let stale = archive
+            .prepare_snapshot_with_revision(|| {
+                newer.persist_progress(progress_args(3)).expect("commit newer progress");
+                archive.build_snapshot(SessionSnapshotContent {
+                    total_messages: 2,
+                    distinct_tools: Vec::new(),
+                    transcript: Vec::new(),
+                    messages: Vec::new(),
+                    progress: None,
+                })
+            })
+            .expect("prepare stale final snapshot")
+            .expect("history enabled");
+        let committed = std::fs::read(&path).expect("read newer progress");
+        let error = archive
+            .write_snapshot_async(Some(stale))
+            .await
+            .expect_err("stale final snapshot cannot replace newer history");
+        assert!(error.to_string().contains("stale session revision"));
+        assert_eq!(std::fs::read(&path).expect("read surviving history"), committed);
+    }
+
+    #[test]
+    fn stale_archive_handle_cannot_overwrite_newer_history() {
+        let dir = tempfile::tempdir().expect("archive root");
+        let path = dir.path().join("session-issue-47.json");
+        let initial = snapshot(dir.path());
+        write_private_json_file_sync(&path, &initial).expect("seed existing archive");
+        let listing = SessionListing { path: path.clone(), snapshot: initial.clone() };
+        let first = SessionArchive::resume_from_listing(&listing, initial.metadata.clone());
+        let stale = SessionArchive::resume_from_listing(&listing, initial.metadata.clone());
+        let mut newer = initial.clone();
+        newer.total_messages = 1;
+        first.commit_snapshot(newer.clone()).expect("first revision wins");
+        let mut older = initial.clone();
+        older.total_messages = 2;
+        assert!(stale.commit_snapshot(older).is_err(), "stale revision must fail");
+        let persisted: SessionSnapshot =
+            serde_json::from_slice(&std::fs::read(&path).expect("read archive")).expect("decode archive");
+        assert_eq!(persisted, newer);
+    }
+
+    #[test]
+    fn archive_commit_rejects_workspace_takeover() {
+        let dir = tempfile::tempdir().expect("archive root");
+        let path = dir.path().join("session-issue-47.json");
+        let initial = snapshot(dir.path());
+        write_private_json_file_sync(&path, &initial).expect("seed existing archive");
+        let listing = SessionListing { path: path.clone(), snapshot: initial.clone() };
+        let owner = SessionArchive::resume_from_listing(&listing, initial.metadata.clone());
+        let changed = snapshot(&dir.path().join("other"));
+        assert!(owner.commit_snapshot(changed).is_err(), "workspace owner cannot change on resume");
+        assert_eq!(std::fs::read(&path).expect("archive remains"), serde_json::to_vec_pretty(&initial).unwrap());
     }
 }

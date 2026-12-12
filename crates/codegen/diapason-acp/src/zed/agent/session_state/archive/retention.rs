@@ -33,6 +33,23 @@ pub(in crate::zed::agent::session_state) fn staged_tool_call_ids(messages: &[Mes
         .unwrap_or_default()
 }
 
+/// Pin the result slots of the latest request. A staged placeholder and
+/// the corresponding terminal outcome share a call ID.
+pub(super) fn staged_results(messages: &[Message]) -> Vec<RetainedEvidence> {
+    let Some(batch) = messages.iter().rposition(|message| {
+        message.role == MessageRole::Assistant && message.tool_calls.as_ref().is_some_and(|calls| !calls.is_empty())
+    }) else {
+        return Vec::new();
+    };
+    messages
+        .iter()
+        .enumerate()
+        .skip(batch + 1)
+        .filter(|(_, message)| message.role == MessageRole::Tool)
+        .map(|(history_index, message)| RetainedEvidence { history_index, message: message.clone() })
+        .collect()
+}
+
 /// Returns the staged tool-call ids the persisted messages no longer retain.
 ///
 /// A retained call must be requested and then answered in that order. Merely
@@ -394,4 +411,31 @@ async fn read_back_persisted_messages(persisted_path: &Path) -> anyhow::Result<V
         .await
         .context("reading back the required ACP session checkpoint file")?;
     Ok(snapshot.messages)
+}
+
+#[cfg(test)]
+mod terminal_evidence_tests {
+    use super::*;
+
+    #[test]
+    fn required_checkpoint_rejects_staged_placeholder_in_place_of_terminal_result() {
+        let request = Message::assistant_with_tools(
+            String::new(),
+            vec![ToolCall::function(
+                "call".to_string(),
+                "apply_patch".to_string(),
+                "{}".to_string(),
+            )],
+        );
+        let history = [
+            request,
+            Message::tool_response("call".to_string(), "completed".to_string()),
+        ];
+        let evidence = staged_results(&history);
+        let expected = history.iter().map(SessionMessage::from).collect::<Vec<_>>();
+        let mut earlier = expected.clone();
+        earlier[1] = SessionMessage::from(&Message::tool_response("call".to_string(), "incomplete".to_string()));
+        assert!(missing_persisted_evidence(&evidence, &expected, &expected).is_empty());
+        assert_eq!(missing_persisted_evidence(&evidence, &expected, &earlier).len(), 1);
+    }
 }

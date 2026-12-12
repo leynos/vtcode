@@ -162,16 +162,15 @@ impl ZedAgent {
 
         let update =
             acp::ToolCallUpdate::new(resolved.call_id.clone(), Self::update_fields_from_report(&execution.report));
-        self.send_update(context.invocation.session_id, acp::SessionUpdate::ToolCallUpdate(update))
-            .await?;
+        let mut terminal_updates = vec![acp::SessionUpdate::ToolCallUpdate(update)];
         if resolved.tool_name == tools::TASK_TRACKER
             && let Some(plan) = task_plan_from_report(&execution.report)
         {
-            self.send_update(context.invocation.session_id, acp::SessionUpdate::Plan(plan))
-                .await?;
+            terminal_updates.push(acp::SessionUpdate::Plan(plan));
         }
 
         let mut result = Self::tool_call_result_from_report(context.invocation.call, execution.report);
+        result.terminal_updates = terminal_updates;
         result.audit_arguments = execution.audit_arguments;
         Ok(result)
     }
@@ -314,6 +313,7 @@ impl ZedAgent {
 
     pub(super) fn tool_call_result_from_report(call: &ProviderToolCall, report: ToolExecutionReport) -> ToolCallResult {
         ToolCallResult {
+            terminal_updates: Vec::new(),
             tool_call_id: call.id.clone(),
             llm_response: report.llm_response,
             audit_status: report.audit_status,

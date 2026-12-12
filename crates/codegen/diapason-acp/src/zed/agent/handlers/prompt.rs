@@ -19,7 +19,7 @@ mod streaming;
 mod tool_round;
 
 pub(super) use buffered::response_reasoning_update;
-pub(super) use checkpoint::{persist_session_checkpoint, persist_terminal_tool_results};
+pub(super) use checkpoint::persist_session_checkpoint;
 pub(super) use tool_round::{
     SystemToolRoundTimer, ToolRoundOutcome, ToolRoundRequest, ToolRoundTimer, execute_tool_round,
     validate_tool_call_ids,

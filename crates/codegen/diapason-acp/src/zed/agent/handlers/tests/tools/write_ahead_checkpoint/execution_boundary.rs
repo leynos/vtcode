@@ -7,7 +7,7 @@ use super::*;
 use crate::zed::agent::handlers::prompt::{
     SystemToolRoundTimer, ToolRoundOutcome, ToolRoundRequest, execute_tool_round,
 };
-use agent_client_protocol::schema::v1::{NewSessionRequest, SetSessionConfigOptionRequest};
+use agent_client_protocol::schema::v1::{InitializeRequest, NewSessionRequest, SetSessionConfigOptionRequest};
 use tokio::sync::oneshot;
 /// Proves the staged call and placeholder are durable when execution begins.
 ///
@@ -156,6 +156,205 @@ async fn staged_call_and_placeholder_are_durable_before_tool_execution_completes
     agent_task.abort();
     drop(agent_task.await);
     drop(client_channel);
+}
+
+/// An outcome-write failure after the command runs must leave the earlier
+/// write-ahead snapshot intact and withhold terminal ACP acknowledgement.
+#[tokio::test]
+async fn failed_outcome_checkpoint_keeps_staged_evidence_and_withholds_terminal_update() {
+    let _history_test_guard = lock_history_test_guard().await;
+    let _history_settings = HistorySettingsGuard::set(HistoryPersistence::File, None);
+    let session_dir = TempDir::new().expect("temporary ACP session archive directory");
+    let _session_dir_guard = EnvGuard::set(SESSION_DIR_ENV, session_dir.path());
+    let _test_lock = PROMPT_PROVIDER_TEST_LOCK.lock().await;
+
+    let workspace = TempDir::new().expect("wire test workspace");
+    let gate_path = workspace.path().join("release-gate");
+    create_release_gate(&gate_path);
+    let agent = Arc::new(build_wire_test_agent(workspace.path()).await);
+    let session_id = agent
+        .new_session(NewSessionRequest::new(workspace.path()))
+        .await
+        .expect("create ACP session")
+        .session_id;
+    let _ = agent
+        .set_session_config_option(SetSessionConfigOptionRequest::new(session_id.clone(), "primary_agent", "build"))
+        .await
+        .expect("select build primary agent");
+    let session = agent
+        .session_handle(&session_id)
+        .expect("ACP session lookup")
+        .expect("created ACP session");
+
+    let (agent_channel, client_channel) = Channel::duplex();
+    let (cx_tx, cx_rx) = oneshot::channel();
+    let agent_task =
+        tokio::spawn(
+            install_handlers(Agent.builder().name("diapason-outcome-checkpoint-test"), Arc::clone(&agent))
+                .connect_with(agent_channel, async move |cx: ConnectionTo<Client>| {
+                    drop(cx_tx.send(cx));
+                    std::future::pending::<agent_client_protocol::Result<()>>().await
+                }),
+        );
+    let cx = cx_rx.await.expect("capture agent connection");
+    agent.attach_client(crate::zed::connection::ConnectionHandle::new(cx));
+    let (updates_tx, mut updates_rx) = mpsc::unbounded_channel();
+    let (client_ready_tx, client_ready_rx) = oneshot::channel();
+    let client_task = tokio::spawn(
+        Client
+            .builder()
+            .on_receive_notification(
+                async move |notification: acp::SessionNotification, _cx| {
+                    drop(updates_tx.send(notification));
+                    Ok(())
+                },
+                on_receive_notification!(),
+            )
+            .connect_with(client_channel, async move |cx: ConnectionTo<Agent>| {
+                drop(
+                    cx.send_request(InitializeRequest::new(acp::ProtocolVersion::V1))
+                        .block_task()
+                        .await?,
+                );
+                client_ready_tx.send(()).expect("ready receiver is live");
+                std::future::pending::<agent_client_protocol::Result<()>>().await
+            }),
+    );
+    client_ready_rx
+        .await
+        .expect("initialize ACP client before executing the tool round");
+
+    let call_id = "call-outcome-checkpoint-failure";
+    let command = format!(
+        "grep -rq '{call_id}' '{}' && grep -rq 'durable terminal result' '{}' && tail '{}'",
+        session_dir.path().display(),
+        session_dir.path().display(),
+        gate_path.display()
+    );
+    let calls = vec![diapason_core::llm::provider::ToolCall::function(
+        call_id.to_string(),
+        "exec_command".to_string(),
+        serde_json::json!({ "cmd": command }).to_string(),
+    )];
+    let mut tool_loop_count = 0usize;
+    let mut round = tokio::spawn({
+        let agent = Arc::clone(&agent);
+        let session = session.clone();
+        let session_id = session_id.clone();
+        async move {
+            execute_tool_round(ToolRoundRequest {
+                agent: agent.as_ref(),
+                session: &session,
+                session_id: &session_id,
+                tool_calls: &calls,
+                assistant_message: "Run the blocking command.",
+                assistant_reasoning: "",
+                reasoning_details: None,
+                tool_loop_count: &mut tool_loop_count,
+                streamed: false,
+                timer: &SystemToolRoundTimer,
+            })
+            .await
+        }
+    });
+
+    let current_archive_path = || {
+        session
+            .data
+            .lock()
+            .ok()
+            .and_then(|data| data.archive.as_ref().map(|archive| archive.path().to_path_buf()))
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let archive_path = loop {
+        if let Some(path) = current_archive_path()
+            && read_archive(&path).is_some_and(|snapshot| archive_has_staged_call(&snapshot, call_id))
+        {
+            break path;
+        }
+        if round.is_finished() {
+            let outcome = (&mut round).await.expect("tool round task should not panic");
+            panic!("tool round finished before staging: {}", describe_round_result(&outcome));
+        }
+        assert!(Instant::now() < deadline, "staged snapshot must become durable before execution completes");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert!(!round.is_finished(), "tool execution must still be blocked on the FIFO");
+    let staged_bytes = std::fs::read(&archive_path).expect("read write-ahead snapshot");
+    let initial_update = tokio::time::timeout(Duration::from_secs(5), updates_rx.recv())
+        .await
+        .expect("ACP client must receive the initial tool update")
+        .expect("ACP notification channel must stay open");
+    assert!(
+        matches!(&initial_update.update, acp::SessionUpdate::ToolCall(call) if call.tool_call_id.to_string() == call_id),
+        "the live ACP client must observe this call before execution finishes"
+    );
+
+    // The write-ahead commit has finished and released its archive lock. A
+    // directory at the lock path makes only the later outcome commit fail.
+    let lock_path = archive_path.with_extension("json.lock");
+    std::fs::remove_file(&lock_path).expect("remove released archive lock file");
+    std::fs::create_dir(&lock_path).expect("block outcome archive lock");
+    release_gate(&gate_path).await;
+    let outcome = tokio::time::timeout(Duration::from_secs(10), round)
+        .await
+        .expect("released tool round should finish")
+        .expect("tool round task should not panic");
+    let error = match outcome {
+        Err(error) => error,
+        Ok(_) => panic!("outcome checkpoint must fail after execution"),
+    };
+    let rendered = format!("{error:?}");
+    assert!(rendered.contains("tool_results"), "failure must name the outcome boundary: {rendered}");
+    assert!(
+        rendered.contains("archive_write_failed"),
+        "failure must retain the fixed write category: {rendered}"
+    );
+    assert!(!rendered.contains(&archive_path.display().to_string()), "failure must not expose the archive path");
+
+    let live_messages = session.data.lock().expect("session data lock").thread.messages();
+    assert!(
+        live_messages.iter().any(|message| {
+            message.tool_call_id.as_deref() == Some(call_id) && message.content.as_text().contains("release")
+        }),
+        "the command must complete before the outcome checkpoint fails"
+    );
+    assert_eq!(std::fs::read(&archive_path).expect("read surviving archive"), staged_bytes);
+    let staged = read_archive(&archive_path).expect("decode surviving archive");
+    assert!(
+        archive_has_staged_call(&staged, call_id),
+        "write-ahead evidence must survive the failed outcome write"
+    );
+    assert!(
+        session
+            .data
+            .lock()
+            .expect("session data lock")
+            .write_ahead_call_ids
+            .iter()
+            .any(|id| id == call_id),
+        "failed outcome checkpoint must retain write-ahead protection"
+    );
+
+    // The round has returned, so every update it sent is already on the ACP
+    // connection. Give the receiver a bounded drain window before inspection.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let updates = std::iter::once(initial_update)
+        .chain(std::iter::from_fn(|| updates_rx.try_recv().ok()))
+        .collect::<Vec<_>>();
+    assert!(updates.iter().all(|notification| {
+        !matches!(
+            &notification.update,
+            acp::SessionUpdate::ToolCallUpdate(update)
+                if update.tool_call_id.to_string() == call_id
+                    && matches!(update.fields.status, Some(acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed))
+        )
+    }), "failed outcome checkpoint must not emit terminal ACP tool updates: {updates:?}");
+
+    client_task.abort();
+    drop(client_task.await);
+    agent_task.abort();
+    drop(agent_task.await);
 }
 
 /// Creates the FIFO that holds the tool command at the execution boundary.

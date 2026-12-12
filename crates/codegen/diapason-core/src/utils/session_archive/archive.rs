@@ -2,6 +2,7 @@
 
 mod creation;
 mod persistence;
+pub use persistence::PreparedCheckpoint;
 
 use super::{
     SessionArchiveMetadata, SessionContinuationMetadata, SessionListing, SessionSnapshot,
@@ -159,6 +160,7 @@ pub struct SessionArchive {
     started_at: DateTime<Utc>,
     progress_throttle: Arc<Mutex<ProgressThrottle>>,
     diagnostics: Arc<Mutex<ErrorLogAccumulator>>,
+    revision: Arc<Mutex<Option<SessionSnapshot>>>,
 }
 
 #[derive(Debug)]
@@ -176,13 +178,19 @@ impl ProgressThrottle {
 }
 
 impl SessionArchive {
-    fn from_path(path: PathBuf, metadata: SessionArchiveMetadata, started_at: DateTime<Utc>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn record_memory_revision(&self, snapshot: SessionSnapshot) {
+        *self.revision.lock().expect("memory archive revision") = Some(snapshot);
+    }
+
+    pub(crate) fn from_path(path: PathBuf, metadata: SessionArchiveMetadata, started_at: DateTime<Utc>) -> Self {
         Self {
             path,
             metadata,
             started_at,
             progress_throttle: Arc::new(Mutex::new(ProgressThrottle::new())),
             diagnostics: Arc::new(Mutex::new(ErrorLogAccumulator::default())),
+            revision: Arc::new(Mutex::new(None)),
         }
     }
 

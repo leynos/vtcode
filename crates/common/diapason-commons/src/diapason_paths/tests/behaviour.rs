@@ -287,3 +287,12 @@ fn migration_retries_destination_failures_before_writing_marker() {
     assert!(second_report.marker_written);
     assert_eq!(fs::read_to_string(paths.config_file()).expect("migrated config"), "legacy");
 }
+
+#[test]
+fn private_file_writer_replaces_an_existing_revision() {
+    let directory = tempdir().expect("private directory");
+    let path = directory.path().join("archive.json");
+    DiapasonPaths::write_private_file_atomic(&path, b"staged").expect("initial revision");
+    DiapasonPaths::write_private_file_atomic(&path, b"committed").expect("replacement");
+    assert_eq!(fs::read(path).expect("published revision"), b"committed");
+}

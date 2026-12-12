@@ -538,14 +538,18 @@ async fn required_checkpoint_reports_a_read_back_failure_at_the_checkpoint_bound
         handle.data.lock().expect("session data lock").write_ahead_call_ids.is_empty(),
         "a checkpoint whose retention was not proven must not protect its staged batch"
     );
-    let entries = fs::read_dir(&session_dir)
+    let mut entries = fs::read_dir(&session_dir)
         .expect("list the archive directory")
         .map(|entry| entry.expect("read an archive directory entry").file_name())
         .collect::<Vec<_>>();
+    entries.sort();
     assert_eq!(
         entries,
-        vec![std::ffi::OsString::from("required-read-back-failure.json")],
-        "the write must commit before the read-back fails, leaving only the checkpoint file"
+        vec![
+            std::ffi::OsString::from("required-read-back-failure.json"),
+            std::ffi::OsString::from("required-read-back-failure.json.lock"),
+        ],
+        "the write must commit before the read-back fails, leaving only the checkpoint and its revision lock"
     );
 }
 
@@ -768,6 +772,22 @@ async fn best_effort_checkpoint_preserves_write_ahead_evidence_under_compaction(
         "a skipped checkpoint must be counted as a degraded outcome"
     );
 
+    let required_error = agent
+        .checkpoint_terminal_tool_results_required(&handle)
+        .await
+        .expect_err("an unretained terminal result must fail a required outcome commit");
+    assert_eq!(
+        required_error
+            .downcast_ref::<RequiredCheckpointError>()
+            .map(RequiredCheckpointError::failure),
+        Some(CheckpointFailure::RetentionDropped),
+    );
+    assert_eq!(
+        handle.data.lock().expect("session data lock").write_ahead_call_ids,
+        vec![staged_id.clone()],
+        "failed outcome commit retains uncertain call protection"
+    );
+
     let after = fs::read(&archive_path).expect("read the archive after the skipped checkpoint");
     assert_eq!(before, after, "a skipped best-effort checkpoint must leave the archive unchanged");
     let persisted = find_session_by_identifier(identifier)
@@ -920,6 +940,14 @@ async fn required_checkpoint_succeeds_when_compaction_retains_the_staged_batch()
         .checkpoint_session_required(&handle)
         .await
         .expect("a batch that survives compaction must verify");
+    agent
+        .checkpoint_terminal_tool_results_required(&handle)
+        .await
+        .expect("a retained terminal outcome must commit");
+    assert!(
+        handle.data.lock().expect("session data lock").write_ahead_call_ids.is_empty(),
+        "verified outcome commit releases write-ahead protection"
+    );
 }
 
 /// Only the most recent assistant tool batch is treated as staged.
@@ -1094,4 +1122,62 @@ async fn concurrent_attach_repairs_and_registers_once() {
         .filter(|(path, original)| fs::read(path).unwrap() != **original)
         .count();
     assert_eq!(rewritten, 1, "only the winning attach may write the repair checkpoint");
+}
+
+#[derive(Default)]
+struct PausedReadBack {
+    started: tokio::sync::Notify,
+    resume: tokio::sync::Notify,
+}
+
+impl CheckpointReader for PausedReadBack {
+    fn read_persisted_messages<'a>(
+        &'a self,
+        persisted_path: &'a Path,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<SessionMessage>>> {
+        Box::pin(async move {
+            self.started.notify_one();
+            self.resume.notified().await;
+            SessionArchiveCheckpointReader.read_persisted_messages(persisted_path).await
+        })
+    }
+}
+
+#[tokio::test]
+async fn queued_checkpoint_captures_history_only_after_previous_read_back() {
+    let _history_test_lock = HISTORY_TEST_LOCK.lock().await;
+    let _history_settings = HistorySettingsGuard::set(HistoryPersistence::File, None);
+    let temp = TempDir::new().expect("checkpoint workspace");
+    let _session_dir_guard = SessionDirGuard::set(temp.path());
+    let agent = build_agent(temp.path()).await;
+    let path = temp.path().join("serialized-checkpoint.json");
+    let handle = staged_checkpoint_handle(&agent, temp.path(), &path, "serialized-checkpoint", "call-1");
+    let other = handle.clone();
+    let reader = PausedReadBack::default();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let mut first = std::pin::pin!(agent.checkpoint_session_with_turn_diagnostics(
+            &handle,
+            None,
+            CheckpointDurability::Required,
+            &[],
+            &reader,
+        ));
+        tokio::select! {
+            () = reader.started.notified() => {}
+            _result = &mut first => panic!("first checkpoint must verify persisted evidence"),
+        }
+        let mut queued = std::pin::pin!(agent.checkpoint_terminal_tool_results_required(&other));
+        assert!(futures::poll!(&mut queued).is_pending());
+        agent
+            .push_message(&handle, Message::user("later input".to_owned()))
+            .expect("append history");
+        reader.resume.notify_one();
+        let _retained = first.await.expect("verify first checkpoint");
+        queued.await.expect("commit latest history");
+    })
+    .await
+    .expect("checkpoint operations should finish");
+    let contents = fs::read_to_string(path).expect("read archive");
+    assert!(contents.contains("later input"));
+    assert!(contents.contains("call-1"));
 }

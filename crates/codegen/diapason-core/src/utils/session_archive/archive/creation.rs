@@ -76,6 +76,10 @@ impl SessionArchive {
         // The resumed archive overwrites the same file, so carry forward the
         // diagnostics the previous run persisted instead of starting empty.
         archive.seed_diagnostics(&listing.snapshot.error_logs);
+        if listing.path.exists() {
+            *archive.revision.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some(listing.snapshot.clone());
+        }
         archive
     }
 
