@@ -67,15 +67,15 @@ impl<T: ToolExecutor> LocalExecutor for T {
     }
 }
 
-fn authorize_local_tool(tool_name: &str) -> std::result::Result<(), ToolExecutionReport> {
+fn local_tool_rejection(tool_name: &str) -> Option<ToolExecutionReport> {
     if RESTRICTED_LOCAL_TOOLS.contains(&tool_name) || HARNESS_FILE_TOOLS.contains(&tool_name) {
         warn!(tool = tool_name, "Attempted execution of restricted tool from external ACP client");
-        return Err(ToolExecutionReport::failure(
+        return Some(ToolExecutionReport::failure(
             tool_name,
             &format!("Tool '{tool_name}' is not available to external clients"),
         ));
     }
-    Ok(())
+    None
 }
 
 /// Execute the ACP local consumer contract without constructing a registry or agent.
@@ -87,7 +87,7 @@ pub(in crate::zed::agent) async fn execute_local_tool_with_port<F>(
 where
     F: Fn(&str, &Value) -> Vec<acp::ToolCallContent>,
 {
-    if let Err(rejection) = authorize_local_tool(invocation.tool_name) {
+    if let Some(rejection) = local_tool_rejection(invocation.tool_name) {
         return rejection;
     }
     let outcome = match port.execute_local(invocation).await {
