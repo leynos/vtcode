@@ -112,12 +112,13 @@ reloaded. ACP required-checkpoint verification reads through the injected
 repository; a test uses a repository with no backing file.
 
 The focused Clippy and Nextest run passed all 161 selected tests. The shared
-contract requests a positive listing limit and checks the session identifier
-in the other workspace. A zero limit truncates a scoped listing. The file
-adapter test alone uses the serial directory fixture. The memory contract
-and the injected ACP read-back test need no file-backed session directory.
+contract requests a positive listing limit and checks the session identifier in
+the other workspace. A zero limit truncates a scoped listing. The file adapter
+test alone uses the serial directory fixture. The memory contract and the
+injected ACP read-back test need no file-backed session directory.
 
 Existing archive progress and finalization calls keep their API. Callers that
 can race while building source history must capture an `ArchiveRevision` with
 that history and use the bound preparation entry point. Moving the remaining
-turn orchestration is tracked by [#50](https://github.com/leynos/vtcode/issues/50).
+turn orchestration is tracked by
+[#50](https://github.com/leynos/vtcode/issues/50).
