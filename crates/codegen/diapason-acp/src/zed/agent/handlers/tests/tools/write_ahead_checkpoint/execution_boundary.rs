@@ -281,14 +281,23 @@ async fn failed_outcome_checkpoint_keeps_staged_evidence_and_withholds_terminal_
     };
     assert!(!round.is_finished(), "tool execution must still be blocked on the FIFO");
     let staged_bytes = std::fs::read(&archive_path).expect("read write-ahead snapshot");
-    let initial_update = tokio::time::timeout(Duration::from_secs(5), updates_rx.recv())
-        .await
-        .expect("ACP client must receive the initial tool update")
-        .expect("ACP notification channel must stay open");
-    assert!(
-        matches!(&initial_update.update, acp::SessionUpdate::ToolCall(call) if call.tool_call_id.to_string() == call_id),
-        "the live ACP client must observe this call before execution finishes"
-    );
+    // Session-level usage updates can precede the tool announcement. Keep
+    // every notification for the terminal-order assertion below.
+    let mut updates = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let notification = updates_rx.recv().await.expect("ACP notification channel must stay open");
+            let announced = matches!(&notification.update,
+                acp::SessionUpdate::ToolCall(call) if call.tool_call_id.to_string() == call_id);
+            updates.push(notification);
+            if announced {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the live ACP client must observe this call before execution finishes");
+    assert!(!round.is_finished(), "tool must still be waiting for the release gate");
 
     // The write-ahead commit has finished and released its archive lock. A
     // directory at the lock path makes only the later outcome commit fail.
@@ -339,9 +348,7 @@ async fn failed_outcome_checkpoint_keeps_staged_evidence_and_withholds_terminal_
     // The round has returned, so every update it sent is already on the ACP
     // connection. Give the receiver a bounded drain window before inspection.
     tokio::time::sleep(Duration::from_millis(50)).await;
-    let updates = std::iter::once(initial_update)
-        .chain(std::iter::from_fn(|| updates_rx.try_recv().ok()))
-        .collect::<Vec<_>>();
+    updates.extend(std::iter::from_fn(|| updates_rx.try_recv().ok()));
     assert!(updates.iter().all(|notification| {
         !matches!(
             &notification.update,
