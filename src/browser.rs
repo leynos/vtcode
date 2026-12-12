@@ -21,6 +21,9 @@ pub(crate) struct UrlGuardPrompt {
 
 impl UrlGuardPrompt {
     pub(crate) fn parse(url: String) -> Option<Self> {
+        if url.chars().any(char::is_control) {
+            return None;
+        }
         let parsed = Url::parse(&url).ok()?;
         let scheme = parsed.scheme();
         if scheme != "http" && scheme != "https" {
@@ -112,7 +115,8 @@ fn is_local_or_private_host(host: &str) -> bool {
         return true;
     }
 
-    if let Ok(ip) = host.parse::<IpAddr>() {
+    let address = host.strip_prefix('[').and_then(|inner| inner.strip_suffix(']')).unwrap_or(host);
+    if let Ok(ip) = address.parse::<IpAddr>() {
         return match ip {
             IpAddr::V4(addr) => is_local_or_private_ipv4(addr),
             IpAddr::V6(addr) => is_local_or_private_ipv6(addr),
@@ -139,6 +143,22 @@ fn is_local_or_private_ipv6(addr: Ipv6Addr) -> bool {
 mod tests {
     use super::UrlGuardPrompt;
     use rstest::rstest;
+
+    #[rstest]
+    #[case("https://example.com/path\ninjected")]
+    #[case("https://example.com/\x1b[2J")]
+    #[case("file:///tmp/example")]
+    fn reject_invalid_destinations(#[case] url: &str) {
+        assert!(UrlGuardPrompt::parse(url.into()).is_none());
+    }
+
+    #[rstest]
+    fn loopback_ipv6_warning_omits_query() {
+        let prompt = UrlGuardPrompt::parse("https://[::1]:1234/login?code=private-marker".into()).expect("URL");
+        let warnings = prompt.cli_lines().join("\n");
+        assert!(warnings.contains("local or private address"));
+        assert!(!warnings.contains("private-marker"));
+    }
 
     #[rstest]
     fn parse_http_url_marks_insecure_transport() {
