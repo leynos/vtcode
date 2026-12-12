@@ -17,16 +17,20 @@ FIXTURE = SCRIPT_DIR / "fixtures" / "synthetic-go.json"
 
 
 def load_fixture() -> dict:
+    """Read a fresh synthetic experiment for mutation by one test."""
     with FIXTURE.open(encoding="utf-8") as fixture_file:
         return json.load(fixture_file)
 
 
 def find_gate(report: dict, name: str) -> dict:
+    """Select the requested gate from the analysis report."""
     return next(gate for gate in report["gates"] if gate["name"] == name)
 
 
 class AnalysisTests(unittest.TestCase):
+    """Check acceptance, rejection and inconclusive allocator decisions."""
     def test_synthetic_fixture_clears_all_gates_and_is_deterministic(self) -> None:
+        """Check synthetic fixture clears all gates and is deterministic."""
         document = load_fixture()
         first = analyse.analyse(document)
         second = analyse.analyse(document)
@@ -47,6 +51,7 @@ class AnalysisTests(unittest.TestCase):
         )
 
     def test_per_run_p95_uses_nearest_rank(self) -> None:
+        """Check per run p95 uses nearest rank."""
         self.assertEqual(analyse.nearest_rank_percentile(list(range(1, 101)), 0.95), 95)
         self.assertEqual(
             analyse.nearest_rank_percentile([4.0, 1.0, 3.0, 2.0], 0.95), 4.0
@@ -55,6 +60,7 @@ class AnalysisTests(unittest.TestCase):
     def test_statistical_interval_that_does_not_clear_threshold_is_inconclusive(
         self,
     ) -> None:
+        """Check statistical interval that does not clear threshold is inconclusive."""
         document = load_fixture()
         for pair in document["pairs"]:
             pair["candidate"]["measurements"]["agent_memory_mib"]["pss"]["idle_30s"] = [
@@ -76,6 +82,7 @@ class AnalysisTests(unittest.TestCase):
         )
 
     def test_failed_semantic_equivalence_is_no_go(self) -> None:
+        """Check failed semantic equivalence is no go."""
         document = load_fixture()
         document["pairs"][0]["checks"]["semantic_events_equivalent"] = False
 
@@ -87,6 +94,7 @@ class AnalysisTests(unittest.TestCase):
         self.assertIn("semantic_events_equivalent", failed[0]["name"])
 
     def test_missing_process_tree_metric_is_reported_and_inconclusive(self) -> None:
+        """Check missing process tree metric is reported and inconclusive."""
         document = load_fixture()
         for pair in document["pairs"]:
             for variant in ("baseline", "candidate"):
@@ -111,6 +119,7 @@ class AnalysisTests(unittest.TestCase):
         )
 
     def test_missing_primary_pss_is_not_imputed(self) -> None:
+        """Check missing primary pss is not imputed."""
         document = load_fixture()
         for pair in document["pairs"]:
             run = pair["candidate"]
@@ -134,6 +143,7 @@ class AnalysisTests(unittest.TestCase):
         )
 
     def test_intended_density_has_its_own_paired_evidence(self) -> None:
+        """Check intended density has its own paired evidence."""
         document = load_fixture()
         document["experiment"]["intended_density"] = 50
         intended_pairs = copy.deepcopy(document["pairs"])
@@ -163,12 +173,14 @@ class AnalysisTests(unittest.TestCase):
         self.assertNotEqual(analyse.analyse(document)["decision"], "GO")
 
     def test_measured_evidence_needs_single_agent_control(self):
+        """Check measured evidence needs single agent control."""
         document = load_fixture()
         document["experiment"]["evidence_kind"] = "measured"
         with self.assertRaisesRegex(analyse.AnalysisError, "process_count 1 "):
             analyse.analyse(document)
 
     def test_order_and_minimum_pair_count_are_enforced(self) -> None:
+        """Check order and minimum pair count are enforced."""
         document = load_fixture()
         document["pairs"][1]["order"] = "baseline_first"
         with self.assertRaisesRegex(analyse.AnalysisError, "must alternate"):
