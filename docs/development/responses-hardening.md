@@ -51,8 +51,8 @@ aggregate. Function and raw custom-tool input streams receive the same
 incremental treatment, but incomplete tool arguments are never permission to
 execute a tool. Execution still requires the completed response. If that
 response has an empty output array, a streamed function name without argument
-bytes or a completed argument snapshot fails the response; the adapter does
-not invent `{}` as executable input. A non-empty completed output can supply
+bytes or a completed argument snapshot fails the response; the adapter does not
+invent `{}` as executable input. A non-empty completed output can supply
 arguments absent from the stream, while an explicit streamed `{}` is checked
 against the completed input.
 
@@ -155,15 +155,16 @@ live WebSocket recovery values appear in its snapshot.
 
 Operators read the counters through two paths. The ACP agent calls
 `MetricsCollector::emit_responses_stream_metrics()` once per prompt turn,
-including a failed attempt, which emits one `diapason::metrics::responses_stream`
-debug record carrying the per-path `(outcome, total)` series and the two
-WebSocket counters; collect it by enabling that target in `RUST_LOG`. Hosts
-that embed the collector can instead call `get_responses_stream_metrics()`,
-`export_json()`, or `export_prometheus()` directly, for example from a
-monitoring endpoint they own. VTCode itself does not run a Prometheus scraper:
-the exposition is an in-process interface, the counts are process-wide and
-monotonic rather than per session, and a process that exits without a final
-prompt turn emits no last record.
+including a failed attempt, which emits one
+`diapason::metrics::responses_stream` debug record carrying the per-path
+`(outcome, total)` series and the two WebSocket counters; collect it by
+enabling that target in `RUST_LOG`. Hosts that embed the collector can instead
+call `get_responses_stream_metrics()`, `export_json()`, or
+`export_prometheus()` directly, for example from a monitoring endpoint they
+own. VTCode itself does not run a Prometheus scraper: the exposition is an
+in-process interface, the counts are process-wide and monotonic rather than per
+session, and a process that exits without a final prompt turn emits no last
+record.
 
 ## Verification boundaries
 
