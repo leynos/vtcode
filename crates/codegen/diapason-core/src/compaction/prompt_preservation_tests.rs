@@ -351,7 +351,13 @@ async fn summary_request_includes_redacted_tool_identity_and_arguments_from_disc
     history.push(Message::assistant("recent progress ".repeat(16_000)));
     assert!(history.last().expect("latest work").estimate_tokens() > CONTINUITY_TAIL_TARGET_TOKENS);
 
-    let config = CompactionConfig { always_summarize: true, ..Default::default() };
+    // Reserve the sole pre-tail retention slot for the original user. Otherwise
+    // scored non-user messages can restore the discarded call independently.
+    let config = CompactionConfig {
+        always_summarize: true,
+        retained_user_messages: 1,
+        ..Default::default()
+    };
     let compacted = compact_history_manual(&provider, "test", &history, &config, &Default::default())
         .await
         .expect("summarize tool work")
