@@ -15,6 +15,29 @@ See [shell policy examples](../../../docs/guides/shell-policy-examples.md) for
 offline rule comparisons, review decisions and a proposed worktree boundary.
 The probe cannot grant execution permission.
 
+## Check a manifest offline
+
+The [example manifest](tests/fixtures/manifest.json) requests replacement of a
+specific unit at a pinned digest. Check the declarations from the workspace
+root on Linux.
+
+```sh
+cargo run --locked -q -p diapason-policy -- --check-manifest \
+    < crates/codegen/diapason-policy/tests/fixtures/manifest.json
+```
+
+A valid declaration prints `declarations_valid` and exits with status 2. A
+malformed manifest prints `fault:manifest` and exits with status 1. The worker
+accepts a single JSON object up to 64 KiB. Version 1 permits at most 128
+relative file paths and 32 dependency pins. Module paths end in `.rego`. Data
+and fixture paths end in `.json`. Use lowercase ASCII letters, digits,
+underscores, hyphens and interior dots in path components.
+
+Use `mode` set to `add` and omit `replaces` for a new unit. For `replace`,
+supply the target unit ID and a `sha256:` digest with 64 lowercase hex digits.
+The checker validates the spelling of these pins. It opens no declared files,
+checks no installed digests and grants no replacement authority.
+
 ## Experimental boundary
 
 Brush parser 0.5.0 (MIT, Rust 1.88, default PEG parser) parses up to 256 KiB of

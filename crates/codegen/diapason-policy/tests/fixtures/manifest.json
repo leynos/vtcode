@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "input_version": 1,
+  "unit_id": "user.git_publish",
+  "revision": "2",
+  "namespace": "diapason.units.user_git_publish_v2",
+  "entrypoint": "data.diapason.units.user_git_publish_v2.result",
+  "modules": ["policy.rego"],
+  "data_files": ["data.json"],
+  "fixtures": ["tests/push-internal.json"],
+  "dependency_digests": {},
+  "mode": "replace",
+  "replaces": {
+    "unit_id": "defaults.git_publish",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+}
