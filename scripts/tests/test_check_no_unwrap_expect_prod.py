@@ -118,7 +118,7 @@ class TestCfgTestModuleParsing(unittest.TestCase):
 class TestCfgTestPredicate(unittest.TestCase):
     """Exercise configuration predicates without parsing module bodies."""
 
-    def test_test_only_predicates_are_recognised(self) -> None:
+    def test_test_only_predicates_are_recognized(self) -> None:
         """Recognize conjunctions that require the test configuration."""
         for line in (
             "#[cfg(test)]",
