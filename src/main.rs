@@ -42,6 +42,7 @@ mod codex_app_server;
 mod diagnostics;
 mod main_helpers;
 mod process_hardening;
+mod session;
 mod startup;
 mod updater;
 #[cfg(feature = "webmcp")]

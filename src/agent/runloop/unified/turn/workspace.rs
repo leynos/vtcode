@@ -6,7 +6,7 @@ use diapason_core::config::loader::{ConfigManager, DiapasonConfig};
 use diapason_core::config::types::AgentConfig as CoreAgentConfig;
 use tokio::task;
 
-use crate::agent::agents::apply_live_reload_overrides;
+use crate::session::apply_live_reload_overrides;
 
 async fn blocking_task<F, R>(label: &str, f: F) -> Result<R>
 where
