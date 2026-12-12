@@ -1,9 +1,21 @@
+mod otel;
+
+pub use otel::{
+    MetricTemporality, OtelConfig, OtelConstraints, OtelContent, OtelEnvironment, OtelExporter, OtelPropagationConfig,
+    OtelProtocol, OtelSignal, OtelSignalConfig, ResolvedOtel, resolve_otel,
+};
+
 use crate::env_helpers::default_true;
 use serde::{Deserialize, Serialize};
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct TelemetryConfig {
+    /// Independent of local trajectory, dashboard and tracing settings.
+    #[serde(default, deserialize_with = "otel::deserialize_config")]
+    #[cfg_attr(feature = "schema", schemars(with = "OtelConfig"))]
+    pub otel: OtelConfig,
+
     #[serde(default = "default_true")]
     pub trajectory_enabled: bool,
 
@@ -49,6 +61,7 @@ pub struct TelemetryConfig {
 impl Default for TelemetryConfig {
     fn default() -> Self {
         Self {
+            otel: OtelConfig::default(),
             trajectory_enabled: true,
             atif_enabled: false,
             dashboards_enabled: true,

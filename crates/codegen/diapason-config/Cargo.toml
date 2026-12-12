@@ -15,6 +15,7 @@ categories = ["config", "development-tools"]
 
 
 [dependencies]
+ortho_config = "0.12.0"
 anyhow = { workspace = true }
 hashbrown = { workspace = true }
 dirs = { workspace = true }
@@ -44,6 +45,7 @@ bootstrap = []
 schema = ["dep:schemars", "diapason-auth/schema", "diapason-commons/schema"]
 
 [dev-dependencies]
+rstest = { workspace = true }
 filetime = { workspace = true }
 assert_fs = { workspace = true }
 serial_test = { workspace = true }
