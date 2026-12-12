@@ -170,6 +170,7 @@ mod background_liveness_projection_tests;
 mod background_liveness_support;
 mod background_output_query_tests;
 mod child_config_tests;
+mod child_error_tests;
 mod child_lifecycle_tests;
 mod child_tool_filter_tests;
 mod close_semantics_tests;

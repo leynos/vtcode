@@ -52,6 +52,8 @@ Entry point for Diapason contributor workflows.
   reset service, watcher contract, runtime application, and verification.
 - [Responses Hardening](./responses-hardening.md) - Completion, reasoning,
   tool-input, usage, and WebSocket recovery contracts and their verification.
+- [Subagent Planner Recovery](./subagents-planner-recovery.md) - Child-only
+  orchestration, safe structured-response diagnostics, and failed-run archives.
 - [Custom Provider Request Policy](./CUSTOM_PROVIDER_REQUEST_POLICY.md) -
   Per-process admission, retries, cancellation, and turn safety for custom
   providers.

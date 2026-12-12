@@ -413,6 +413,27 @@ impl<'de> Deserialize<'de> for HarnessOrchestrationMode {
     }
 }
 
+/// Resolved policy for a delegated child's harness preflight.
+/// The parent task's orchestration mode does not implicitly decide this policy.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ChildPlanningPolicy {
+    #[default]
+    Direct,
+    Required,
+}
+
+impl ChildPlanningPolicy {
+    #[must_use]
+    pub fn orchestration_mode(self) -> HarnessOrchestrationMode {
+        match self {
+            Self::Direct => HarnessOrchestrationMode::Single,
+            Self::Required => HarnessOrchestrationMode::PlanBuildEvaluate,
+        }
+    }
+}
+
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AgentHarnessConfig {
@@ -505,6 +526,9 @@ pub struct AgentHarnessConfig {
     /// Select the exec/full-auto harness orchestration path.
     #[serde(default)]
     pub orchestration_mode: HarnessOrchestrationMode,
+    /// Explicit policy for child execution, independent of the parent's mode.
+    #[serde(default)]
+    pub child_planning_policy: ChildPlanningPolicy,
     /// Maximum generator revision rounds after evaluator rejection.
     #[serde(default = "default_harness_max_revision_rounds")]
     pub max_revision_rounds: usize,
@@ -556,6 +580,7 @@ impl Default for AgentHarnessConfig {
             context_reset_stall_threshold: default_harness_context_reset_stall_threshold(),
             event_log_path: None,
             orchestration_mode: HarnessOrchestrationMode::default(),
+            child_planning_policy: ChildPlanningPolicy::default(),
             max_revision_rounds: default_harness_max_revision_rounds(),
             confidence_escalation: ConfidenceEscalationConfig::default(),
             async_approval: AsyncApprovalConfig::default(),
@@ -1973,6 +1998,16 @@ mod tests {
         let fallback: AgentHarnessConfig =
             toml::from_str("orchestration_mode = \"unexpected\"").expect("fallback config");
         assert_eq!(fallback.orchestration_mode, HarnessOrchestrationMode::PlanBuildEvaluate);
+    }
+
+    #[test]
+    fn child_planning_policy_is_explicit_and_invalid_values_fail_closed() {
+        let direct: AgentHarnessConfig = toml::from_str("").expect("default harness");
+        assert_eq!(direct.child_planning_policy, ChildPlanningPolicy::Direct);
+        let required: AgentHarnessConfig =
+            toml::from_str("child_planning_policy = \"required\"").expect("required child planning policy");
+        assert_eq!(required.child_planning_policy, ChildPlanningPolicy::Required);
+        assert!(toml::from_str::<AgentHarnessConfig>("child_planning_policy = \"unknown\"").is_err());
     }
 
     #[test]
