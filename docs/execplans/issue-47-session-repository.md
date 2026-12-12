@@ -96,3 +96,28 @@ execution after staging, forces the outcome checkpoint to fail and verifies
 that the staged evidence survives without a terminal ACP update. Earlier
 completed calls checkpoint before the next call in a batch. This avoids
 discarding their results if a later call is interrupted.
+
+## Review repair at detached `344repair`
+
+The issue and plan assessments at `2bbc9ea818c77f58817089ae41033b3dbf7d8030`
+identified a revision captured after caller-owned history, a single-listing
+memory adapter, and a file-only ACP read-back. ACP now captures the archive
+revision while holding the source thread snapshot lock and passes that token to
+checkpoint preparation. A focused race test commits newer history after the
+source revision and payload are captured but before preparation, then checks
+that the stale write leaves the newer bytes intact. The shared memory/file
+contract now checks first commit, reload, repeated commit, stale handles and
+independent workspace listings. A forked memory archive is committed and
+reloaded. ACP required-checkpoint verification reads through the injected
+repository; a test uses a repository with no backing file.
+
+The focused Clippy and Nextest run passed all 161 selected tests. The shared
+contract requests a positive listing limit and checks the session identifier
+in the other workspace. A zero limit truncates a scoped listing. The file
+adapter test alone uses the serial directory fixture. The memory contract
+and the injected ACP read-back test need no file-backed session directory.
+
+Existing archive progress and finalization calls keep their API. Callers that
+can race while building source history must capture an `ArchiveRevision` with
+that history and use the bound preparation entry point. Moving the remaining
+turn orchestration is tracked by [#50](https://github.com/leynos/vtcode/issues/50).

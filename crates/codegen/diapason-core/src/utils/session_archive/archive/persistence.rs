@@ -30,6 +30,13 @@ struct SessionSnapshotContent {
     progress: Option<SessionProgress>,
 }
 
+/// Revision captured alongside the source history, before another writer can
+/// advance the archive while that history is converted into a checkpoint.
+pub struct ArchiveRevision {
+    archive_path: PathBuf,
+    snapshot: Option<SessionSnapshot>,
+}
+
 /// A compacted checkpoint bound to the archive revision observed at preparation.
 /// The revision is never serialized into the archive payload.
 pub struct PreparedCheckpoint {
@@ -39,6 +46,11 @@ pub struct PreparedCheckpoint {
 }
 
 impl PreparedCheckpoint {
+    /// Exact repository location this checkpoint is allowed to replace.
+    pub fn archive_path(&self) -> &Path {
+        &self.archive_path
+    }
+
     /// Revision this checkpoint is allowed to replace.
     pub fn expected_revision(&self) -> Option<&SessionSnapshot> {
         self.expected_revision.as_ref()
@@ -276,15 +288,31 @@ impl SessionArchive {
     /// snapshot from overwriting the evidence an earlier checkpoint made
     /// durable. Returns `None` when history persistence is disabled.
     pub fn prepare_checkpoint_snapshot(&self, args: SessionProgressArgs) -> Result<Option<PreparedCheckpoint>> {
-        let expected_revision = self
+        self.prepare_checkpoint_snapshot_at(self.capture_revision()?, args)
+    }
+
+    /// Capture the revision before reading the history that will form a checkpoint.
+    pub fn capture_revision(&self) -> Result<ArchiveRevision> {
+        let snapshot = self
             .revision
             .lock()
             .map_err(|error| anyhow::anyhow!("session revision lock poisoned: {error}"))?
             .clone();
+        Ok(ArchiveRevision { archive_path: self.path.clone(), snapshot })
+    }
+
+    /// Prepare history captured with `revision`; a later commit cannot make
+    /// older caller-owned messages appear current during snapshot preparation.
+    pub fn prepare_checkpoint_snapshot_at(
+        &self,
+        revision: ArchiveRevision,
+        args: SessionProgressArgs,
+    ) -> Result<Option<PreparedCheckpoint>> {
+        anyhow::ensure!(revision.archive_path == self.path, "revision belongs to a different archive");
         Ok(prepare_snapshot_for_write(self.build_progress_snapshot(args))?.map(|snapshot| PreparedCheckpoint {
             archive_path: self.path.clone(),
             snapshot,
-            expected_revision,
+            expected_revision: revision.snapshot,
         }))
     }
 
@@ -551,6 +579,34 @@ mod revision_tests {
         assert_eq!(std::fs::read(&path).expect("read surviving checkpoint"), persisted_newer);
         let surviving: SessionSnapshot = serde_json::from_slice(&persisted_newer).expect("decode surviving checkpoint");
         assert_eq!(surviving.total_messages, 3);
+    }
+
+    #[tokio::test]
+    async fn source_revision_captured_before_payload_rejects_a_later_stale_preparation() {
+        let dir = tempfile::tempdir().expect("archive root");
+        let path = dir.path().join("source-revision-race.json");
+        let initial = snapshot(dir.path());
+        write_private_json_file_sync(&path, &initial).expect("seed archive");
+        let listing = SessionListing { path: path.clone(), snapshot: initial.clone() };
+        let archive = SessionArchive::resume_from_listing(&listing, initial.metadata.clone());
+        let writer = archive.clone();
+
+        let source_revision = archive.capture_revision().expect("capture with old source history");
+        let old_messages = progress_args(2);
+        writer
+            .persist_progress(progress_args(3))
+            .expect("commit newer history before preparation");
+        let surviving = std::fs::read(&path).expect("newer bytes");
+        let stale = archive
+            .prepare_checkpoint_snapshot_at(source_revision, old_messages)
+            .expect("prepare old payload")
+            .expect("enabled");
+        let error = archive
+            .write_prepared_checkpoint_async(stale)
+            .await
+            .expect_err("old source history cannot bind to newer revision");
+        assert!(error.to_string().contains("stale session revision"));
+        assert_eq!(std::fs::read(&path).expect("read surviving archive"), surviving);
     }
 
     #[test]

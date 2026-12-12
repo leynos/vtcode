@@ -5,9 +5,9 @@
 //! write-ahead evidence between staging and execution.
 
 use anyhow::Context;
-use diapason_commons::fs::read_private_json_file;
+use diapason_core::core::threads::SessionRepository;
 use diapason_core::llm::provider::{Message, MessageContent, MessageRole, ToolCall};
-use diapason_core::utils::session_archive::{SessionMessage, SessionSnapshot};
+use diapason_core::utils::session_archive::SessionMessage;
 use futures::future::BoxFuture;
 use std::collections::HashSet;
 use std::path::Path;
@@ -323,25 +323,25 @@ pub(in crate::zed::agent::session_state) trait CheckpointReader: Sync {
     /// Reads back the messages stored at the path the checkpoint wrote.
     fn read_persisted_messages<'a>(
         &'a self,
+        repository: &'a dyn SessionRepository,
         persisted_path: &'a Path,
     ) -> BoxFuture<'a, anyhow::Result<Vec<SessionMessage>>>;
 }
 
 /// Reads checkpoints from the durable session archive.
 ///
-/// The reader never writes, and it reads the exact file the checkpoint
-/// reported rather than resolving the session identifier again. The two can
-/// differ when an archive was attached from a listing whose file stem is not
-/// the session id, and verifying a different file would not prove that this
-/// checkpoint's payload was written.
+/// The reader never writes. It asks the injected repository for the exact
+/// location returned by commit, which also supports non-file repositories.
+/// Resolving a session identifier again could verify a different snapshot.
 pub(in crate::zed::agent::session_state) struct SessionArchiveCheckpointReader;
 
 impl CheckpointReader for SessionArchiveCheckpointReader {
     fn read_persisted_messages<'a>(
         &'a self,
+        repository: &'a dyn SessionRepository,
         persisted_path: &'a Path,
     ) -> BoxFuture<'a, anyhow::Result<Vec<SessionMessage>>> {
-        Box::pin(read_back_persisted_messages(persisted_path))
+        Box::pin(read_back_persisted_messages(repository, persisted_path))
     }
 }
 
@@ -356,6 +356,7 @@ impl CheckpointReader for SessionArchiveCheckpointReader {
 /// fixes those positions.
 pub(in crate::zed::agent::session_state) async fn verify_required_checkpoint_retention(
     reader: &dyn CheckpointReader,
+    repository: &dyn SessionRepository,
     persisted_path: &Path,
     staged_call_ids: &[String],
     required_call_ids: &[String],
@@ -363,7 +364,7 @@ pub(in crate::zed::agent::session_state) async fn verify_required_checkpoint_ret
     history_messages: &[SessionMessage],
 ) -> anyhow::Result<()> {
     let persisted_messages = reader
-        .read_persisted_messages(persisted_path)
+        .read_persisted_messages(repository, persisted_path)
         .await
         .map_err(|error| RequiredCheckpointError::new(CheckpointFailure::ReadBackFailed, error))?;
     if let Some(missing) =
@@ -406,8 +407,12 @@ pub(in crate::zed::agent::session_state) async fn verify_required_checkpoint_ret
 }
 
 /// Loads the messages of the exact archive file a required checkpoint wrote.
-async fn read_back_persisted_messages(persisted_path: &Path) -> anyhow::Result<Vec<SessionMessage>> {
-    let snapshot: SessionSnapshot = read_private_json_file(persisted_path)
+async fn read_back_persisted_messages(
+    repository: &dyn SessionRepository,
+    persisted_path: &Path,
+) -> anyhow::Result<Vec<SessionMessage>> {
+    let snapshot = repository
+        .read_committed(persisted_path)
         .await
         .context("reading back the required ACP session checkpoint file")?;
     Ok(snapshot.messages)

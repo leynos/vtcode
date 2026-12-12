@@ -7,6 +7,7 @@ use super::super::archive::{
 use super::*;
 use crate::zed::agent::session_state::{CheckpointFailure, RequiredCheckpointError};
 use assert_fs::TempDir;
+use diapason_core::core::threads::{FileSessionRepository, SessionRepository};
 use diapason_core::llm::provider::{MessageRole, ToolCall};
 use futures::future::BoxFuture;
 use std::fmt::Write as FmtWrite;
@@ -440,6 +441,7 @@ struct FailingCheckpointReader;
 impl CheckpointReader for FailingCheckpointReader {
     fn read_persisted_messages<'a>(
         &'a self,
+        _repository: &'a dyn SessionRepository,
         _persisted_path: &'a Path,
     ) -> BoxFuture<'a, anyhow::Result<Vec<SessionMessage>>> {
         Box::pin(async { Err(anyhow::anyhow!("checkpoint storage unavailable")) })
@@ -485,6 +487,107 @@ fn staged_checkpoint_handle(
             workspace_lease: None,
         },
     )
+}
+
+/// A repository whose committed checkpoint has no file behind its path.
+struct NonFileCheckpointRepository {
+    listing: Mutex<SessionListing>,
+    reads: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl SessionRepository for NonFileCheckpointRepository {
+    async fn reserve_identifier(&self, _workspace_label: &str, _suffix: Option<String>) -> anyhow::Result<String> {
+        anyhow::bail!("not used by this resumed-session fixture")
+    }
+
+    async fn create(&self, _metadata: SessionArchiveMetadata, _identifier: String) -> anyhow::Result<SessionArchive> {
+        anyhow::bail!("not used by this resumed-session fixture")
+    }
+
+    async fn find(&self, identifier: &str) -> anyhow::Result<Option<SessionListing>> {
+        let listing = self.listing.lock().expect("non-file listing").clone();
+        Ok((listing.identifier() == identifier).then_some(listing))
+    }
+
+    async fn list_recent(&self, _limit: usize) -> anyhow::Result<Vec<SessionListing>> {
+        Ok(vec![self.listing.lock().expect("non-file listing").clone()])
+    }
+
+    async fn commit(
+        &self,
+        archive: &SessionArchive,
+        checkpoint: diapason_core::utils::session_archive::PreparedCheckpoint,
+    ) -> anyhow::Result<std::path::PathBuf> {
+        let mut listing = self.listing.lock().expect("non-file listing");
+        anyhow::ensure!(checkpoint.archive_path() == listing.path.as_path(), "wrong checkpoint location");
+        anyhow::ensure!(checkpoint.expected_revision() == Some(&listing.snapshot), "stale non-file checkpoint");
+        let expected = listing.snapshot.clone();
+        let snapshot = checkpoint.into_snapshot();
+        archive.record_repository_revision(Some(&expected), snapshot.clone())?;
+        listing.snapshot = snapshot;
+        Ok(listing.path.clone())
+    }
+
+    async fn read_committed(&self, path: &Path) -> anyhow::Result<SessionSnapshot> {
+        let _previous = self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let listing = self.listing.lock().expect("non-file listing");
+        anyhow::ensure!(path == listing.path.as_path(), "wrong checkpoint location");
+        Ok(listing.snapshot.clone())
+    }
+}
+
+#[tokio::test]
+async fn required_checkpoint_verifies_an_injected_non_file_repository() {
+    let _history_test_lock = HISTORY_TEST_LOCK.lock().await;
+    let _history_settings = HistorySettingsGuard::set(HistoryPersistence::File, None);
+    let workspace = TempDir::new().expect("checkpoint workspace");
+    let mut agent = build_agent(workspace.path()).await;
+    let identifier = "non-file-checkpoint";
+    let archive_path = workspace.path().join("virtual-store").join(format!("{identifier}.json"));
+    let metadata =
+        SessionArchiveMetadata::new("diapason", workspace.path().to_string_lossy(), "gpt-5.4", "openai", "test", "low");
+    let mut listing = session_listing(identifier, workspace.path(), metadata.clone(), Vec::new());
+    listing.path = archive_path.clone();
+    listing.snapshot.messages = vec![
+        SessionMessage::from(&Message::assistant_with_tools(
+            String::new(),
+            vec![ToolCall::function(
+                "call-virtual".to_string(),
+                "read_file".to_string(),
+                "{}".to_string(),
+            )],
+        )),
+        SessionMessage::from(&Message::tool_response("call-virtual".to_string(), "incomplete".to_string())),
+    ];
+    listing.snapshot.total_messages = listing.snapshot.messages.len();
+    let repository = Arc::new(NonFileCheckpointRepository {
+        listing: Mutex::new(listing.clone()),
+        reads: std::sync::atomic::AtomicUsize::new(0),
+    });
+    agent.repository = repository.clone();
+    let archive = SessionArchive::resume_from_repository_listing(&listing, metadata);
+    let thread = agent
+        .thread_manager
+        .start_thread_with_identifier(identifier, ThreadBootstrap::from_listing(listing));
+    let handle = agent.build_session_handle(
+        thread,
+        SessionHandleBootstrap {
+            subagent_controller: None,
+            session_id: acp::SessionId::new(identifier),
+            archive: Some(archive),
+            trigger: SessionStartTrigger::Resume,
+            workspace_runtime: None,
+            workspace_lease: None,
+        },
+    );
+    agent
+        .checkpoint_session_required(&handle)
+        .await
+        .expect("non-file checkpoint verified");
+    assert_eq!(repository.reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(!archive_path.exists(), "the repository owns checkpoint storage");
+    assert_eq!(handle.data.lock().expect("session data").write_ahead_call_ids, vec!["call-virtual"]);
 }
 
 /// A read-back failure at the production checkpoint boundary is categorized.
@@ -591,6 +694,7 @@ async fn required_checkpoint_reader_leaves_the_persisted_archive_unchanged() {
 
     verify_required_checkpoint_retention(
         &SessionArchiveCheckpointReader,
+        &FileSessionRepository,
         &archive_path,
         std::slice::from_ref(&staged_id),
         std::slice::from_ref(&staged_id),
@@ -611,7 +715,7 @@ async fn production_checkpoint_reader_reports_a_missing_archive() {
     let missing_path = temp.path().join("absent-checkpoint.json");
 
     let error = SessionArchiveCheckpointReader
-        .read_persisted_messages(&missing_path)
+        .read_persisted_messages(&FileSessionRepository, &missing_path)
         .await
         .expect_err("reading a missing checkpoint must fail");
     assert!(
@@ -635,6 +739,7 @@ async fn required_checkpoint_reports_a_production_read_back_failure() {
 
     let error = verify_required_checkpoint_retention(
         &SessionArchiveCheckpointReader,
+        &FileSessionRepository,
         &missing_path,
         &staged,
         &staged,
@@ -1133,12 +1238,15 @@ struct PausedReadBack {
 impl CheckpointReader for PausedReadBack {
     fn read_persisted_messages<'a>(
         &'a self,
+        repository: &'a dyn SessionRepository,
         persisted_path: &'a Path,
     ) -> BoxFuture<'a, anyhow::Result<Vec<SessionMessage>>> {
         Box::pin(async move {
             self.started.notify_one();
             self.resume.notified().await;
-            SessionArchiveCheckpointReader.read_persisted_messages(persisted_path).await
+            SessionArchiveCheckpointReader
+                .read_persisted_messages(repository, persisted_path)
+                .await
         })
     }
 }

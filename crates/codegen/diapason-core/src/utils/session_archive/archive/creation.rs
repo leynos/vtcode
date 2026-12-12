@@ -72,14 +72,19 @@ impl SessionArchive {
     /// The supplied metadata becomes the metadata for subsequent snapshots;
     /// the original start time is retained from the listing.
     pub fn resume_from_listing(listing: &SessionListing, metadata: SessionArchiveMetadata) -> Self {
-        let archive = Self::from_path(listing.path.clone(), metadata, listing.snapshot.started_at);
-        // The resumed archive overwrites the same file, so carry forward the
-        // diagnostics the previous run persisted instead of starting empty.
-        archive.seed_diagnostics(&listing.snapshot.error_logs);
-        if listing.path.exists() {
-            *archive.revision.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some(listing.snapshot.clone());
+        let archive = Self::resume_from_repository_listing(listing, metadata);
+        if !listing.path.exists() {
+            *archive.revision.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         }
+        archive
+    }
+
+    /// Resume a repository-owned listing whose revision is already committed.
+    /// No local file check is required for an in-memory or remote adapter.
+    pub fn resume_from_repository_listing(listing: &SessionListing, metadata: SessionArchiveMetadata) -> Self {
+        let archive = Self::from_path(listing.path.clone(), metadata, listing.snapshot.started_at);
+        archive.seed_diagnostics(&listing.snapshot.error_logs);
+        *archive.revision.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(listing.snapshot.clone());
         archive
     }
 

@@ -260,13 +260,22 @@ impl ZedAgent {
             return Ok(WriteAheadRetention::Unproven);
         }
 
-        let (existing_archive, snapshot, session_identifier) = {
+        let (existing_archive, source_revision, snapshot, session_identifier) = {
             let data = session
                 .data
                 .lock()
                 .map_err(|error| write_failure(anyhow::anyhow!("ACP session lock poisoned: {error}")))?;
+            // Capture the revision while the source history is still locked.
+            // A clone committing before preparation must not rebind this older
+            // payload to the clone's newer revision.
+            let source_revision = data
+                .archive
+                .as_ref()
+                .map(|archive| archive.capture_revision())
+                .transpose()
+                .map_err(write_failure)?;
             let snapshot = data.thread.snapshot();
-            (data.archive.clone(), snapshot, data.session_id.0.to_string())
+            (data.archive.clone(), source_revision, snapshot, data.session_id.0.to_string())
         };
 
         let metadata = snapshot
@@ -335,18 +344,25 @@ impl ZedAgent {
             .iter()
             .filter(|message| message.role == MessageRole::User)
             .count();
+        let source_revision = match source_revision {
+            Some(revision) => revision,
+            None => archive.capture_revision().map_err(write_failure)?,
+        };
         let prepared = archive
-            .prepare_checkpoint_snapshot(SessionProgressArgs {
-                total_messages: messages.len(),
-                distinct_tools: Vec::new(),
-                messages,
-                recent_messages,
-                turn_number,
-                token_usage: None,
-                max_context_tokens: None,
-                loaded_skills: Some(snapshot.loaded_skills),
-                turn_diagnostics,
-            })
+            .prepare_checkpoint_snapshot_at(
+                source_revision,
+                SessionProgressArgs {
+                    total_messages: messages.len(),
+                    distinct_tools: Vec::new(),
+                    messages,
+                    recent_messages,
+                    turn_number,
+                    token_usage: None,
+                    max_context_tokens: None,
+                    loaded_skills: Some(snapshot.loaded_skills),
+                    turn_diagnostics,
+                },
+            )
             .map_err(write_failure)?;
         let Some(prepared_snapshot) = prepared else {
             debug!(persistence_outcome = "disabled", "Processed ACP session checkpoint");
@@ -455,6 +471,7 @@ impl ZedAgent {
         {
             verify_required_checkpoint_retention(
                 reader,
+                self.repository.as_ref(),
                 &persisted_path,
                 &staged_call_ids,
                 &retained_call_ids,

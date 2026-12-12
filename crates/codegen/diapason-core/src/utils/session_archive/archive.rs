@@ -2,7 +2,7 @@
 
 mod creation;
 mod persistence;
-pub use persistence::PreparedCheckpoint;
+pub use persistence::{ArchiveRevision, PreparedCheckpoint};
 
 use super::{
     SessionArchiveMetadata, SessionContinuationMetadata, SessionListing, SessionSnapshot,
@@ -178,9 +178,25 @@ impl ProgressThrottle {
 }
 
 impl SessionArchive {
-    #[cfg(test)]
-    pub(crate) fn record_memory_revision(&self, snapshot: SessionSnapshot) {
-        *self.revision.lock().expect("memory archive revision") = Some(snapshot);
+    /// A non-file repository advances this handle only after its own checked
+    /// commit. The expected revision prevents an adapter from silently making
+    /// a stale handle current.
+    pub fn record_repository_revision(
+        &self,
+        expected: Option<&SessionSnapshot>,
+        snapshot: SessionSnapshot,
+    ) -> Result<()> {
+        let mut revision = self
+            .revision
+            .lock()
+            .map_err(|error| anyhow::anyhow!("session revision lock poisoned: {error}"))?;
+        anyhow::ensure!(revision.as_ref() == expected, "stale session revision");
+        anyhow::ensure!(
+            snapshot.metadata.workspace_path == self.metadata.workspace_path,
+            "session workspace ownership changed"
+        );
+        *revision = Some(snapshot);
+        Ok(())
     }
 
     pub(crate) fn from_path(path: PathBuf, metadata: SessionArchiveMetadata, started_at: DateTime<Utc>) -> Self {

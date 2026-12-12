@@ -4,12 +4,12 @@
 //! Durable snapshot commits retain the existing archive format and revision gate.
 
 use crate::utils::session_archive::{
-    PreparedCheckpoint, SessionArchive, SessionArchiveMetadata, SessionListing, find_session_by_identifier,
-    list_recent_sessions, reserve_session_archive_identifier,
+    PreparedCheckpoint, SessionArchive, SessionArchiveMetadata, SessionListing, SessionSnapshot,
+    find_session_by_identifier, list_recent_sessions, reserve_session_archive_identifier,
 };
 use anyhow::Result;
 use async_trait::async_trait;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Repository operations used to start, resume, and list application threads.
 #[async_trait]
@@ -28,6 +28,8 @@ pub trait SessionRepository: Send + Sync {
     async fn list_recent(&self, limit: usize) -> Result<Vec<SessionListing>>;
     /// Commit an archive snapshot only if its loaded revision is still current.
     async fn commit(&self, archive: &SessionArchive, checkpoint: PreparedCheckpoint) -> Result<PathBuf>;
+    /// Read the exact snapshot location returned by `commit` for verification.
+    async fn read_committed(&self, path: &Path) -> Result<SessionSnapshot>;
 }
 
 /// Adapter over the existing archive directory and format.
@@ -53,6 +55,10 @@ impl SessionRepository for FileSessionRepository {
 
     async fn commit(&self, archive: &SessionArchive, checkpoint: PreparedCheckpoint) -> Result<PathBuf> {
         archive.write_prepared_checkpoint_async(checkpoint).await
+    }
+
+    async fn read_committed(&self, path: &Path) -> Result<SessionSnapshot> {
+        diapason_commons::fs::read_private_json_file(path).await
     }
 }
 
