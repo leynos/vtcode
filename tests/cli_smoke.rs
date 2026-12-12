@@ -231,3 +231,26 @@ fn telemetry_is_offline_when_probe_vetoed(#[case] options: &[&str], #[case] disa
     assert_eq!(status["export_started"], false);
     Ok(())
 }
+
+#[rstest::rstest]
+fn webmcp_exec_help_matches_feature() -> anyhow::Result<()> {
+    let (_home, mut cmd) = isolated_diapason_command();
+    let output = cmd.args(["exec", "--help"]).output()?;
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8_lossy(&output.stdout).contains("--webmcp-origin"), cfg!(feature = "webmcp"));
+    Ok(())
+}
+
+#[cfg(not(feature = "webmcp"))]
+#[rstest::rstest]
+fn webmcp_exec_refuses_before_runtime() {
+    let (_home, mut cmd) = isolated_diapason_command();
+    let _assertion = cmd
+        .env("TOKIO_WORKER_THREADS", "0")
+        .args(["exec", "--webmcp-origin", "http://localhost:5173"])
+        .timeout(std::time::Duration::from_secs(5))
+        .assert()
+        .failure()
+        .stdout("")
+        .stderr(contains("--features webmcp"));
+}

@@ -48,3 +48,12 @@ With VidaiMock on PATH, run
 the repository root. The script starts a loopback collector, checks workspace
 and command vetoes, then inspects trusted export for prompt, path and
 credential canaries. It does not measure ACP throughput.
+
+## Check a paired exec turn
+
+Build Diapason with the WebMCP feature and install VidaiMock 0.4.0. Run
+`uv run --script scripts/acp-replay/verify_webmcp.py target/debug/diapason`.
+The probe first requires rejection without prior workspace trust. It then
+pairs a loopback client and compares every event with exec JSON. The isolated
+Responses fixture uses single-agent mode with continuation off so a greeting
+can finish without a separate planning or verification conversation.

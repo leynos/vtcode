@@ -387,6 +387,9 @@ pub enum Commands {
         /// Write the last agent message to this file
         #[arg(long, value_name = "PATH", value_hint = ValueHint::FilePath, long_help = "Write only the final agent message to this file.\nUseful for piping the agent's response into other tools.")]
         last_message_file: Option<PathBuf>,
+        /// Pair an exact WebMCP origin to supply one prompt under exec policy.
+        #[arg(long, value_name = "ORIGIN", conflicts_with = "prompt")]
+        webmcp_origin: Option<String>,
         /// Optional exec subcommand
         #[command(subcommand)]
         command: Option<ExecSubcommand>,

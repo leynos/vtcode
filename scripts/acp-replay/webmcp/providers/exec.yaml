@@ -1,0 +1,25 @@
+---
+name: "exec-greeting"
+matcher: "^/v1/responses$"
+priority: 100
+status_code: "200"
+response_body: |
+  {"id":"resp_fixture","object":"response","created_at":1,"tools":[],"model":"gpt-5.6-sol","status":"completed","output":[{"type":"message","id":"msg_fixture","role":"assistant","content":[{"type":"output_text","text":"Hello. The task is complete."}]}],"usage":{"input_tokens":15,"output_tokens":6,"total_tokens":21}}
+stream:
+  enabled: true
+  frame_format: raw
+  lifecycle:
+    on_start:
+      template_body: |
+        event: response.created
+        data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_fixture","object":"response","created_at":1,"tools":[],"model":"gpt-5.6-sol","status":"in_progress","output":[]}}
+
+        event: response.output_text.delta
+        data: {"type":"response.output_text.delta","sequence_number":1,"item_id":"msg_fixture","output_index":0,"content_index":0,"delta":"Hello. The task is complete."}
+
+    on_chunk:
+      template_body: ""
+    on_stop:
+      template_body: |
+        event: response.completed
+        data: {"type":"response.completed","sequence_number":2,"response":{"id":"resp_fixture","object":"response","created_at":1,"tools":[],"model":"gpt-5.6-sol","status":"completed","output":[{"type":"message","id":"msg_fixture","role":"assistant","content":[{"type":"output_text","text":"Hello. The task is complete."}]}],"usage":{"input_tokens":15,"output_tokens":6,"total_tokens":21}}}
