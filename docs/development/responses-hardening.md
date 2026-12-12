@@ -296,8 +296,8 @@ cover buffered text, streamed text, a function call and a raw custom call. The
 probe explicitly enables function-call ID remapping, checks the terminal
 function ID, name and complete JSON arguments, and reports actual provider
 usage separately from the requested cap. A response that does not rewrite the
-function ID leaves verification inconclusive and fails this probe. Do
-not enable it in ordinary CI or run it repeatedly without reassessing the live
+function ID leaves verification inconclusive and fails this probe. Do not
+enable it in ordinary CI or run it repeatedly without reassessing the live
 budget.
 
 The 2026-09-05 live run passed buffered and streamed text, then rejected
