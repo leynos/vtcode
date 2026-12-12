@@ -1166,7 +1166,7 @@ mod planner_parse_diagnostic_tests {
                 let without_newlines = shape.replace("\\n", "");
                 proptest::prop_assert!(without_newlines.chars().all(|ch| {
                     matches!(ch, '{' | '}' | '[' | ']' | ':' | ',' | '"' | ' ' | '*')
-                }));
+                }), "unexpected character in diagnostic shape");
                 proptest::prop_assert!(!without_newlines.chars().any(char::is_alphanumeric));
             }
         }
