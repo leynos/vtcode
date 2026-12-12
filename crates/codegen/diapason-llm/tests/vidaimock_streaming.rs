@@ -255,17 +255,16 @@ async fn vidaimock_provider_drop_surfaces_before_completion() -> Result<()> {
     Ok(())
 }
 
-/// VidaiMock prefixes only the first line of a rendered `on_stop` payload with
-/// `data:`, so every later event has to carry its own prefix or the SSE
-/// extractor drops it.
+/// VidaiMock 0.3.1 emits raw stop payloads verbatim, so every event
+/// needs its own SSE prefix, including the first one.
 ///
-/// The adapter's finish reason defaults to `Stop`, so an assertion on the
+////// The adapter's finish reason defaults to `Stop`, so an assertion on the
 /// streamed response cannot tell a delivered finish chunk from a dropped one.
 /// This checks the template itself: the finish chunk leads, the usage chunk is
 /// framed explicitly, blank lines separate each SSE event, and `[DONE]` still
 /// terminates the payload.
 #[test]
-fn arli_stop_template_frames_every_event_after_the_first() {
+fn arli_stop_template_frames_every_event() {
     let template =
         std::fs::read_to_string(fixture_root().join("templates").join("arli").join("physics_stream_stop.j2"))
             .expect("read the Arli stop template");
@@ -275,8 +274,8 @@ fn arli_stop_template_frames_every_event_after_the_first() {
 
     let finish = lines[0];
     assert!(
-        finish.starts_with('{') && finish.contains(r#""finish_reason":"stop""#),
-        "the first line is the unprefixed finish chunk VidaiMock delivers: {finish}"
+        finish.starts_with("data: {") && finish.contains(r#""finish_reason":"stop""#),
+        "the first line is the explicitly framed finish chunk: {finish}"
     );
     assert_eq!(lines[1], "", "the finish chunk must be followed by a blank SSE event separator");
 

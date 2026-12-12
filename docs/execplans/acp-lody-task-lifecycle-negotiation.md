@@ -2586,14 +2586,11 @@ rebutted, and both pre-merge rows were implemented.
    the boundary under review; it now says what the port does and does not
    receive, and why re-reading the ledger per poll would re-add the I/O that
    finding `4575326079` asks to remove.
-7. *Arli stop payload framing* (`physics_stream_stop.j2:2`). VidaiMock prefixes
-   only the first line of a rendered stop payload, so the usage line consumed
-   the prefix and the finish chunk lost its `data:` framing. The finish chunk
-   is first again, the usage chunk is framed explicitly, and `[DONE]` still
-   terminates the payload. Because the adapter's finish reason defaults to
-   `Stop`, a streamed-response assertion cannot detect the loss, so the
-   template itself is pinned by
-   `arli_stop_template_frames_every_event_after_the_first`.
+7. *Arli stop payload framing* (`physics_stream_stop.j2:1`). VidaiMock 0.3.1
+   emits raw stop payloads verbatim. The finish chunk, usage chunk and
+   `[DONE]` each carry their own `data:` prefix. The adapter defaults to
+   `Stop`, so `arli_stop_template_frames_every_event` checks the template
+   directly to detect missing framing.
 
 **Pre-merge rows.** *Module-Level Documentation* is satisfied by the new module
 documentation on `src/cli/background_subagent.rs` (hidden command, demo
