@@ -89,6 +89,28 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError, "capability"):
             await self.client.call("session/prompt", {"sessionId": "test"})
 
+    async def test_no_permissions_during_load(self):
+        """Refuse capability requests before the resumed prompt."""
+        self.emit(id="early", method="session/request_permission", params={})
+        with self.assertRaisesRegex(RuntimeError, "outside a prompt"):
+            await self.client.call("session/load", {"sessionId": "saved"})
+        self.stdin.write.assert_called_once()
+
+    async def test_failed_load_never_starts_a_fresh_session(self):
+        """A failed archive restore must stop before the second prompt."""
+        self.emit(id=1, result={})
+        self.emit(id=2, error={"code": -32603})
+        with self.assertRaisesRegex(RuntimeError, "session/load failed"):
+            await self.client.exercise("/fixture", SimpleNamespace(restart=True), "saved")
+        requests = [
+            json.loads(call.args[0]) for call in self.stdin.write.call_args_list
+        ]
+        self.assertEqual(
+            [request["method"] for request in requests], ["initialize", "session/load"]
+        )
+        self.assertEqual(requests[1]["params"]["sessionId"], "saved")
+        self.assertEqual(requests[1]["params"]["cwd"], "/fixture")
+
     async def test_no_implicit_permission_response(self):
         """Check no implicit permission response."""
         self.emit(id=1, method="session/request_permission", params={})
