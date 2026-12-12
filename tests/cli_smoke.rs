@@ -126,3 +126,57 @@ fn no_command_prints_usage_offline(#[case] options: &[&str]) {
     let _assertion = cmd.assert().success().stdout(contains("Usage: diapason [OPTIONS]")).stderr("");
     assert!(!home.path().join(".diapason").exists());
 }
+
+#[rstest::rstest]
+#[case(&["telemetry", "status", "--json"], "status")]
+#[case(&["telemetry", "doctor"], "doctor")]
+fn telemetry_is_offline_and_redacted(#[case] options: &[&str], #[case] operation: &str) -> anyhow::Result<()> {
+    let (home, mut cmd) = isolated_diapason_command();
+    std::fs::write(
+        home.path().join("trusted.toml"),
+        r#"
+        [telemetry.otel]
+        enabled = true
+        [telemetry.otel.traces]
+        exporter = "otlp"
+        endpoint = "https://collector.example/CANARY"
+    "#,
+    )?;
+    let _configured = cmd
+        .env_clear()
+        .env("HOME", home.path())
+        .env("USER", "fixture")
+        .env("OTEL_EXPORTER_OTLP_HEADERS", "key=CANARY")
+        .args(["-c", "trusted.toml"])
+        .args(options)
+        .timeout(std::time::Duration::from_secs(5));
+    let output = cmd.output()?;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    for bytes in [&output.stdout, &output.stderr] {
+        assert!(!String::from_utf8_lossy(bytes).contains("CANARY"));
+    }
+    let status: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(status["operation"], operation);
+    assert_eq!(status["signals"]["traces"]["origin"], "https://collector.example");
+    assert_eq!(status["signals"]["traces"]["selected"], true);
+    assert_eq!(status["export_started"], false);
+    Ok(())
+}
+
+#[rstest::rstest]
+fn telemetry_is_offline_when_invalid() -> anyhow::Result<()> {
+    let (home, mut cmd) = isolated_diapason_command();
+    std::fs::write(home.path().join("invalid.toml"), "[telemetry.otel]\nunknown = 'CANARY'")?;
+    let _configured = cmd
+        .env_clear()
+        .env("HOME", home.path())
+        .env("USER", "fixture")
+        .args(["-c", "invalid.toml", "telemetry", "doctor"])
+        .timeout(std::time::Duration::from_secs(5));
+    let output = cmd.output()?;
+    assert!(!output.status.success());
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("CANARY"));
+    let status: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(status, serde_json::json!({"valid":false,"export_started":false}));
+    Ok(())
+}
