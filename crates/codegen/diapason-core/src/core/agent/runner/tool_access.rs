@@ -244,9 +244,8 @@ impl AgentRunner {
             info!(target = "policy", agent = ?self.agent_type, tool = resolved_tool_name, cmd = %cmd_text, "shell_policy_checked");
         }
 
-        let mut policy = ExecutionPolicySnapshot::default()
-            .with_prevalidated(prepared.already_preflighted)
-            .with_max_retries(self.config().agent.harness.max_tool_retries as usize);
+        let mut policy =
+            ExecutionPolicySnapshot::default().with_max_retries(self.config().agent.harness.max_tool_retries as usize);
         policy.retry_jitter = 0.15;
 
         // Enforce the harness tool wall-clock budget per call. This is the

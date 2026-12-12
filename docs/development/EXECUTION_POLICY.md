@@ -82,6 +82,21 @@ Example pivot:
   `Not applied; exec was denied by policy; next action: switch to /mode
   auto or approve the command.`
 
+## Registry admission
+
+The registry canonicalizes tool arguments and checks the final payload before
+execution. A prepared call is a planning value, not permission to execute. The
+registry's private dispatch admission is bound to the invocation, session,
+workspace, policy generation, consumed approval and sandbox profile, and can be
+used once. Model-public requests and harness-owned requests have distinct
+routes; only the harness route reaches the allowlisted internal file helpers.
+The existing safety gateway and tool permission policy remain the authorities.
+One-shot approvals are consumed only by the matching canonical invocation and
+captured execution state. The runloop's safety reservation is a single-use
+budget receipt: registry dispatch rechecks live safety policy and reserves a
+fresh slot if the receipt is absent or stale. A missing policy manager or a
+policy adapter fault blocks execution.
+
 ## Key Safety Features
 
 1. **Workspace Boundary**: All file operations are confined to `WORKSPACE_DIR`;

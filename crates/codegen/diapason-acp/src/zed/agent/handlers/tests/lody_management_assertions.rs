@@ -2,6 +2,7 @@
 use super::lody_support::{expected_epoch_seconds, lody_cancel, lody_list, lody_output};
 use super::*;
 use diapason_core::subagents::{SubagentController, TaskOwner};
+use diapason_core::tools::registry::{ExecutionPolicySnapshot, ToolExecutionRequest};
 use std::time::Duration;
 
 /// Spawns through a detached session registry view.
@@ -18,15 +19,21 @@ pub(super) async fn exercise_detached_session_registry(
     let registry = runtime
         .local_tool_registry
         .with_subagent_controller(Some(Arc::clone(controller)));
-    registry.mark_tool_preapproved("agent").await;
+    let spawn_args = serde_json::json!({
+        "action": "spawn_subprocess", "agent_type": "background-demo",
+    });
+    let first_id = "lody-spawn-one";
+    registry
+        .mark_tool_preapproved_for("agent", &spawn_args, first_id)
+        .await
+        .expect("bind approval");
     let spawned = registry
-        .execute_tool(
-            "agent",
-            serde_json::json!({
-                "action": "spawn_subprocess", "agent_type": "background-demo",
-            }),
+        .execute_harness_tool_request(
+            ToolExecutionRequest::new("agent", spawn_args.clone())
+                .with_policy(ExecutionPolicySnapshot::default().with_invocation_id(Some(first_id.to_string()))),
         )
         .await
+        .result
         .expect("spawn through the session registry executor");
     let sibling = controller
         .background_status_entries(TaskOwner::Session(session_id.0.as_ref()))
@@ -42,15 +49,18 @@ pub(super) async fn exercise_detached_session_registry(
     assert_eq!(spawned["id"], sibling.id);
     let disabled = registry.with_subagent_controller(None);
     // Preapproval is consumed once, including on the successful spawn.
-    disabled.mark_tool_preapproved("agent").await;
+    let second_id = "lody-spawn-two";
+    disabled
+        .mark_tool_preapproved_for("agent", &spawn_args, second_id)
+        .await
+        .expect("bind second approval");
     let denied = disabled
-        .execute_tool(
-            "agent",
-            serde_json::json!({
-                "action": "spawn_subprocess", "agent_type": "background-demo",
-            }),
+        .execute_harness_tool_request(
+            ToolExecutionRequest::new("agent", spawn_args)
+                .with_policy(ExecutionPolicySnapshot::default().with_invocation_id(Some(second_id.to_string()))),
         )
         .await
+        .result
         .expect("registry execution errors are returned in the public JSON envelope");
     assert_eq!(denied["error"]["message"], "Subagent controller is not active in this session");
     assert_eq!(denied["error"]["category"], "ExecutionError");

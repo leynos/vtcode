@@ -1281,6 +1281,7 @@ async fn test_prevalidated_runloop_execution_consumes_safety_budget_once() {
     let read_path = test_ctx.workspace.join("budget.txt");
     std::fs::write(&read_path, "hello").expect("write fixture");
 
+    let safety = diapason_core::tools::SafetyContext::new(registry.harness_context_snapshot().session_id);
     let gateway = registry.safety_gateway();
     gateway.set_limits(2, 10);
     gateway.start_turn();
@@ -1323,14 +1324,11 @@ async fn test_prevalidated_runloop_execution_consumes_safety_budget_once() {
     for index in 0..2 {
         let args = json!({ "path": read_path });
 
+        let call_id = format!("call_budget_{index}");
         // The runloop handlers safety-admit each call BEFORE the pipeline.
+        let id = diapason_core::tools::ToolInvocationId::from_call_id(&call_id);
         let admission = gateway
-            .check_and_record_with_id(
-                &diapason_core::tools::SafetyContext::new("runloop-safety-validator"),
-                tools::READ_FILE,
-                &args,
-                Some(diapason_core::tools::ToolInvocationId::new()),
-            )
+            .check_and_record_with_id(&safety, tools::READ_FILE, &args, Some(id))
             .await;
         assert!(
             matches!(admission.decision, diapason_core::tools::SafetyDecision::Allow),
@@ -1339,7 +1337,7 @@ async fn test_prevalidated_runloop_execution_consumes_safety_budget_once() {
         );
 
         let call = diapason_core::llm::provider::ToolCall::function(
-            format!("call_budget_{index}"),
+            call_id,
             tools::READ_FILE.to_string(),
             serde_json::to_string(&args).expect("serialize args"),
         );

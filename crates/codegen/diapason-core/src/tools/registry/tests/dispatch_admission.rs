@@ -1,0 +1,145 @@
+//! Regression coverage for final admission, revalidation and single-use approvals.
+use super::*;
+
+#[cfg(unix)]
+#[tokio::test]
+async fn rewritten_prepared_payload_requires_fresh_preflight() -> Result<()> {
+    let temp_dir = TempDir::new()?;
+    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    registry.allow_all_tools().await?;
+    let mut prepared = registry.admit_public_tool_call(tools::EXEC_COMMAND, &json!({"cmd":"printf safe"}))?;
+    prepared.replace_effective_args(json!({"cmd":17}));
+    let outcome = registry
+        .execute_prepared_public_tool_request(&prepared, ExecutionPolicySnapshot::default())
+        .await;
+    assert!(outcome.result.is_err(), "malformed rewrite must be rejected");
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_shot_approval_binds_invocation_and_consumes_once() -> Result<()> {
+    let temp_dir = TempDir::new()?;
+    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let args = json!({"query":"needle"});
+    registry
+        .mark_tool_preapproved_for(tools::CODE_SEARCH, &args, "call-one")
+        .await?;
+    let expected = registry.approval_binding(tools::CODE_SEARCH, &args, "call-one")?;
+    let other_id = registry.approval_binding(tools::CODE_SEARCH, &args, "call-two")?;
+    assert!(!registry.policy_gateway.take_preapproved(&other_id).await);
+    assert!(registry.policy_gateway.take_preapproved(&expected).await);
+    assert!(!registry.policy_gateway.take_preapproved(&expected).await);
+
+    registry
+        .mark_tool_preapproved_for(tools::CODE_SEARCH, &args, "call-three")
+        .await?;
+    let mut changed = registry.approval_binding(tools::CODE_SEARCH, &args, "call-three")?;
+    changed.args = json!({"query":"other"});
+    assert!(!registry.policy_gateway.take_preapproved(&changed).await);
+    let original = registry.approval_binding(tools::CODE_SEARCH, &args, "call-three")?;
+    assert!(!registry.policy_gateway.take_preapproved(&original).await);
+
+    let mutators: [fn(&mut admission::ApprovalBinding); 4] = [
+        |binding| binding.session = "other-session".into(),
+        |binding| binding.workspace = "/other-workspace".into(),
+        |binding| binding.policy_generation = binding.policy_generation.map(|generation| generation + 1),
+        |binding| binding.sandbox_profile = json!({"changed":true}),
+    ];
+    for mutate in mutators {
+        registry
+            .mark_tool_preapproved_for(tools::CODE_SEARCH, &args, "call-state")
+            .await?;
+        let mut changed = registry.approval_binding(tools::CODE_SEARCH, &args, "call-state")?;
+        mutate(&mut changed);
+        assert!(!registry.policy_gateway.take_preapproved(&changed).await);
+        let original = registry.approval_binding(tools::CODE_SEARCH, &args, "call-state")?;
+        assert!(!registry.policy_gateway.take_preapproved(&original).await);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn policy_denial_cannot_be_discharged_by_prior_approval() -> Result<()> {
+    let temp_dir = TempDir::new()?;
+    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let args = json!({"query":"needle"});
+    registry
+        .mark_tool_preapproved_for(tools::CODE_SEARCH, &args, "denied-call")
+        .await?;
+    registry.set_tool_policy(tools::CODE_SEARCH, ToolPolicy::Deny).await?;
+    let outcome = registry
+        .execute_harness_tool_request(
+            ToolExecutionRequest::new(tools::CODE_SEARCH, args)
+                .with_policy(ExecutionPolicySnapshot::default().with_invocation_id(Some("denied-call".into()))),
+        )
+        .await;
+    assert!(outcome.result.is_err(), "explicit denial must survive approval");
+    Ok(())
+}
+
+#[tokio::test]
+async fn injected_policy_faults_block_public_execution() -> Result<()> {
+    let temp_dir = TempDir::new()?;
+    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    registry.allow_all_tools().await?;
+    for fault in [
+        admission::PolicyFault::Load,
+        admission::PolicyFault::Evaluation,
+        admission::PolicyFault::Schema,
+        admission::PolicyFault::Timeout,
+    ] {
+        registry.policy_gateway.inject_admission_fault(Some(fault));
+        let outcome = registry
+            .execute_public_tool_request(ToolExecutionRequest::new(tools::EXEC_COMMAND, json!({"cmd":"printf denied"})))
+            .await;
+        let error = outcome.result.expect_err("policy fault must block dispatch");
+        assert!(error.message.contains(&format!("{fault:?}")), "{error:?}");
+    }
+    registry.policy_gateway.inject_admission_fault(None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn request_dispatch_keeps_model_and_harness_surfaces_separate() -> Result<()> {
+    let temp_dir = TempDir::new()?;
+    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    registry.allow_all_tools().await?;
+    let file = temp_dir.path().join("visible.txt");
+    fs::write(&file, "visible")?;
+    let args = json!({"path": file});
+    let model = registry
+        .execute_public_tool_request(ToolExecutionRequest::new(tools::READ_FILE, args.clone()))
+        .await;
+    assert!(model.result.is_err(), "model request must reject hidden file helper");
+    let harness = registry
+        .execute_harness_tool_request(ToolExecutionRequest::new(tools::READ_FILE, args))
+        .await;
+    assert!(harness.is_success(), "harness request may use the allowlisted helper: {harness:?}");
+    Ok(())
+}
+
+#[rstest::rstest]
+#[case::unchanged("needle", false, true)]
+#[case::rewritten("other", false, false)]
+#[case::changed_policy("needle", true, false)]
+#[tokio::test]
+async fn dispatch_rechecks_consumed_approval(
+    #[case] query: &str,
+    #[case] policy_changed: bool,
+    #[case] accepted: bool,
+) -> Result<()> {
+    let temp_dir = TempDir::new()?;
+    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let args = json!({"query":"needle"});
+    let name = tools::CODE_SEARCH;
+    let id = "check-before-middleware";
+    registry.mark_tool_preapproved_for(name, &args, id).await?;
+    let permission = registry.check_invocation_permission(name, &args, Some(id)).await?;
+    assert!(permission.decision.is_allowed());
+    if policy_changed {
+        registry.set_tool_policy(name, ToolPolicy::Deny).await?;
+    }
+    let result = registry.admit_final_invocation(name, &json!({"query":query}), permission).await;
+    assert_eq!(result.is_ok(), accepted, "{result:?}");
+    Ok(())
+}

@@ -7,7 +7,7 @@
 use assert_fs::TempDir;
 use diapason_commons::canonicalize;
 use diapason_core::tools::cache::FileCache;
-use diapason_core::tools::registry::{ExecSettlementMode, ToolRegistry};
+use diapason_core::tools::registry::{ExecSettlementMode, ExecutionPolicySnapshot, ToolRegistry};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -19,10 +19,16 @@ mod e2e_tests {
 
     async fn execute_harness_tool(registry: &ToolRegistry, name: &str, args: &Value) -> anyhow::Result<Value> {
         let prepared = registry.admit_public_tool_call(name, args)?;
-        registry.mark_tool_preapproved(name).await;
+        let call_id = uuid::Uuid::new_v4().to_string();
+        registry.mark_tool_preapproved_for(name, args, &call_id).await?;
+        let policy = ExecutionPolicySnapshot::default()
+            .with_invocation_id(Some(call_id))
+            .with_exec_settlement_mode(ExecSettlementMode::Manual);
         registry
-            .execute_prepared_public_tool_ref_with_mode(&prepared, ExecSettlementMode::Manual)
+            .execute_prepared_public_tool_request(&prepared, policy)
             .await
+            .result
+            .map_err(Into::into)
     }
 
     /// Test end-to-end file operations with caching

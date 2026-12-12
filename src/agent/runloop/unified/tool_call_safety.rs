@@ -83,7 +83,7 @@ impl ToolCallSafetyValidator {
         }
     }
 
-    pub(crate) fn with_gateway(safety_gateway: Arc<SafetyGateway>) -> Self {
+    pub(crate) fn with_gateway(safety_gateway: Arc<SafetyGateway>, session_id: impl Into<String>) -> Self {
         configure_runloop_safety_gateway(safety_gateway.as_ref());
         #[cfg(test)]
         let test_rate_limits = TestRateLimits {
@@ -92,7 +92,7 @@ impl ToolCallSafetyValidator {
         };
         Self {
             safety_gateway,
-            gateway_ctx: SafetyContext::new("runloop-safety-validator"),
+            gateway_ctx: SafetyContext::new(session_id),
             #[cfg(test)]
             test_rate_limits: Mutex::new(test_rate_limits),
         }
@@ -170,7 +170,7 @@ impl ToolCallSafetyValidator {
 }
 
 pub(crate) fn invocation_id_from_call_id(call_id: &str) -> ToolInvocationId {
-    ToolInvocationId::parse(call_id).unwrap_or_else(|_| ToolInvocationId::new())
+    ToolInvocationId::from_call_id(call_id)
 }
 
 fn map_gateway_violation(violation: Option<GatewaySafetyError>, reason: &str) -> SafetyError {
@@ -242,7 +242,7 @@ mod tests {
         gateway.set_limits(10, 10);
         gateway.set_rate_limits(1, Some(1));
 
-        let validator = ToolCallSafetyValidator::with_gateway(gateway);
+        let validator = ToolCallSafetyValidator::with_gateway(gateway, "runloop-safety-validator");
         validator.start_turn();
 
         validator.validate_call("read_file", &json!({})).await.unwrap();

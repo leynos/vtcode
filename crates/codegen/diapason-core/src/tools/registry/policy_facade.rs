@@ -1,12 +1,16 @@
 //! Tool policy evaluation helpers attached to ToolRegistry.
 
-use anyhow::Result;
+use anyhow::Context;
+use anyhow::{Result, anyhow};
 use hashbrown::HashSet;
 use indexmap::IndexMap;
+use serde_json::Value;
 
+use super::admission::{ApprovalBinding, policy_revision};
 use super::{ToolPermissionDecision, ToolRegistry};
 use crate::config::ToolsConfig;
 use crate::tool_policy::{ToolPolicy, ToolPolicyManager};
+use crate::tools::invocation::ToolInvocationId;
 use crate::tools::mcp::{is_legacy_mcp_tool_name, legacy_mcp_tool_name, parse_canonical_mcp_tool_name};
 use crate::tools::names::canonical_tool_name;
 
@@ -345,21 +349,33 @@ impl ToolRegistry {
                 .unwrap_or(ToolPolicy::Prompt)
         };
         match mcp_decision {
-            ToolPolicy::Allow => {
-                self.policy_gateway.preapprove(full_name).await;
-                Ok(ToolPermissionDecision::Allow)
-            }
+            ToolPolicy::Allow => Ok(ToolPermissionDecision::Allow),
             ToolPolicy::Deny => Ok(ToolPermissionDecision::Deny),
             ToolPolicy::Prompt => Ok(ToolPermissionDecision::Prompt),
         }
     }
 
-    /// Mark a tool as pre-approved for a single execution after the permission
-    /// flow already granted it.
-    pub async fn mark_tool_preapproved(&self, name: &str) {
-        let normalized_name = self.resolve_runtime_policy_name(name);
-        self.policy_gateway.preapprove(&normalized_name).await;
-        tracing::trace!(tool = %normalized_name, "Preapproved tool after explicit approval");
+    pub(super) fn approval_binding(&self, name: &str, args: &Value, call_id: &str) -> Result<ApprovalBinding> {
+        let preflight = self.preflight_validate_harness_call(name, args)?;
+        let generation = policy_revision(self.policy_gateway.as_ref())?
+            .ok_or_else(|| anyhow!("policy revision unavailable for one-shot approval"))?;
+        Ok(ApprovalBinding {
+            name: preflight.normalized_tool_name,
+            args: preflight.effective_args,
+            invocation_id: ToolInvocationId::from_call_id(call_id).to_string(),
+            session: self.harness_context_snapshot().session_id,
+            workspace: self.inventory.workspace_root().display().to_string(),
+            policy_generation: Some(generation),
+            sandbox_profile: serde_json::to_value(self.sandbox_config())
+                .context("serialize sandbox profile for approval")?,
+        })
+    }
+
+    /// Bind an existing permission decision to one canonical invocation.
+    pub async fn mark_tool_preapproved_for(&self, name: &str, args: &Value, call_id: &str) -> Result<()> {
+        let binding = self.approval_binding(name, args, call_id)?;
+        self.policy_gateway.preapprove_bound(binding).await;
+        Ok(())
     }
 
     pub async fn persist_mcp_tool_policy(&self, name: &str, policy: ToolPolicy) -> Result<()> {

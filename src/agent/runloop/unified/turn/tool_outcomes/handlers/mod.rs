@@ -542,13 +542,13 @@ async fn handle_tool_call_inner<'a, 'b, 'tool>(
         t_ctx.ctx,
         t_ctx.repeated_tool_attempts,
         tool_call_id,
-        &prepared.canonical_name,
-        &prepared.effective_args,
+        prepared.canonical_name(),
+        prepared.effective_args(),
     )? {
         return Ok(None);
     }
 
-    if let Some(signature) = shell_run_signature(&prepared.canonical_name, &prepared.effective_args) {
+    if let Some(signature) = shell_run_signature(prepared.canonical_name(), prepared.effective_args()) {
         t_ctx.ctx.harness_state.record_admitted_shell_command(signature);
     }
 
@@ -558,8 +558,8 @@ async fn handle_tool_call_inner<'a, 'b, 'tool>(
         t_ctx.repeated_tool_attempts,
         t_ctx.turn_modified_files,
         tool_call_id.to_string(),
-        &prepared.canonical_name,
-        prepared.effective_args,
+        prepared.canonical_name(),
+        prepared.effective_args().clone(),
         None,
         None,
     )
@@ -689,7 +689,7 @@ pub(crate) async fn validate_tool_call<'a>(
             if let Some(recovered_prepared) = try_recover_preflight_with_fallback(ctx, tool_name, args_val, &err) {
                 tracing::info!(
                     tool = tool_name,
-                    recovered_tool = %recovered_prepared.canonical_name,
+                    recovered_tool = %recovered_prepared.canonical_name(),
                     "Recovered tool preflight by applying fallback arguments"
                 );
                 recovered_prepared
@@ -726,7 +726,7 @@ pub(crate) async fn validate_tool_call<'a>(
     // own recovery fuse and should not inherit stale preflight failures.
     ctx.reset_preflight_failure_streak();
 
-    let canonical_tool_name = prepared.canonical_name.clone();
+    let canonical_tool_name = prepared.canonical_name().to_string();
     if !primary_agent_allows_tool(ctx.active_primary_agent.active(), &canonical_tool_name) {
         ctx.push_tool_response(
             tool_call_id,
@@ -743,11 +743,12 @@ pub(crate) async fn validate_tool_call<'a>(
         return Ok(ValidationResult::Blocked);
     }
 
-    prepared.effective_args =
-        maybe_apply_spool_read_offset_hint(ctx.tool_registry, &canonical_tool_name, &prepared.effective_args);
-    prepared.parallel_safe_after_preflight =
-        diapason_core::tools::tool_intent::is_parallel_safe_call(&canonical_tool_name, &prepared.effective_args);
-    let effective_args = &prepared.effective_args;
+    prepared.replace_effective_args(maybe_apply_spool_read_offset_hint(
+        ctx.tool_registry,
+        &canonical_tool_name,
+        prepared.effective_args(),
+    ));
+    let effective_args = prepared.effective_args();
 
     // PreToolUse hooks run before the argument-dependent guards, the safety
     // gateway, and permission evaluation so rewritten arguments are what every
@@ -796,19 +797,7 @@ pub(crate) async fn validate_tool_call<'a>(
                 );
                 return Ok(ValidationResult::Blocked);
             }
-            prepared.effective_args = rewritten;
-            // Re-derive the intent classification for the rewritten arguments:
-            // the parallel-readonly grouping and the mutation bookkeeping below
-            // must see what will actually execute, not the pre-rewrite form.
-            prepared.readonly_classification = !diapason_core::tools::tool_intent::classify_tool_intent(
-                &canonical_tool_name,
-                &prepared.effective_args,
-            )
-            .mutating;
-            prepared.parallel_safe_after_preflight = diapason_core::tools::tool_intent::is_parallel_safe_call(
-                &canonical_tool_name,
-                &prepared.effective_args,
-            );
+            prepared.replace_effective_args(rewritten);
             Some(PreToolHookPhaseResult::Proceed { rewritten_args: None, requires_prompt })
         }
         Ok(phase) => phase,
@@ -827,15 +816,15 @@ pub(crate) async fn validate_tool_call<'a>(
     // Only after the hook phase (and possible rewrite) do the argument- and
     // classification-dependent bookkeeping and guards run, so they observe the
     // arguments that will actually execute.
-    if !prepared.readonly_classification {
+    if !prepared.readonly_classification() {
         ctx.harness_state.reset_file_read_family_streak();
     }
     let fallback_recommendation =
-        recovery_fallback_for_tool(&canonical_tool_name, &prepared.effective_args).map(|(tool_name, args)| {
+        recovery_fallback_for_tool(&canonical_tool_name, prepared.effective_args()).map(|(tool_name, args)| {
             diapason_core::core::agent::harness_kernel::FallbackRecommendation { tool_name, args, chain: Vec::new() }
         });
     prepared = prepared.with_fallback_recommendation(fallback_recommendation);
-    let effective_args = &prepared.effective_args;
+    let effective_args = prepared.effective_args();
 
     if let Some(outcome) =
         enforce_duplicate_task_tracker_create_guard(ctx, tool_call_id, &canonical_tool_name, effective_args)
@@ -852,7 +841,7 @@ pub(crate) async fn validate_tool_call<'a>(
         tool_call_id,
         &canonical_tool_name,
         effective_args,
-        prepared.readonly_classification,
+        prepared.readonly_classification(),
     ) {
         return Ok(outcome);
     }
@@ -871,8 +860,7 @@ pub(crate) async fn validate_tool_call<'a>(
     if circuit_breaker_blocked {
         let display_tool = tool_action_label(&canonical_tool_name, args_val);
         let (fallback_tool, fallback_tool_args) = prepared
-            .fallback_recommendation
-            .as_ref()
+            .fallback_recommendation()
             .map(|fallback| (Some(fallback.tool_name.clone()), Some(fallback.args.clone())))
             .unwrap_or((None, None));
         let block_reason = format!(
@@ -899,7 +887,7 @@ pub(crate) async fn validate_tool_call<'a>(
     // the turn balancer. The legacy core loop detector remains available for
     // non-unified autonomous execution paths only.
 
-    let effective_args = &prepared.effective_args;
+    let effective_args = prepared.effective_args();
 
     let mut safety_approval_justification = None;
     if let Some((outcome, justification)) =
@@ -949,10 +937,10 @@ pub(crate) async fn validate_tool_call<'a>(
                     return Ok(ValidationResult::Blocked);
                 }
                 let rewritten_differ = *effective_args != updated_args;
-                prepared.effective_args = updated_args;
+                prepared.replace_effective_args(updated_args);
                 if rewritten_differ
                     && let Some((outcome, _)) =
-                        run_safety_validation_loop(ctx, tool_call_id, &canonical_tool_name, &prepared.effective_args)
+                        run_safety_validation_loop(ctx, tool_call_id, &canonical_tool_name, prepared.effective_args())
                             .await?
                     && matches!(outcome, ValidationResult::Blocked)
                 {
@@ -985,7 +973,7 @@ pub(crate) async fn validate_tool_call<'a>(
             }
             let denial = if let Some(denial) = ctx.session_stats.last_auto_permission_denial() {
                 serde_json::json!({
-                    "error": format!("Auto permission review blocked tool '{}': {}", prepared.canonical_name, denial.reason),
+                    "error": format!("Auto permission review blocked tool '{}': {}", prepared.canonical_name(), denial.reason),
                     "reason": denial.reason,
                     "matched_rule": denial.matched_rule,
                     "matched_exception": denial.matched_exception,
@@ -995,7 +983,7 @@ pub(crate) async fn validate_tool_call<'a>(
             } else {
                 let mut error_json = ToolExecutionError::policy_violation(
                     canonical_tool_name.as_str(),
-                    format!("Tool '{}' execution denied by policy", prepared.canonical_name),
+                    format!("Tool '{}' execution denied by policy", prepared.canonical_name()),
                 )
                 .to_json_value();
                 if let Some(diagnostic) = tool_denial_diagnostic(&canonical_tool_name)

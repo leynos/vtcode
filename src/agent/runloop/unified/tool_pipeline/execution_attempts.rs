@@ -82,9 +82,8 @@ async fn execute_tool_with_timeout_ref_inner(
         tokens,
         progress_reporter,
         max_tool_retries,
-        false,
         ExecSettlementMode::Manual,
-        false,
+        None,
     )
     .await
 }
@@ -99,7 +98,7 @@ pub(crate) async fn execute_tool_with_timeout_ref_prevalidated(
     progress_reporter: Option<&ProgressReporter>,
     max_tool_retries: usize,
     exec_settlement_mode: ExecSettlementMode,
-    safety_prevalidated: bool,
+    invocation_id: Option<&str>,
 ) -> ToolExecutionStatus {
     let tokens = CancellationTokens {
         state: ctrl_c_state.clone(),
@@ -112,9 +111,8 @@ pub(crate) async fn execute_tool_with_timeout_ref_prevalidated(
         &tokens,
         progress_reporter,
         max_tool_retries,
-        true,
         exec_settlement_mode,
-        safety_prevalidated,
+        invocation_id,
     )
     .await
 }
@@ -126,9 +124,8 @@ async fn execute_tool_with_timeout_ref_mode(
     tokens: &CancellationTokens,
     progress_reporter: Option<&ProgressReporter>,
     max_tool_retries: usize,
-    prevalidated: bool,
     exec_settlement_mode: ExecSettlementMode,
-    safety_prevalidated: bool,
+    invocation_id: Option<&str>,
 ) -> ToolExecutionStatus {
     let created_local_reporter = progress_reporter.is_none();
     let fallback_progress_reporter = ProgressReporter::new();
@@ -167,9 +164,8 @@ async fn execute_tool_with_timeout_ref_mode(
         timeout_category,
         retry_allowed,
         &retry_policy,
-        prevalidated,
         exec_settlement_mode,
-        safety_prevalidated,
+        invocation_id,
     )
     .await;
 
@@ -193,9 +189,8 @@ async fn execute_tool_with_progress(
     timeout_category: ToolTimeoutCategory,
     retry_allowed: bool,
     retry_policy: &RetryPolicy,
-    prevalidated: bool,
     exec_settlement_mode: ExecSettlementMode,
-    safety_prevalidated: bool,
+    invocation_id: Option<&str>,
 ) -> ToolExecutionStatus {
     let deadline = Instant::now() + tool_timeout;
     let kernel_max_retries = if retry_allowed {
@@ -210,13 +205,12 @@ async fn execute_tool_with_progress(
         tokens,
         progress_reporter,
         deadline.saturating_duration_since(Instant::now()),
-        prevalidated,
         exec_settlement_mode,
         0,
         None,
         retry_policy,
         kernel_max_retries,
-        safety_prevalidated,
+        invocation_id,
     )
     .await;
 
@@ -253,13 +247,12 @@ async fn run_attempt_with_logging(
     tokens: &CancellationTokens,
     progress_reporter: &ProgressReporter,
     timeout: Duration,
-    prevalidated: bool,
     exec_settlement_mode: ExecSettlementMode,
     attempt: usize,
     retry_delay: Option<Duration>,
     retry_policy: &RetryPolicy,
     kernel_max_retries: usize,
-    safety_prevalidated: bool,
+    invocation_id: Option<&str>,
 ) -> ToolExecutionStatus {
     let attempt_start = Instant::now();
     let status = run_single_tool_attempt(
@@ -269,11 +262,10 @@ async fn run_attempt_with_logging(
         tokens,
         progress_reporter,
         timeout,
-        prevalidated,
         exec_settlement_mode,
         retry_policy,
         kernel_max_retries,
-        safety_prevalidated,
+        invocation_id,
     )
     .await;
 
@@ -302,11 +294,10 @@ async fn run_single_tool_attempt(
     tokens: &CancellationTokens,
     progress_reporter: &ProgressReporter,
     tool_timeout: Duration,
-    prevalidated: bool,
     exec_settlement_mode: ExecSettlementMode,
     retry_policy: &RetryPolicy,
     kernel_max_retries: usize,
-    safety_prevalidated: bool,
+    invocation_id: Option<&str>,
 ) -> ToolExecutionStatus {
     let start_time = Instant::now();
     let warning_fraction = registry.timeout_policy().warning_fraction();
@@ -348,16 +339,15 @@ async fn run_single_tool_attempt(
 
             let mut policy = ExecutionPolicySnapshot::default()
                 .with_max_retries(kernel_max_retries)
-                .with_prevalidated(prevalidated)
                 .with_exec_settlement_mode(exec_settlement_mode)
-                .with_safety_prevalidated(safety_prevalidated);
+                .with_invocation_id(invocation_id.map(str::to_owned));
             policy.retry_base_delay = retry_policy.initial_delay;
             policy.retry_max_delay = retry_policy.max_delay;
             policy.retry_multiplier = retry_policy.multiplier;
             policy.retry_jitter = retry_policy.jitter;
 
             let request = ToolExecutionRequest::new(name.to_string(), args.clone()).with_policy(policy);
-            let outcome = registry.execute_public_tool_request(request).await;
+            let outcome = registry.execute_harness_tool_request(request).await;
             let result: Result<Value, Error> = Ok(match outcome.result {
                 Ok(output) => output,
                 Err(error) => error.to_json_value(),
@@ -654,7 +644,48 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn prevalidated_execution_does_not_consume_safety_budget_twice() {
+    async fn exact_runloop_receipt_keeps_one_safety_budget_slot() {
+        let temp_dir = TempDir::new().expect("temp dir");
+        let workspace = diapason_commons::canonicalize(temp_dir.path()).expect("canonicalize temp dir");
+        let registry = ToolRegistry::new(workspace.clone()).await;
+        registry.set_harness_session("test-session");
+        registry.allow_all_tools().await.expect("allow tools for budget test");
+        let read_path = workspace.join("README.md");
+        tokio::fs::write(&read_path, "hello").await.expect("write file");
+        let args = json!({ "path": read_path });
+        let gateway = registry.safety_gateway();
+        gateway.set_limits(1, 10);
+        gateway.start_turn();
+        let id = ToolInvocationId::new();
+        let checked = gateway
+            .check_and_record_with_id(
+                &SafetyContext::new("test-session"),
+                diapason_core::config::constants::tools::READ_FILE,
+                &args,
+                Some(id),
+            )
+            .await;
+        assert!(!checked.decision.is_denied());
+        let ctrl_c_state = Arc::new(CtrlCState::new());
+        let ctrl_c_notify = Arc::new(Notify::new());
+        let status = execute_tool_with_timeout_ref_prevalidated(
+            &registry,
+            diapason_core::config::constants::tools::READ_FILE,
+            &args,
+            &ctrl_c_state,
+            &ctrl_c_notify,
+            None,
+            0,
+            ExecSettlementMode::Manual,
+            Some(&id.to_string()),
+        )
+        .await;
+        assert!(matches!(&status, ToolExecutionStatus::Success { .. }), "{status:?}");
+        assert_eq!(gateway.get_stats().turn_count, 1);
+    }
+
+    #[tokio::test]
+    async fn prevalidated_execution_cannot_bypass_registry_admission() {
         let temp_dir = TempDir::new().expect("temp dir");
         // Canonicalize so the workspace root and file path share one prefix;
         // on macOS TempDir returns a /var/folders alias of /private/var/folders
@@ -692,11 +723,11 @@ mod tests {
             None,
             0,
             ExecSettlementMode::Manual,
-            true,
+            None,
         )
         .await;
 
-        assert!(matches!(status, ToolExecutionStatus::Success { .. }));
+        assert!(!matches!(status, ToolExecutionStatus::Success { .. }));
         assert_eq!(gateway.get_stats().turn_count, 1);
     }
 }

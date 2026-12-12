@@ -288,8 +288,8 @@ impl<'a> CopilotRuntimeHost<'a> {
             .tool_registry
             .admit_public_tool_call(&request.tool_name, &request.arguments)
             .with_context(|| format!("copilot tool preflight for '{}'", request.tool_name))?;
-        let canonical_tool_name = prepared.canonical_name;
-        let effective_arguments = prepared.effective_args;
+        let canonical_tool_name = prepared.canonical_name().to_string();
+        let effective_arguments = prepared.effective_args().clone();
 
         if !self.exposed_tool_names.contains(canonical_tool_name.as_str()) {
             return Ok(tool_not_exposed_response(&canonical_tool_name));

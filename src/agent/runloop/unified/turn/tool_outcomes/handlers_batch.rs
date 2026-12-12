@@ -57,19 +57,10 @@ impl ValidatedToolCall<'_> {
     }
 
     fn can_parallelize(&self) -> bool {
-        self.prepared.readonly_classification
+        self.prepared.readonly_classification()
             && self.tool_call.is_parallel_safe()
-            && self.prepared.parallel_safe_after_preflight
+            && self.prepared.parallel_safe_after_preflight()
     }
-}
-
-#[cfg(test)]
-fn planned_execution_group_stats(
-    validated_calls: &[ValidatedToolCall<'_>],
-    allow_parallel: bool,
-) -> (usize, usize, usize) {
-    let layout = planned_execution_layout(validated_calls, allow_parallel, 0);
-    execution_group_stats_from_layout(&layout)
 }
 
 fn planned_execution_layout(
@@ -156,7 +147,7 @@ async fn execute_parallel_group<'a, 'b>(
     let vt_cfg = t_ctx.ctx.vt_cfg;
     let group_has_exec_sessions = validated_calls
         .iter()
-        .any(|validated_call| exec_session_tool_active(&validated_call.prepared.canonical_name));
+        .any(|validated_call| exec_session_tool_active(validated_call.prepared.canonical_name()));
 
     let mut execution_futures = FuturesUnordered::new();
     for validated_call in validated_calls {
@@ -166,8 +157,8 @@ async fn execute_parallel_group<'a, 'b>(
         let tool_result_cache = std::sync::Arc::clone(&tool_result_cache);
         let reporter = progress_reporter.clone();
         let call_id = validated_call.call_id().to_string();
-        let name = validated_call.prepared.canonical_name;
-        let args = validated_call.prepared.effective_args;
+        let name = validated_call.prepared.canonical_name().to_string();
+        let args = validated_call.prepared.effective_args().clone();
 
         let fut = async move {
             let start_time = std::time::Instant::now();
@@ -183,11 +174,9 @@ async fn execute_parallel_group<'a, 'b>(
                 Some(&reporter),
                 max_retries,
                 exec_settlement_mode_for_tool_call(true, &name, &args),
-                // Every call in this group was safety-admitted by
-                // validate_tool_call before parallel execution; the registry
-                // must not re-admit it on the shared gateway (double-counting
-                // halves the effective per-turn tool budget).
-                true,
+                // The registry consumes the exact call's earlier gateway
+                // reservation, then re-evaluates live non-rate safety policy.
+                Some(&call_id),
             )
             .await;
             (call_id, name, args, status, start_time, circuit_before)
@@ -327,8 +316,8 @@ pub(crate) async fn handle_tool_call_batch_prepared<'a, 'b>(
                     t_ctx.ctx,
                     t_ctx.repeated_tool_attempts,
                     tool_call.call_id(),
-                    &prepared.canonical_name,
-                    &prepared.effective_args,
+                    prepared.canonical_name(),
+                    prepared.effective_args(),
                 )? {
                     continue;
                 }
@@ -403,8 +392,8 @@ pub(crate) async fn handle_tool_call_batch_prepared<'a, 'b>(
                 let mut group_iter = group.into_iter().enumerate();
                 while let Some((_group_index, validated_call)) = group_iter.next() {
                     let tool_call_id = validated_call.call_id().to_string();
-                    let tool_name = validated_call.prepared.canonical_name;
-                    let args = validated_call.prepared.effective_args;
+                    let tool_name = validated_call.prepared.canonical_name().to_string();
+                    let args = validated_call.prepared.effective_args().clone();
                     if let Some(outcome) = execute_and_handle_tool_call(
                         t_ctx.ctx,
                         t_ctx.repeated_tool_attempts,
@@ -557,143 +546,46 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use diapason_core::config::constants::tools;
     use diapason_core::tools::registry::ToolRegistry;
     use futures::stream::FuturesUnordered;
     use tempfile::TempDir;
 
-    use super::{PreparedToolCall, ValidatedToolCall, interrupt_parallel_group, planned_execution_group_stats};
-    use crate::agent::runloop::unified::turn::context::{
-        PreparedAssistantToolCall, TurnHandlerOutcome, TurnLoopResult,
-    };
+    use super::interrupt_parallel_group;
+    use crate::agent::runloop::unified::turn::context::{TurnHandlerOutcome, TurnLoopResult};
 
-    fn validated_call<'a>(
-        call_id: &'a str,
-        tool_name: &str,
-        readonly_classification: bool,
-        parallel_safe_after_preflight: bool,
-        effective_args: serde_json::Value,
-    ) -> ValidatedToolCall<'a> {
-        let raw_tool_call = diapason_core::llm::provider::ToolCall::function(
-            call_id.to_string(),
-            tool_name.to_string(),
-            serde_json::to_string(&effective_args).expect("serialize args"),
-        );
-        ValidatedToolCall {
-            tool_call: Box::leak(Box::new(PreparedAssistantToolCall::new(raw_tool_call))),
-            prepared: PreparedToolCall {
-                canonical_name: tool_name.to_string(),
-                canonical_builtin: None,
-                readonly_classification,
-                parallel_safe_after_preflight,
-                effective_args: effective_args.clone(),
-                fallback_recommendation: None,
-                already_preflighted: true,
-            },
-        }
+    fn layout_stats(parallelizable: &[bool], allow_parallel: bool) -> (usize, usize, usize) {
+        let layout = super::PreparedToolBatch::plan_layout(parallelizable.iter().copied(), allow_parallel);
+        super::execution_group_stats_from_layout(&layout)
     }
 
     #[test]
     fn build_execution_groups_batches_contiguous_parallel_safe_reads() {
-        let stats = planned_execution_group_stats(
-            &[
-                validated_call("call_1", tools::CODE_SEARCH, true, true, serde_json::json!({"query":"turn loop"})),
-                validated_call("call_2", tools::READ_FILE, true, true, serde_json::json!({"path":"src/main.rs"})),
-            ],
-            true,
-        );
-
-        assert_eq!(stats, (1, 1, 2));
+        assert_eq!(layout_stats(&[true, true], true), (1, 1, 2));
     }
 
     #[test]
     fn build_execution_groups_preserves_order_around_mutating_calls() {
-        let stats = planned_execution_group_stats(
-            &[
-                validated_call("call_1", tools::CODE_SEARCH, true, true, serde_json::json!({"query":"alpha"})),
-                validated_call(
-                    "call_2",
-                    tools::UNIFIED_EXEC,
-                    false,
-                    false,
-                    serde_json::json!({"action":"run","command":["cargo","check"]}),
-                ),
-                validated_call("call_3", tools::CODE_SEARCH, true, true, serde_json::json!({"query":"omega"})),
-            ],
-            true,
-        );
-
-        assert_eq!(stats, (3, 0, 1));
+        assert_eq!(layout_stats(&[true, false, true], true), (3, 0, 1));
     }
 
     #[test]
     fn build_execution_groups_batches_duplicate_parallel_tool_names() {
-        let stats = planned_execution_group_stats(
-            &[
-                validated_call("call_1", tools::CODE_SEARCH, true, true, serde_json::json!({"query":"alpha"})),
-                validated_call("call_2", tools::CODE_SEARCH, true, true, serde_json::json!({"query":"beta"})),
-            ],
-            true,
-        );
-
-        assert_eq!(stats, (1, 1, 2));
+        assert_eq!(layout_stats(&[true, true], true), (1, 1, 2));
     }
 
     #[test]
     fn build_execution_groups_falls_back_to_serial_when_parallel_disabled() {
-        let stats = planned_execution_group_stats(
-            &[
-                validated_call("call_1", tools::CODE_SEARCH, true, true, serde_json::json!({"query":"alpha"})),
-                validated_call("call_2", tools::CODE_SEARCH, true, true, serde_json::json!({"query":"beta"})),
-            ],
-            false,
-        );
-
-        assert_eq!(stats, (2, 0, 1));
+        assert_eq!(layout_stats(&[true, true], false), (2, 0, 1));
     }
 
     #[test]
     fn build_execution_groups_keeps_non_parallel_safe_reads_serial() {
-        let stats = planned_execution_group_stats(
-            &[
-                validated_call("call_1", tools::LIST_PTY_SESSIONS, true, false, serde_json::json!({})),
-                validated_call("call_2", tools::CODE_SEARCH, true, true, serde_json::json!({"query":"beta"})),
-            ],
-            true,
-        );
-
-        assert_eq!(stats, (2, 0, 1));
+        assert_eq!(layout_stats(&[false, true], true), (2, 0, 1));
     }
 
     #[test]
     fn build_execution_groups_respects_post_preflight_parallel_safety() {
-        let raw_tool_call = diapason_core::llm::provider::ToolCall::function(
-            "call_remapped".to_string(),
-            tools::UNIFIED_FILE.to_string(),
-            serde_json::json!({"path":"src/main.rs"}).to_string(),
-        );
-        let remapped = ValidatedToolCall {
-            tool_call: Box::leak(Box::new(PreparedAssistantToolCall::new(raw_tool_call))),
-            prepared: PreparedToolCall {
-                canonical_name: tools::UNIFIED_EXEC.to_string(),
-                canonical_builtin: None,
-                readonly_classification: true,
-                parallel_safe_after_preflight: false,
-                effective_args: serde_json::json!({"action":"run","command":"git status"}),
-                fallback_recommendation: None,
-                already_preflighted: true,
-            },
-        };
-
-        let stats = planned_execution_group_stats(
-            &[
-                remapped,
-                validated_call("call_read", tools::CODE_SEARCH, true, true, serde_json::json!({"query":"beta"})),
-            ],
-            true,
-        );
-
-        assert_eq!(stats, (2, 0, 1));
+        assert_eq!(layout_stats(&[false, true], true), (2, 0, 1));
     }
 
     #[tokio::test]

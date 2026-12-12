@@ -46,19 +46,32 @@ impl FallbackRecommendation {
 }
 
 /// A prepared tool call with its classification and effective arguments.
+/// Only the registry can construct it; consumers may request a rewrite, which
+/// invalidates earlier preflight evidence and forces dispatch-time validation.
+///
+/// ```compile_fail
+/// use diapason_core::core::agent::harness_kernel::PreparedToolCall;
+/// let call = PreparedToolCall::new("read_file".into(), true, true, serde_json::json!({}));
+/// ```
+///
+/// ```compile_fail
+/// # fn change(call: &mut diapason_core::core::agent::harness_kernel::PreparedToolCall) {
+/// call.effective_args = serde_json::json!({"path":"other"});
+/// call.readonly_classification = false;
+/// # }
+/// ```
 #[derive(Debug, Clone)]
 pub struct PreparedToolCall {
-    pub canonical_name: String,
-    pub canonical_builtin: Option<Box<diapason_application::BuiltinInvocation>>,
-    pub readonly_classification: bool,
-    pub parallel_safe_after_preflight: bool,
-    pub effective_args: Value,
-    pub fallback_recommendation: Option<FallbackRecommendation>,
-    pub already_preflighted: bool,
+    pub(crate) canonical_name: String,
+    pub(crate) canonical_builtin: Option<Box<diapason_application::BuiltinInvocation>>,
+    pub(crate) readonly_classification: bool,
+    pub(crate) parallel_safe_after_preflight: bool,
+    pub(crate) effective_args: Value,
+    pub(crate) fallback_recommendation: Option<FallbackRecommendation>,
 }
 
 impl PreparedToolCall {
-    pub fn new(
+    pub(crate) fn new(
         canonical_name: String,
         readonly_classification: bool,
         parallel_safe_after_preflight: bool,
@@ -71,13 +84,43 @@ impl PreparedToolCall {
             parallel_safe_after_preflight,
             effective_args,
             fallback_recommendation: None,
-            already_preflighted: true,
         }
     }
 
     pub fn with_fallback_recommendation(mut self, fallback_recommendation: Option<FallbackRecommendation>) -> Self {
         self.fallback_recommendation = fallback_recommendation;
         self
+    }
+
+    pub fn canonical_name(&self) -> &str {
+        &self.canonical_name
+    }
+
+    pub fn effective_args(&self) -> &Value {
+        &self.effective_args
+    }
+
+    pub fn readonly_classification(&self) -> bool {
+        self.readonly_classification
+    }
+
+    pub fn parallel_safe_after_preflight(&self) -> bool {
+        self.parallel_safe_after_preflight
+    }
+
+    pub fn fallback_recommendation(&self) -> Option<&FallbackRecommendation> {
+        self.fallback_recommendation.as_ref()
+    }
+
+    /// A rewrite invalidates typed decoding and preflight evidence. The registry
+    /// validates the final arguments again before dispatch.
+    pub fn replace_effective_args(&mut self, args: Value) {
+        self.effective_args = args;
+        self.canonical_builtin = None;
+        let intent = crate::tools::tool_intent::classify_tool_intent(&self.canonical_name, &self.effective_args);
+        self.readonly_classification = !intent.mutating;
+        self.parallel_safe_after_preflight =
+            crate::tools::tool_intent::is_parallel_safe_call(&self.canonical_name, &self.effective_args);
     }
 
     pub fn can_parallelize(&self) -> bool {
