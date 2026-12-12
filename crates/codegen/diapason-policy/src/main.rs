@@ -1,4 +1,4 @@
-//! Linux feasibility probe for RFC 0001. No result authorises execution.
+//! Linux feasibility probe for RFC 0001. No result authorizes execution.
 mod worker;
 
 use monotony::{MonotonicClock, StdMonotonicClock};
