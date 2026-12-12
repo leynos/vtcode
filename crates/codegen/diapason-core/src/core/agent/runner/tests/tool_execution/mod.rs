@@ -5,9 +5,121 @@
     reason = "Intentional compatibility, platform, or test-only suppression."
 )]
 use super::*;
+use rstest::rstest;
 
 mod denied_tools;
 mod parallel_batch;
+
+#[rstest]
+#[case::ordinary(json!({ "path": "note.txt" }), false, false)]
+#[case::ranged(json!({ "path": "note.txt", "offset_lines": 1, "page_size_lines": 1 }), false, false)]
+#[case::paged(json!({ "path": "note.txt", "offset": 1, "limit": 10_000 }), true, true)]
+#[case::oversized(json!({ "path": "note.txt" }), true, true)]
+#[tokio::test]
+async fn read_result_contract_reaches_runner_history(
+    #[case] args: serde_json::Value,
+    #[case] large_file: bool,
+    #[case] expect_more: bool,
+) {
+    let temp = TempDir::new().expect("tempdir");
+    let content = if large_file {
+        (1..=2_100).map(|line| format!("line {line}\n")).collect::<String>()
+    } else {
+        "alpha\nbeta\ngamma\n".to_string()
+    };
+    fs::write(temp.path().join("note.txt"), &content).expect("workspace file");
+    let mut runner = Box::pin(make_runner(&temp, DiapasonConfig::default(), "thread-read-contract")).await;
+    runner.enable_full_auto(&[tools::READ_FILE.to_string()]).await;
+
+    let original = runner
+        .execute_tool_internal(tools::READ_FILE, &args)
+        .await
+        .expect("read result before reduction");
+    let expected_hash = format!("sha256:{}", diapason_commons::utils::calculate_sha256(content.as_bytes()));
+    assert_eq!(original["content_hash"], expected_hash);
+
+    let mut runtime =
+        AgentRuntime::new(AgentSessionState::new("session-read-contract".to_string(), 16, 4, 128_000), None, None);
+    let mut recorder = ExecEventRecorder::new("thread-read-contract", None, None);
+    super::super::tool_exec::record_internal_read(&runner, &mut runtime, &mut recorder, &args, original.clone());
+    let history = runtime.state.messages.last().expect("tool result in history").content.as_text();
+    let retained: serde_json::Value = serde_json::from_str(&history).expect("structured read result");
+
+    assert_eq!(retained, original, "reduction must preserve the complete read contract");
+    assert_eq!(retained["content_hash"], expected_hash);
+    assert_eq!(retained["content_kind"], "text");
+    assert_eq!(retained["encoding"], "utf8");
+    if args.get("offset_lines").is_some() {
+        assert_eq!(retained["truncated"], true);
+        assert_eq!(retained["is_truncated"], true);
+        assert_eq!(retained["offset_lines"], 1);
+    }
+    if expect_more {
+        assert_eq!(retained["has_more"], true);
+        assert!(retained["next_read_args"].is_object());
+    }
+    if large_file {
+        assert_eq!(retained["capped_by_limit"], args.get("limit").is_some());
+        assert!(!retained["content"].as_str().expect("read content").is_empty());
+    }
+}
+
+#[tokio::test]
+async fn runner_retained_read_version_guards_patch_and_rejects_stale_version() {
+    let temp = TempDir::new().expect("tempdir");
+    let file = temp.path().join("note.txt");
+    fs::write(&file, "alpha\n").expect("workspace file");
+    let mut runner = Box::pin(make_runner(&temp, DiapasonConfig::default(), "thread-read-patch")).await;
+    runner
+        .enable_full_auto(&[tools::READ_FILE.to_string(), tools::APPLY_PATCH.to_string()])
+        .await;
+
+    let mut runtime =
+        AgentRuntime::new(AgentSessionState::new("session-read-patch".to_string(), 16, 4, 128_000), None, None);
+    let mut recorder = ExecEventRecorder::new("thread-read-patch", None, None);
+    let args = json!({ "path": "note.txt" });
+    let original = runner
+        .execute_tool_internal(tools::READ_FILE, &args)
+        .await
+        .expect("read before patch");
+    super::super::tool_exec::record_internal_read(&runner, &mut runtime, &mut recorder, &args, original);
+    let history = runtime.state.messages.last().expect("tool result in history").content.as_text();
+    let retained: serde_json::Value = serde_json::from_str(&history).expect("structured read result");
+    let version = retained["content_hash"].as_str().expect("retained version");
+
+    // Use the patch executor in a fresh temporary registry. Only the
+    // version from runner history can satisfy its read precondition.
+    let registry = crate::tools::registry::ToolRegistry::new(temp.path().to_path_buf()).await;
+    registry
+        .set_tool_policy(tools::APPLY_PATCH, ToolPolicy::Allow)
+        .await
+        .expect("permit patch in the temporary workspace");
+    let first = registry
+        .execute_tool(
+            tools::APPLY_PATCH,
+            json!({
+                "input": "*** Begin Patch\n*** Update File: note.txt\n@@\n-alpha\n+beta\n*** End Patch\n",
+                "expected_content_hash": version,
+            }),
+        )
+        .await
+        .expect("versioned patch result");
+    assert_eq!(first["success"], true, "matching version should apply: {first}");
+    assert_eq!(fs::read_to_string(&file).expect("patched file"), "beta\n");
+
+    let stale = registry
+        .execute_tool(
+            tools::APPLY_PATCH,
+            json!({
+                "input": "*** Begin Patch\n*** Update File: note.txt\n@@\n-beta\n+gamma\n*** End Patch\n",
+                "expected_content_hash": version,
+            }),
+        )
+        .await
+        .expect("stale patch result");
+    assert_eq!(stale["error"]["details"]["reason"], "content_hash_mismatch");
+    assert_eq!(fs::read_to_string(&file).expect("unchanged file"), "beta\n");
+}
 
 fn assert_single_failed_output(events: &[ThreadEvent], tool_call_id: &str) {
     let call_item_id = completed_tool_invocation_item_id(events, tool_call_id).expect("completed invocation");
