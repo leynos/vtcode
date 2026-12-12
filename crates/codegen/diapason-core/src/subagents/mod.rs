@@ -70,10 +70,10 @@ pub use prompt::{
 pub(crate) use types::HookPayload;
 pub use types::{
     BackgroundLiveness, BackgroundLivenessEntry, BackgroundRecord, BackgroundSubprocessEntry,
-    BackgroundSubprocessSnapshot, BackgroundSubprocessStatus, ChildRecord, ChildRunResult, ControllerState,
-    SendInputRequest, SpawnAgentRequest, SpawnBackgroundSubprocessRequest, StatusEntryBuilder, SubagentInputItem,
-    SubagentInvocationContext, SubagentProgressObserver, SubagentStatus, SubagentStatusEntry, SubagentThreadSnapshot,
-    TurnDelegationHints,
+    BackgroundSubprocessSnapshot, BackgroundSubprocessStatus, ChildRecord, ChildRunResult, ChildTerminalClassification,
+    ControllerState, SendInputRequest, SpawnAgentRequest, SpawnBackgroundSubprocessRequest, StatusEntryBuilder,
+    SubagentInputItem, SubagentInvocationContext, SubagentProgressObserver, SubagentStatus, SubagentStatusEntry,
+    SubagentThreadSnapshot, TurnDelegationHints,
 };
 
 // VerificationResult is defined in this module (below) and re-exported at the

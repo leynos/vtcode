@@ -26,6 +26,11 @@ instead of model-generated content. A diagnostic includes:
   `provider_transport`; and
 - the parser line and column when available.
 
+Where available, the diagnostic includes a validated request identifier and
+a structural excerpt from the first 192 characters. The excerpt shows JSON
+punctuation and spacing with values redacted. A parser reason comes from a
+fixed vocabulary.
+
 The diagnostic never includes the response body or the provider text carried by
 `FinishReason::Error`. Provider transport failures are classified separately
 from parse failures. This keeps terminal child status useful without echoing
@@ -38,13 +43,21 @@ error, the child loop finalizes the session archive from the runner's current
 messages. If archive finalization also fails, the execution error remains the
 reported failure and the archive error is logged separately.
 
-The runner publishes the accepted task to its thread snapshot before fallible
-setup begins. A failed planner or provider request therefore cannot leave the
+The child checkpoints the accepted task before loading the memory appendix.
+This checkpoint adds the task to the saved snapshot only. Normal setup still
+receives the original bootstrap messages and appends the task once.
+A failed planner or provider request therefore cannot leave the
 archive containing only the earlier bootstrap messages.
 
 `ChildRecord` records the terminal `Failed` status, completion timestamp, and
-an allowlisted execution-failure classification. The record retains its archive
+a typed terminal classification. Status history and ACP child snapshots carry
+the optional classification separately from the display message.
+The record retains its archive
 path and effective child configuration for status and ACP projections.
+
+The ACP prompt handler applies its own provider retry budget. The child
+planner calls the provider directly. The wire test configures one parent
+retry and observes one child request on a provider failure.
 
 ## Verify the contracts
 

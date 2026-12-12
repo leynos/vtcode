@@ -77,6 +77,7 @@ fn child_record(
         completed_at: status.is_terminal().then_some(Utc::now()),
         summary: None,
         error: None,
+        terminal_classification: None,
         archive_metadata: None,
         archive_path: None,
         transcript_path: None,

@@ -46,6 +46,7 @@ fn forest_node(
         completed_at: None,
         summary: None,
         error: None,
+        terminal_classification: None,
         transcript_path: None,
         nickname: None,
     }

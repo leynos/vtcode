@@ -72,6 +72,8 @@ pub(super) struct ContinuationController {
     // The workspace tracker has no owner ID. Ignore the inherited plan even
     // when the parent updates step progress while a delegated child runs.
     inherited_tracker: Option<TrackerChecklist>,
+    /// The required planner seeded this child's tracker before prepare().
+    planner_tracker_owned: bool,
     /// Optional durable progress ledger mirroring the task tracker, persisted
     /// across turns/compaction so long-horizon work can be resumed and stalled
     /// runs detected. `None` when progress tracking is disabled for the session.
@@ -106,6 +108,7 @@ impl ContinuationController {
             manages_internal_scaffold: false,
             allow_internal_scaffold: true,
             inherited_tracker: None,
+            planner_tracker_owned: false,
             progress: None,
             workspace_root,
             context_reset_mode,
@@ -117,6 +120,11 @@ impl ContinuationController {
     /// honouring a tracker that the child explicitly creates.
     pub(super) fn without_internal_scaffold(mut self) -> Self {
         self.allow_internal_scaffold = false;
+        self
+    }
+
+    pub(super) fn with_planner_tracker(mut self) -> Self {
+        self.planner_tracker_owned = true;
         self
     }
 
@@ -141,7 +149,9 @@ impl ContinuationController {
         }
 
         if !self.allow_internal_scaffold {
-            self.inherited_tracker = self.load_tracker().await?;
+            if !self.planner_tracker_owned {
+                self.inherited_tracker = self.load_tracker().await?;
+            }
             return Ok(());
         }
 
@@ -691,6 +701,40 @@ mod tests {
         let assessment = child.assess_completion(&sample_task(), &state).await.expect("assess child");
         assert!(matches!(assessment, CompletionAssessment::SkipAccept { .. }));
         assert!(parent.load_tracker().await.expect("load parent").is_some());
+    }
+
+    #[tokio::test]
+    async fn required_planner_tracker_remains_child_owned_through_completion() {
+        let temp = TempDir::new().expect("tempdir");
+        let mut child = make_controller(&temp, ContinuationPolicy::ExecOnly, false)
+            .without_internal_scaffold()
+            .with_planner_tracker();
+        child.tracker_tool
+            .execute(serde_json::json!({
+                "action": "create",
+                "title": "Planner-owned tracker",
+                "items": [{"description": "Implement child task", "status": "pending", "verify": ["cargo check --locked"]}],
+            }))
+            .await
+            .expect("planner creates tracker before continuation prepares");
+        child.prepare(&sample_task()).await.expect("prepare child");
+        let state = AgentSessionState::new("child".to_string(), 5, 5, 10_000);
+        let incomplete = child
+            .assess_completion(&sample_task(), &state)
+            .await
+            .expect("assess incomplete child");
+        assert!(matches!(incomplete, CompletionAssessment::Continue { .. }));
+
+        child
+            .tracker_tool
+            .execute(serde_json::json!({"action": "update", "index": 1, "status": "completed"}))
+            .await
+            .expect("complete planner step");
+        let completed = child
+            .assess_completion(&sample_task(), &state)
+            .await
+            .expect("assess completed child");
+        assert!(matches!(completed, CompletionAssessment::Verify { commands } if commands == ["cargo check --locked"]));
     }
 
     #[tokio::test]

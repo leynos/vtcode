@@ -52,7 +52,6 @@ mod execute_helpers;
 mod helpers;
 mod orchestration;
 pub(crate) use orchestration::PlanningDiagnostic;
-#[cfg(test)]
 pub(crate) use orchestration::PlanningFailureKind;
 mod output;
 mod planner_helpers;

@@ -57,19 +57,104 @@ fn captured_planner_fixture_is_valid_and_failure_mutation_is_empty() {
 
 #[tokio::test]
 async fn failed_child_is_distinct_from_successful_polling_and_keeps_a_durable_archive() {
+    assert_failed_child_projection(ChildFailureCase::DirectProvider).await;
+}
+
+#[tokio::test]
+async fn required_planning_empty_response_keeps_terminal_status_and_accepted_task() {
+    assert_failed_child_projection(ChildFailureCase::PlanningResponse {
+        content: "",
+        finish_reason: "stop",
+        classification: "planning_empty",
+        error: "child planning failed: empty response",
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn required_planning_provider_failure_does_not_replay_with_acp_retries_enabled() {
+    assert_failed_child_projection(ChildFailureCase::PlanningProvider).await;
+}
+
+#[tokio::test]
+async fn required_planning_response_failure_matrix_is_terminal() {
+    for (content, finish_reason, classification, error) in [
+        (
+            "I cannot plan PRIVATE_BODY",
+            "stop",
+            "planning_malformed_json",
+            "child planning failed: malformed JSON",
+        ),
+        (
+            r#"{"items":] PRIVATE_BODY"#,
+            "stop",
+            "planning_malformed_json",
+            "child planning failed: malformed JSON",
+        ),
+        (
+            r#"{"items":"PRIVATE_BODY"}"#,
+            "stop",
+            "planning_schema_mismatch",
+            "child planning failed: schema mismatch",
+        ),
+        (
+            r#"{"items":[{"description":"PRIVATE_BODY"#,
+            "length",
+            "planning_truncated",
+            "child planning failed: truncated response",
+        ),
+    ] {
+        assert_failed_child_projection(ChildFailureCase::PlanningResponse {
+            content,
+            finish_reason,
+            classification,
+            error,
+        })
+        .await;
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ChildFailureCase {
+    DirectProvider,
+    PlanningProvider,
+    PlanningResponse {
+        content: &'static str,
+        finish_reason: &'static str,
+        classification: &'static str,
+        error: &'static str,
+    },
+}
+
+async fn assert_failed_child_projection(case: ChildFailureCase) {
     use diapason_config::core::CustomProviderRequestPolicyConfig;
-    use diapason_config::core::agent::HarnessOrchestrationMode;
+    use diapason_config::core::agent::{ChildPlanningPolicy, HarnessOrchestrationMode};
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     let _provider_guard = PROMPT_PROVIDER_TEST_LOCK.lock().await;
 
     let provider = MockServer::start().await;
+    let required_planning = !matches!(case, ChildFailureCase::DirectProvider);
+    let provider_failure = !matches!(case, ChildFailureCase::PlanningResponse { .. });
+    let response = if let ChildFailureCase::PlanningResponse { content, finish_reason, .. } = case {
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "chatcmpl-planner-empty",
+            "object": "chat.completion",
+            "created": 1788606498,
+            "model": "wire-model",
+            "choices": [{ "index": 0, "message": { "role": "assistant", "content": content }, "finish_reason": finish_reason }]
+        }))
+    } else {
+        ResponseTemplate::new(500).set_body_json(serde_json::json!({
+            "error": { "message": "synthetic child provider failure PRIVATE_BODY" }
+        }))
+    };
+    // The ACP prompt handler owns the configured retry loop. The child
+    // planner calls generate directly, even with a nonzero parent budget.
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
-        .respond_with(ResponseTemplate::new(500).set_body_json(serde_json::json!({
-            "error": { "message": "synthetic child provider failure" }
-        })))
+        .respond_with(response)
         .expect(1)
         .mount(&provider)
         .await;
@@ -83,7 +168,10 @@ async fn failed_child_is_distinct_from_successful_polling_and_keeps_a_durable_ar
         models: vec!["wire-model".to_string()],
         supports_tools: Some(true),
         request_policy: CustomProviderRequestPolicyConfig {
-            max_retries: 0,
+            max_retries: u32::from(required_planning && provider_failure),
+            retry_initial_backoff_ms: 1,
+            retry_max_backoff_ms: 1,
+            retry_jitter: false,
             ..CustomProviderRequestPolicyConfig::default()
         },
         ..CustomProviderConfig::default()
@@ -93,6 +181,9 @@ async fn failed_child_is_distinct_from_successful_polling_and_keeps_a_durable_ar
     vt_config.agent.provider = "wire-test".to_string();
     vt_config.agent.default_model = "wire-model".to_string();
     vt_config.agent.harness.orchestration_mode = HarnessOrchestrationMode::PlanBuildEvaluate;
+    if required_planning {
+        vt_config.agent.harness.child_planning_policy = ChildPlanningPolicy::Required;
+    }
     vt_config.permissions.allow = vec!["read".to_string()];
     vt_config.custom_providers = vec![child_provider.clone()];
     diapason_core::llm::factory::register_custom_providers(&vt_config.custom_providers);
@@ -152,7 +243,7 @@ async fn failed_child_is_distinct_from_successful_polling_and_keeps_a_durable_ar
                 .spawn(SpawnAgentRequest {
                     agent_type: Some("explorer".to_string()),
                     message: Some(
-                        "Read README.md once and report whether it contains a Usage heading; do not modify files."
+                        "Read README.md once and report whether it contains a Usage heading; do not modify files. PRIVATE_PROMPT"
                             .to_string(),
                     ),
                     max_turns: Some(1),
@@ -182,7 +273,16 @@ async fn failed_child_is_distinct_from_successful_polling_and_keeps_a_durable_ar
             }
             assert_eq!(failed["tasks"][0]["taskId"], child.id);
             assert_eq!(failed["tasks"][0]["status"], "failed");
+            assert_eq!(failed["tasks"].as_array().expect("task array").len(), 1);
             assert!(failed["tasks"][0]["stopReason"].as_str().is_some_and(|value| !value.is_empty()));
+            let expected_class = match case {
+                ChildFailureCase::DirectProvider => "provider_transport",
+                ChildFailureCase::PlanningProvider => "planning_provider_transport",
+                ChildFailureCase::PlanningResponse { classification, .. } => classification,
+            };
+            assert_eq!(failed["tasks"][0]["terminalClassification"], expected_class);
+            assert!(!failed.to_string().contains("PRIVATE_BODY"));
+            assert!(!failed.to_string().contains("PRIVATE_PROMPT"));
 
             let active_params = serde_json::value::to_raw_value(&serde_json::json!({
                 "sessionId": session.session_id,
@@ -201,7 +301,12 @@ async fn failed_child_is_distinct_from_successful_polling_and_keeps_a_durable_ar
                 .snapshot_for_thread(TaskOwner::Workspace, &child.id)
                 .await
                 .expect("failed child remains inspectable");
-            assert_eq!(snapshot.effective_config.agent.harness.orchestration_mode, HarnessOrchestrationMode::Single);
+            let expected_mode = if required_planning {
+                HarnessOrchestrationMode::PlanBuildEvaluate
+            } else {
+                HarnessOrchestrationMode::Single
+            };
+            assert_eq!(snapshot.effective_config.agent.harness.orchestration_mode, expected_mode);
             assert_eq!(snapshot.effective_config.permissions.allow, ["read"]);
             let archive_path = snapshot
                 .archive_path
@@ -212,7 +317,17 @@ async fn failed_child_is_distinct_from_successful_polling_and_keeps_a_durable_ar
                 .expect("live failed child status");
             assert_eq!(live_status.status, diapason_core::subagents::SubagentStatus::Failed);
             let live_error = live_status.error.as_deref().expect("failed child error");
-            assert_eq!(live_error, "child execution failed");
+            let expected_error = match case {
+                ChildFailureCase::DirectProvider => "child execution failed: provider transport",
+                ChildFailureCase::PlanningProvider => "child planning failed: provider transport",
+                ChildFailureCase::PlanningResponse { error, .. } => error,
+            };
+            assert_eq!(live_error, expected_error);
+            assert_eq!(
+                serde_json::to_value(&live_status).expect("serialized status")["terminal_classification"],
+                expected_class
+            );
+            assert!(!live_error.contains("PRIVATE_BODY"));
             assert_eq!(failed["tasks"][0]["stopReason"].as_str(), Some(live_error));
             assert_eq!(live_status.transcript_path.as_ref(), Some(&archive_path));
 
@@ -237,6 +352,11 @@ async fn failed_child_is_distinct_from_successful_polling_and_keeps_a_durable_ar
         .await
         .expect("failed child ACP client should finish")
         .expect("failed child ACP protocol flow should succeed");
+    assert_eq!(
+        provider.received_requests().await.expect("recorded provider requests").len(),
+        1,
+        "child planning and recovery must not replay the provider request"
+    );
     agent_task.abort();
     drop(agent_task.await);
 }

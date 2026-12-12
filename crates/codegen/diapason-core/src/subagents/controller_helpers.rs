@@ -64,9 +64,17 @@ pub(super) async fn load_session_listing(
     Ok(crate::utils::session_archive::SessionListing { path: path.to_path_buf(), snapshot })
 }
 
-pub(super) async fn checkpoint_subagent_archive_start(archive: &SessionArchive, messages: &[Message]) -> Result<()> {
+pub(super) async fn checkpoint_subagent_archive_start(
+    archive: &SessionArchive,
+    messages: &[Message],
+    accepted_prompt: &str,
+) -> Result<()> {
     use crate::utils::session_archive::SessionMessage;
-    let recent_messages: Vec<SessionMessage> = messages.iter().map(SessionMessage::from).collect::<Vec<_>>();
+    let recent_messages: Vec<SessionMessage> = messages
+        .iter()
+        .map(SessionMessage::from)
+        .chain(std::iter::once(SessionMessage::from(&Message::user(accepted_prompt.to_owned()))))
+        .collect();
     archive
         .persist_progress_async(crate::utils::session_archive::SessionProgressArgs {
             total_messages: recent_messages.len(),

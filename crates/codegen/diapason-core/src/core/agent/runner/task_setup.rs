@@ -47,17 +47,24 @@ pub struct TaskSetup {
 async fn finish_failed_setup(
     event_recorder: &mut ExecEventRecorder,
     session_id: &str,
-    error: &Error,
+    error: Error,
     session_store_handle: SessionStoreSinkHandle,
-) {
+) -> Error {
     event_recorder.thread_failed(session_id, &error.to_string(), 1);
-    if let Err(close_error) = session_store_handle.close().await {
+    finish_failed_setup_result(error, session_id, session_store_handle.close().await)
+}
+
+fn finish_failed_setup_result(error: Error, session_id: &str, close_result: Result<()>) -> Error {
+    if let Err(close_error) = close_result {
         tracing::error!(
             session_id,
             error = %close_error,
             "failed to close canonical session store after setup failure"
         );
+        return error
+            .context("terminal setup events may be missing from canonical history: session persistence failed");
     }
+    error
 }
 
 impl AgentRunner {
@@ -148,8 +155,9 @@ impl AgentRunner {
         let prompt_bundle = match prompt_bundle_builder(self, is_simple_task).await {
             Ok(bundle) => bundle,
             Err(error) => {
-                finish_failed_setup(&mut event_recorder, &self.session_id, &error, session_store_handle).await;
-                return Err(error);
+                return Err(
+                    finish_failed_setup(&mut event_recorder, &self.session_id, error, session_store_handle).await
+                );
             }
         };
 
@@ -202,9 +210,13 @@ impl AgentRunner {
             match self.run_planner_phase(task, &mut event_recorder).await {
                 Ok(artefacts) => Some(artefacts),
                 Err(planner_error) => {
-                    finish_failed_setup(&mut event_recorder, &self.session_id, &planner_error, session_store_handle)
-                        .await;
-                    return Err(planner_error);
+                    return Err(finish_failed_setup(
+                        &mut event_recorder,
+                        &self.session_id,
+                        planner_error,
+                        session_store_handle,
+                    )
+                    .await);
                 }
             }
         } else {
@@ -236,10 +248,12 @@ impl AgentRunner {
         );
         if self.is_subagent() {
             continuation_controller = continuation_controller.without_internal_scaffold();
+            if planner_artefacts.is_some() {
+                continuation_controller = continuation_controller.with_planner_tracker();
+            }
         }
         if let Err(error) = continuation_controller.prepare(&effective_task).await {
-            finish_failed_setup(&mut event_recorder, &self.session_id, &error, session_store_handle).await;
-            return Err(error);
+            return Err(finish_failed_setup(&mut event_recorder, &self.session_id, error, session_store_handle).await);
         }
 
         let max_budget_usd = self.config().agent.harness.max_budget_usd;
@@ -291,5 +305,24 @@ impl AgentRunner {
                 "Failed to remove context reset manifest after applying reset"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod persistence_failure_tests {
+    use super::finish_failed_setup_result;
+    use crate::core::agent::runner::orchestration::{PlanningDiagnostic, PlanningFailureKind};
+
+    #[test]
+    fn persistence_failure_is_reported_without_losing_planner_cause() {
+        let original = PlanningDiagnostic::provider("planner request failed");
+        let error = finish_failed_setup_result(original.into(), "child-session", Err(anyhow::anyhow!("sink failed")));
+        assert!(error.to_string().contains("session persistence failed"));
+        assert!(!error.to_string().contains("sink failed"));
+        assert!(error.chain().any(|cause| {
+            cause
+                .downcast_ref::<PlanningDiagnostic>()
+                .is_some_and(|diagnostic| diagnostic.kind == PlanningFailureKind::ProviderTransport)
+        }));
     }
 }

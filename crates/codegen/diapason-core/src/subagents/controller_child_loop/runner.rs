@@ -44,6 +44,7 @@ struct ChildArchiveRequest<'a> {
     reasoning_effort: ReasoningEffortLevel,
     parent_session_id: &'a str,
     bootstrap_messages: &'a [Message],
+    accepted_prompt: &'a str,
 }
 
 struct PreparedChildArchive {
@@ -85,16 +86,16 @@ impl SubagentController {
                 ..
             } = context;
             let ChildRunRequest { prompt, .. } = request;
-            let archive = self
-                .prepare_child_archive(ChildArchiveRequest {
-                    session_id: session_id.as_str(),
-                    workspace: &runtime.effective_workspace,
-                    config: &runtime.child_cfg,
-                    reasoning_effort: runtime.child_reasoning_effort,
-                    parent_session_id: runtime.parent_session_id.as_str(),
-                    bootstrap_messages: &bootstrap_messages,
-                })
-                .await?;
+            let archive = Self::prepare_child_archive(ChildArchiveRequest {
+                session_id: session_id.as_str(),
+                workspace: &runtime.effective_workspace,
+                config: &runtime.child_cfg,
+                reasoning_effort: runtime.child_reasoning_effort,
+                parent_session_id: runtime.parent_session_id.as_str(),
+                bootstrap_messages: &bootstrap_messages,
+                accepted_prompt: &prompt,
+            })
+            .await?;
             let mut runner = Box::pin(
                 AgentRunner::new_with_bootstrap(
                     agent_type_for_spec(&spec),
@@ -184,7 +185,7 @@ impl SubagentController {
         })
     }
 
-    async fn prepare_child_archive(&self, request: ChildArchiveRequest<'_>) -> Result<PreparedChildArchive> {
+    async fn prepare_child_archive(request: ChildArchiveRequest<'_>) -> Result<PreparedChildArchive> {
         let metadata = build_subagent_archive_metadata(
             request.workspace,
             request.config.agent.default_model.as_str(),
@@ -200,7 +201,9 @@ impl SubagentController {
         } else {
             SessionArchive::new_with_identifier(metadata.clone(), request.session_id.to_string()).await?
         };
-        checkpoint_subagent_archive_start(&archive, request.bootstrap_messages).await?;
+        // Persist acceptance before prompt, tool and memory preparation can fail.
+        // Keep the bootstrap unchanged so execute_task submits the prompt only once.
+        checkpoint_subagent_archive_start(&archive, request.bootstrap_messages, request.accepted_prompt).await?;
         Ok(PreparedChildArchive { metadata, bootstrap, archive })
     }
 
@@ -420,5 +423,57 @@ impl SubagentController {
                 transcript_path,
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod acceptance_tests {
+    use super::*;
+    use crate::subagents::controller_helpers::load_session_listing;
+    use crate::utils::session_archive::{clear_sessions_dir_override_for_tests, override_sessions_dir_for_tests};
+
+    struct ResetSessions;
+
+    impl Drop for ResetSessions {
+        fn drop(&mut self) {
+            clear_sessions_dir_override_for_tests();
+        }
+    }
+
+    #[tokio::test]
+    #[serial_test::serial(session_dir_override)]
+    async fn accepted_task_survives_memory_setup_failure_without_double_bootstrap() -> Result<()> {
+        let workspace = tempfile::tempdir()?;
+        let sessions = tempfile::tempdir()?;
+        override_sessions_dir_for_tests(sessions.path());
+        let _reset = ResetSessions;
+        let previous = [Message::user("earlier turn".to_owned())];
+        let prepared = SubagentController::prepare_child_archive(ChildArchiveRequest {
+            session_id: "accepted-task-checkpoint",
+            workspace: workspace.path(),
+            config: &DiapasonConfig::default(),
+            reasoning_effort: ReasoningEffortLevel::Low,
+            parent_session_id: "parent",
+            bootstrap_messages: &previous,
+            accepted_prompt: "accepted request",
+        })
+        .await?;
+        assert_eq!(prepared.bootstrap.messages.len(), 1);
+        let path = prepared.archive.path().to_path_buf();
+        let blocked = workspace.path().join("regular-file");
+        std::fs::write(&blocked, "cannot contain memory files")?;
+        let result =
+            load_memory_appendix_async(&blocked, "worker", Some(diapason_config::SubagentMemoryScope::Project)).await;
+        assert!(result.is_err());
+        drop(prepared);
+        let listing = load_session_listing(&path).await?;
+        let texts: Vec<_> = listing
+            .snapshot
+            .messages
+            .iter()
+            .map(|message| message.content.as_text())
+            .collect();
+        assert_eq!(texts, ["earlier turn", "accepted request"]);
+        Ok(())
     }
 }

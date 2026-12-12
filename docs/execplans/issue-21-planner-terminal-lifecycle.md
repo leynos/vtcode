@@ -50,7 +50,8 @@ child.
   the thread snapshot includes the accepted task conversation; failure archival
   therefore retains the delegated task.
 - **INV-NO-REPLAY:** A planner setup failure makes no extra provider request
-  and no tool invocation.
+  and invokes no external tool. Internal tracker bookkeeping can precede
+  an artifact write failure. Recovery must never replay those updates.
 - **INV-DIAGNOSTIC-PRIVACY:** Existing structured error classifications and
   redaction remain unchanged.
 

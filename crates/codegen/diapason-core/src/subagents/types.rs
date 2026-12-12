@@ -69,6 +69,7 @@ pub use self::ledger_view::{
 };
 pub use self::snapshot::{SubagentInvocationContext, SubagentThreadSnapshot};
 pub use self::status::{
-    BackgroundSubprocessEntry, BackgroundSubprocessStatus, SendInputRequest, SpawnAgentRequest,
-    SpawnBackgroundSubprocessRequest, SubagentInputItem, SubagentProgressObserver, SubagentStatus, SubagentStatusEntry,
+    BackgroundSubprocessEntry, BackgroundSubprocessStatus, ChildTerminalClassification, SendInputRequest,
+    SpawnAgentRequest, SpawnBackgroundSubprocessRequest, SubagentInputItem, SubagentProgressObserver, SubagentStatus,
+    SubagentStatusEntry,
 };

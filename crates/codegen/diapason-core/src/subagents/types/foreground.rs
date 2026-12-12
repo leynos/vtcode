@@ -11,11 +11,12 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use super::ledger_view::BackgroundRecord;
-use super::status::{SubagentStatus, SubagentStatusEntry};
+use super::status::{ChildTerminalClassification, SubagentStatus, SubagentStatusEntry};
 use crate::config::DiapasonConfig;
+use crate::core::agent::runner::{PlanningDiagnostic, PlanningFailureKind};
 use crate::core::agent::task::TaskOutcome;
 use crate::core::threads::ThreadRuntimeHandle;
-use crate::llm::provider::Message;
+use crate::llm::provider::{LLMError, Message};
 use crate::utils::session_archive::SessionArchiveMetadata;
 
 // ─── Internal Records ───────────────────────────────────────────────────────
@@ -34,6 +35,7 @@ pub struct ChildRecord {
     pub(crate) completed_at: Option<DateTime<Utc>>,
     pub(crate) summary: Option<String>,
     pub(crate) error: Option<String>,
+    pub(crate) terminal_classification: Option<ChildTerminalClassification>,
     pub(crate) archive_metadata: Option<SessionArchiveMetadata>,
     pub(crate) archive_path: Option<PathBuf>,
     pub(crate) transcript_path: Option<PathBuf>,
@@ -135,6 +137,7 @@ impl StatusEntryBuilder for ChildRecord {
             completed_at: self.completed_at,
             summary: if terminal { self.summary.clone() } else { None },
             error: if terminal { self.error.clone() } else { None },
+            terminal_classification: if terminal { self.terminal_classification } else { None },
             transcript_path: self.transcript_path.clone(),
             nickname: self.spec.nickname_candidates.first().cloned(),
         }
@@ -173,16 +176,50 @@ impl ChildRecord {
                 } else {
                     Some(result.outcome.description())
                 };
+                self.terminal_classification = match result.outcome {
+                    TaskOutcome::Success | TaskOutcome::StoppedNoAction => None,
+                    TaskOutcome::TurnLimitReached { .. } => Some(ChildTerminalClassification::TurnLimit),
+                    TaskOutcome::BudgetLimitReached { .. } => Some(ChildTerminalClassification::BudgetLimit),
+                    TaskOutcome::ToolLoopLimitReached { .. } => Some(ChildTerminalClassification::ToolLoopLimit),
+                    TaskOutcome::LoopDetected => Some(ChildTerminalClassification::LoopDetected),
+                    TaskOutcome::Cancelled => Some(ChildTerminalClassification::Cancelled),
+                    TaskOutcome::Failed { .. } => Some(ChildTerminalClassification::Failed),
+                    TaskOutcome::Unknown | TaskOutcome::HandedOff { .. } | TaskOutcome::Escalated { .. } => {
+                        Some(ChildTerminalClassification::Unknown)
+                    }
+                };
                 self.transcript_path = result.transcript_path;
                 self.stored_messages = result.messages;
             }
             Err(error) => {
                 self.status = SubagentStatus::Failed;
                 self.summary = None;
-                let safe_message = error
-                    .chain()
-                    .find_map(|cause| cause.downcast_ref::<crate::core::agent::runner::PlanningDiagnostic>())
-                    .map_or("child execution failed", |diagnostic| diagnostic.status_label());
+                let planning = error.chain().find_map(|cause| cause.downcast_ref::<PlanningDiagnostic>());
+                let provider = error.chain().any(|cause| cause.downcast_ref::<LLMError>().is_some());
+                self.terminal_classification = if let Some(diagnostic) = planning {
+                    Some(match diagnostic.kind {
+                        PlanningFailureKind::Empty => ChildTerminalClassification::PlanningEmpty,
+                        PlanningFailureKind::Truncated => ChildTerminalClassification::PlanningTruncated,
+                        PlanningFailureKind::MalformedJson => ChildTerminalClassification::PlanningMalformedJson,
+                        PlanningFailureKind::SchemaMismatch => ChildTerminalClassification::PlanningSchemaMismatch,
+                        PlanningFailureKind::ProviderTransport => {
+                            ChildTerminalClassification::PlanningProviderTransport
+                        }
+                        PlanningFailureKind::Io => ChildTerminalClassification::PlanningIo,
+                    })
+                } else if provider {
+                    Some(ChildTerminalClassification::ProviderTransport)
+                } else {
+                    Some(ChildTerminalClassification::Unknown)
+                };
+                let safe_message = planning.map_or(
+                    if provider {
+                        "child execution failed: provider transport"
+                    } else {
+                        "child execution failed"
+                    },
+                    PlanningDiagnostic::status_label,
+                );
                 self.error = Some(safe_message.to_string());
             }
         }

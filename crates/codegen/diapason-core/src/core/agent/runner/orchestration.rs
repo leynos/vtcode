@@ -49,6 +49,8 @@ pub(crate) struct PlanningDiagnostic {
     request_id: Option<String>,
     line: Option<usize>,
     column: Option<usize>,
+    reason: Option<&'static str>,
+    shape_excerpt: Option<String>,
 }
 
 impl PlanningDiagnostic {
@@ -61,6 +63,8 @@ impl PlanningDiagnostic {
             request_id: None,
             line,
             column,
+            reason: None,
+            shape_excerpt: None,
         }
     }
 
@@ -70,6 +74,14 @@ impl PlanningDiagnostic {
 
     fn with_phase(mut self, phase: &'static str) -> Self {
         self.phase = phase;
+        self
+    }
+
+    fn with_response(mut self, finish_reason: &'static str, content: &str, request_id: Option<&str>) -> Self {
+        self.finish_reason = Some(finish_reason);
+        self.content_bytes = Some(content.len());
+        self.request_id = request_id.map(str::to_string);
+        self.shape_excerpt = safe_response_shape_excerpt(content);
         self
     }
 
@@ -99,6 +111,12 @@ impl std::fmt::Display for PlanningDiagnostic {
         }
         if let (Some(line), Some(column)) = (self.line, self.column) {
             write!(formatter, " line={line} column={column}")?;
+        }
+        if let Some(reason) = self.reason {
+            write!(formatter, " reason={reason}")?;
+        }
+        if let Some(excerpt) = &self.shape_excerpt {
+            write!(formatter, " shape_excerpt={excerpt}")?;
         }
         Ok(())
     }
@@ -420,11 +438,14 @@ impl AgentRunner {
         let request_id = safe_request_id(response.request_id.as_deref());
         let content = response.content.unwrap_or_default();
         if matches!(&response.finish_reason, FinishReason::Error(_)) {
-            return Err(PlanningDiagnostic::provider(request_label).into());
+            return Err(PlanningDiagnostic::provider(request_label)
+                .with_response(finish_reason, &content, request_id.as_deref())
+                .into());
         }
         if matches!(&response.finish_reason, FinishReason::Length) {
             return Err(PlanningDiagnostic::parse(PlanningFailureKind::Truncated, None, None)
                 .with_phase(parse_label)
+                .with_response(finish_reason, &content, request_id.as_deref())
                 .into());
         }
         parse_json_response::<T>(content.as_str()).map_err(|error| {
@@ -710,10 +731,10 @@ where
         .map(str::trim)
         .unwrap_or(trimmed);
     let trimmed = trimmed.strip_suffix("```").map(str::trim).unwrap_or(trimmed);
-    serde_json::from_str::<T>(trimmed).map_err(safe_json_parse_error)
+    serde_json::from_str::<T>(trimmed).map_err(|error| safe_json_parse_error(error, trimmed))
 }
 
-fn safe_json_parse_error(error: serde_json::Error) -> anyhow::Error {
+fn safe_json_parse_error(error: serde_json::Error, content: &str) -> anyhow::Error {
     use serde_json::error::Category;
 
     let kind = match error.classify() {
@@ -722,7 +743,66 @@ fn safe_json_parse_error(error: serde_json::Error) -> anyhow::Error {
         Category::Data => PlanningFailureKind::SchemaMismatch,
         Category::Eof => PlanningFailureKind::Truncated,
     };
-    PlanningDiagnostic::parse(kind, Some(error.line()), Some(error.column())).into()
+    let reason = safe_json_reason(&error);
+    PlanningDiagnostic {
+        reason: Some(reason),
+        shape_excerpt: safe_response_shape_excerpt(content),
+        ..PlanningDiagnostic::parse(kind, Some(error.line()), Some(error.column()))
+    }
+    .into()
+}
+
+/// Whitelist parser reasons; serde's free-form message can quote model data.
+fn safe_json_reason(error: &serde_json::Error) -> &'static str {
+    let message = error.to_string();
+    if message.starts_with("missing field") {
+        "missing_field"
+    } else if message.starts_with("invalid type") {
+        "invalid_type"
+    } else if message.starts_with("invalid value") {
+        "invalid_value"
+    } else if message.starts_with("unknown variant") {
+        "unknown_variant"
+    } else if message.starts_with("trailing characters") {
+        "trailing_characters"
+    } else if message.starts_with("expected value") {
+        "expected_value"
+    } else if message.starts_with("EOF while parsing") {
+        "unexpected_eof"
+    } else {
+        "other_parse_error"
+    }
+}
+
+/// Preserve only JSON punctuation and line structure, never model words or values.
+fn safe_response_shape_excerpt(content: &str) -> Option<String> {
+    if content.is_empty() {
+        return None;
+    }
+    let mut shape = String::new();
+    let mut in_redacted_run = false;
+    for character in content.chars().take(192) {
+        let next = if matches!(character, '{' | '}' | '[' | ']' | ':' | ',' | '"') {
+            in_redacted_run = false;
+            character.to_string()
+        } else if character == '\n' {
+            in_redacted_run = false;
+            "\\n".to_string()
+        } else if character.is_whitespace() {
+            in_redacted_run = false;
+            " ".to_string()
+        } else if !in_redacted_run {
+            in_redacted_run = true;
+            "*".to_string()
+        } else {
+            continue;
+        };
+        if shape.len() + next.len() > 96 {
+            break;
+        }
+        shape.push_str(&next);
+    }
+    Some(shape)
 }
 
 fn safe_finish_reason(reason: &FinishReason) -> &'static str {
@@ -748,14 +828,11 @@ fn structured_response_parse_error(
         .downcast_ref::<PlanningDiagnostic>()
         .cloned()
         .unwrap_or_else(|| PlanningDiagnostic::parse(PlanningFailureKind::SchemaMismatch, None, None));
-    PlanningDiagnostic {
-        phase,
-        finish_reason: Some(finish_reason),
-        content_bytes: Some(content_bytes),
-        request_id: request_id.map(str::to_string),
-        ..parsed
-    }
-    .into()
+    let mut diagnostic = parsed.with_phase(phase);
+    diagnostic.finish_reason = Some(finish_reason);
+    diagnostic.content_bytes = Some(content_bytes);
+    diagnostic.request_id = request_id.map(str::to_string);
+    diagnostic.into()
 }
 
 fn safe_request_id(request_id: Option<&str>) -> Option<String> {
@@ -949,6 +1026,39 @@ mod planner_parse_diagnostic_tests {
         assert!(!sanitized.contains("secret-value"));
     }
 
+    #[test]
+    fn terminal_finish_diagnostics_retain_safe_metadata_and_shape() {
+        use super::{PlanningDiagnostic, PlanningFailureKind};
+
+        for (kind, finish) in [
+            (PlanningFailureKind::Truncated, "length"),
+            (PlanningFailureKind::ProviderTransport, "provider_error"),
+        ] {
+            let diagnostic = PlanningDiagnostic::parse(kind, None, None).with_phase("planner").with_response(
+                finish,
+                "{\"PRIVATE_SECRET\":\"token-abc\"}",
+                Some("req-42"),
+            );
+            let rendered = diagnostic.to_string();
+            assert!(rendered.contains("phase=planner"));
+            assert!(rendered.contains(&format!("finish_reason={finish}")));
+            assert!(rendered.contains("content_bytes=30"));
+            assert!(rendered.contains("request_id=req-42"));
+            assert!(rendered.contains("shape_excerpt="));
+            assert!(!rendered.contains("PRIVATE_SECRET"));
+            assert!(!rendered.contains("token-abc"));
+        }
+    }
+
+    #[test]
+    fn parse_diagnostic_retains_bounded_safe_reason_and_redacted_shape() {
+        let error = planner_parse_error("{\"PRIVATE_SECRET\":\"token-abc\"}");
+        assert!(error.contains("reason=missing_field"), "{error}");
+        assert!(error.contains("shape_excerpt="));
+        assert!(!error.contains("PRIVATE_SECRET"));
+        assert!(!error.contains("token-abc"));
+    }
+
     proptest::proptest! {
         #[test]
         fn planner_parser_diagnostic_is_bounded_classified_and_does_not_echo_arbitrary_unicode(
@@ -960,7 +1070,7 @@ mod planner_parse_diagnostic_tests {
             })
             .to_string();
             let error = planner_parse_error(&payload);
-            proptest::prop_assert!(error.len() <= 96, "unbounded diagnostic: {error}");
+            proptest::prop_assert!(error.len() <= 256, "unbounded diagnostic: {error}");
             proptest::prop_assert!(error.contains("parse_class=schema"), "{error}");
             proptest::prop_assert!(error.contains("line=1"), "{error}");
             proptest::prop_assert!(!error.contains("PRIVATE_MARKER"), "diagnostic echoed model content: {error}");

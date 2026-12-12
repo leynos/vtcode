@@ -718,6 +718,34 @@ async fn planner_artefact_failure_terminalizes_once() {
 }
 
 #[tokio::test]
+async fn late_feature_list_write_failure_retains_tracker_and_terminal_events() {
+    let temp = TempDir::new().expect("tempdir");
+    let workspace = workspace_root(&temp);
+    let mut vt_cfg = DiapasonConfig::default();
+    vt_cfg.agent.harness.orchestration_mode = diapason_config::core::agent::HarnessOrchestrationMode::PlanBuildEvaluate;
+    let mut runner = Box::pin(make_runner(&temp, vt_cfg, "thread-late-feature-list-failure")).await;
+    runner.enable_full_auto(&[tools::TASK_TRACKER.to_string()]).await;
+    let provider = RecordingQueuedProvider::new(vec![json_response(planner_response_json("pwd"))]);
+    let recorded = provider.clone();
+    runner.provider_client = Box::new(provider);
+    let blocked_path = crate::core::agent::harness_artefacts::current_feature_list_path(&workspace);
+    fs::create_dir_all(&blocked_path).expect("directory blocks late feature-list write");
+    let thread_handle = runner.thread_handle();
+
+    let error = Box::pin(runner.execute_task(&task("Late artefact failure", "exec-task"), &[]))
+        .await
+        .expect_err("feature-list write must fail after tracker creation");
+    assert!(error.to_string().contains("write feature list"));
+    assert!(crate::core::agent::harness_artefacts::current_task_path(&workspace).exists());
+    assert_eq!(recorded.recorded_requests().len(), 1);
+    let events = thread_handle.recent_events();
+    assert_exact_terminal_setup_failure(&events, "write feature list");
+    assert_no_tool_activity(&events);
+    let persisted = persisted_thread_events(&workspace, "thread-late-feature-list-failure");
+    assert_exact_terminal_setup_failure(&persisted, "write feature list");
+}
+
+#[tokio::test]
 async fn prompt_bundle_failure_retains_accepted_task() {
     let temp = TempDir::new().expect("tempdir");
     let workspace = workspace_root(&temp);

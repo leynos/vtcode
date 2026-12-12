@@ -237,14 +237,28 @@ async fn read_background_snapshot(
 /// describe the same state for ordering purposes. The entry type itself carries
 /// no `PartialEq`, and a label or path cannot change without the transition
 /// that rewrote the record stamping a new `updated_at`.
-type ChildSnapshotKey<'a> = (&'a str, SubagentStatus, DateTime<Utc>, Option<&'a str>, Option<&'a str>);
+type ChildSnapshotKey<'a> = (
+    &'a str,
+    SubagentStatus,
+    DateTime<Utc>,
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<diapason_core::subagents::ChildTerminalClassification>,
+);
 
 /// The wire-visible state of one background snapshot.
 type BackgroundSnapshotKey<'a> =
     (&'a str, BackgroundSubprocessStatus, DateTime<Utc>, &'a str, bool, Option<&'a str>, Option<&'a str>);
 
 fn child_snapshot_key(entry: &SubagentStatusEntry) -> ChildSnapshotKey<'_> {
-    (entry.id.as_str(), entry.status, entry.updated_at, entry.summary.as_deref(), entry.error.as_deref())
+    (
+        entry.id.as_str(),
+        entry.status,
+        entry.updated_at,
+        entry.summary.as_deref(),
+        entry.error.as_deref(),
+        entry.terminal_classification,
+    )
 }
 
 fn background_snapshot_key(entry: &BackgroundSubprocessEntry) -> BackgroundSnapshotKey<'_> {

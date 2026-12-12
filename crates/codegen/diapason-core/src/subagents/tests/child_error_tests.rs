@@ -16,6 +16,7 @@ fn failed_child_error_is_terminal_and_does_not_expose_provider_text() {
     assert!(record.completed_at.is_some());
     let stored = record.error.as_deref().expect("terminal error");
     assert_eq!(stored, "child execution failed");
+    assert_eq!(record.terminal_classification, Some(ChildTerminalClassification::Unknown));
     assert!(!stored.contains("secret-value"));
 }
 
@@ -38,4 +39,37 @@ fn typed_planning_failure_keeps_a_safe_terminal_classification() {
     assert!(!record.apply_result(Err(error)));
     assert_eq!(record.status, SubagentStatus::Failed);
     assert_eq!(record.error.as_deref(), Some("child planning failed: provider transport"));
+    assert_eq!(record.terminal_classification, Some(ChildTerminalClassification::PlanningProviderTransport));
+    let entry = record.build_status_entry();
+    assert_eq!(entry.terminal_classification, record.terminal_classification);
+    let serialized_status = serde_json::to_value(&entry).expect("serialize terminal status");
+    assert_eq!(serialized_status["terminal_classification"], "planning_provider_transport");
+    assert!(!serialized_status.to_string().contains("planner request failed"));
+    let restored: SubagentStatusEntry = serde_json::from_value(serialized_status).expect("restore terminal status");
+    assert_eq!(restored.terminal_classification, record.terminal_classification);
+    record.status = SubagentStatus::Queued;
+    assert_eq!(record.build_status_entry().terminal_classification, None);
+}
+
+#[test]
+fn typed_direct_provider_failure_keeps_only_a_safe_class() {
+    let spec = diapason_config::builtin_subagents()
+        .into_iter()
+        .find(|spec| spec.name == "worker")
+        .expect("worker");
+    let mut record =
+        test_child_record("provider-error", "provider-session", "parent", &spec, SubagentStatus::Running, 0, None);
+    let error = anyhow::Error::new(crate::llm::provider::LLMError::Provider {
+        message: "PRIVATE_BODY secret-value".to_string(),
+        metadata: None,
+    })
+    .context("wrapped child failure");
+    assert!(!record.apply_result(Err(error)));
+    assert_eq!(record.terminal_classification, Some(ChildTerminalClassification::ProviderTransport));
+    assert_eq!(record.error.as_deref(), Some("child execution failed: provider transport"));
+    assert!(
+        !serde_json::to_string(&record.build_status_entry())
+            .expect("status record")
+            .contains("PRIVATE_BODY")
+    );
 }
