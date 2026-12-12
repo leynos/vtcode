@@ -1,12 +1,6 @@
 use async_stream::try_stream;
 use async_trait::async_trait;
-use compact_str::format_compact;
 use diapason_commons::llm::BackendKind;
-use once_cell::sync::Lazy;
-use rustc_hash::FxHashMap;
-use std::sync::RwLock;
-
-use diapason_commons::tool_types::CompactStr;
 
 use super::{
     LLMNormalizedStream, LLMRequest, LLMResponse, LLMStream, LLMStreamEvent, Message, ResponsesCompactionOptions,
@@ -14,7 +8,7 @@ use super::{
 };
 pub use diapason_commons::llm::{LLMError, LLMErrorMetadata};
 
-/// Cached provider capabilities to reduce repeated trait method calls
+/// Per-turn capability snapshot for a resolved provider instance and model
 #[derive(Debug, Clone)]
 pub struct ProviderCapabilities {
     pub(crate) provider_name: String,
@@ -97,30 +91,14 @@ impl ProviderCapabilities {
     }
 }
 
-/// Global cache for provider capabilities (provider_name::model -> capabilities)
-static CAPABILITY_CACHE: Lazy<RwLock<FxHashMap<CompactStr, ProviderCapabilities>>> =
-    Lazy::new(|| RwLock::new(FxHashMap::default()));
-
-/// Extract and cache provider capabilities for a given provider and model
+/// Snapshot capabilities from the resolved provider instance and selected model.
+///
+/// Keep this helper's public name for callers that already use it. Provider
+/// implementations are configuration-dependent, so a process-wide cache keyed
+/// by display name and model cannot safely represent a replaced instance.
+/// Resolution is cheap compared with a provider request.
 pub fn get_cached_capabilities(provider: &dyn LLMProvider, model: &str) -> ProviderCapabilities {
-    let cache_key = format_compact!("{}::{}", provider.name(), model);
-
-    // Check if already cached
-    if let Ok(cache) = CAPABILITY_CACHE.read()
-        && let Some(caps) = cache.get(&cache_key)
-    {
-        return caps.clone();
-    }
-
-    // Compute capabilities
-    let caps = ProviderCapabilities::detect(provider, model);
-
-    // Cache for future use
-    if let Ok(mut cache) = CAPABILITY_CACHE.write() {
-        cache.insert(cache_key, caps.clone());
-    }
-
-    caps
+    ProviderCapabilities::detect(provider, model)
 }
 
 /// Universal LLM provider trait
