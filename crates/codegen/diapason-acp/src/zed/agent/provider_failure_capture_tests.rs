@@ -26,7 +26,7 @@ impl ProviderFailureCaptureGuard {
 
 impl Drop for ProviderFailureCaptureGuard {
     fn drop(&mut self) {
-        self.runtime.set_failure_observer(self.previous.take());
+        let _ = self.runtime.set_failure_observer(self.previous.take());
     }
 }
 
