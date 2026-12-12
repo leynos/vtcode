@@ -1,5 +1,15 @@
 # PR #56 review convergence
 
+## Current status (2026-12-12)
+
+The earlier scope below records the original review repair at `b928ed34`.
+The prepared PR #56 head is `daac1a86e`, above PR #55 `54c34ab3`.
+The PR description reports completed gates at later stack revisions; this
+offline repair has not run Cargo gates and has not been published. The current
+work adds a real offline selected-case loop test, a shared no-retry client
+builder, explicit usage decode errors, and a capture sink. Validation and
+publication remain with the stack owner.
+
 ## Scope and decision
 
 Repair only the two valid Codex findings on PR #56 head
@@ -28,6 +38,12 @@ branch topology change, publication, or review request.
   repair; request CodeRabbit only after deterministic checks pass.
 
 ## Decision log
+
+The live client disables retries and redirects in one builder shared with
+offline wire tests. SSE framing requires completed event boundaries; terminal
+failure, incompletion, cancellation and duplicate terminal events are
+absorbing errors. An undecodable successful response records a usage error
+separately from missing usage.
 
 `NoCall` remains valid only for a completed response with a schema-valid output
 array containing no call. Capture overflow is a local incomplete decode: it is

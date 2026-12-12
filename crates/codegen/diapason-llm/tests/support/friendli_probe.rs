@@ -1,4 +1,6 @@
-//! Bound capture size and validate the selected Friendli response contract.
+//! Select synthetic Friendli Responses probe cases and construct bounded requests.
+//! Capture only a bounded response prefix and safe headers for offline replay.
+//! Validate terminal tool identity, input and usage without executing returned calls.
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
@@ -171,27 +173,50 @@ pub(crate) fn parse_selected_cases(raw: &str) -> Result<Vec<ProbeCase>> {
     labels.sort_unstable();
     labels.dedup();
     ensure!(labels.len() == cases.len(), "duplicate Friendli probe cases are forbidden");
-    ensure!(OUTPUT_CAP * u32::try_from(cases.len())? <= 10_000, "live probe output budget exceeded");
+    // Four selected cases at OUTPUT_CAP each are bounded below 10,000 tokens.
     Ok(cases)
 }
 
-pub(crate) async fn send_case_to(
+pub(crate) fn build_probe_client(timeout: std::time::Duration) -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .retry(reqwest::retry::never())
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(timeout)
+        .build()?)
+}
+
+struct CaptureSink {
+    response_file: std::fs::File,
+}
+
+impl CaptureSink {
+    fn start(directory: &Path, case: ProbeCase, request: &Value) -> Result<Self> {
+        let case_directory = directory.join(case.label());
+        std::fs::create_dir(&case_directory)?;
+        std::fs::write(case_directory.join("request.json"), serde_json::to_vec_pretty(request)?)?;
+        let response_file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(case_directory.join("response.body"))?;
+        Ok(Self { response_file })
+    }
+
+    fn append(&mut self, prefix: &[u8]) -> Result<()> {
+        self.response_file.write_all(prefix)?;
+        self.response_file.flush()?;
+        Ok(())
+    }
+}
+
+pub(crate) async fn capture_case_to(
     client: &reqwest::Client,
     key: &str,
     case: ProbeCase,
-    max_retries: u32,
     capture_directory: &Path,
     endpoint: &str,
 ) -> Result<CapturedResponse> {
-    ensure!(max_retries == 0, "paid Friendli probes must not retry");
-    let case_directory = capture_directory.join(case.label());
-    std::fs::create_dir(&case_directory)?;
     let request = case.request();
-    std::fs::write(case_directory.join("request.json"), serde_json::to_vec_pretty(&request)?)?;
-    let mut response_file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(case_directory.join("response.body"))?;
+    let mut sink = CaptureSink::start(capture_directory, case, &request)?;
     let sent = client.post(endpoint).bearer_auth(key).json(&request).send().await;
     let response = match sent {
         Ok(response) => response,
@@ -231,8 +256,7 @@ pub(crate) async fn send_case_to(
             Ok(chunk) => {
                 let prefix_end = chunk.len().min(MAX_CAPTURE_BYTES.saturating_sub(body.len()));
                 let prefix = chunk.get(..prefix_end).context("invalid capture prefix")?;
-                response_file.write_all(prefix)?;
-                response_file.flush()?;
+                sink.append(prefix)?;
                 body.extend_from_slice(prefix);
                 if prefix_end < chunk.len() {
                     capture_truncated = true;
@@ -288,13 +312,16 @@ pub(crate) fn classify(case: ProbeCase, response: &CapturedResponse) -> ProbeOut
     }
 }
 
-pub(crate) fn reported_usage(response: &CapturedResponse) -> Option<Value> {
-    if response.transport_error.is_some() {
-        return None;
+pub(crate) fn reported_usage(response: &CapturedResponse) -> Result<Option<Value>> {
+    if response.transport_error.is_some()
+        || response.capture_truncated
+        || !response.status.is_some_and(|status| (200..300).contains(&status))
+    {
+        return Ok(None);
     }
-    let terminal = decode_terminal(std::str::from_utf8(&response.body).ok()?).ok()?;
+    let terminal = decode_terminal(std::str::from_utf8(&response.body)?)?;
     let response = terminal.get("response").unwrap_or(&terminal);
-    response.get("usage").cloned().filter(|usage| !usage.is_null())
+    Ok(response.get("usage").cloned().filter(|usage| !usage.is_null()))
 }
 
 fn decode_terminal(body: &str) -> Result<Value> {

@@ -8,8 +8,8 @@ use anyhow::Context;
 use proptest::prelude::*;
 use serde_json::Value;
 use support::friendli_probe::{
-    CapturedResponse, MAX_CAPTURE_BYTES, OUTPUT_CAP, ProbeCase, ProbeOutcome, classify, compatibility_failure,
-    parse_selected_cases, reported_usage, send_case_to,
+    CapturedResponse, MAX_CAPTURE_BYTES, OUTPUT_CAP, ProbeCase, ProbeOutcome, build_probe_client, capture_case_to,
+    classify, parse_selected_cases, reported_usage,
 };
 
 const FIXTURES: &str = "../../../tests/fixtures/friendli/issue36";
@@ -52,7 +52,7 @@ fn captured_function_response_has_strict_input_and_retains_final_identity() -> a
     assert_eq!(name, "fixture_echo");
     assert_eq!(call_id, "chatcmpl-tool-aec11d97912311ee");
     assert_eq!(input, serde_json::json!({"text":"OK"}));
-    let usage = reported_usage(&response).context("captured function response omitted usage")?;
+    let usage = reported_usage(&response)?.context("captured function response omitted usage")?;
     assert_eq!(usage["total_tokens"], 224);
     Ok(())
 }
@@ -199,7 +199,7 @@ fn captured_custom_failures_and_no_call_completions_stay_distinct() -> anyhow::R
     ] {
         let response = captured_response(stem, 200, "sse")?;
         assert!(matches!(classify(case, &response), ProbeOutcome::NoCall { .. }));
-        assert!(reported_usage(&response).is_some(), "{stem} should retain reported usage");
+        assert!(reported_usage(&response)?.is_some(), "{stem} should retain reported usage");
     }
     Ok(())
 }
@@ -273,7 +273,10 @@ fn complete_sse_event_joins_data_fields(#[case] prefix: &str, #[case] terminator
 {prefix}"response":{{"status":"completed","output":[],"usage":{{"input_tokens":1}}}}}}{terminator}"#
     )
     .into_bytes();
-    assert_eq!(reported_usage(&response), Some(serde_json::json!({"input_tokens":1})));
+    assert_eq!(
+        reported_usage(&response).expect("valid terminal usage"),
+        Some(serde_json::json!({"input_tokens":1}))
+    );
 }
 
 #[rstest::rstest]
@@ -286,7 +289,20 @@ fn invalid_stream_never_reports_completion(#[case] before: &str, #[case] end: &s
     let event = std::str::from_utf8(&response.body).expect("synthetic UTF-8").trim_end();
     response.body = format!("{before}{event}{end}").into_bytes();
     assert!(matches!(classify(ProbeCase::Function, &response), ProbeOutcome::DecodeFailure { .. }));
-    assert!(reported_usage(&response).is_none());
+    assert!(reported_usage(&response).is_err());
+}
+
+#[test]
+fn malformed_success_body_has_a_usage_error_not_unknown_usage() {
+    let response = CapturedResponse {
+        status: Some(200),
+        safe_headers: BTreeMap::new(),
+        body: b"data: not-json\n\n".to_vec(),
+        capture_truncated: false,
+        transport_error: None,
+    };
+    assert!(reported_usage(&response).is_err());
+    assert!(matches!(classify(ProbeCase::Function, &response), ProbeOutcome::DecodeFailure { .. }));
 }
 
 #[rstest::fixture]
@@ -307,16 +323,11 @@ async fn capture_wire_response(capture: &std::path::Path, bytes: Vec<u8>) -> any
         socket.write_all(&bytes).await.context("write probe response")?;
         anyhow::Ok(())
     });
-    let client = reqwest::Client::builder()
-        .retry(reqwest::retry::never())
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .context("probe client")?;
-    let response = send_case_to(
+    let client = build_probe_client(std::time::Duration::from_secs(5)).context("probe client")?;
+    let response = capture_case_to(
         &client,
         "synthetic-key",
         ProbeCase::StreamedText,
-        0,
         capture,
         &format!("http://{address}/responses"),
     )
@@ -364,30 +375,36 @@ async fn oversized_response_is_captured_as_a_bounded_prefix_and_rejected(capture
     );
 }
 
-#[test]
-fn a_failed_first_case_does_not_hide_later_selected_outcomes() {
-    let selected = [ProbeCase::CustomRequired, ProbeCase::Function];
-    let outcomes = selected.map(|case| {
-        if case == ProbeCase::CustomRequired {
-            ProbeOutcome::HttpFailure { status: 500, body: "synthetic failure".into() }
-        } else {
-            ProbeOutcome::ToolCallSuccess {
-                tool_type: "function_call".into(),
-                name: "fixture_echo".into(),
-                call_id: "final-call".into(),
-                input: serde_json::json!({"text":"OK"}),
-            }
-        }
+#[rstest::rstest]
+#[tokio::test]
+async fn live_client_does_not_retry_a_broken_response(
+    capture: anyhow::Result<tempfile::TempDir>,
+) -> anyhow::Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let capture = capture?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await?;
+        let mut request = [0_u8; 8_192];
+        let _ = socket.read(&mut request).await?;
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 999\r\n\r\npartial")
+            .await?;
+        drop(socket);
+        let second = tokio::time::timeout(std::time::Duration::from_millis(200), listener.accept()).await;
+        anyhow::Ok(second.is_ok())
     });
-    let failures = selected
-        .into_iter()
-        .zip(&outcomes)
-        .filter_map(|(case, outcome)| compatibility_failure(case, outcome))
-        .collect::<Vec<_>>();
-
-    assert_eq!(outcomes.len(), selected.len());
-    assert!(!outcomes[0].is_success());
-    assert!(outcomes[1].is_success());
-    assert_eq!(failures.len(), 1);
-    assert!(failures[0].starts_with("custom-required:"));
+    let client = build_probe_client(std::time::Duration::from_secs(5))?;
+    let response = capture_case_to(
+        &client,
+        "synthetic-key",
+        ProbeCase::StreamedText,
+        capture.path(),
+        &format!("http://{address}/responses"),
+    )
+    .await?;
+    assert!(matches!(classify(ProbeCase::StreamedText, &response), ProbeOutcome::TransportFailure { .. }));
+    assert!(!server.await??, "the live client retried the failed response");
+    Ok(())
 }
