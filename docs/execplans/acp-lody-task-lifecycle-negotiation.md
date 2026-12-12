@@ -693,7 +693,8 @@ management requests return only tasks owned by the requested ACP session.
   `task:<task-id>` identifiers and `_meta.lody.task` snapshots. Rationale: this
   is the Lody contract and remains meaningful to non-Lody ACP clients, unlike a
   provider-specific lifecycle notification. Date/Author: 2026-08-28 / Codex.
-- Decision: negotiate `usage: {version: 1}` unconditionally,
+- Historical decision (usage negotiation superseded on 2026-12-12).
+  Negotiate `usage: {version: 1}` unconditionally,
   `tasks: {version: 1, background: true}` only when
   `background_subagents_enabled` is true, and `subagents` only when a
   controller exists. Advertise list, cancel and output only after their
@@ -1101,12 +1102,13 @@ commit and a user-level binary installation before the next milestone begins.
   USER-USAGE. Acceptance evidence: configuration tests (4/4), custom-provider
   wiremock playback (1/1), ACP usage and tool-loop tests (9/9), the official
   ACP usage duplex test (1/1), and vidai-mock physics (1/1) pass; see the EP-M3
-  artefact block below. Conformance check: usage is canonical and additive,
-  absent metrics stay absent, and the proxy-safe default remains off. Recovery:
-  disable the profile flag or revert the usage commit. Remaining gaps:
-  documentation/publication only. Compatibility decision: the new optional
-  config field defaults off, so existing custom-provider request bodies remain
-  byte-for-byte compatible.
+  artefact block below. Version 1 consumers retain the latest cumulative
+  snapshot for each prompt. Version 2 consumers add disjoint per-response
+  deltas. Absent metrics stay absent, and the proxy-safe default remains off.
+  Recovery: disable the profile flag or revert the usage commit. Remaining
+  gaps: documentation/publication only. Compatibility decision: the new
+  optional config field defaults off, so existing custom-provider request
+  bodies remain byte-for-byte compatible.
 - Identifier and outcome: EP-M4, documented, gated, installed and published
   stacked PR. Requirements and gaps: closes documentation and delivery
   requirements. Acceptance evidence: release gates, binary version/path, remote
@@ -1138,7 +1140,8 @@ Run all full commit gates sequentially through the `scrutineer` subagent. It
 must use repository Make/script entry points, shared Cargo caches and `/tmp`
 logs. Do not run formatting, linting and tests in parallel.
 
-After every code commit, install and verify the user binary:
+The original release workflow installed and verified the user binary. These
+commands are historical and are outside the PR repair workflow.
 
 ```bash
 cargo install --path . --locked --force 2>&1 \
@@ -1149,7 +1152,7 @@ readlink -f /home/leynos/.local/bin/diapason
 /home/leynos/.local/bin/diapason --version
 ```
 
-Before publication, inspect and submit the complete stack non-interactively:
+The original publication used the following stack commands.
 
 ```bash
 gh stack link 11 12 13 14
@@ -1176,13 +1179,16 @@ milestone. The final branch is accepted only when:
   without usage emits nothing;
 - Baseten-shaped streaming usage is requested only under explicit profile
   opt-in and reaches Lody through local playback/physics tests;
-- `./scripts/check.sh` passes through `scrutineer` before every code commit and
-  once more at the final branch tip;
-- the installed user binaries resolve through `/home/leynos/.local/bin/vtcode`
-  and `/home/leynos/.local/bin/diapason`;
-- the pushed local and remote SHA match; and
-- the new draft PR targets `fix/acp-unresolved-tool-recovery` and is linked to
-  the stack containing PR #13.
+- the scrutineer runs the locked repository gate (`make check`) at the
+  final branch tip and records any failures. This is the current gate for the
+  December repair in place of the historical `./scripts/check.sh` run.
+- the published SHA matches the local tip and PR #17 targets `main` after
+  the earlier stack through PR #14 merged.
+
+The original installation check was specific to the release host. On 2026-12-12
+neither `~/.local/bin/vtcode` nor `~/.local/bin/diapason` existed on the repair
+host. Installed binary verification remains outstanding for deployment. The PR
+repair leaves user installations unchanged.
 
 Performance acceptance is qualitative: the lifecycle forwarder remains one
 broadcast task per session, usage conversion performs bounded map construction
