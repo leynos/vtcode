@@ -142,7 +142,7 @@ pub struct SafetyCheckResult {
 }
 
 /// Configuration for the safety gateway
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SafetyGatewayConfig {
     /// Maximum tool calls per turn. Set to `0` to disable the cap.
     pub max_per_turn: usize,
@@ -183,10 +183,40 @@ impl Default for SafetyGatewayConfig {
 /// Rate limiter state (shared across async contexts)
 #[derive(Debug, Default)]
 struct RateLimiterState {
+    receipts: std::collections::HashMap<ToolInvocationId, GatewayReceipt>,
     calls_per_second: std::collections::VecDeque<Instant>,
     calls_per_minute: std::collections::VecDeque<Instant>,
     current_turn_count: usize,
     session_count: usize,
+}
+
+/// Borrowed inputs checked at reservation and again at dispatch.
+#[derive(Clone, Copy)]
+pub(crate) struct SafetyRequest<'a> {
+    pub(crate) ctx: &'a SafetyContext,
+    pub(crate) tool_name: &'a str,
+    pub(crate) args: &'a Value,
+}
+
+/// A rate slot reserved by an earlier validation of one exact invocation.
+#[derive(Debug)]
+struct GatewayReceipt {
+    session_id: String,
+    trust_level: SafetyTrustLevel,
+    tool_name: String,
+    args: Value,
+    config: SafetyGatewayConfig,
+}
+
+impl GatewayReceipt {
+    fn matches(&self, request: SafetyRequest<'_>, config: &SafetyGatewayConfig) -> bool {
+        let SafetyRequest { ctx, tool_name, args } = request;
+        self.session_id == ctx.session_id
+            && self.trust_level == ctx.trust_level
+            && self.tool_name == tool_name
+            && self.args == *args
+            && self.config == *config
+    }
 }
 
 /// Unified Safety Gateway
@@ -479,6 +509,7 @@ impl SafetyGateway {
     pub fn start_turn(&self) {
         let mut state = self.rate_state.lock();
         state.current_turn_count = 0;
+        state.receipts.clear();
         state.calls_per_second.clear();
         state.calls_per_minute.clear();
     }
@@ -490,6 +521,7 @@ impl SafetyGateway {
         let mut state = self.rate_state.lock();
         state.current_turn_count = 0;
         state.session_count = 0;
+        state.receipts.clear();
         state.calls_per_second.clear();
         state.calls_per_minute.clear();
     }
@@ -582,6 +614,40 @@ impl SafetyGateway {
         args: &Value,
         invocation_id: Option<ToolInvocationId>,
     ) -> SafetyCheckResult {
+        self.check_and_record_inner(SafetyRequest { ctx, tool_name, args }, invocation_id, true)
+            .await
+    }
+
+    /// Consume a one-time rate reservation for the same invocation. An absent,
+    /// stale or mismatched receipt falls back to a fresh atomic gateway check.
+    /// Non-rate policy is always evaluated again against the live gateway.
+    pub(crate) async fn check_for_dispatch_with_id(
+        &self,
+        request: SafetyRequest<'_>,
+        invocation_id: ToolInvocationId,
+    ) -> SafetyCheckResult {
+        let SafetyRequest { ctx, tool_name, args } = request;
+        let receipt = self.rate_state.lock().receipts.remove(&invocation_id);
+        let current_config = self.config.read().clone();
+        if receipt
+            .as_ref()
+            .is_some_and(|receipt| receipt.matches(request, &current_config))
+        {
+            let decision = self
+                .evaluate_non_rate_decision(ctx, tool_name, args, &invocation_id.short())
+                .await;
+            return SafetyCheckResult { decision, retry_after: None, violation: None };
+        }
+        self.check_and_record_inner(request, Some(invocation_id), false).await
+    }
+
+    async fn check_and_record_inner(
+        &self,
+        request: SafetyRequest<'_>,
+        invocation_id: Option<ToolInvocationId>,
+        issue_receipt: bool,
+    ) -> SafetyCheckResult {
+        let SafetyRequest { ctx, tool_name, args } = request;
         let inv_id = invocation_id.map(|id| id.short()).unwrap_or_else(|| "unknown".to_string());
         tracing::trace!(
             invocation_id = %inv_id,
@@ -589,6 +655,7 @@ impl SafetyGateway {
             "SafetyGateway: checking and recording safety"
         );
 
+        let receipt_config = self.config.read().clone();
         let decision = self.evaluate_non_rate_decision(ctx, tool_name, args, &inv_id).await;
 
         if decision.is_denied() {
@@ -600,6 +667,18 @@ impl SafetyGateway {
         match self.check_rate_limits_locked(&mut state, now) {
             Ok(()) => {
                 self.record_execution_locked(&mut state, now);
+                if issue_receipt && let Some(id) = invocation_id {
+                    state.receipts.insert(
+                        id,
+                        GatewayReceipt {
+                            session_id: ctx.session_id.clone(),
+                            trust_level: ctx.trust_level,
+                            tool_name: tool_name.to_string(),
+                            args: args.clone(),
+                            config: receipt_config,
+                        },
+                    );
+                }
                 SafetyCheckResult { decision, retry_after: None, violation: None }
             }
             Err(err) => {
@@ -1078,6 +1157,68 @@ mod tests {
         assert!(third.decision.is_denied());
         assert!(third.retry_after.is_some());
         assert!(matches!(third.violation, Some(SafetyError::RateLimitExceeded { .. })));
+    }
+
+    async fn reserve_read(ctx: &SafetyContext, args: &Value) -> (SafetyGateway, ToolInvocationId) {
+        let gateway = SafetyGateway::with_config(SafetyGatewayConfig {
+            max_per_turn: 1,
+            enforce_rate_limits: false,
+            ..Default::default()
+        });
+        let id = ToolInvocationId::new();
+        let first = gateway.check_and_record_with_id(ctx, "read_file", args, Some(id)).await;
+        assert!(!first.decision.is_denied());
+        (gateway, id)
+    }
+
+    #[tokio::test]
+    async fn exact_dispatch_receipt_uses_one_slot_and_cannot_replay() {
+        let ctx = make_ctx();
+        let args = serde_json::json!({"path":"a"});
+        let (gateway, id) = reserve_read(&ctx, &args).await;
+        let dispatch = gateway
+            .check_for_dispatch_with_id(SafetyRequest { ctx: &ctx, tool_name: "read_file", args: &args }, id)
+            .await;
+        assert!(!dispatch.decision.is_denied());
+        assert_eq!(gateway.get_stats().turn_count, 1);
+        let replay = gateway
+            .check_for_dispatch_with_id(SafetyRequest { ctx: &ctx, tool_name: "read_file", args: &args }, id)
+            .await;
+        assert!(replay.decision.is_denied());
+        assert_eq!(gateway.get_stats().turn_count, 1);
+    }
+
+    #[tokio::test]
+    async fn receipt_mismatch_rechecks_gateway_and_never_reuses_budget() {
+        for changed in 0..4 {
+            let ctx = make_ctx();
+            let args = serde_json::json!({"path":"a"});
+            let (gateway, id) = reserve_read(&ctx, &args).await;
+            let other_ctx = SafetyContext::new("another-session");
+            let (ctx, name, args, id) = match changed {
+                0 => (&ctx, "read_file", serde_json::json!({"path":"b"}), id),
+                1 => (&other_ctx, "read_file", args, id),
+                2 => (&ctx, "write_file", args, id),
+                _ => (&ctx, "read_file", args, ToolInvocationId::new()),
+            };
+            let dispatch = gateway
+                .check_for_dispatch_with_id(SafetyRequest { ctx, tool_name: name, args: &args }, id)
+                .await;
+            assert!(dispatch.decision.is_denied(), "changed dimension {changed}");
+        }
+    }
+
+    #[tokio::test]
+    async fn changed_gateway_config_invalidates_reserved_receipt() {
+        let ctx = make_ctx();
+        let args = serde_json::json!({"path":"a"});
+        let (gateway, id) = reserve_read(&ctx, &args).await;
+        gateway.set_workspace_trust(WorkspaceTrust::Untrusted);
+        let dispatch = gateway
+            .check_for_dispatch_with_id(SafetyRequest { ctx: &ctx, tool_name: "read_file", args: &args }, id)
+            .await;
+        assert!(dispatch.decision.is_denied());
+        assert_eq!(gateway.get_stats().turn_count, 1);
     }
 
     #[tokio::test]

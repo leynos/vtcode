@@ -1,0 +1,239 @@
+//! Private dispatch admission contract. It does not make policy decisions.
+
+use super::{ToolRegistry, execution_kernel};
+use crate::tool_policy::{ToolExecutionDecision, ToolPolicy};
+use crate::tools::invocation::ToolInvocationId;
+use anyhow::{Context, Result, anyhow};
+use serde_json::Value;
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "The legacy adapter only injects these failure modes in tests.")
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PolicyFault {
+    Load,
+    Evaluation,
+    Schema,
+    Timeout,
+}
+
+/// A policy revision reader can fail independently of the legacy gateway.
+/// The adapter reports faults; only the gateway and existing permission flow
+/// can authorize an invocation.
+pub(super) trait PolicyRevisionSource {
+    fn revision(&self) -> std::result::Result<Option<u64>, PolicyFault>;
+}
+
+pub(super) fn policy_revision(source: &impl PolicyRevisionSource) -> Result<Option<u64>> {
+    source
+        .revision()
+        .map_err(|fault| anyhow!("policy {fault:?} fault blocks execution"))
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct AdmissionBinding {
+    pub name: String,
+    pub args: Value,
+    pub invocation_id: String,
+    pub session: String,
+    pub workspace: String,
+    pub policy_generation: Option<u64>,
+    /// Whether the existing one-shot policy preapproval was consumed for this dispatch.
+    pub approval_consumed: bool,
+    pub sandbox_profile: Value,
+}
+
+/// One-shot permission-flow approval, stored until the matching invocation
+/// reaches registry policy evaluation. Persistent grants are held elsewhere.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct ApprovalBinding {
+    pub name: String,
+    pub args: Value,
+    pub invocation_id: String,
+    pub session: String,
+    pub workspace: String,
+    pub policy_generation: Option<u64>,
+    pub sandbox_profile: Value,
+}
+
+/// Issued only after final argument preflight, gateway admission and permission
+/// checks. A value cannot be cloned or consumed for another binding.
+pub(super) struct DispatchAdmission {
+    binding: AdmissionBinding,
+    consumed: bool,
+}
+
+impl DispatchAdmission {
+    pub(super) fn issue(binding: AdmissionBinding) -> Self {
+        Self { binding, consumed: false }
+    }
+
+    pub(super) fn consume(&mut self, current: &AdmissionBinding) -> Result<()> {
+        if self.consumed || self.binding != *current {
+            return Err(anyhow!("dispatch admission is stale, mismatched or already consumed"));
+        }
+        self.consumed = true;
+        Ok(())
+    }
+}
+
+/// Carries the original permission evidence through constraints and middleware.
+pub(super) struct InvocationPermission {
+    pub(super) decision: ToolExecutionDecision,
+    invocation_id: String,
+    generation: Option<u64>,
+    approved: Option<ApprovalBinding>,
+}
+
+impl ToolRegistry {
+    pub(super) async fn check_invocation_permission(
+        &self,
+        tool_name: &str,
+        args: &Value,
+        call_id: Option<&str>,
+    ) -> Result<InvocationPermission> {
+        let generation = policy_revision(self.policy_gateway.as_ref())?;
+        // An approval only discharges a prompt. It never overrides an explicit
+        // current denial, including an action-qualified denial.
+        let qualified_policy_name = crate::tools::tool_intent::action_qualified_policy_name(tool_name, Some(args));
+        let denied = self.policy_gateway.get_tool_policy(tool_name).await == ToolPolicy::Deny
+            || if let Some(qualified) = qualified_policy_name {
+                self.policy_gateway.get_tool_policy(qualified).await == ToolPolicy::Deny
+            } else {
+                false
+            };
+        if denied {
+            return Err(anyhow!("Tool '{tool_name}' denied by current policy"));
+        }
+
+        let invocation_id = call_id.map(ToolInvocationId::from_call_id).unwrap_or_default().to_string();
+        let approved = if let Some(id) = call_id {
+            let binding = self.approval_binding(tool_name, args, id)?;
+            self.policy_gateway.take_preapproved(&binding).await.then_some(binding)
+        } else {
+            None
+        };
+        let decision = if approved.is_some() {
+            ToolExecutionDecision::Allowed
+        } else {
+            self.policy_gateway.should_execute_tool(tool_name).await?
+        };
+        Ok(InvocationPermission { decision, invocation_id, generation, approved })
+    }
+
+    pub(super) async fn admit_final_invocation(
+        &self,
+        tool_name: &str,
+        args: &Value,
+        permission: InvocationPermission,
+    ) -> Result<()> {
+        // The final constrained payload is the only payload eligible for admission.
+        // Recheck schema/path/command preflight even when an earlier stage prepared it.
+        let mut final_validation_args = args.clone();
+        // The constraint layer may add this response-only annotation. It is
+        // not part of the tool schema or the invocation's authority.
+        if let Some(object) = final_validation_args.as_object_mut() {
+            object.remove("_policy_note");
+        }
+        execution_kernel::preflight_validate_resolved_call(self, tool_name, &final_validation_args)
+            .with_context(|| format!("final preflight failed for '{tool_name}'"))?;
+        let invocation_id = permission.invocation_id;
+        if let Some(approved) = &permission.approved {
+            let current = self.approval_binding(tool_name, &final_validation_args, &invocation_id)?;
+            if approved != &current {
+                return Err(anyhow!("final invocation no longer matches the consumed approval"));
+            }
+        }
+        let binding_now = || -> Result<AdmissionBinding> {
+            Ok(AdmissionBinding {
+                name: tool_name.to_owned(),
+                args: args.clone(),
+                invocation_id: invocation_id.clone(),
+                session: self.harness_context_snapshot().session_id,
+                workspace: self.inventory.workspace_root().display().to_string(),
+                policy_generation: policy_revision(self.policy_gateway.as_ref())?,
+                approval_consumed: permission.approved.is_some(),
+                sandbox_profile: serde_json::to_value(self.sandbox_config())
+                    .context("serialize sandbox profile for admission")?,
+            })
+        };
+        // The gateway is authoritative. A missing revision means there is no
+        // reusable policy evidence, so the gateway check is mandatory here.
+        let before = binding_now()?;
+        if before.policy_generation != permission.generation {
+            return Err(anyhow!("policy changed between permission check and dispatch"));
+        }
+        if let Some(error) = self
+            .check_safety_for_request(tool_name, args, Some(invocation_id.clone()))
+            .await
+        {
+            return Err(anyhow!(error.to_string()).context("safety gateway denied final invocation"));
+        }
+        // Never transfer an earlier approval to a different binding, even if
+        // the current gateway would independently allow the changed request.
+        let mut admission = DispatchAdmission::issue(before);
+        admission.consume(&binding_now()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    struct FaultingRevision(PolicyFault);
+    impl PolicyRevisionSource for FaultingRevision {
+        fn revision(&self) -> std::result::Result<Option<u64>, PolicyFault> {
+            Err(self.0)
+        }
+    }
+
+    #[test]
+    fn r6_faults_block_before_dispatch() {
+        for fault in [
+            PolicyFault::Load,
+            PolicyFault::Evaluation,
+            PolicyFault::Schema,
+            PolicyFault::Timeout,
+        ] {
+            assert!(policy_revision(&FaultingRevision(fault)).is_err(), "{fault:?}");
+        }
+    }
+
+    fn binding() -> AdmissionBinding {
+        AdmissionBinding {
+            name: "read_file".into(),
+            args: json!({"path":"a"}),
+            invocation_id: "call-1".into(),
+            session: "session-a".into(),
+            workspace: "/work/a".into(),
+            policy_generation: Some(3),
+            approval_consumed: true,
+            sandbox_profile: json!({"enabled":true}),
+        }
+    }
+
+    #[test]
+    fn admission_binds_every_execution_dimension_and_is_single_use() {
+        let expected = binding();
+        let mutations: [fn(&mut AdmissionBinding); 8] = [
+            |b| b.name = "write_file".into(),
+            |b| b.args = json!({"path":"b"}),
+            |b| b.invocation_id = "call-2".into(),
+            |b| b.session = "session-b".into(),
+            |b| b.workspace = "/work/b".into(),
+            |b| b.policy_generation = Some(4),
+            |b| b.approval_consumed = false,
+            |b| b.sandbox_profile = json!({"enabled":false}),
+        ];
+        for mutate in mutations {
+            let mut changed = expected.clone();
+            mutate(&mut changed);
+            assert!(DispatchAdmission::issue(expected.clone()).consume(&changed).is_err());
+        }
+        let mut admitted = DispatchAdmission::issue(expected.clone());
+        assert!(admitted.consume(&expected).is_ok());
+        assert!(admitted.consume(&expected).is_err());
+    }
+}

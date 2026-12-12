@@ -755,7 +755,6 @@ async fn prevalidated_exec_mode_settles_noninteractive_run() -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn prepared_heredoc_keeps_canonical_source_through_dispatch() -> Result<()> {
     let temp_dir = TempDir::new()?;
@@ -1380,10 +1379,8 @@ async fn public_execution_rejects_hidden_file_helper_even_when_prevalidated() ->
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
 
-    // The prevalidated flag is a performance hint (skip re-preflight) and is
-    // independent of dispatch authority. The direct model-public entry must
-    // still refuse model-hidden file helpers even with prevalidated=true, so
-    // a stray prevalidated flag can never widen the public surface.
+    // The legacy-named helper no longer skips preflight. Model dispatch still
+    // rejects hidden file helpers regardless of caller intent.
     let err = registry
         .execute_public_tool_ref_prevalidated(
             tools::READ_FILE,
@@ -2192,17 +2189,19 @@ async fn timeout_errors_are_structured_and_track_failures() -> Result<()> {
     policy.retry_multiplier = 1.0;
 
     let request = ToolExecutionRequest::new(SLOW_TIMEOUT_TOOL_NAME, json!({})).with_policy(policy);
-    let outcome = registry.execute_public_tool_request(request).await;
+    let outcome = registry.execute_harness_tool_request(request).await;
 
     assert!(!outcome.is_success());
-    assert_eq!(outcome.attempts, 5);
+    // Dispatch started, so a timeout cannot rule out side effects.
+    assert_eq!(outcome.attempts, 1);
 
     let error = outcome.result.expect_err("timeout outcome should include error");
     assert_eq!(error.tool_name, SLOW_TIMEOUT_TOOL_NAME);
+    assert_eq!(error.dispatch_effect, error::DispatchEffect::UnknownAfterDispatch);
     assert!(matches!(error.error_type, ToolErrorType::Timeout));
     assert_eq!(error.category, ErrorCategory::Timeout);
     assert!(error.is_recoverable);
-    assert!(error.retry_after_ms.is_some());
+    assert_eq!(error.retry_after_ms, None);
     assert!(error.message.contains("exceeded the standard timeout ceiling"));
     assert_eq!(error.debug_context.as_ref().and_then(|ctx| ctx.surface.as_deref()), Some("tool_registry"));
 
@@ -2218,7 +2217,7 @@ async fn timeout_errors_are_structured_and_track_failures() -> Result<()> {
         .get(&ToolTimeoutCategory::Default)
         .map(|tracker| tracker.consecutive_failures)
         .unwrap_or(0);
-    assert_eq!(consecutive_failures, 5);
+    assert_eq!(consecutive_failures, 1);
 
     Ok(())
 }
@@ -2258,3 +2257,5 @@ async fn code_search_executes_with_policy_capped_max_results() -> Result<()> {
     assert_eq!(response["results"].as_array().map(Vec::len), Some(1));
     Ok(())
 }
+
+mod dispatch_admission;

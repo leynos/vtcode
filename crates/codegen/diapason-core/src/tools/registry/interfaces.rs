@@ -45,8 +45,8 @@ pub trait ToolSecurity: Send + Sync {
     /// Set the policy for a specific tool.
     async fn set_tool_policy(&self, tool_name: &str, policy: ToolPolicy) -> Result<()>;
 
-    /// Mark a tool as pre-approved for a single execution.
-    async fn mark_tool_preapproved(&self, tool_name: &str);
+    /// Record an existing edge approval for one exact invocation.
+    async fn mark_tool_preapproved_for(&self, tool_name: &str, args: &Value, call_id: &str) -> Result<()>;
 
     /// Enable full-auto mode with an allowlist of tools.
     async fn enable_full_auto_permission(&self, allowed_tools: &[String]);

@@ -15,7 +15,7 @@ use crate::zed::connection::ConnectionHandle;
 use anyhow::Result;
 use diapason_core::config::constants::tools;
 use diapason_core::llm::provider::MessageRole;
-use diapason_core::tools::registry::{ExecutionPolicySnapshot, ToolExecutionRequest, ToolRegistry};
+use diapason_core::tools::registry::{ExecutionPolicySnapshot, ToolRegistry};
 use diapason_core::utils::ansi_parser::strip_ansi;
 use serde_json::{Value, json};
 use tracing::warn;
@@ -67,7 +67,7 @@ impl ZedAgent {
         registry: &ToolRegistry,
         invocation: LocalToolInvocation<'_>,
     ) -> ToolExecutionReport {
-        let execution = self.execute_local_tool_with_registry(registry, invocation);
+        let execution = Box::pin(self.execute_local_tool_with_registry(registry, invocation));
         if !diapason_core::subagents::is_subagent_tool(invocation.tool_name) {
             return execution.await;
         }
@@ -119,11 +119,8 @@ impl ZedAgent {
             Ok(prepared) => prepared,
             Err(error) => return ToolExecutionReport::failure(invocation.tool_name, &error.to_string()),
         };
-        let policy = ExecutionPolicySnapshot::default()
-            .with_invocation_id(Some(invocation.call_id.to_string()))
-            .with_prevalidated(prepared.already_preflighted);
-        let request = ToolExecutionRequest::new(prepared.canonical_name, prepared.effective_args).with_policy(policy);
-        let outcome = registry.execute_public_tool_request(request).await;
+        let policy = ExecutionPolicySnapshot::default().with_invocation_id(Some(invocation.call_id.to_string()));
+        let outcome = registry.execute_prepared_public_tool_request(&prepared, policy).await;
         match outcome.result {
             Ok(output) => {
                 let content = self.render_local_tool_content(invocation.tool_name, &output);

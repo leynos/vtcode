@@ -393,7 +393,7 @@ pub(crate) async fn initialize_session(
         tool_registry.metrics_collector(),
     ));
     tool_registry.set_shared_circuit_breaker(circuit_breaker.clone());
-    let shared_safety_gateway = tool_registry.safety_gateway();
+    let safety_validator = ToolCallSafetyValidator::with_gateway(tool_registry.safety_gateway(), parent_session_id);
 
     Ok(SessionState {
         session_bootstrap,
@@ -408,7 +408,7 @@ pub(crate) async fn initialize_session(
             tool_permission_cache,
             permissions_state,
             approval_recorder,
-            safety_validator: Arc::new(ToolCallSafetyValidator::with_gateway(shared_safety_gateway)),
+            safety_validator: Arc::new(safety_validator),
             circuit_breaker: circuit_breaker.clone(),
             tool_health_tracker: Arc::new(diapason_core::tools::health::ToolHealthTracker::new(50)),
             rate_limiter: Arc::new(diapason_core::tools::adaptive_rate_limiter::AdaptiveRateLimiter::default()),

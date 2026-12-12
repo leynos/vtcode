@@ -294,19 +294,20 @@ impl ToolRegistry {
         std::sync::Arc::clone(&self.safety_gateway)
     }
 
-    async fn check_safety_for_request(
+    pub(super) async fn check_safety_for_request(
         &self,
         tool_name: &str,
         args: &Value,
         invocation_id: Option<String>,
     ) -> Option<ToolExecutionError> {
         let context = SafetyContext::new(self.harness_context_snapshot().session_id);
-        let invocation_id = invocation_id
-            .and_then(|id| ToolInvocationId::parse(&id).ok())
-            .unwrap_or_default();
+        let invocation_id = invocation_id.map(|id| ToolInvocationId::from_call_id(&id)).unwrap_or_default();
         let safety_result = self
             .safety_gateway
-            .check_and_record_with_id(&context, tool_name, args, Some(invocation_id))
+            .check_for_dispatch_with_id(
+                crate::tools::safety_gateway::SafetyRequest { ctx: &context, tool_name, args },
+                invocation_id,
+            )
             .await;
 
         match safety_result.decision {
@@ -327,6 +328,14 @@ impl ToolRegistry {
         Box::pin(self.execute_tool_request_internal(request))
     }
 
+    /// Harness-owned raw request. Model-originated callers use the public route.
+    pub fn execute_harness_tool_request(
+        &self,
+        request: ToolExecutionRequest,
+    ) -> impl Future<Output = ToolExecutionOutcome> + '_ {
+        Box::pin(self.execute_tool_request_internal(request.for_harness()))
+    }
+
     pub async fn execute_prepared_public_tool_request(
         &self,
         prepared: &PreparedToolCall,
@@ -334,11 +343,8 @@ impl ToolRegistry {
     ) -> ToolExecutionOutcome {
         let request = ToolExecutionRequest::new(prepared.canonical_name.clone(), prepared.effective_args.clone())
             .with_canonical_builtin(prepared.canonical_builtin.as_deref().cloned())
-            .with_policy(
-                policy
-                    .with_prevalidated(prepared.already_preflighted)
-                    .with_safety_prevalidated(false),
-            );
+            .with_policy(policy)
+            .for_harness();
         self.execute_tool_request_internal(request).await
     }
 
@@ -385,38 +391,14 @@ impl ToolRegistry {
         let mut last_error: Option<ToolExecutionError> = None;
 
         while attempt_index < max_attempts {
-            if !policy.safety_prevalidated
-                && let Some(safety_error) = self
-                    .check_safety_for_request(tool_name, &request.args, policy.invocation_id.clone())
-                    .await
-            {
-                let decorated = safety_error
-                    .with_tool_call_context(tool_name, &request.args)
-                    .with_attempt(attempt_index + 1)
-                    .with_surface("tool_registry");
-                if let Some(terminal) = Self::classify_and_step(
-                    decorated,
-                    &retry_policy,
-                    tool_name,
-                    &mut attempt_index,
-                    max_attempts,
-                    &mut last_error,
-                )
-                .await
-                {
-                    return ToolExecutionOutcome::failure(tool_name, attempt_index + 1, terminal);
-                }
-                continue;
-            }
-
             let result = self
                 .execute_public_tool_ref_dispatch(
                     tool_name,
                     &request.args,
                     request.canonical_builtin.as_ref(),
-                    policy.prevalidated,
-                    execution_kernel::DispatchMode::Harness,
+                    request.dispatch_mode,
                     policy.exec_settlement_mode,
+                    policy.invocation_id.as_deref(),
                 )
                 .await;
 
@@ -621,22 +603,23 @@ impl ToolRegistry {
 
     /// Execute a model-originated tool call through the public routing assembly.
     pub async fn execute_public_tool_ref(&self, name: &str, args: &Value) -> Result<Value> {
-        self.execute_public_tool_ref_internal(name, args, false).await
+        self.execute_public_tool_ref_internal_with_mode(name, args, ExecSettlementMode::Manual)
+            .await
     }
 
     /// Reference-taking version of execute_tool to avoid cloning by callers
     /// that already have access to an existing `Value`.
     pub async fn execute_tool_ref(&self, name: &str, args: &Value) -> Result<Value> {
-        self.execute_tool_ref_internal(name, args, None, false, ExecSettlementMode::Manual)
+        self.execute_tool_ref_internal(name, args, None, ExecSettlementMode::Manual, None)
             .await
     }
 
     /// Reference-taking execution entrypoint for calls that were already preflight-validated.
     ///
-    /// This avoids re-running argument/schema/path/command preflight in hot paths
-    /// where validation already happened in the runloop.
+    /// The legacy name is retained for callers; the registry validates the final
+    /// invocation again before dispatch.
     pub async fn execute_tool_ref_prevalidated(&self, name: &str, args: &Value) -> Result<Value> {
-        self.execute_tool_ref_internal(name, args, None, true, ExecSettlementMode::Manual)
+        self.execute_tool_ref_internal(name, args, None, ExecSettlementMode::Manual, None)
             .await
     }
 
@@ -653,7 +636,7 @@ impl ToolRegistry {
         args: &Value,
         exec_settlement_mode: ExecSettlementMode,
     ) -> Result<Value> {
-        self.execute_public_tool_ref_internal_with_mode(name, args, true, exec_settlement_mode)
+        self.execute_public_tool_ref_internal_with_mode(name, args, exec_settlement_mode)
             .await
     }
 
@@ -669,21 +652,9 @@ impl ToolRegistry {
             prepared.canonical_name.as_str(),
             &prepared.effective_args,
             prepared.canonical_builtin.as_deref(),
-            prepared.already_preflighted,
             execution_kernel::DispatchMode::Harness,
             exec_settlement_mode,
-        )
-        .await
-    }
-
-    async fn execute_public_tool_ref_internal(&self, name: &str, args: &Value, prevalidated: bool) -> Result<Value> {
-        self.execute_public_tool_ref_dispatch(
-            name,
-            args,
             None,
-            prevalidated,
-            execution_kernel::DispatchMode::ModelPublic,
-            ExecSettlementMode::Manual,
         )
         .await
     }
@@ -692,37 +663,31 @@ impl ToolRegistry {
         &self,
         name: &str,
         args: &Value,
-        prevalidated: bool,
         exec_settlement_mode: ExecSettlementMode,
     ) -> Result<Value> {
         self.execute_public_tool_ref_dispatch(
             name,
             args,
             None,
-            prevalidated,
             execution_kernel::DispatchMode::ModelPublic,
             exec_settlement_mode,
+            None,
         )
         .await
     }
 
     /// Core public-routing execution entrypoint.
     ///
-    /// `dispatch_mode` is the authority to fall back to internal (model-hidden)
-    /// tool registrations and is fully independent of `prevalidated` (a pure
-    /// performance flag that skips re-running preflight). Only callers that went
-    /// through the harness admission gate (`admit_public_tool_call`) pass
-    /// [`execution_kernel::DispatchMode::Harness`]; direct model-originated entry always passes
-    /// [`execution_kernel::DispatchMode::ModelPublic`], so a stray `prevalidated=true` can never by
-    /// itself widen the dispatchable surface.
+    /// `dispatch_mode` is the authority to reach allowlisted model-hidden tools.
+    /// Final preflight and gateway checks run independently of caller preparation.
     async fn execute_public_tool_ref_dispatch(
         &self,
         name: &str,
         args: &Value,
         canonical_builtin: Option<&diapason_application::BuiltinInvocation>,
-        prevalidated: bool,
         dispatch_mode: execution_kernel::DispatchMode,
         exec_settlement_mode: ExecSettlementMode,
+        invocation_id: Option<&str>,
     ) -> Result<Value> {
         let routed_name = execution_kernel::resolve_dispatch_target(self, name, dispatch_mode)
             .map_err(|err| anyhow!(err.to_string()))?;
@@ -744,8 +709,8 @@ impl ToolRegistry {
             routed_name.as_str(),
             effective_args.as_ref().unwrap_or(args),
             canonical_builtin,
-            prevalidated,
             exec_settlement_mode,
+            invocation_id,
         )
         .await
     }
@@ -756,8 +721,8 @@ impl ToolRegistry {
         name: &str,
         args: &Value,
         canonical_builtin: Option<&diapason_application::BuiltinInvocation>,
-        prevalidated: bool,
         exec_settlement_mode: ExecSettlementMode,
+        invocation_id: Option<&str>,
     ) -> Result<Value> {
         // PERFORMANCE OPTIMIZATION: Use memory pool for string allocations if enabled
         let _pool_guard = if self.optimization_config.memory_pool.enabled {
@@ -916,39 +881,23 @@ impl ToolRegistry {
             }
         };
 
-        // Classify the tool intent once and reuse it for the read-only
-        // classification and the planning-workflow enforcement below, instead
-        // of recomputing it on every tool call.
-        let intent = crate::tools::tool_intent::classify_tool_intent(&tool_name, args);
-        let readonly_classification = if prevalidated {
-            #[cfg(debug_assertions)]
-            {
-                if let Err(err) = execution_kernel::preflight_validate_resolved_call(self, &tool_name, args)
-                    && !agent_execution::is_planning_active_denial(&err.to_string())
-                {
-                    debug_assert!(false, "prevalidated execution received invalid call for '{tool_name}': {err}");
-                }
-            }
-            !intent.mutating
-        } else {
-            match execution_kernel::preflight_validate_resolved_call(self, &tool_name, args) {
-                Ok(outcome) => outcome.readonly_classification,
-                Err(err) => {
-                    let err_msg = err.to_string();
-                    record_failure(
-                        tool_name_owned.clone(),
-                        false,
-                        None,
-                        args_for_recording.clone(),
-                        err_msg,
-                        None,
-                        None,
-                        None,
-                        None,
-                        false,
-                    );
-                    return Err(err);
-                }
+        let readonly_classification = match execution_kernel::preflight_validate_resolved_call(self, &tool_name, args) {
+            Ok(outcome) => outcome.readonly_classification,
+            Err(err) => {
+                let err_msg = err.to_string();
+                record_failure(
+                    tool_name_owned.clone(),
+                    false,
+                    None,
+                    args_for_recording.clone(),
+                    err_msg,
+                    None,
+                    None,
+                    None,
+                    None,
+                    false,
+                );
+                return Err(err);
             }
         };
 
@@ -956,9 +905,7 @@ impl ToolRegistry {
             trace!(tool = %tool_name, "Validation classified tool as read-only");
         }
 
-        // Defence-in-depth: prevalidated fast path skips full preflight, but planning workflow
-        // mutating-tool enforcement remains a hard safety invariant. Reuse the already-computed
-        // `intent` so we don't reclassify on the hot path.
+        let intent = crate::tools::tool_intent::classify_tool_intent(&tool_name, args);
         if self.is_planning_active() && !self.is_planning_active_allowed_with_intent(&tool_name, args, &intent) {
             let error_msg = agent_execution::planning_workflow_denial_message(&display_name);
             record_failure(
@@ -1283,14 +1230,8 @@ impl ToolRegistry {
                 .context("tool denied by full-auto allowlist"));
         }
 
-        let skip_policy_prompt = self.policy_gateway.take_preapproved(&tool_name).await;
-
-        let decision = if skip_policy_prompt {
-            ToolExecutionDecision::Allowed
-        } else {
-            self.policy_gateway.should_execute_tool(&tool_name).await?
-        };
-
+        let permission = self.check_invocation_permission(&tool_name, args, invocation_id).await?;
+        let decision = &permission.decision;
         if !decision.is_allowed() {
             let error_msg = match decision {
                 ToolExecutionDecision::DeniedWithFeedback(feedback) => {
@@ -1583,6 +1524,8 @@ impl ToolRegistry {
                 return Err(anyhow!(error_msg).context("tool denied by middleware"));
             }
         }
+
+        self.admit_final_invocation(&tool_name, &args, permission).await?;
 
         let exec_future = async {
             if is_mcp_tool {

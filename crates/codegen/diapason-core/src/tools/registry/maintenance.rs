@@ -89,6 +89,7 @@ impl ToolRegistry {
                         "Failed to seed default policy from tool metadata"
                     );
                 } else {
+                    self.policy_gateway.note_policy_change();
                     seeded += 1;
                 }
             }

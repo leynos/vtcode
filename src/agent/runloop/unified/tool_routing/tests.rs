@@ -831,8 +831,8 @@ async fn active_agent_auto_rule_enters_classifier_review() {
             safety_approval_justification: None,
             harness_emitter: None,
         },
-        tools::UNIFIED_EXEC,
-        Some(&json!({"action": "run", "command": "echo hi"})),
+        tools::EXEC_COMMAND,
+        Some(&json!({"cmd": "echo hi"})),
     )
     .await
     .expect("permission flow");
@@ -946,6 +946,24 @@ async fn subagent_local_permissions_restrict_global_direct_allow() {
 }
 
 #[tokio::test]
+async fn invocation_approval_requires_call_id_and_accepts_bound_call() {
+    let temp_dir = tempfile::TempDir::new().expect("temp dir");
+    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let args = json!({"query": "needle"});
+    let missing_id = super::ApprovalInput {
+        name: tools::CODE_SEARCH,
+        args: Some(&args),
+        call_id: None,
+    };
+    let denied = super::approve_tool_permission_no_cache(&registry, missing_id, None).await;
+    assert_eq!(denied, ToolPermissionFlow::Denied);
+
+    let bound = super::ApprovalInput { call_id: Some("call_search_1"), ..missing_id };
+    let approved = super::approve_tool_permission_no_cache(&registry, bound, None).await;
+    assert_eq!(approved, ToolPermissionFlow::Approved { updated_args: None });
+}
+
+#[tokio::test]
 async fn active_agent_ask_allows_skip_confirmations_auto_approval() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
@@ -961,7 +979,7 @@ async fn active_agent_ask_allows_skip_confirmations_auto_approval() {
         ..AgentPermissionsConfig::new(PermissionDefault::Allow)
     };
 
-    let flow = ensure_tool_permission(
+    let flow = super::ensure_tool_permission_with_call_id(
         ToolPermissionsContext {
             tool_registry: &registry,
             renderer: &mut renderer,
@@ -987,8 +1005,10 @@ async fn active_agent_ask_allows_skip_confirmations_auto_approval() {
             safety_approval_justification: None,
             harness_emitter: None,
         },
-        tools::UNIFIED_FILE,
-        Some(&json!({"action": "write", "path": "docs/guide.md", "content": "hello"})),
+        tools::WRITE_FILE,
+        Some(&json!({"path": "docs/guide.md", "content": "hello"})),
+        Some("call_agent_write"),
+        None,
     )
     .await
     .expect("permission flow");
@@ -1036,8 +1056,8 @@ async fn skip_confirmations_auto_approves_without_active_agent_policy() {
             safety_approval_justification: None,
             harness_emitter: None,
         },
-        tools::UNIFIED_FILE,
-        Some(&json!({"action": "write", "path": "docs/guide.md", "content": "hello"})),
+        tools::WRITE_FILE,
+        Some(&json!({"path": "docs/guide.md", "content": "hello"})),
     )
     .await
     .expect("permission flow");
@@ -1132,8 +1152,8 @@ async fn skip_confirmations_bypasses_active_agent_ask_default() {
             safety_approval_justification: None,
             harness_emitter: None,
         },
-        tools::UNIFIED_FILE,
-        Some(&json!({"action": "write", "path": "docs/guide.md", "content": "hello"})),
+        tools::WRITE_FILE,
+        Some(&json!({"path": "docs/guide.md", "content": "hello"})),
     )
     .await
     .expect("permission flow");
@@ -1286,8 +1306,8 @@ async fn active_agent_allow_default_allows_builtin_file_mutations() {
             safety_approval_justification: None,
             harness_emitter: None,
         },
-        tools::UNIFIED_FILE,
-        Some(&json!({"action": "write", "path": "notes.md", "content": "hello"})),
+        tools::WRITE_FILE,
+        Some(&json!({"path": "notes.md", "content": "hello"})),
     )
     .await
     .expect("permission flow");
@@ -1523,7 +1543,7 @@ async fn matching_deny_rule_denies_without_classifier_review() {
 async fn full_auto_active_agent_ask_routes_to_auto_review_without_prompt() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
-    registry.enable_full_auto_permission(&[tools::UNIFIED_EXEC.to_string()]).await;
+    registry.enable_full_auto_permission(&[tools::EXEC_COMMAND.to_string()]).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
@@ -1569,8 +1589,8 @@ async fn full_auto_active_agent_ask_routes_to_auto_review_without_prompt() {
             safety_approval_justification: None,
             harness_emitter: None,
         },
-        tools::UNIFIED_EXEC,
-        Some(&json!({"action": "run", "command": "echo hi"})),
+        tools::EXEC_COMMAND,
+        Some(&json!({"cmd": "echo hi"})),
     )
     .await
     .expect("permission flow");

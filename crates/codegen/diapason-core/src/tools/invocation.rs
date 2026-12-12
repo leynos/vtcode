@@ -6,6 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::fmt;
 use std::time::Instant;
 use uuid::Uuid;
@@ -41,6 +42,19 @@ impl ToolInvocationId {
         Uuid::parse_str(s).map(Self)
     }
 
+    /// Stable identity for a provider call ID that is not already a UUID.
+    /// Domain separation prevents accidental overlap with unrelated hashes.
+    #[must_use]
+    pub fn from_call_id(call_id: &str) -> Self {
+        if let Ok(id) = Self::parse(call_id) {
+            return id;
+        }
+        let digest = Sha256::digest([b"diapason-tool-call-id:v1:".as_slice(), call_id.as_bytes()].concat());
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&digest[..16]);
+        Self(Uuid::from_bytes(bytes))
+    }
+
     /// Get the underlying UUID.
     #[inline]
     pub fn as_uuid(&self) -> &Uuid {
@@ -57,6 +71,19 @@ impl ToolInvocationId {
     #[inline]
     pub fn short(&self) -> String {
         self.0.hyphenated().to_string()[..8].to_string()
+    }
+}
+
+#[cfg(test)]
+mod call_id_tests {
+    use super::ToolInvocationId;
+
+    #[test]
+    fn non_uuid_call_ids_are_stable_and_distinct() {
+        let first = ToolInvocationId::from_call_id("call_abc");
+        assert_eq!(first, ToolInvocationId::from_call_id("call_abc"));
+        assert_ne!(first, ToolInvocationId::from_call_id("call_def"));
+        assert_eq!(first, ToolInvocationId::parse(&first.to_string()).expect("canonical id"));
     }
 }
 

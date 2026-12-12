@@ -232,7 +232,7 @@ impl ZedAgent {
         // approved or announced as in progress; otherwise a cancelled call
         // would still execute and only be noticed after completion.
         refresh_cancellation_after_re_admission(&mut authorization, &context.invocation.session.cancellation);
-        self.mark_local_tool_preapproved(context, resolved, &authorization).await;
+        self.mark_local_tool_preapproved(context, resolved, &mut authorization).await;
         self.send_tool_call_in_progress(context, resolved, &authorization).await?;
         Ok(authorization)
     }
@@ -290,7 +290,7 @@ impl ZedAgent {
         &self,
         context: &ToolExecutionContext<'_>,
         resolved: &ResolvedToolCall<'_>,
-        authorization: &ToolAuthorization,
+        authorization: &mut ToolAuthorization,
     ) {
         let is_authorized_local_call = matches!(resolved.descriptor, Some(ToolDescriptor::Local))
             && authorization.effective_args.is_some()
@@ -300,7 +300,17 @@ impl ZedAgent {
             // ACP has already completed (or explicitly bypassed) its permission
             // flow. Authorize exactly this execution in the core registry so a
             // local `prompt` policy does not fail closed a second time.
-            context.local_tool_registry.mark_tool_preapproved(resolved.tool_name).await;
+            if let Some(args) = authorization.effective_args.as_ref()
+                && let Err(error) = context
+                    .local_tool_registry
+                    .mark_tool_preapproved_for(resolved.tool_name, args, &resolved.call_id.to_string())
+                    .await
+            {
+                authorization.permission_override = Some(ToolExecutionReport::failure(
+                    resolved.tool_name,
+                    &format!("Invocation approval binding failed: {error}"),
+                ));
+            }
         }
     }
 }

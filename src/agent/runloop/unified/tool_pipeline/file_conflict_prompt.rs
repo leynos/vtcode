@@ -61,7 +61,6 @@ pub(super) async fn resolve_file_conflict_status<S>(
     harness_emitter: Option<HarnessEventEmitter>,
     vt_cfg: Option<&DiapasonConfig>,
     max_tool_retries: usize,
-    safety_prevalidated: bool,
     show_live_pty_preview: bool,
 ) -> Result<ToolExecutionStatus>
 where
@@ -85,7 +84,6 @@ where
         harness_emitter,
         vt_cfg,
         max_tool_retries,
-        safety_prevalidated,
         show_live_pty_preview,
     )
     .await
@@ -114,7 +112,6 @@ async fn resolve_file_conflict_status_inner<S>(
     harness_emitter: Option<HarnessEventEmitter>,
     vt_cfg: Option<&DiapasonConfig>,
     max_tool_retries: usize,
-    safety_prevalidated: bool,
     show_live_pty_preview: bool,
 ) -> Result<ToolExecutionStatus>
 where
@@ -179,7 +176,6 @@ where
                     vt_cfg,
                     max_tool_retries,
                     ExecSettlementMode::Manual,
-                    safety_prevalidated,
                     show_live_pty_preview,
                 )
                 .await;
@@ -484,7 +480,6 @@ mod tests {
             None,
             None,
             0,
-            false,
             true,
         )
         .await?;
@@ -534,7 +529,6 @@ mod tests {
             None,
             None,
             0,
-            false,
             true,
         )
         .await?;
@@ -585,7 +579,6 @@ mod tests {
             None,
             None,
             0,
-            false,
             true,
         )
         .await?;
@@ -639,7 +632,6 @@ mod tests {
             None,
             None,
             0,
-            false,
             true,
         )
         .await?;

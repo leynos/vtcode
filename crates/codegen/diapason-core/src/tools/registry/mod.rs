@@ -1,5 +1,6 @@
 //! Tool registry and function declarations
 
+mod admission;
 mod approval_recorder;
 mod assembly;
 mod availability_facade;

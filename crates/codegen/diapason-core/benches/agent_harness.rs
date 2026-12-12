@@ -19,7 +19,7 @@ use criterion::{BatchSize, BenchmarkId, Criterion};
 use diapason_core::config::types::CapabilityLevel;
 use diapason_core::config::{ToolDocumentationMode, ToolProfile};
 use diapason_core::core::agent::harness_kernel::{
-    HarnessRequestPlanInput, PreparedToolBatch, PreparedToolCall, build_harness_request_plan,
+    HarnessRequestPlanInput, PreparedToolBatch, build_harness_request_plan,
 };
 use diapason_core::llm::provider::{Message, ToolChoice, ToolDefinition};
 use diapason_core::prompts::{FewShotExample, FewShotStore, resolve_system_prompt_layers, sort_tool_definitions};
@@ -126,20 +126,9 @@ fn request_plan_benchmark(c: &mut Criterion) {
 }
 
 fn prepared_batch_planning_benchmark(c: &mut Criterion) {
-    let calls: Vec<PreparedToolCall> = (0..48)
-        .map(|index| {
-            let readonly = index % 5 != 0;
-            PreparedToolCall::new(
-                format!("tool_{index}"),
-                readonly,
-                readonly,
-                serde_json::json!({ "path": format!("src/file_{index}.rs") }),
-            )
-        })
-        .collect();
-
+    let parallelizable: Vec<bool> = (0..48).map(|index| index % 5 != 0).collect();
     let _benchmark = c.bench_function("agent_harness_prepared_batch_plan", |b| {
-        b.iter(|| black_box(PreparedToolBatch::plan(calls.clone(), true)))
+        b.iter(|| black_box(PreparedToolBatch::plan_layout(parallelizable.iter().copied(), true)))
     });
 }
 
