@@ -187,7 +187,9 @@ impl OpenAIProvider {
             let continuation = self.websocket_continuation_snapshot();
             let prepared = prepare_websocket_event(&payload, continuation.as_ref(), false)?;
 
-            match send_websocket_event(session, &prepared.event).await {
+            // Only generation requests count. Warmups set generate=false.
+            let exchange = send_websocket_event(session, &prepared.event);
+            match diapason_telemetry::observe_provider_websocket(exchange).await {
                 Ok(response_json) => {
                     let parsed = self.parse_openai_responses_response(response_json.clone(), request.model.clone())?;
                     self.update_websocket_continuation(&response_json, request, &prepared, &self.model);

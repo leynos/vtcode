@@ -74,13 +74,16 @@ fails. This includes a second send after a credential refresh. Reading the body
 and decoding stream events remain part of the logical call. The attempt
 duration uses `diapason.operation.duration` with `kind=provider.attempt`. A
 transport failure and an unsuccessful HTTP status set a classified error
-without including the URL, headers or response text. This coverage excludes
-WebSocket and third-party SDK transports.
+without including the URL, headers or response text. For OpenAI Responses over
+WebSockets, each generation request runs from send through the terminal event
+or failure. A repeat generation or HTTP fallback shares the same attempt
+sequence. Handshakes, keepalives and warmups with `generate=false` do not
+count. Third-party SDK transports remain outside this coverage.
 
 `diapason.retry.count` distinguishes `layer=provider` for additional sends
 within a call and `layer=agent` for a scheduled outer task backoff. A sampled
 exec call carries a local `diapason.agent.attempt.id`. Each logical call has
-its own `diapason.operation.id`. HTTP child spans carry a fresh
+its own `diapason.operation.id`. Provider child spans carry a fresh
 `diapason.attempt.id` and a one-based `diapason.attempt.index`. These IDs never
 become metric labels or stand in for external task identities.
 
