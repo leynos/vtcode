@@ -37,11 +37,12 @@ seconds and shutdown at five seconds. Keep failed trials. Stop after two hours
 of unattended benchmark time or eight active hours including allocator
 investigation and implementation, whichever binds first.
 
-Use a [dedicated scope](../../scripts/acp-replay/README.md#guard-a-linux-replay-trial)
+Use a
+[dedicated scope](../../scripts/acp-replay/README.md#guard-a-linux-replay-trial)
 and `--guarded` to apply the launch and pressure limits to each trial. Monitor
-the cumulative time budget separately across trials. Retain partial records
-on a rejected launch. The first guard check recorded load 8.79 and stopped
-before provider launch.
+the cumulative time budget separately across trials. Retain partial records on
+a rejected launch. The first guard check recorded load 8.79 and stopped before
+provider launch.
 
 Start at one process, then ten, then fifty. Use five fresh pairs per density in
 alternating order, starting with the control. Compare default Tokio workers
