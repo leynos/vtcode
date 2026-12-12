@@ -26,10 +26,11 @@
 
 ## Patch safety in brief
 
-`read_file` returns a whole-file `content_hash` alongside the text, whenever
-the content can be certified against the bytes on disk. Truncated responses,
-unsaved buffer content that diverges from disk, and append-only output that
-grows mid-read return no hash rather than one the model could not rely on.
+`read_file` returns a whole-file `content_hash` when it can verify the returned
+text against the file on disk. A ranged read can include both `truncated: true`
+and a hash. Check for `content_hash` directly. The reader omits it if the
+returned window differs from disk or the file grows during the read.
+
 Passing a returned hash back to `apply_patch` as `expected_content_hash` makes
 the edit conditional on the file still being the version the model read. The
 recorded read result also retains its content kind, encoding, truncation
