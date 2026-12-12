@@ -11,6 +11,24 @@ pub(super) const SOURCE: u8 = 12;
 pub(super) const PARSE: u8 = 13;
 pub(super) const FAULT: u8 = 14;
 pub(super) const REPORT: u8 = 15;
+pub(super) const DECLARED: u8 = 16;
+pub(super) const INVALID: u8 = 17;
+
+fn check_manifest(reader: impl Read) -> u8 {
+    use diapason_policy::manifest::{MAX_MANIFEST_BYTES, Manifest};
+    let mut bytes = Vec::new();
+    let Ok(limit) = u64::try_from(MAX_MANIFEST_BYTES.saturating_add(1)) else {
+        return FAULT;
+    };
+    if reader.take(limit).read_to_end(&mut bytes).is_err() {
+        return SOURCE;
+    }
+    if Manifest::parse(&bytes).is_ok() {
+        DECLARED
+    } else {
+        INVALID
+    }
+}
 
 #[cfg(target_os = "linux")]
 fn restrict() -> bool {
@@ -100,6 +118,7 @@ pub(super) fn run(mode: &str) -> u8 {
         return FAULT;
     }
     match mode {
+        "--manifest-worker" => check_manifest(io::stdin().lock()),
         "--legacy-worker" => crate::legacy::compare(io::stdin().lock(), io::stdout().lock()).map_or(FAULT, |()| REPORT),
         "--parse" => analyse(io::stdin().lock(), io::stdout().lock()),
         "--evaluate" => policy(io::stdin().lock()).unwrap_or(FAULT),

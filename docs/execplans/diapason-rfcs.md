@@ -223,6 +223,9 @@ inconclusive allocator results.
   regressions caught renderer imports and dependencies, native notification
   selection and a default browser bridge. The policy gate and 13 workflow
   validation tests passed. Graph checks do not imply target compilation.
+- [x] (2026-12-12 09:25Z) M1 added offline policy manifest checks. All 93
+      policy tests
+  passed. Filesystem discovery and activation remain open under 3.1.1.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries

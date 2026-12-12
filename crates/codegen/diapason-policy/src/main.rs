@@ -106,6 +106,19 @@ fn probe() -> Result<&'static str, &'static str> {
 fn main() -> ExitCode {
     if let Some(mode) = std::env::args_os().nth(1) {
         #[cfg(target_os = "linux")]
+        if mode == "--check-manifest" {
+            let result = supervise("--manifest-worker", Stdio::inherit(), Stdio::null(), 100);
+            let message = match result {
+                Ok(worker::DECLARED) => "declarations_valid",
+                Ok(worker::INVALID) => "fault:manifest",
+                Ok(worker::SOURCE) => "fault:source",
+                Ok(_) => "fault:worker",
+                Err(reason) => reason,
+            };
+            println!("{message}");
+            return ExitCode::from(if result == Ok(worker::DECLARED) { 2 } else { 1 });
+        }
+        #[cfg(target_os = "linux")]
         if mode == "--compare-legacy" {
             let result = compare_legacy();
             println!("{}", result.as_deref().unwrap_or_else(|fault| *fault));
