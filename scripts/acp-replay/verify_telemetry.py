@@ -155,6 +155,13 @@ def trial(binary: Path, server, provider, mode: str) -> None:
             check=False,
         )
         if mode in {"failed", "stream_failure"}:
+            if (
+                b"\x1b" in result.stderr
+                or b"PROVIDER_ERROR_CANARY" not in result.stderr
+            ):
+                raise RuntimeError("expected a plain provider diagnostic on stderr")
+            if mode == "failed" and result.stdout:
+                raise RuntimeError("failed ask wrote output")
             if result.returncode == 0:
                 raise RuntimeError("failed provider invocation unexpectedly succeeded")
         elif result.returncode or not result.stdout.strip():
@@ -171,11 +178,6 @@ def trial(binary: Path, server, provider, mode: str) -> None:
                 raise RuntimeError("missing diagnostic record or acknowledgement")
         if mode in {"stream", "stream_failure"}:
             check_transcript(result.stdout, workspace, failed=mode == "stream_failure")
-            if (
-                mode == "stream_failure"
-                and b"PROVIDER_ERROR_CANARY" not in result.stderr
-            ):
-                raise RuntimeError("unexpected failure before provider response")
             if set(routes) != {"/v1/logs", "/v1/metrics", "/v1/traces"}:
                 raise RuntimeError(f"missing stream signals: {routes!r}")
             records = dict(server.records)
