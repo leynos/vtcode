@@ -77,7 +77,7 @@ async fn custom_responses_acp_retries_quota_then_streams_reasoning_text_and_usag
     let usage = ext_notifications(&run.notifications, "lody/session/usage_update");
     assert_eq!(usage.len(), 1);
     assert_eq!(usage[0]["usage"]["inputTokens"], 13);
-    assert_eq!(usage[0]["usage"]["outputTokens"], 5);
+    assert_eq!(usage[0]["usage"]["outputTokens"], 7, "v1 includes the two reasoning tokens");
     assert_eq!(usage[0]["usage"]["reasoningOutputTokens"], 2);
 }
 

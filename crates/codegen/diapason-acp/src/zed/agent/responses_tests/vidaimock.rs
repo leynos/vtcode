@@ -211,7 +211,7 @@ async fn vidaimock_custom_responses_crosses_acp_with_paced_output_and_usage() {
     let usage = ext_notifications(&run.notifications, "lody/session/usage_update");
     assert_eq!(usage.len(), 1, "Responses terminal usage must reach ACP");
     assert_eq!(usage[0]["usage"]["inputTokens"], 13);
-    assert_eq!(usage[0]["usage"]["outputTokens"], 5);
+    assert_eq!(usage[0]["usage"]["outputTokens"], 7, "v1 includes the two reasoning tokens");
     assert_eq!(usage[0]["usage"]["reasoningOutputTokens"], 2);
 }
 
