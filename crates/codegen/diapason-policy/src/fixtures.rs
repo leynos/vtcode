@@ -1,12 +1,18 @@
 //! Offline fixture replay in a worker with no authority to activate policy.
 mod profile;
 use crate::worker;
+use diapason_policy::discovery::{Candidates, Root};
+use diapason_policy::manifest::Manifest;
 use diapason_policy::source::Source;
 use diapason_policy::{Decision, Effect, EffectId, Profiles, UnitResult, reduce_units};
 use regorus::{Engine, Value};
 use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
+use std::io::Read;
+use std::num::NonZeroU64;
+use std::os::fd::AsFd;
 use std::process::Stdio;
 
 #[derive(Deserialize)]
@@ -17,7 +23,7 @@ struct Fixture {
     expected: serde_json::Value,
 }
 
-pub(super) fn check(path: &OsStr) -> Result<&'static str, &'static str> {
+pub(super) fn check(path: &OsStr, whole_root: bool) -> Result<&'static str, &'static str> {
     let directory = openat2(
         CWD,
         path,
@@ -26,6 +32,22 @@ pub(super) fn check(path: &OsStr) -> Result<&'static str, &'static str> {
         ResolveFlags::NO_SYMLINKS,
     )
     .map_err(|_error| "fault:source")?;
+    if whole_root {
+        // Offline input has no delegated power. Never infer ownership from a manifest.
+        let candidates =
+            Candidates::discover(&[Root::User(NonZeroU64::MIN, directory.as_fd())]).map_err(|_error| "fault:source")?;
+        let sources = candidates.catalogue().sources();
+        if sources.is_empty() {
+            return Err("fault:source");
+        }
+        for source in sources {
+            let snapshot = sealed_snapshot(source)?;
+            if crate::supervise("--snapshot-worker", snapshot.into(), Stdio::null(), 500)? != worker::CHECKED {
+                return Err("fault:fixtures");
+            }
+        }
+        return Ok("root_fixtures_valid");
+    }
     match crate::supervise("--fixture-worker", directory.into(), Stdio::null(), 500)? {
         worker::CHECKED => Ok("fixtures_valid"),
         _ => Err("fault:fixtures"),
@@ -34,7 +56,42 @@ pub(super) fn check(path: &OsStr) -> Result<&'static str, &'static str> {
 
 pub(super) fn run() -> Option<u8> {
     let source = Source::load(std::io::stdin()).ok()?;
-    let manifest = source.manifest();
+    evaluate(source.manifest(), source.files())
+}
+
+// The worker gets only one retained unit. A changed directory can neither
+// substitute new modules after pin resolution nor expose sibling data.
+fn sealed_snapshot(source: &Source) -> Result<std::fs::File, &'static str> {
+    let mut file = crate::evidence_file()?;
+    let texts = source
+        .files()
+        .iter()
+        .map(|(path, bytes)| std::str::from_utf8(bytes).map(|text| (path, text)))
+        .collect::<Result<BTreeMap<_, _>, _>>()
+        .map_err(|_error| "fault:source")?;
+    serde_json::to_writer(&mut file, &texts).map_err(|_error| "fault:worker")?;
+    crate::seal(file)
+}
+
+pub(super) fn run_snapshot() -> Option<u8> {
+    // At most 1 MiB of unit content, with up to six JSON escape bytes
+    // per source byte and space for the declared relative paths.
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    let length = std::io::stdin().take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    if length as u64 > LIMIT {
+        return None;
+    }
+    let texts: BTreeMap<String, String> = serde_json::from_slice(&bytes).ok()?;
+    let files = texts
+        .into_iter()
+        .map(|(name, text)| (name, text.into_bytes()))
+        .collect::<BTreeMap<_, _>>();
+    let manifest = Manifest::parse(files.get("manifest.json")?).ok()?;
+    evaluate(&manifest, &files)
+}
+
+fn evaluate(manifest: &Manifest, files: &BTreeMap<String, Vec<u8>>) -> Option<u8> {
     if manifest.fixtures().is_empty() {
         return None;
     }
@@ -43,7 +100,7 @@ pub(super) fn run() -> Option<u8> {
     engine.set_strict_builtin_errors(true);
     engine.set_gather_prints(true);
     for path in manifest.modules() {
-        let module = std::str::from_utf8(source.files().get(path)?).ok()?;
+        let module = std::str::from_utf8(files.get(path)?).ok()?;
         let _package = engine.add_policy(path.clone(), module.to_owned()).ok()?;
     }
     if !engine.get_modules().iter().all(|module| profile::accepts(module)) {
@@ -62,13 +119,13 @@ pub(super) fn run() -> Option<u8> {
     }
     let mut private = serde_json::Map::new();
     for path in manifest.data_files() {
-        let data = serde_json::from_slice(source.files().get(path)?).ok()?;
+        let data = serde_json::from_slice(files.get(path)?).ok()?;
         let _previous = private.insert(path.clone(), data);
     }
     engine.add_data_json(&serde_json::json!({"private":private}).to_string()).ok()?;
     let rule = format!("data.{}.result", manifest.namespace());
     for path in manifest.fixtures() {
-        let fixture = serde_json::from_slice(source.files().get(path)?).ok()?;
+        let fixture = serde_json::from_slice(files.get(path)?).ok()?;
         replay(&mut engine, &rule, fixture)?;
     }
     Some(worker::CHECKED)
