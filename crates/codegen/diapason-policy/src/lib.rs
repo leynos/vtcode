@@ -15,6 +15,8 @@ pub mod source;
 #[cfg(target_os = "linux")]
 mod strict_json;
 mod units;
+#[cfg(target_os = "linux")]
+pub mod worktree;
 pub use units::{UnitResult, reduce_units};
 
 pub use precedence::Decision;
