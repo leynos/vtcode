@@ -1,0 +1,283 @@
+"""Bounded Linux ACP replay using isolated workspaces and a loopback provider."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import signal
+import tempfile
+import time
+from pathlib import Path
+
+from provider import Provider, local_provider
+
+
+def process_sample(pid: int) -> dict:
+    """Report process measurements separately from child and cgroup totals."""
+    proc = Path("/proc") / str(pid)
+    fields = (proc / "stat").read_text().rsplit(")", 1)[1].split()
+    result = {
+        "threads": int(fields[17]),
+        "cpu_ticks": int(fields[11]) + int(fields[12]),
+        "ticks_per_second": os.sysconf("SC_CLK_TCK"),
+        "minor_faults": int(fields[7]),
+        "major_faults": int(fields[9]),
+    }
+    try:
+        rollup = (proc / "smaps_rollup").read_text()
+    except OSError as error:
+        result["smaps_unavailable"] = error.errno
+    else:
+        for line in rollup.splitlines():
+            key, _, value = line.partition(":")
+            if key in {"Rss", "Pss", "Private_Clean", "Private_Dirty"}:
+                result[key.lower() + "_kib"] = int(value.split()[0])
+    return result
+
+
+def validate_turn(updates: list[dict], first: bool) -> None:
+    """Require the exact fixture transcript regardless of text chunk boundaries."""
+    text = []
+    tools = []
+    for update in updates:
+        kind = update["sessionUpdate"]
+        if kind == "agent_message_chunk":
+            text.append(update["content"]["text"])
+        elif kind in {"tool_call", "tool_call_update"}:
+            if text:
+                raise RuntimeError("tool event after answer")
+            tools.append(update)
+    if "".join(text) != "Based on the tool results, here is the answer. ":
+        raise RuntimeError("missing or corrupted fixture answer")
+    if not first and not tools:
+        return
+    if not first or len(tools) != 3:
+        raise RuntimeError("unexpected fixture tool count")
+    call, progress, done = tools
+    if not (
+        call["sessionUpdate"] == "tool_call"
+        and call["title"] == "List files"
+        and call["rawInput"] == {}
+        and call["toolCallId"] == progress["toolCallId"] == done["toolCallId"]
+        and progress["status"] == "in_progress"
+        and done["status"] == "completed"
+        and done["rawOutput"]["status"] == "success"
+        and done["locations"] == [{"path": "fixture.txt"}]
+    ):
+        raise RuntimeError("invalid fixture listing")
+
+
+class Client:
+    """One outstanding request and a bounded stream of ordered notifications."""
+
+    def __init__(self, process: asyncio.subprocess.Process, output, start: int):
+        self.process = process
+        self.output = output
+        self.start = start
+        self.sequence = 0
+        self.updates = []
+
+    def record(self, kind: str, **values) -> None:
+        event = {"elapsed_ns": time.monotonic_ns() - self.start, "kind": kind, **values}
+        self.output.write(json.dumps(event) + "\n")
+        self.output.flush()
+
+    async def send(self, message: dict) -> None:
+        data = json.dumps({"jsonrpc": "2.0", **message}).encode() + b"\n"
+        self.process.stdin.write(data)
+        await self.process.stdin.drain()
+
+    async def fixture_permission(self, message: dict, session: str | None) -> None:
+        params = message.get("params", {})
+        tool = params.get("toolCall", {})
+        options = [
+            option["optionId"]
+            for option in params.get("options", [])
+            if option.get("kind") == "allow_once"
+        ]
+        if not (
+            session
+            and message["method"] == "session/request_permission"
+            and params.get("sessionId") == session
+            and tool.get("title") == "List files"
+            and tool.get("kind") == "search"
+            and tool.get("status") == "pending"
+            and tool.get("rawInput") == {}
+            and len(options) == 1
+        ):
+            raise RuntimeError("unexpected client capability request")
+        self.record("fixture_listing", call=tool["toolCallId"])
+        await self.send(
+            {
+                "id": message["id"],
+                "result": {"outcome": {"outcome": "selected", "optionId": options[0]}},
+            }
+        )
+
+    async def call(
+        self, method: str, params: dict, *, pause: float = 0, cancel: bool = False
+    ) -> dict:
+        self.updates.clear()
+        self.sequence += 1
+        request = self.sequence
+        self.record("request", method=method, request=request)
+        async with asyncio.timeout(30):
+            await self.send({"id": request, "method": method, "params": params})
+            if cancel:
+                # Exercise the control path even when the client is not reading.
+                await asyncio.sleep(0.025)
+                self.record("cancel", request=request)
+                await self.send(
+                    {
+                        "method": "session/cancel",
+                        "params": {"sessionId": params["sessionId"]},
+                    }
+                )
+            if pause:
+                await asyncio.sleep(pause)
+            received = 0
+            for _ in range(10000):
+                line = await self.process.stdout.readline()
+                if not line:
+                    raise RuntimeError("ACP stream closed before response")
+                received += len(line)
+                if received > 16 * 1024 * 1024:
+                    raise RuntimeError("ACP response exceeded byte budget")
+                message = json.loads(line)
+                if message.get("jsonrpc") != "2.0":
+                    raise RuntimeError("unexpected output on ACP stdout")
+                self.record("received", message=message, size=len(line))
+                if "method" in message:
+                    if message["method"] == "session/update":
+                        update = message["params"]
+                        if (
+                            "sessionId" in params
+                            and update.get("sessionId") != params["sessionId"]
+                        ):
+                            raise RuntimeError("notification for another session")
+                        self.updates.append(update["update"])
+                    if "id" in message:
+                        await self.fixture_permission(message, params.get("sessionId"))
+                    continue
+                if message.get("id") != request or "error" in message:
+                    raise RuntimeError(f"ACP {method} failed or returned the wrong ID")
+                return message["result"]
+        raise RuntimeError("ACP response exceeded event budget")
+
+    async def exercise(self, workspace: Path, idle: bool, pause: float, cancel: bool):
+        await self.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+        session = await self.call(
+            "session/new", {"cwd": str(workspace), "mcpServers": []}
+        )
+        for turn, text in enumerate(
+            ("Reply with a short greeting.", "Repeat the greeting.")
+        ):
+            result = await self.call(
+                "session/prompt",
+                {
+                    "sessionId": session["sessionId"],
+                    "prompt": [{"type": "text", "text": text}],
+                },
+                pause=pause,
+                cancel=cancel and turn == 0,
+            )
+            completed = time.monotonic()
+            expected = "cancelled" if cancel and turn == 0 else "end_turn"
+            if result.get("stopReason") != expected:
+                raise RuntimeError("ACP turn did not complete")
+            if expected == "end_turn":
+                validate_turn(self.updates, first=turn == 0 or cancel)
+            for delay in (0, 1, 5, 30, 60) if idle and not turn else (0,):
+                await asyncio.sleep(max(0, completed + delay - time.monotonic()))
+                self.record(
+                    "sample", turn=turn, delay=delay, **process_sample(self.process.pid)
+                )
+
+
+async def run_agent(binary: Path, provider: Provider, output: Path, args):
+    with tempfile.TemporaryDirectory() as directory, output.open("x") as evidence:
+        root = Path(directory)
+        workspace = root / "workspace"
+        workspace.mkdir()
+        (workspace / "fixture.txt").write_text("Synthetic ACP replay fixture.\n")
+        env = {
+            "HOME": directory,
+            "PATH": os.defpath,
+            "OPENAI_API_KEY": "offline-fixture",
+            "OPENAI_BASE_URL": provider.base_url,
+            "NO_PROXY": "127.0.0.1,localhost",
+            "HTTPS_PROXY": "http://127.0.0.1:1",
+            "HTTP_PROXY": "http://127.0.0.1:1",
+            "NO_COLOR": "1",
+        }
+        if args.workers:
+            env["TOKIO_WORKER_THREADS"] = str(args.workers)
+        start = time.monotonic_ns()
+        process = await asyncio.create_subprocess_exec(
+            str(binary),
+            "--provider",
+            "openai",
+            "--model",
+            "gpt-4",
+            "-c",
+            "acp.enabled=true",
+            "-c",
+            "acp.zed.enabled=true",
+            "acp",
+            "standard",
+            cwd=workspace,
+            env=env,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+            limit=1024 * 1024,
+            start_new_session=True,
+        )
+        client = Client(process, evidence, start)
+        try:
+            await client.exercise(workspace, args.idle, args.pause, args.cancel)
+            process.stdin.close()
+            async with asyncio.timeout(5):
+                if await process.wait() != 0:
+                    raise RuntimeError("unclean ACP exit")
+            client.record("complete")
+        finally:
+            if process.returncode is None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                async with asyncio.timeout(5):
+                    await process.communicate()
+
+
+async def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--agents", type=int, choices=[1, 10, 50], default=1)
+    parser.add_argument("--workers", type=int, choices=[1, 2])
+    parser.add_argument("--cancel", action="store_true")
+    parser.add_argument("--idle", action="store_true")
+    parser.add_argument("--pause", type=float, default=0)
+    args = parser.parse_args()
+    if not 0 <= args.pause <= 10:
+        parser.error("reader pause must be between 0 and 10 seconds")
+    args.output.mkdir(mode=0o700)
+    with local_provider() as provider:
+        async with asyncio.TaskGroup() as group:
+            for index in range(args.agents):
+                group.create_task(
+                    run_agent(
+                        args.binary.resolve(strict=True),
+                        provider,
+                        args.output / f"agent-{index}.jsonl",
+                        args,
+                    )
+                )
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

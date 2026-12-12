@@ -60,6 +60,13 @@ inconclusive allocator results.
   dependency trees matched the requested feature states. Both default and
   enabled binary Clippy checks passed. Runtime tests and pairing remain open.
 - [ ] M3. Deliver headless sessions and the WebMCP feature matrix.
+- [x] (2026-12-12 01:17Z) M4 replay control. The pre-fix server hung after
+  the second turn on EOF. After awaiting input closure, ten and then fifty
+  isolated one-worker processes completed both turns. A separate two-worker
+  trial cancelled during a 250 ms reader pause and recovered. Ten Python tests
+  passed against VidaiMock 0.4.0. The host denied access to smaps_rollup. These
+  debug runs establish correctness only. The preceding startup and feature
+  tests passed in both configurations (16 default, 23 enabled).
 - [ ] M4. Qualify forwarding budgets and cancellation under load.
 - [ ] M5. Run the paired allocator experiment and record the decision.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
