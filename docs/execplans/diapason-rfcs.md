@@ -54,6 +54,9 @@ inconclusive allocator results.
 - [x] (2026-12-12 00:42Z) Verified trunk c800fb384 and adopted the branch.
 - [x] (2026-12-12 00:47Z) M1 prototype. Eight focused tests passed after
   four failing subprocess cases. Regorus builds without default features.
+- [x] (2026-12-12 00:55Z) M1 reduction core. Nineteen policy tests passed.
+  Kani verified four assertions and Verus reported eight checks with no errors.
+  The host still needs to validate modules and construct profile masks.
 - [ ] M1. Qualify policy dependencies, migrate decisions and audit routes.
 - [ ] M2. Export privacy-safe signals and verify collector parity.
 - [ ] M3. Deliver headless sessions and the WebMCP feature matrix.

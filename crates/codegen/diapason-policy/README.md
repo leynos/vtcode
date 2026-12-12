@@ -40,3 +40,27 @@ the runtime. Keep legacy authority during shadow evaluation.
 See the
 [shell policy roadmap](../../../docs/project/diapason-shell-policy-roadmap.md)
 for the remaining feasibility and migration gates.
+
+## Decision reduction
+
+The library accepts host-validated findings over one request's reachable
+effects. The caller must verify delegation, provenance and coverage of all
+required units before constructing grants. Each profile bit identifies a
+concrete sandbox configuration in a single host catalogue of up to 64 entries.
+Intersect the sets of profiles that satisfy each restriction. A constraint that
+no available profile can enforce has an empty mask and blocks dispatch. The
+reducer cannot check an OS adapter's enforcement claims.
+
+An unknown ID, duplicate effect, missing graph, evaluator fault or more than
+10,000 effects produces a fault. Denials override grants. Uncovered, opaque and
+explicitly reviewable effects retain their identifiers for review. Eligibility
+still requires final checks, reservation and a bound dispatch token. This
+interface has no token issuer.
+
+Run `scripts/check-policy-proofs.sh` with Kani 0.67.0 installed. The script
+checks the Kani version through rust-prover-tools and invokes the pinned Verus
+toolchain. Set `DIAPASON_VERUS_DIR` to reuse a verified installation. Kani
+checks the production precedence function over all boolean inputs and 64-bit
+masks. Verus checks the abstract intersection laws and the effect of adding
+restrictions. Neither proof covers the conversion of external modules to
+findings, OS enforcement, approval binding or the shell analyser.
