@@ -36,7 +36,8 @@ of unattended benchmark time or eight active hours including allocator
 investigation and implementation, whichever binds first.
 
 Start at one process, then ten, then fifty. Use five fresh pairs per density in
-AB, BA, AB, BA, AB order. Compare default Tokio workers with one and two
+alternating order, starting with the control. Compare default Tokio workers
+with one and two
 workers independently using the same allocator. Fix the deployed worker budget
 for allocator runs. Report paired medians and p95 values, absolute differences
 and uncertainty at the run level. Require identical semantic traces, approvals,
