@@ -9,6 +9,31 @@ from scripts.check_dependency_boundary import graph_errors, import_errors
 class DependencyBoundaryTests(unittest.TestCase):
     """Exercise the graph and source rules independently."""
 
+    def test_build_cycles_and_dev_only_edges(self) -> None:
+        """Keep mixed edges visible without following dev-only cycles."""
+        edge = {"pkg": "http", "dep_kinds": [{"kind": "dev"}]}
+        metadata = {
+            "packages": [
+                {"id": "app", "name": "diapason-application"},
+                {"id": "http", "name": "reqwest"},
+            ],
+            "resolve": {
+                "nodes": [
+                    {"id": "app", "deps": [edge]},
+                    {"id": "http", "deps": [{"pkg": "app", "dep_kinds": []}]},
+                ]
+            },
+        }
+        self.assertEqual(graph_errors(metadata), [])
+        edge["dep_kinds"].append({"kind": "build"})
+        self.assertEqual(
+            graph_errors(metadata),
+            [
+                "diapason-application has unapproved direct dependency reqwest",
+                "diapason-application reaches forbidden package reqwest",
+            ],
+        )
+
     def test_graph_rejects_new_direct_edge_and_transitive_adapter(self) -> None:
         """Recognize a forbidden adapter through a permitted package."""
         metadata = {
