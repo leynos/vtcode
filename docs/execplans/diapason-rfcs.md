@@ -235,6 +235,9 @@ inconclusive allocator results.
 - [x] (2026-12-12 09:59Z) M1 added offline unit fixture replay. All 135 policy
       tests
   passed. Activation and auditing unused builtins remain open.
+- [x] (2026-12-12 10:37Z) M1 audited all parsed rules before offline replay.
+  Locked Clippy and 143 tests passed. The initial profile accepts count, min
+  and is_array. Trusted helpers and live activation remain open.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
