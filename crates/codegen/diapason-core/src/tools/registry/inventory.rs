@@ -1,3 +1,5 @@
+//! Registry tool inventory and command-policy wiring for execution routes.
+
 use parking_lot::{Mutex, RwLock};
 use rig::tool::{ToolDyn as RigToolDyn, ToolError as RigToolError, ToolSet as RigToolSet};
 use rig::wasm_compat::WasmBoxedFuture;

@@ -1,3 +1,5 @@
+//! Runtime sandbox regressions for command execution and policy enforcement.
+
 use std::path::{Path, PathBuf};
 
 use serde_json::json;

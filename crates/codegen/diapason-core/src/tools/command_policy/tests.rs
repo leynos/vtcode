@@ -2,6 +2,70 @@
 
 use super::*;
 use crate::config::CommandsConfig;
+use proptest::prelude::*;
+
+fn isolated_glob_evaluator(pattern: &str) -> CommandPolicyEvaluator {
+    let mut config = CommandsConfig::default();
+    config.allow_list.clear();
+    config.allow_regex.clear();
+    config.allow_glob = vec![pattern.to_string()];
+    config.deny_list.clear();
+    config.deny_regex.clear();
+    config.deny_glob.clear();
+    CommandPolicyEvaluator::from_config(&config)
+}
+
+proptest! {
+    #[test]
+    fn shipped_system_denials_survive_static_wrappers(
+        assignments in prop::collection::vec("[A-Z][A-Z0-9]{0,5}=[a-z0-9]{0,8}", 0..3),
+        launcher in prop_oneof![Just(""), Just("env"), Just("nohup"), Just("command"), Just("exec"), Just("time"), Just("nice")],
+        target in prop_oneof![Just("shutdown now"), Just("reboot"), Just("halt"), Just("poweroff"), Just("mkfs.ext4 /dev/sda"), Just("dd of=/dev/sda if=/dev/zero")],
+        qualified in any::<bool>(),
+        chained in any::<bool>(),
+    ) {
+        let mut words = assignments;
+        if !launcher.is_empty() {
+            words.push(launcher.to_string());
+        }
+        words.push(if qualified { format!("/sbin/{target}") } else { target.to_string() });
+        let command = words.join(" ");
+        let command = if chained { format!("echo ready && {command}") } else { command };
+        let decision = CommandPolicyEvaluator::from_config(&CommandsConfig::default()).decision_text(&command);
+        prop_assert!(matches!(&decision, CommandPolicyDecision::DeniedByRule { .. }), "{command}: {decision:?}");
+    }
+
+    #[test]
+    fn unmatched_command_is_allowed_and_deny_wins_over_allow(
+        suffix in "[a-z]{1,16}",
+    ) {
+        let mut config = CommandsConfig::default();
+        config.allow_list = vec!["blocked".into(), "known".into()];
+        config.allow_regex.clear();
+        config.allow_glob.clear();
+        config.deny_list = vec!["blocked".into()];
+        config.deny_regex.clear();
+        config.deny_glob.clear();
+        let evaluator = CommandPolicyEvaluator::from_config(&config);
+        prop_assert_eq!(evaluator.decision_text(&format!("harmless_{suffix}")), CommandPolicyDecision::AllowedWithoutAllowRuleMatch);
+        prop_assert!(matches!(evaluator.decision_text(&format!("blocked {suffix}")), CommandPolicyDecision::DeniedByRule { .. }));
+    }
+
+    #[test]
+    fn glob_literals_and_wildcards_keep_their_width(
+        literal in "[a-z][a-z0-9]{0,12}",
+        character in "[a-z0-9]",
+    ) {
+        let literal_match = isolated_glob_evaluator(&literal).decision_text(&literal);
+        prop_assert!(matches!(literal_match, CommandPolicyDecision::AllowedByRule { rule: CommandPolicyRule::AllowGlob, .. }));
+        let any_match = isolated_glob_evaluator("*").decision_text(&literal);
+        prop_assert!(matches!(any_match, CommandPolicyDecision::AllowedByRule { rule: CommandPolicyRule::AllowGlob, .. }));
+        let one = isolated_glob_evaluator("a?b");
+        prop_assert!(matches!(one.decision_text(&format!("a{character}b")), CommandPolicyDecision::AllowedByRule { rule: CommandPolicyRule::AllowGlob, .. }));
+        prop_assert_eq!(one.decision_text("ab"), CommandPolicyDecision::AllowedWithoutAllowRuleMatch);
+        prop_assert_eq!(one.decision_text("a00b"), CommandPolicyDecision::AllowedWithoutAllowRuleMatch);
+    }
+}
 
 #[test]
 fn glob_allows_cargo_commands() {
@@ -224,4 +288,32 @@ fn only_exact_gh_version_queries_match_the_shipped_version_rule() {
         let explicit = matches!(evaluator.decision_text(command), CommandPolicyDecision::AllowedByRule { .. });
         assert_eq!(explicit, matches!(command, "gh --version" | "gh version"), "{command}");
     }
+}
+
+#[test]
+fn malformed_shell_source_is_explicitly_denied_without_skipping_raw_rules() {
+    let malformed = "gh --version 'unterminated";
+    let evaluator = CommandPolicyEvaluator::from_config(&CommandsConfig::default());
+    let decision = evaluator.decision_text(malformed);
+    assert_eq!(decision, CommandPolicyDecision::DeniedUnparseableCommand);
+    let message = decision.denial_message("gh").expect("parse denial has a diagnostic");
+    assert!(message.contains("syntax could not be evaluated"));
+    assert!(!message.contains("unterminated"), "diagnostic must not expose command arguments");
+
+    let mut config = CommandsConfig::default();
+    config.deny_list.push("gh --version".into());
+    let evaluator = CommandPolicyEvaluator::from_config(&config);
+    assert!(matches!(evaluator.decision_text(malformed), CommandPolicyDecision::DeniedByRule { .. }));
+}
+
+#[test]
+fn structured_policy_queries_do_not_mutate_permission_cache_or_resolve_programs() {
+    let evaluator = CommandPolicyEvaluator::from_config(&CommandsConfig::default());
+    let command = "gh --version";
+    assert_eq!(evaluator.resolver.lock().expect("resolver").cache_stats(), (0, 0));
+    assert_eq!(evaluator.cache.lock().expect("cache").get(command), None);
+    assert!(evaluator.decision_text(command).is_allowed());
+    assert!(evaluator.decision(&["gh".into(), "--version".into()]).is_allowed());
+    assert_eq!(evaluator.resolver.lock().expect("resolver").cache_stats(), (0, 0));
+    assert_eq!(evaluator.cache.lock().expect("cache").get(command), None);
 }

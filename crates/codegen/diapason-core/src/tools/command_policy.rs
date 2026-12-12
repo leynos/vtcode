@@ -62,6 +62,8 @@ pub enum CommandPolicyDecision {
     AllowedWithoutAllowRuleMatch,
     /// The command text is empty, so there is nothing to evaluate.
     DeniedEmptyCommand,
+    /// Shell syntax could not be normalized, so configured denials cannot be checked safely.
+    DeniedUnparseableCommand,
 }
 
 impl CommandPolicyDecision {
@@ -93,6 +95,7 @@ impl CommandPolicyDecision {
                 format!("blocked by the [commands] {} rule '{pattern}'", rule.config_key())
             }
             Self::DeniedEmptyCommand => "the command is empty".to_string(),
+            Self::DeniedUnparseableCommand => "command syntax could not be evaluated".to_string(),
         };
         let program = program_basename(program);
         Some(format!(
@@ -210,9 +213,16 @@ impl CommandPolicyEvaluator {
             return CommandPolicyDecision::DeniedEmptyCommand;
         }
 
-        // Normalized forms can add denials, but only the raw text can match an
-        // allow rule. This also catches wrapped and chained deny-listed calls.
-        for candidate in deny_candidates(cmd) {
+        // Raw denials take precedence even when parsing fails. Normalized
+        // forms add denials; an incomplete parse cannot silently authorize.
+        if let Some(denial) = self.deny_decision(cmd) {
+            return denial;
+        }
+        let candidates = match deny_candidates(cmd) {
+            Ok(candidates) => candidates,
+            Err(_) => return CommandPolicyDecision::DeniedUnparseableCommand,
+        };
+        for candidate in candidates {
             if let Some(denial) = self.deny_decision(&candidate) {
                 return denial;
             }
@@ -304,6 +314,7 @@ impl CommandPolicyEvaluator {
                 "no allow rule matches; allowed by default".to_string()
             }
             CommandPolicyDecision::DeniedEmptyCommand => "command is empty".to_string(),
+            CommandPolicyDecision::DeniedUnparseableCommand => "command syntax could not be evaluated".to_string(),
         };
 
         // Cache the result
@@ -320,19 +331,19 @@ impl CommandPolicyEvaluator {
 }
 
 /// Candidate forms used solely to find configured denials.
-fn deny_candidates(command: &str) -> Vec<String> {
-    let mut candidates = vec![command.to_string()];
-    if let Ok(commands) = diapason_safety::command_safety::shell_parser::parse_shell_commands(command) {
-        for words in commands {
-            candidates.push(words.join(" "));
-            if let Some(normalized) = normalized_deny_words(&words) {
-                candidates.push(normalized);
-            }
+fn deny_candidates(command: &str) -> Result<Vec<String>, &'static str> {
+    let mut candidates = Vec::new();
+    let commands = diapason_safety::command_safety::shell_parser::parse_shell_commands(command)
+        .map_err(|_| "command syntax could not be evaluated")?;
+    for words in commands {
+        candidates.push(words.join(" "));
+        if let Some(normalized) = normalized_deny_words(&words) {
+            candidates.push(normalized);
         }
     }
     candidates.sort_unstable();
     candidates.dedup();
-    candidates
+    Ok(candidates)
 }
 
 fn normalized_deny_words(words: &[String]) -> Option<String> {

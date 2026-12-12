@@ -1,3 +1,5 @@
+//! PTY integration tests for command sessions and execution policy.
+
 #![allow(
     missing_docs,
     clippy::expect_used,
