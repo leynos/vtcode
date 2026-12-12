@@ -146,7 +146,7 @@ async fn default_public_exec_refuses_unconfirmed_recursive_deletion_without_side
             json!({"cmd": "rm -rf scratch", "confirm": false}),
         ))
         .await;
-    let error = outcome.result.expect_err("unconfirmed recursive deletion must be refused");
+    let error = outcome.error.expect("unconfirmed recursive deletion must be refused");
     assert!(error.message.contains("requires confirm=true"), "{error:?}");
     assert!(scratch.is_dir(), "preflight refusal must leave the directory intact");
     Ok(())
