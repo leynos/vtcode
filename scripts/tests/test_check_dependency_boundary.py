@@ -2,8 +2,9 @@
 
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from scripts.check_dependency_boundary import graph_errors, import_errors
+from scripts.check_dependency_boundary import graph_errors, import_errors, source_errors
 
 
 class DependencyBoundaryTests(unittest.TestCase):
@@ -86,6 +87,23 @@ macro_rules! read_bytes {
             import_errors(source, path),
             [f"src/lib.rs:{line}: forbidden outward import" for line in (3, 4, 5, 9)],
         )
+        for macro in (
+            'macro_rules! open { () => { use std::{fs::read}; let _ = read("x"); }; }',
+            'macro_rules! open { () => { use std as system; let _ = system::fs::read("x"); }; }',
+            "macro_rules! open { () => { use {std::{process::Command}}; }; }",
+        ):
+            with self.subTest(macro=macro):
+                self.assertEqual(
+                    import_errors(macro, path),
+                    ["src/lib.rs:1: forbidden outward import"],
+                )
+        self.assertEqual(
+            import_errors(
+                'macro_rules! ok { () => { log!("std::fs::read", std::fmt::Error); }; }',
+                path,
+            ),
+            [],
+        )
 
     def test_disallow_application_build_scripts(self) -> None:
         """Reject a build target regardless of its custom path."""
@@ -137,6 +155,35 @@ macro_rules! read_bytes {
             ["src/lib.rs:1: forbidden outward import"],
         )
         self.assertEqual(import_errors("// use std::fs::File;", Path("src/lib.rs")), [])
+
+    def test_application_target_scope(self) -> None:
+        """Custom targets and modules outside src remain covered."""
+        with TemporaryDirectory() as directory:
+            crate = Path(directory)
+            source = crate / "adapter.rs"
+            source.write_text("use std::fs;", encoding="utf-8")
+            target = {"name": "example", "src_path": str(source)}
+            self.assertEqual(
+                source_errors(crate, [target]),
+                ["adapter.rs:1: forbidden outward import"],
+            )
+            source.write_text("fn main() {}", encoding="utf-8")
+            self.assertEqual(source_errors(crate, [target]), [])
+            target["src_path"] = str(crate.parent / "external.rs")
+            self.assertEqual(
+                source_errors(crate, [target]),
+                ["example: target outside checked Rust sources"],
+            )
+
+    def test_source_redirection(self) -> None:
+        """Source selection must stay inside the checked crate."""
+        for source in (
+            '#[path = "../adapter.rs"] mod adapter;',
+            '#[cfg_attr(unix, path = "../adapter.rs")] mod adapter;',
+            'include!("../adapter.rs");',
+        ):
+            with self.subTest(source=source):
+                self.assertTrue(import_errors(source, Path("src/lib.rs")))
 
 
 if __name__ == "__main__":

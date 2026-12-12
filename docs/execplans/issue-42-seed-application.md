@@ -71,10 +71,12 @@ python3 -m pip install -r scripts/boundary-requirements.txt
 ```
 
 The source check parses Rust with Tree-sitter. It rejects unparseable files,
-root aliases and wildcard imports of `std` and `tokio`. It checks paths in
-source, including literal paths in macro arguments and definitions. It does not
-expand macros. Cargo metadata identifies build scripts even when they have a
-custom location. The seed allows none.
+root aliases and wildcard imports of `std` and `tokio`. It checks paths in all
+Rust files under the application manifest, including grouped imports and root
+aliases in literal macro bodies. Cargo targets must belong to that set. The
+seed rejects source symlinks, path attributes and source inclusion with
+`include!`. The checker does not expand macros. Cargo metadata identifies build
+scripts even when they have a custom location. The seed allows none.
 
 The boundary invariant is that the application crate has only its approved
 direct dependency and no forbidden adapter in its normal/build dependency

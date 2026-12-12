@@ -113,13 +113,30 @@ def import_errors(source: str, path: Path) -> list[str]:
     try:
         lines = {
             number
-            for number, name in rust_paths(source)
+            for number, name in rust_paths(source, reject_redirects=True)
             if FORBIDDEN_IMPORT.search(name)
             or name in {"std", "std::*", "tokio", "tokio::*"}
         }
-    except ValueError:
-        return [f"{path}: Rust source parse failed"]
+    except ValueError as error:
+        return [f"{path}: {error}"]
     return [f"{path}:{number}: forbidden outward import" for number in sorted(lines)]
+
+
+def source_errors(crate: Path, targets: list[dict]) -> list[str]:
+    """Check all Rust files in the application crate, including custom targets."""
+    errors = []
+    sources = set()
+    for path in sorted(crate.rglob("*")):
+        relative = path.relative_to(crate)
+        if path.is_symlink():
+            errors.append(f"{relative}: application source symlink")
+        elif path.is_file() and path.suffix == ".rs":
+            sources.add(path.resolve())
+            errors.extend(import_errors(path.read_text(encoding="utf-8"), relative))
+    for target in targets:
+        if Path(target["src_path"]).resolve() not in sources:
+            errors.append(f"{target['name']}: target outside checked Rust sources")
+    return errors
 
 
 def main() -> None:
@@ -136,11 +153,10 @@ def main() -> None:
         )
     )
     errors = graph_errors(metadata)
-    source_root = ROOT / "crates/codegen/diapason-application/src"
-    for path in source_root.rglob("*.rs"):
-        errors.extend(
-            import_errors(path.read_text(encoding="utf-8"), path.relative_to(ROOT))
-        )
+    for package in metadata["packages"]:
+        if package["name"] == APPLICATION:
+            crate = Path(package["manifest_path"]).parent
+            errors.extend(source_errors(crate, package["targets"]))
     if errors:
         raise SystemExit("\n".join(errors))
 
