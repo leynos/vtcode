@@ -63,6 +63,8 @@ inconclusive allocator results.
   suite passed all 531 tests, including 73 OTel cases. The ortho_config
   composer uses its JSON and TOML features. Its JSON-only build failed to
   compile the upstream file parser.
+- [x] (2026-12-12 01:55Z) M2 diagnostics. Offline status and doctor
+  passed provider-free command tests including invalid settings and redaction.
 - [ ] M2. Export privacy-safe signals and verify collector parity.
 - [x] (2026-12-12 01:03Z) M3 dependency selection. The four normal
   dependency trees matched the requested feature states. Both default and
