@@ -1,9 +1,9 @@
 # Deliver the hexagonal architecture remediation programme
 
-Status: IN PROGRESS under the user's standing authorization to implement,
-review and merge each issue on green without per-plan approval. Hexagonal
-implementation is ON HOLD while the ACP hardening stack and its tool-surface
-recovery are brought to review equilibrium.
+Implementation and review are in progress. The independent correctness fixes
+and the application boundary seed can proceed alongside the ACP stack. Track
+unrelated review findings in GitHub issues and keep each patch focused on the
+acceptance criteria for its own layer.
 
 ## Purpose / big picture
 
@@ -119,6 +119,11 @@ and use the known-path/Leta fallback; Context Pack MCP handles handoffs.
 - [x] (2026-12-08) Add property-based and bounded-model acceptance requirements
   for admission, recovery and driver-equivalence invariants after CodeRabbit's
   pre-merge review.
+- [x] (2026-12-12) Replay the programme on `c800fb384` after #14 merged.
+  Main already includes the serde_json update and the dependency baseline. The
+  remaining patch contains the plan, debugging record and archive index.
+- [ ] (2026-12-12) Validate the independent read-result and provider capability
+  changes on that base. Keep #21 on #53 and verify its parent before replay.
 - [ ] P1: Land #40 and #41 independently; complete #21 diagnostic/recovery
   criteria.
 - [ ] P2: Seed #42 boundary, then canonical contracts #43, admission #44
@@ -309,10 +314,9 @@ Publish narrow drafts using gh stack and complete issue/plan metadata. Fix CI
 immediately, mark ready with leynos when green, check comenq before queueing to
 avoid duplicates, then record ETA. Dispatch review findings to a journeyman;
 answer every thread with `@coderabbitai`. Reconcile pre-merge tables against
-the current code after inline concerns are settled. Merge as soon as applicable
-nitpicks are addressed and checks are green. Do not demand an endless
-perfection loop. Sync/rebase descendants after each bottom-up merge, checking
-all conflicts and preserving both branches' intent.
+the current code after inline concerns are settled. Record review readiness
+against the exact head. After each authorized merge, reconcile descendants in
+order and verify that both branches' changes survive.
 
 ## RFC alignment (7 December 2026)
 
