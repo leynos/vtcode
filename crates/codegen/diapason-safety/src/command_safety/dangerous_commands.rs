@@ -441,11 +441,11 @@ mod tests {
             option in prop_oneof![Just("force"), Just("recursive"), Just("no-preserve-root")],
             prefix_len in 1_usize..32,
         ) {
-            let prefix = &option[..prefix_len.min(option.len())];
+            let prefix: String = option.chars().take(prefix_len).collect();
             let arg = format!("--{prefix}");
-            prop_assert!(command_might_be_dangerous(&vec!["rm".into(), arg.clone(), "scratch".into()]));
-            prop_assert!(command_might_be_dangerous(&vec!["rm".into(), "-v".into(), arg.clone(), "scratch".into()]));
-            prop_assert!(!command_might_be_dangerous(&vec!["rm".into(), "--".into(), arg]));
+            prop_assert!(command_might_be_dangerous(&["rm".into(), arg.clone(), "scratch".into()]));
+            prop_assert!(command_might_be_dangerous(&["rm".into(), "-v".into(), arg.clone(), "scratch".into()]));
+            prop_assert!(!command_might_be_dangerous(&["rm".into(), "--".into(), arg]));
         }
     }
 
