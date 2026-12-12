@@ -53,13 +53,11 @@ impl InstallSource {
                 source_label: self.label(),
                 display_command: WINDOWS_INSTALL_COMMAND,
                 execution: UpdateExecutionStrategy::PowerShell,
-                prefer_path_relaunch: false,
             },
             Self::Standalone => UpdateAction {
                 source_label: self.label(),
                 display_command: CURL_INSTALL_COMMAND,
                 execution: UpdateExecutionStrategy::Shell,
-                prefer_path_relaunch: false,
             },
             _ => UpdateAction {
                 source_label: self.label(),
@@ -69,7 +67,6 @@ impl InstallSource {
                 } else {
                     UpdateExecutionStrategy::Shell
                 },
-                prefer_path_relaunch: true,
             },
         }
     }
@@ -240,7 +237,6 @@ mod tests {
                 let action = source.update_action_for_os(os);
                 assert_eq!(action.display_command, SOURCE_BUILD_UPDATE_COMMAND, "{} on {os}", source.label());
                 assert_eq!(action.execution, platform.execution, "{} on {os}", source.label());
-                assert!(action.prefer_path_relaunch, "{} on {os}", source.label());
             }
         }
     }

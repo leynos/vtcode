@@ -1,4 +1,3 @@
-use crate::interrupt::CtrlCState;
 use anyhow::{Context, Result, anyhow};
 use diapason_auth::{
     AuthCallbackOutcome, AuthCodeCallbackServer, AuthCredentialsStoreMode, AuthStatus, OAuthCallbackPage,
@@ -18,8 +17,6 @@ use diapason_core::copilot::{
 use std::future::Future;
 use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
-use tokio::sync::Notify;
 
 use crate::browser::{UrlGuardPrompt, open_external_url};
 use crate::codex_app_server::{
@@ -32,7 +29,6 @@ pub(crate) const OPENROUTER_PROVIDER: &str = "openrouter";
 pub(crate) const COPILOT_PROVIDER: &str = "copilot";
 const DEFAULT_OPENROUTER_CALLBACK_PORT: u16 = 8484;
 const DEFAULT_FLOW_TIMEOUT_SECS: u64 = diapason_config::constants::execution::DEFAULT_AUTH_FLOW_TIMEOUT_SECS;
-const OPENAI_MANUAL_PLACEHOLDER: &str = "http://localhost:1455/auth/callback?code=...&state=...";
 
 /// Prepared OpenRouter OAuth login state.
 ///
@@ -96,16 +92,6 @@ pub(crate) struct StartedOpenAiLogin {
     callback_server: AuthCodeCallbackServer,
 }
 
-pub(crate) fn supports_oauth_provider(provider: &str) -> bool {
-    provider.parse::<OAuthProvider>().is_ok()
-}
-
-pub(crate) fn supports_auth_provider(provider: &str) -> bool {
-    provider.eq_ignore_ascii_case(COPILOT_PROVIDER)
-        || provider.eq_ignore_ascii_case(CODEX_PROVIDER)
-        || supports_oauth_provider(provider)
-}
-
 pub(crate) fn prepare_openrouter_login(vt_cfg: Option<&DiapasonConfig>) -> Result<PreparedOpenRouterLogin> {
     let callback_port = vt_cfg
         .map(|cfg| cfg.auth.openrouter.callback_port)
@@ -141,22 +127,6 @@ pub(crate) async fn complete_openrouter_login(started: StartedOpenRouterLogin) -
     let StartedOpenRouterLogin { prepared, callback_server } = started;
 
     match callback_server.wait().await? {
-        AuthCallbackOutcome::Code(code) => persist_openrouter_login_code(prepared, &code).await,
-        AuthCallbackOutcome::Cancelled => Err(anyhow!("OAuth flow was cancelled")),
-        AuthCallbackOutcome::Error(error) => Err(anyhow!(error)),
-    }
-}
-
-pub(crate) async fn complete_openrouter_login_with_tui_cancel(
-    started: StartedOpenRouterLogin,
-    ctrl_c_state: &Arc<CtrlCState>,
-    ctrl_c_notify: &Arc<Notify>,
-) -> Result<String> {
-    let StartedOpenRouterLogin { prepared, callback_server } = started;
-
-    let outcome = wait_for_callback_or_cancel(callback_server.wait(), ctrl_c_state, ctrl_c_notify).await?;
-
-    match outcome {
         AuthCallbackOutcome::Code(code) => persist_openrouter_login_code(prepared, &code).await,
         AuthCallbackOutcome::Cancelled => Err(anyhow!("OAuth flow was cancelled")),
         AuthCallbackOutcome::Error(error) => Err(anyhow!(error)),
@@ -209,19 +179,6 @@ where
 {
     let StartedOpenAiLogin { prepared, callback_server } = started;
     let code = resolve_openai_authorization_code(callback_server.wait(), &prepared.state, manual_input).await?;
-    persist_openai_login_code(prepared, &code).await
-}
-
-pub(crate) async fn complete_openai_login_with_tui_cancel(
-    started: StartedOpenAiLogin,
-    ctrl_c_state: &Arc<CtrlCState>,
-    ctrl_c_notify: &Arc<Notify>,
-) -> Result<OpenAIChatGptSession> {
-    let StartedOpenAiLogin { prepared, callback_server } = started;
-
-    let outcome = wait_for_callback_or_cancel(callback_server.wait(), ctrl_c_state, ctrl_c_notify).await?;
-
-    let code = callback_outcome_to_openai_code(outcome)?;
     persist_openai_login_code(prepared, &code).await
 }
 
@@ -307,37 +264,6 @@ where
     }
 }
 
-async fn wait_for_callback_or_cancel<CallbackFut>(
-    callback_future: CallbackFut,
-    ctrl_c_state: &Arc<CtrlCState>,
-    ctrl_c_notify: &Arc<Notify>,
-) -> Result<AuthCallbackOutcome>
-where
-    CallbackFut: Future<Output = Result<AuthCallbackOutcome>>,
-{
-    let cancel_future = wait_for_ctrl_c_cancel(ctrl_c_state, ctrl_c_notify);
-    tokio::pin!(callback_future);
-    tokio::pin!(cancel_future);
-
-    tokio::select! {
-        biased;
-        _ = &mut cancel_future => {
-            if ctrl_c_state.is_cancel_requested() {
-                ctrl_c_state.mark_cancel_handled();
-            }
-            Ok(AuthCallbackOutcome::Cancelled)
-        }
-        outcome = &mut callback_future => outcome,
-    }
-}
-
-async fn wait_for_ctrl_c_cancel(ctrl_c_state: &Arc<CtrlCState>, ctrl_c_notify: &Arc<Notify>) {
-    if ctrl_c_state.is_cancel_requested() || ctrl_c_state.is_exit_requested() {
-        return;
-    }
-    ctrl_c_notify.notified().await;
-}
-
 enum OpenAiAuthRace {
     Callback(Result<AuthCallbackOutcome>),
     Manual(Result<Option<String>>),
@@ -360,10 +286,6 @@ pub(crate) fn oauth_flow_cancelled_error() -> anyhow::Error {
     anyhow!(OAuthFlowCancelled)
 }
 
-pub(crate) fn is_oauth_flow_cancelled(err: &anyhow::Error) -> bool {
-    err.is::<OAuthFlowCancelled>()
-}
-
 pub(crate) fn clear_openrouter_login(vt_cfg: Option<&DiapasonConfig>) -> Result<()> {
     clear_oauth_token_with_mode(credential_storage_mode(vt_cfg))
 }
@@ -378,26 +300,6 @@ pub(crate) fn openrouter_auth_status(vt_cfg: Option<&DiapasonConfig>) -> Result<
 
 pub(crate) fn openai_auth_status(vt_cfg: Option<&DiapasonConfig>) -> Result<OpenAIChatGptAuthStatus> {
     get_openai_chatgpt_auth_status_with_mode(credential_storage_mode(vt_cfg))
-}
-
-pub(crate) fn load_openai_session(vt_cfg: Option<&DiapasonConfig>) -> Result<Option<OpenAIChatGptSession>> {
-    load_openai_chatgpt_session_with_mode(credential_storage_mode(vt_cfg))
-}
-
-pub(crate) fn refresh_openai_login(
-    vt_cfg: Option<&DiapasonConfig>,
-) -> impl Future<Output = Result<OpenAIChatGptSession>> + '_ {
-    diapason_auth::refresh_openai_chatgpt_session_with_mode(credential_storage_mode(vt_cfg))
-}
-
-pub(crate) async fn refresh_openai_login_if_available(
-    vt_cfg: Option<&DiapasonConfig>,
-) -> Result<Option<OpenAIChatGptSession>> {
-    if load_openai_session(vt_cfg)?.is_none() {
-        return Ok(None);
-    }
-
-    refresh_openai_login(vt_cfg).await.map(Some)
 }
 
 pub(crate) async fn handle_login_command(
@@ -690,8 +592,7 @@ fn credential_storage_mode(vt_cfg: Option<&DiapasonConfig>) -> AuthCredentialsSt
 }
 
 /// Build an `OpenAICredentialOverview` from the current config and resolved
-/// API key. This is the single normalized auth-source status abstraction shared
-/// by CLI and TUI — both consume it instead of directly checking the filesystem.
+/// API key. Use the same source resolution as the runtime.
 pub(crate) fn summarize_current_openai_credentials(
     vt_cfg: Option<&DiapasonConfig>,
 ) -> Result<diapason_config::auth::OpenAICredentialOverview> {
@@ -709,10 +610,6 @@ pub(crate) fn summarize_current_openai_credentials(
 
 fn current_auth_workspace() -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
-}
-
-pub(crate) fn openai_manual_placeholder(callback_port: u16) -> String {
-    OPENAI_MANUAL_PLACEHOLDER.replace("1455", &callback_port.to_string())
 }
 
 fn print_openai_manual_guidance() {
@@ -925,7 +822,7 @@ fn render_openai_auth_status(
 ) {
     use diapason_config::auth::OpenAIResolvedAuthSource;
     // Drive the headline from overview.active_source — the same field runtime
-    // resolution uses — so CLI/TUI status never disagrees with actual auth.
+    // resolution uses — so CLI status never disagrees with actual auth.
     match overview.active_source {
         Some(OpenAIResolvedAuthSource::ChatGpt) => match status {
             OpenAIChatGptAuthStatus::Authenticated { label, age_seconds, expires_in } => {
@@ -1033,9 +930,8 @@ fn now_secs() -> u64 {
 mod tests {
     use super::{
         clear_openai_login, clear_openrouter_login, cli_browser_open_approved, handle_login_command,
-        resolve_openai_authorization_code, wait_for_callback_or_cancel,
+        resolve_openai_authorization_code,
     };
-    use crate::interrupt::{CtrlCSignal, CtrlCState};
     use anyhow::anyhow;
     use diapason_auth::{
         AuthCallbackOutcome, AuthCredentialsStoreMode, OpenAIAuthConfig, OpenAIChatGptSession, OpenAIResolvedAuth,
@@ -1045,8 +941,6 @@ mod tests {
     };
     use serial_test::serial;
     use std::future;
-    use std::sync::Arc;
-    use tokio::sync::Notify;
 
     /// Guard that isolates `CODEX_HOME` to an empty temp dir for the duration
     /// of a test, preventing the Codex auth.json fallback from picking up a
@@ -1193,24 +1087,6 @@ mod tests {
         .await
         .expect("callback code should win after invalid manual input");
         assert_eq!(code, "callback-code");
-    }
-
-    #[tokio::test]
-    async fn callback_wait_returns_cancelled_when_ctrl_c_is_pending() {
-        let ctrl_c_state = Arc::new(CtrlCState::new());
-        assert!(matches!(ctrl_c_state.register_signal(), CtrlCSignal::Cancel));
-        let ctrl_c_notify = Arc::new(Notify::new());
-
-        let outcome = wait_for_callback_or_cancel(
-            future::pending::<Result<AuthCallbackOutcome, anyhow::Error>>(),
-            &ctrl_c_state,
-            &ctrl_c_notify,
-        )
-        .await
-        .expect("cancelled callback wait");
-
-        assert!(matches!(outcome, AuthCallbackOutcome::Cancelled));
-        assert!(!ctrl_c_state.is_cancel_requested());
     }
 
     #[tokio::test]

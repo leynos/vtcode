@@ -75,8 +75,8 @@ without creating a parallel runtime or a no-op renderer.
     [administrative commands](../development/diapason-headless-migration.md#administrative-commands).
     Verify plain output and preserve callback input over pipes.
   - [x] Extract
-        [browser approval and interrupt state](../development/diapason-headless-migration.md#authentication-and-interruption)
-    from session rendering. Exercise the exact debounce and exit boundaries.
+        [browser approval](../development/diapason-headless-migration.md#authentication-and-interruption)
+    from session rendering. Retire the chat-only interrupt gesture.
   - [x] Separate
         [CLI diagnostics](../development/diapason-headless-migration.md#diagnostics)
     and tracing from UI panic handling and log capture.
@@ -105,6 +105,9 @@ without creating a parallel runtime or a no-op renderer.
 ### 2.2. Delete the TUI and its exclusive dependency closure
 
 - [ ] 2.2.1. Delete the UI crate and all remaining TUI implementations.
+  - [x] Remove the binary chat loop, first-run wizard, terminal updater,
+    interactive Codex adapter, widget tests and direct renderer dependencies.
+    Route active browser pairing through headless exec.
   - [x] Remove terminal palette queries, their startup task and the unused
     chat launch path in `init`.
   - Remove screens, overlays, raw-mode input, rendering, themes, TUI-only

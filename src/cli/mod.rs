@@ -3,7 +3,7 @@ use anyhow::Result;
 
 use crate::startup::StartupContext;
 use diapason::acp::{StandardAcpAdapter, ZedAcpAdapter};
-use diapason_core::cli::args::{Cli, Commands};
+use diapason_core::cli::args::Cli;
 use diapason_core::core::interfaces::acp::AcpClientAdapter;
 
 mod acp;
@@ -26,7 +26,6 @@ mod man;
 mod messages;
 mod notify;
 mod session_store;
-mod sessions;
 pub(crate) mod skills_index;
 mod snapshots;
 mod trajectory;
@@ -50,7 +49,8 @@ mod revert;
 mod schedule;
 
 use action_resolution::ResolvedCliAction;
-use dispatch::{handle_ask_single_command, handle_chat_command, handle_resume_session_command};
+pub(crate) use action_resolution::reject_retired_session;
+use dispatch::handle_ask_single_command;
 
 pub(crate) use action_resolution::resolve_action;
 
@@ -89,57 +89,17 @@ async fn dispatch_with_acp_adapters(
         ResolvedCliAction::FullAuto { prompt } => {
             auto::handle_auto_task_command(core_cfg, cfg, &prompt, startup.primary_agent_explicitly_configured).await?;
         }
-        ResolvedCliAction::Resume { mode } => {
-            handle_resume_session_command(
-                core_cfg,
-                mode,
-                startup.resume_show_all,
-                startup.custom_session_id.clone(),
-                startup.summarize_fork,
-                startup.skip_confirmations,
-            )
-            .await?;
-        }
         ResolvedCliAction::Command(command) => {
             dispatch::dispatch_command_with_acp_adapters(args, startup, command, zed_adapter, standard_adapter).await?;
         }
-        ResolvedCliAction::Chat => {
-            handle_chat_command(
-                core_cfg.clone(),
-                startup.config.clone(),
-                startup.skip_confirmations,
-                startup.full_auto_requested,
-                startup.primary_agent_explicitly_configured,
-                startup.planning_entry_source,
-            )
-            .await?;
-        }
     }
-
-    // After the command completes, show a one-line hint on stderr when an
-    // update is available and the user didn't just run the update command
-    // or exit an interactive chat session (the TUI already shows it there).
-    let is_update_subcommand = matches!(args.command, Some(Commands::Update { .. }));
-    let is_interactive_chat =
-        args.command.is_none() || matches!(args.command, Some(Commands::Chat | Commands::ChatVerbose));
-    if !is_update_subcommand
-        && !is_interactive_chat
-        && let Some(notice) = crate::updater::get_preflight_notice()
-    {
-        tracing::info!(
-            "Diapason v{} -> v{} available. Run `diapason update` to upgrade.",
-            notice.current_version,
-            notice.latest_version
-        );
-    }
-
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ResolvedCliAction, dispatch::handle_resume_session_command, resolve_action};
-    use crate::startup::{SessionResumeMode, StartupContext};
+    use super::{ResolvedCliAction, resolve_action};
+    use crate::startup::StartupContext;
     use clap::Parser;
     use diapason_core::cli::args::{Cli, Commands};
     use diapason_core::config::core::PromptCachingConfig;
@@ -153,7 +113,6 @@ mod tests {
     };
     use std::collections::BTreeMap;
     use std::path::PathBuf;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn runtime_config() -> CoreAgentConfig {
         CoreAgentConfig {
@@ -164,7 +123,7 @@ mod tests {
             workspace: std::env::current_dir().expect("current_dir"),
             verbose: false,
             quiet: false,
-            theme: diapason_core::ui::theme::DEFAULT_THEME_ID.to_string(),
+            theme: String::default(),
             reasoning_effort: ReasoningEffortLevel::default(),
             ui_surface: UiSurfacePreference::default(),
             prompt_cache: PromptCachingConfig::default(),
@@ -195,20 +154,14 @@ mod tests {
             automation_prompt: None,
             primary_agent_explicitly_configured: false,
             latest_exec_id: None,
-            session_resume: None,
-            resume_show_all: false,
-            custom_session_id: None,
-            summarize_fork: false,
-            planning_entry_source: diapason_core::core::interfaces::session::PlanningEntrySource::None,
         }
     }
 
     #[test]
     fn resolve_action_prefers_print_mode() {
-        let args = parse_cli(&["diapason", "chat"]);
+        let args = parse_cli(&["diapason", "models", "list"]);
         let mut startup = startup_context();
         startup.automation_prompt = Some("auto prompt".to_string());
-        startup.session_resume = Some(SessionResumeMode::Latest);
 
         let action =
             resolve_action(&args, &startup, Some("summarize this".to_string())).expect("print mode should resolve");
@@ -225,11 +178,10 @@ mod tests {
     }
 
     #[test]
-    fn resolve_action_prefers_auto_over_resume_and_command() {
-        let args = parse_cli(&["diapason", "chat"]);
+    fn resolve_action_prefers_auto_over_command() {
+        let args = parse_cli(&["diapason", "models", "list"]);
         let mut startup = startup_context();
         startup.automation_prompt = Some("auto prompt".to_string());
-        startup.session_resume = Some(SessionResumeMode::Latest);
 
         let action = resolve_action(&args, &startup, None).expect("auto should resolve");
 
@@ -240,54 +192,20 @@ mod tests {
     }
 
     #[test]
-    fn resolve_action_prefers_resume_over_command() {
-        let args = parse_cli(&["diapason", "chat"]);
-        let mut startup = startup_context();
-        startup.session_resume = Some(SessionResumeMode::Specific("session-123".to_string()));
-
-        let action = resolve_action(&args, &startup, None).expect("resume should resolve");
-
-        match action {
-            ResolvedCliAction::Resume { mode: SessionResumeMode::Specific(session_id) } => {
-                assert_eq!(session_id, "session-123")
-            }
-            other => panic!("expected specific resume action, got {other:?}"),
-        }
-    }
-
-    #[test]
     fn resolve_action_returns_command_when_explicit_subcommand_exists() {
-        let args = parse_cli(&["diapason", "chat"]);
+        let args = parse_cli(&["diapason", "models", "list"]);
         let startup = startup_context();
 
         let action = resolve_action(&args, &startup, None).expect("command should resolve");
 
         match action {
-            ResolvedCliAction::Command(Commands::Chat) => {}
-            other => panic!("expected chat command action, got {other:?}"),
+            ResolvedCliAction::Command(Commands::Models { .. }) => {}
+            other => panic!("expected models command action, got {other:?}"),
         }
     }
 
-    #[test]
-    fn resolve_action_returns_chat_when_no_special_mode_or_command_exists() {
-        let args = parse_cli(&["diapason"]);
-        let startup = startup_context();
-
-        let action = resolve_action(&args, &startup, None).expect("chat should resolve");
-
-        assert!(matches!(action, ResolvedCliAction::Chat));
-    }
-
-    #[tokio::test]
-    async fn resume_session_command_is_wired_to_sessions_handler() {
-        let cfg = runtime_config();
-        let unique_suffix = SystemTime::now().duration_since(UNIX_EPOCH).expect("unix time").as_nanos();
-        let fake_id = format!("nonexistent-session-{unique_suffix}");
-
-        let result =
-            handle_resume_session_command(&cfg, SessionResumeMode::Specific(fake_id), false, None, false, true).await;
-
-        let err = result.expect_err("expected missing session error");
-        assert!(err.to_string().contains("No session with identifier"), "unexpected error: {err:#}");
+    #[rstest::rstest]
+    fn missing_command_cannot_launch_chat() {
+        assert!(resolve_action(&parse_cli(&["diapason"]), &startup_context(), None).is_err());
     }
 }

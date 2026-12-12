@@ -1,4 +1,4 @@
-//! Authenticated active session handoff shared by exec and interactive commands.
+//! Authenticated active session handoff for headless exec.
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use diapason_config::{WebmcpConfig, loader::DiapasonConfig};
@@ -33,30 +33,18 @@ pub(crate) struct ActiveWebmcpBridge {
     server: WebmcpServer,
     task: JoinHandle<()>,
     endpoint: String,
-    pairing_origin: String,
     pairing: PairingDisplay,
 }
 
 impl ActiveWebmcpBridge {
-    /// Start an active-session bridge for one explicitly allowed browser origin.
-    pub(crate) async fn start(
-        workspace: &Path,
-        config: Option<&DiapasonConfig>,
-        origin: &str,
-        prompt_sender: mpsc::Sender<String>,
-    ) -> Result<Self> {
-        Self::bind(workspace, config, origin, prompt_sender, None).await
-    }
-
     async fn bind(
         workspace: &Path,
-        config: Option<&DiapasonConfig>,
+        settings: &WebmcpConfig,
         origin: &str,
         prompt_sender: mpsc::Sender<String>,
         claimed: Option<Arc<AtomicBool>>,
     ) -> Result<Self> {
-        let settings = config.map_or_else(WebmcpConfig::default, |config| config.webmcp.clone());
-        let allowed_origins = configured_origins(&settings, origin)?;
+        let allowed_origins = configured_origins(settings, origin)?;
         let workspace = FilesystemWorkspace::new(workspace, [workspace.to_path_buf()], false)
             .await
             .context("failed to initialize the active WebMCP workspace")?
@@ -65,7 +53,7 @@ impl ActiveWebmcpBridge {
         let server = WebmcpServer::new(
             Arc::new(adapter),
             WebmcpServerConfig {
-                host: settings.host,
+                host: settings.host.clone(),
                 port: settings.port,
                 allowed_origins,
                 pairing_ttl_secs: settings.pairing_ttl_secs,
@@ -90,7 +78,6 @@ impl ActiveWebmcpBridge {
             server,
             task,
             endpoint: format!("ws://{address}/webmcp"),
-            pairing_origin: origin.to_string(),
             pairing,
         })
     }
@@ -100,35 +87,9 @@ impl ActiveWebmcpBridge {
         &self.endpoint
     }
 
-    /// The exact browser origin bound to the displayed pairing code.
-    pub(crate) fn pairing_origin(&self) -> &str {
-        &self.pairing_origin
-    }
-
     /// The one-time pairing code to enter in the browser editor.
     pub(crate) fn pairing_code(&self) -> &str {
         self.pairing.code()
-    }
-
-    /// Remaining lifetime of the one-time pairing code.
-    pub(crate) fn pairing_expires_in_secs(&self) -> u64 {
-        self.pairing.expires_in().as_secs()
-    }
-
-    /// Issue another origin-bound pairing code without revoking existing
-    /// authenticated browser sessions.
-    pub(crate) fn begin_pairing_for_origin(&mut self, origin: &str) -> Result<()> {
-        self.pairing = self.server.begin_pairing_for_origin(origin.to_string())?;
-        self.pairing_origin = origin.to_string();
-        Ok(())
-    }
-
-    /// Revoke the current browser sessions and issue a fresh origin-bound code
-    /// without restarting the active listener.
-    pub(crate) fn replace_pairing(&mut self, origin: &str) -> Result<()> {
-        self.pairing = self.server.replace_pairing_for_origin(origin.to_string())?;
-        self.pairing_origin = origin.to_string();
-        Ok(())
     }
 
     /// Event hub receiving canonical runtime events for this bridge.
@@ -167,8 +128,7 @@ pub(crate) async fn receive_exec_prompt(
     }
     let (sender, mut receiver) = prompt_channel();
     let bridge =
-        ActiveWebmcpBridge::bind(workspace, Some(config), origin, sender, Some(Arc::new(AtomicBool::new(false))))
-            .await?;
+        ActiveWebmcpBridge::bind(workspace, settings, origin, sender, Some(Arc::new(AtomicBool::new(false)))).await?;
     eprintln!("WebMCP exec endpoint: {}", bridge.endpoint());
     eprintln!("WebMCP exec pairing code: {}", bridge.pairing_code());
     let prompt = tokio::time::timeout(Duration::from_secs(settings.pairing_ttl_secs), receiver.recv())
