@@ -92,9 +92,9 @@ unknown effects and printed diagnostics fail the check.
 Before running a case, the checker inspects calls in every rule, including
 unused rules and nested comprehensions. The offline profile accepts direct
 calls to `count`, `is_array` and `min`. It rejects functions defined by the
-unit, `with` substitutions and expressions or queries nested 64 levels deep.
-The separate worktree deletion example uses a helper function and runs in its
-own test harness.
+unit, `with` substitutions and expressions or queries nested 64 levels deep. The
+[worktree deletion example](examples/worktree_delete/manifest.json) uses this
+profile to test three synthetic containment cases.
 
 This local test does not resolve dependency pins, approve a replacement or
 verify installation ownership. Keep secrets out of fixtures. Only use the
