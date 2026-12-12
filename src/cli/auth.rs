@@ -16,6 +16,7 @@ use diapason_core::copilot::{
     logout_with_events, probe_auth_status,
 };
 use std::future::Future;
+use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Notify;
@@ -440,7 +441,6 @@ pub(crate) async fn handle_login_command(
                 println!("Starting Codex ChatGPT device-code authentication...");
                 println!("Enter this code after signing in:");
                 println!("{user_code}");
-                diapason_commons::ansi_codes::notify_attention(true, Some(&format!("Codex device code: {user_code}")));
                 open_browser_or_print_url(&verification_url)?;
                 login_id
             }
@@ -751,12 +751,18 @@ pub(crate) fn should_prompt_manual_openai_input(err: &anyhow::Error) -> bool {
     message.contains("failed to bind localhost callback server") || message.contains("timed out")
 }
 
+fn read_login_line() -> Result<String> {
+    io::stdout().flush().context("Failed to display login prompt")?;
+    let mut input = String::new();
+    io::stdin().read_line(&mut input).context("Failed to read login response")?;
+    Ok(input)
+}
+
 fn prompt_openai_manual_input_cli_once() -> Result<Option<String>> {
     tokio::task::block_in_place(|| -> Result<Option<String>> {
         println!("Paste the redirected URL/query and press Enter when ready.");
         print!("Redirect URL or query: ");
-        diapason_core::ui::terminal::flush_stdout();
-        let input = diapason_core::ui::terminal::read_line().map_err(|err| anyhow!("stdin read failed: {err}"))?;
+        let input = read_login_line()?;
         let trimmed = input.trim();
         if trimmed.is_empty() {
             Ok(None)
@@ -767,15 +773,13 @@ fn prompt_openai_manual_input_cli_once() -> Result<Option<String>> {
 }
 
 pub(crate) fn open_browser_or_print_url(url: &str) -> Result<()> {
+    let Some(prompt) = UrlGuardPrompt::parse(url.to_owned()) else {
+        anyhow::bail!("Invalid login destination. Expected an HTTP or HTTPS URL.");
+    };
     println!("Open this URL to continue:");
-    println!(
-        "{}{}{}",
-        diapason_commons::ansi_codes::hyperlink_open(url),
-        url,
-        diapason_commons::ansi_codes::hyperlink_close(),
-    );
+    println!("{}", prompt.url());
 
-    if !confirm_cli_browser_open(url)? {
+    if !confirm_cli_browser_open(&prompt)? {
         println!("Automatic browser launch skipped. Open the URL manually if you want to continue.");
         return Ok(());
     }
@@ -867,12 +871,8 @@ fn print_existing_codex_auth_summary(status: &CodexAccountReadResponse) {
     }
 }
 
-fn confirm_cli_browser_open(url: &str) -> Result<bool> {
-    let Some(prompt) = UrlGuardPrompt::parse(url.to_string()) else {
-        return Ok(false);
-    };
-
-    if diapason_core::ui::terminal::is_piped_input() || diapason_core::ui::terminal::is_piped_output() {
+fn confirm_cli_browser_open(prompt: &UrlGuardPrompt) -> Result<bool> {
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         println!("Automatic browser launch skipped because approval requires an interactive terminal.");
         return Ok(false);
     }
@@ -882,8 +882,7 @@ fn confirm_cli_browser_open(url: &str) -> Result<bool> {
     }
 
     print!("Open in browser now? [y/N]: ");
-    diapason_core::ui::terminal::flush_stdout();
-    let input = diapason_core::ui::terminal::read_line().map_err(|err| anyhow!("stdin read failed: {err}"))?;
+    let input = read_login_line()?;
     Ok(cli_browser_open_approved(&input))
 }
 
@@ -994,7 +993,6 @@ fn print_copilot_auth_event(event: CopilotAuthEvent) -> Result<()> {
     match event {
         CopilotAuthEvent::VerificationCode { url, user_code } => {
             println!("GitHub device code (copy this): {user_code}");
-            diapason_commons::ansi_codes::notify_attention(true, Some(&format!("GitHub device code: {user_code}")));
             println!("Open this URL to continue:");
             println!("{url}");
         }
@@ -1102,6 +1100,41 @@ mod tests {
             expires_at: None,
             label: Some("test-token".to_string()),
         }
+    }
+
+    #[rstest::rstest]
+    fn piped_login_displays_one_plain_url_without_consuming_input() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        const CHILD: &str = "DIAPASON_TEST_LOGIN_CHILD";
+        const URL: &str = "https://auth.openai.com/login?fixture=one&source=two";
+        if std::env::var_os(CHILD).is_some() {
+            super::open_browser_or_print_url(URL).expect("manual login");
+            assert_eq!(super::read_login_line().expect("untouched stdin").trim(), "callback");
+            return;
+        }
+
+        let mut child = Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "cli::auth::tests::piped_login_displays_one_plain_url_without_consuming_input",
+                "--nocapture",
+                "--color",
+                "never",
+            ])
+            .env(CHILD, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("spawn");
+        child.stdin.take().expect("pipe").write_all(b"callback\n").expect("callback");
+        let output = child.wait_with_output().expect("child");
+        let text = String::from_utf8(output.stdout).expect("text");
+        assert!(output.status.success(), "{text}");
+        assert_eq!(text.matches(URL).count(), 1);
+        assert!(text.contains("approval requires an interactive terminal"));
+        assert!(!text.contains('\x1b'));
+        assert!(!text.contains("Open in browser now"));
     }
 
     #[test]
