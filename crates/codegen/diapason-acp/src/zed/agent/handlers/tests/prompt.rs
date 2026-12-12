@@ -12,6 +12,8 @@ mod interrupted_tool;
 
 mod partial_stream;
 
+mod provider_capability_request;
+
 #[test]
 fn assistant_tool_call_continuation_preserves_signed_reasoning_details() {
     let signed_reasoning = serde_json::json!({

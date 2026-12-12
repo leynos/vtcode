@@ -12,10 +12,15 @@ adapter selection, routing, shared quota and wire formats unchanged.
 - [x] Remove the shared name and model cache while retaining the existing
   helper signature for callers.
 - [x] Exercise both lookup orders, concurrent instances, model switching,
-  configuration replacement and ACP request shaping.
+  a replacement provider instance and the ACP capability snapshot.
+- [x] Capture the request produced by the ACP consumer and check its tools
+  and reasoning effort for both configurations.
 - [x] Check formatting, lint the ACP and LLM targets and run six focused
   regression cases.
-- [ ] Verify hosted checks and review against the published commit.
+- [x] Assess the first published version at `19c5c951b`. All 21 applicable
+  checks passed. Review requested a captured request and a correction to the
+  configuration reload guidance.
+- [ ] Recheck hosted results and review after the test and guide changes.
 
 ## Decision log
 
@@ -38,9 +43,15 @@ Run the focused regressions with the following command.
 
 ```sh
 cargo nextest run --locked -p diapason-llm -p diapason-acp \
-    -E 'test(capability_snapshots) | test(acp_prompt_snapshot_shapes_tools_and_reasoning_for_each_instance)'
+    -E 'test(capability_snapshots) | test(acp_prompt_snapshot_shapes_tools_and_reasoning_for_each_instance) | test(same_name_instances_shape_real_acp_requests_in_both_orders)'
 ```
 
 On the 12 December 2026 candidate based on `c800fb384`, all six cases passed.
 The two ACP cases check both tool admission and the selected reasoning effort.
 The four provider cases cover the other orderings and profile transitions.
+
+The duplex test opens an ACP session for each provider instance and captures
+the resulting request after tool availability refresh. It checks definitions,
+tool choice and reasoning effort in both orders. The new test and both earlier
+ACP cases passed locally. Registry reload alone does not replace an active
+provider client.
