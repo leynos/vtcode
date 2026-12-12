@@ -1291,7 +1291,7 @@ async fn gh_version_query_is_admitted_with_and_without_skip_confirmations() {
                 safety_approval_justification: None,
                 harness_emitter: None,
             },
-            tools::RUN_PTY_CMD,
+            tools::EXEC_COMMAND,
             Some(&json!({"command": ["gh", "--version"], "working_dir": "."})),
         )
         .await
