@@ -116,8 +116,17 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
             last_message_file,
             command,
             prompt,
+            webmcp_origin,
         } => {
-            let command = exec::resolve_exec_command(command, prompt)?;
+            let command = if let Some(origin) = webmcp_origin {
+                anyhow::ensure!(
+                    command.is_none() && prompt.is_none(),
+                    "WebMCP supplies the only prompt for a fresh exec run"
+                );
+                exec::ExecCommandKind::Paired { origin }
+            } else {
+                exec::resolve_exec_command(command, prompt)?
+            };
             let options = exec::ExecCommandOptions {
                 json,
                 dry_run,

@@ -52,7 +52,7 @@ class Provider:
 
 
 @contextlib.contextmanager
-def local_provider() -> Iterator[Provider]:
+def local_provider(*, config_dir: Path | None = None) -> Iterator[Provider]:
     """Start an isolated VidaiMock 0.4.0 process and always reap it."""
     binary = shutil.which("vidaimock")
     if binary is None:
@@ -69,6 +69,11 @@ def local_provider() -> Iterator[Provider]:
         process = subprocess.Popen(
             [
                 binary,
+                *(
+                    ["--isolated", "--config-dir", str(config_dir.resolve(strict=True))]
+                    if config_dir
+                    else []
+                ),
                 "--host",
                 "127.0.0.1",
                 "--port",

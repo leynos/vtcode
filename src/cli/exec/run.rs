@@ -176,6 +176,8 @@ pub(super) async fn handle_exec_command_impl(
 
     let prepared = prep::prepare_exec_run(config, vt_cfg, &options).await?;
     let prep::ExecPreparedRun {
+        #[cfg(feature = "webmcp")]
+        bridge,
         config: run_config,
         vt_cfg: run_vt_cfg,
         model_id,
@@ -237,6 +239,10 @@ pub(super) async fn handle_exec_command_impl(
         },
         (!options.json && !run_config.quiet).then(io::stderr),
     )));
+    #[cfg(feature = "webmcp")]
+    {
+        lock_or_recover(&processor).browser = bridge.as_ref().map(|active| active.event_hub());
+    }
     let event_processor = Arc::clone(&processor);
     runner.set_event_handler(move |event| {
         let mut processor = lock_or_recover(&event_processor);
@@ -309,6 +315,8 @@ async fn handle_codex_exec_command_impl(
 ) -> Result<()> {
     let prepared = prep::prepare_exec_run(config, vt_cfg, &options).await?;
     let prep::ExecPreparedRun {
+        #[cfg(feature = "webmcp")]
+        bridge,
         config: run_config,
         vt_cfg: run_vt_cfg,
         model_id: _,
@@ -339,6 +347,10 @@ async fn handle_codex_exec_command_impl(
         },
         None,
     );
+    #[cfg(feature = "webmcp")]
+    {
+        event_processor.browser = bridge.as_ref().map(|active| active.event_hub());
+    }
     let canonical = SessionStoreSink::open(&run_config.workspace, &session_id).await?;
     let thread_started = ThreadEvent::ThreadStarted(ThreadStartedEvent { thread_id: session_id.clone() });
     emit_canonical_event(&canonical, &thread_started, "thread.started").await?;

@@ -62,7 +62,9 @@ pub(crate) fn build_augmented_cli_command() -> clap::Command {
             .help("Disable OpenTelemetry export for this invocation"),
     );
     if !cfg!(feature = "webmcp") {
-        cmd = cmd.mut_subcommand("webmcp", |command| command.hide(true));
+        cmd = cmd
+            .mut_subcommand("webmcp", |command| command.hide(true))
+            .mut_subcommand("exec", |command| command.mut_arg("webmcp_origin", |arg| arg.hide(true)));
     }
     if let Some(choice) = requested_help_colour_choice() {
         cmd = cmd.color(choice);

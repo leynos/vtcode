@@ -31,6 +31,9 @@ enum StdinPromptBehaviour {
 
 #[derive(Debug, Clone)]
 pub enum ExecCommandKind {
+    Paired {
+        origin: String,
+    },
     Run {
         prompt_arg: Option<String>,
     },
@@ -50,6 +53,8 @@ pub enum ExecCommandKind {
 }
 
 pub(super) struct ExecPreparedRun {
+    #[cfg(feature = "webmcp")]
+    pub bridge: Option<crate::webmcp_session::ActiveWebmcpBridge>,
     pub config: CoreAgentConfig,
     pub vt_cfg: DiapasonConfig,
     pub model_id: ModelId,
@@ -106,6 +111,7 @@ pub(super) async fn prepare_exec_run(
     validate_resume_prompt_requirement(&options.command, io::stdin().is_tty_ext())?;
 
     let (prompt, resume_listing) = match &options.command {
+        ExecCommandKind::Paired { .. } => (String::new(), None),
         ExecCommandKind::Run { prompt_arg } => (resolve_prompt(prompt_arg.clone(), config.quiet)?, None),
         ExecCommandKind::Resume { prompt_arg, .. } => (
             resolve_prompt(prompt_arg.clone(), config.quiet)?,
@@ -146,7 +152,15 @@ pub(super) async fn prepare_exec_run(
     // or when running in non-interactive (exec) mode with full_auto config.
     // This avoids the interactive trust prompt in CI/eval scenarios.
     let automation_cfg = &run_vt_cfg.automation.full_auto;
-    if automation_cfg.enabled {
+    if let ExecCommandKind::Paired { origin } = &options.command {
+        anyhow::ensure!(!origin.trim().is_empty(), "WebMCP requires an exact origin");
+        crate::startup::ensure_webmcp_feature_available(true)?;
+        anyhow::ensure!(
+            diapason_core::utils::dot_config::load_workspace_trust_level(&run_config.workspace).await?
+                == Some(diapason_core::config::WorkspaceTrustLevel::FullAuto),
+            "WebMCP exec requires existing full-auto workspace trust"
+        );
+    } else if automation_cfg.enabled {
         let current_trust = diapason_core::utils::dot_config::load_workspace_trust_level(&run_config.workspace)
             .await
             .unwrap_or(None);
@@ -178,6 +192,14 @@ pub(super) async fn prepare_exec_run(
             run_config.model
         )
     })?;
+
+    #[cfg(feature = "webmcp")]
+    let (prompt, bridge) = if let ExecCommandKind::Paired { origin } = &options.command {
+        let (bridge, prompt) = crate::webmcp_session::receive_exec_prompt(&run_workspace, &run_vt_cfg, origin).await?;
+        (prompt, Some(bridge))
+    } else {
+        (prompt, None)
+    };
 
     let metadata = build_exec_archive_metadata(run_workspace.as_path(), &model_id, &run_vt_cfg, &run_config);
     let history_enabled = history_persistence_enabled();
@@ -222,6 +244,8 @@ pub(super) async fn prepare_exec_run(
     }
 
     Ok(ExecPreparedRun {
+        #[cfg(feature = "webmcp")]
+        bridge,
         config: run_config,
         vt_cfg: run_vt_cfg,
         model_id,
