@@ -7,7 +7,7 @@ use crate::zed::connection::ConnectionHandle;
 use crate::zed::types::SessionHandle;
 use diapason_core::hooks::{PermissionDecisionBehaviour, PreToolHookDecision};
 use diapason_core::llm::provider::ToolCall as ProviderToolCall;
-use diapason_core::tools::registry::ToolRegistry as CoreToolRegistry;
+use super::super::tool_execution_local::LocalExecutor;
 use serde_json::Value;
 
 #[derive(Clone, Copy)]
@@ -33,7 +33,8 @@ pub(super) struct ToolExecutionContext<'a> {
     pub(super) invocation: ToolCallInvocation<'a>,
     pub(super) acp_tool_registry: &'a AcpToolRegistry,
     pub(super) permission_prompter: &'a dyn AcpPermissionPrompter,
-    pub(super) local_tool_registry: &'a CoreToolRegistry,
+    pub(super) local_executor: &'a dyn LocalExecutor,
+    pub(super) approvals: &'a dyn super::authorization::LocalApprovals,
 }
 
 pub(super) struct ToolAuthorizationInput<'a> {

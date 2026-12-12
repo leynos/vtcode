@@ -86,3 +86,31 @@ The neutral catalogue retains registration identity, namespace, source, tool
 kind and deferral eligibility. Discovery can include entries outside the
 default profile. A stalled refresh stays pending during the snapshot read
 alongside a healthy dynamic descriptor. Discovery grants no permission.
+
+### Exact-head repair pass (341repair)
+
+- Added a pending-executor clock test for the runner's wall-clock deadline and
+  checked that timeout retains uncertain dispatch effects without replay.
+- Added module docs and extracted the runner's narrow catalogue/admission/
+  execution seam. The live tool path uses it; a fake exercises that same seam.
+- Extracted ACP local authorization and admitted execution into a port consumer
+  callable without constructing `ZedAgent` or a registry. ACP workspace tool
+  projection now reads neutral catalogue descriptors; a fake verifies the
+  visible healthy tool and absence of a stalled tool in the ACP surface.
+
+The runner still owns the registry for session policy, prompt and snapshot
+state, and ACP's surrounding execution context still has a concrete registry
+field. These are remaining issue-assessment gaps; the fake seams do not
+establish a fully registry-free AgentRunner or ACP execution context. No Cargo
+gates were run in this repair worktree under the assignment's restriction.
+Formatting and `git diff --check` are the local checks; the combined test gate
+belongs to the integrator.
+
+The runner's constructor and snapshot paths now request neutral descriptors
+through its catalogue port and use the shared model-definition projector.
+The legacy catalogue accessor uses the same projector and retains its cached
+schema-token estimate. Regression assertions compare descriptor projection
+against the legacy path for client-local and hosted deferral. Moving that
+projector into a provider crate requires separating its current
+`SessionToolsConfig` policy input; this pass preserves the existing provider
+request shape without adding a new cross-crate dependency.

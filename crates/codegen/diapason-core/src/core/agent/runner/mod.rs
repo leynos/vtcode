@@ -20,7 +20,7 @@ pub struct RunnerSettings {
     pub verbosity: Option<VerbosityLevel>,
 }
 
-use crate::core::agent::harness_kernel::PreparedToolCall;
+use self::tool_access::RunnerToolPorts;
 use crate::core::agent::types::AgentType;
 use crate::core::loop_detector::LoopDetector;
 use crate::exec::events::ThreadEvent;
@@ -89,8 +89,7 @@ pub struct AgentRunner {
     /// Tool registry with restricted access
     tool_registry: ToolRegistry,
     /// Consumer contracts used by live admission and execution.
-    tool_catalogue: Arc<dyn ToolCatalogue>,
-    tool_executor: Arc<dyn ToolExecutor<Admitted = PreparedToolCall>>,
+    tool_ports: RunnerToolPorts,
     /// System prompt content
     system_prompt: String,
     /// Token-budget report for `system_prompt`, computed at session
@@ -289,7 +288,9 @@ impl AgentRunner {
         );
         let tool_registry = ToolRegistry::new(workspace.clone()).await;
         let tool_catalogue: Arc<dyn ToolCatalogue> = Arc::new(tool_registry.clone());
-        let tool_executor: Arc<dyn ToolExecutor<Admitted = PreparedToolCall>> = Arc::new(tool_registry.clone());
+        let tool_executor: Arc<dyn ToolExecutor<Admitted = crate::core::agent::harness_kernel::PreparedToolCall>> =
+            Arc::new(tool_registry.clone());
+        let tool_ports = RunnerToolPorts::new(tool_catalogue, tool_executor);
         tool_registry.set_harness_session(session_id.clone());
         tool_registry.set_agent_type(agent_type.to_string());
         tool_registry.initialize_async().await?;
@@ -329,12 +330,13 @@ impl AgentRunner {
             anthropic_native_memory_enabled,
             tool_profile: session_config.effective().tools.profile,
         };
-        let available_tools = tool_registry
-            .model_tools(session_tools_config.clone())
-            .await
-            .into_iter()
-            .map(|tool| tool.function_name().to_string())
-            .collect::<Vec<_>>();
+        let available_tools = crate::tools::handlers::session_tool_catalogue::project_model_tools(
+            tool_ports.descriptors(session_tools_config.clone()).await,
+            session_tools_config.clone(),
+        )
+        .into_iter()
+        .map(|tool| tool.function_name().to_string())
+        .collect::<Vec<_>>();
         let mut prompt_context = PromptContext::from_workspace_tools(&workspace, available_tools);
         prompt_context.load_available_skills_async().await;
         let (system_prompt, system_prompt_report) = helpers::compose_system_prompt_with_appendix(
@@ -364,8 +366,7 @@ impl AgentRunner {
 
         Ok(Self {
             agent_type,
-            tool_catalogue,
-            tool_executor,
+            tool_ports,
             client,
             provider_client,
             tool_registry,

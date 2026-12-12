@@ -35,8 +35,6 @@ impl ToolExecutor for FakeExecutor {
 
 #[tokio::test]
 async fn local_consumer_uses_injected_executor_and_rejects_harness_file_tools() {
-    let temp = TempDir::new().unwrap();
-    let agent = build_agent(temp.path()).await;
     let executor = FakeExecutor::default();
     let args = json!({"query": "needle"});
     let invocation = super::super::tool_execution_local::LocalToolInvocation {
@@ -45,7 +43,11 @@ async fn local_consumer_uses_injected_executor_and_rejects_harness_file_tools() 
         call_id: "fake-call",
     };
 
-    let report = agent.execute_local_tool_with_port(&executor, invocation).await;
+    let report =
+        super::super::tool_execution_local::execute_local_tool_with_port(&executor, invocation, |name, output| {
+            vec![crate::acp::ToolCallContent::from(format!("{name}: {output}"))]
+        })
+        .await;
     assert_eq!(report.status, crate::acp::ToolCallStatus::Completed);
     assert_eq!(report.raw_output.unwrap()["result"]["message"], "from fake executor");
     assert_eq!(executor.admissions.load(Ordering::SeqCst), 1);
@@ -58,7 +60,10 @@ async fn local_consumer_uses_injected_executor_and_rejects_harness_file_tools() 
             args: &hidden_args,
             call_id: "fake-call",
         };
-        let rejected = agent.execute_local_tool_with_port(&executor, hidden).await;
+        let rejected = super::super::tool_execution_local::execute_local_tool_with_port(&executor, hidden, |_, _| {
+            panic!("restricted tools must be rejected before rendering")
+        })
+        .await;
         assert_eq!(rejected.status, crate::acp::ToolCallStatus::Failed);
     }
     assert_eq!(executor.admissions.load(Ordering::SeqCst), 1);

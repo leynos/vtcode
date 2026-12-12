@@ -1,3 +1,8 @@
+//! Gemini wire models and provider-specific schema projection.
+//!
+//! `FunctionDeclaration::from_schema_parts` maps provider-neutral tool fields
+//! into the metadata Gemini expects on the wire.
+
 pub mod request;
 pub mod response;
 

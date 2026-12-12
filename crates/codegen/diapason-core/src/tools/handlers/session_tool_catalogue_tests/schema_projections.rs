@@ -2,6 +2,23 @@
 
 use super::*;
 
+#[test]
+fn neutral_projection_preserves_native_patch_shape() {
+    let mut descriptor =
+        ToolDescriptor::basic(tools::APPLY_PATCH.to_string(), "Apply a patch".to_string(), json!({"type":"object"}));
+    descriptor.kind = ToolDescriptorKind::ApplyPatch;
+    let config = SessionToolsConfig::full_public(
+        SessionSurface::AgentRunner,
+        CapabilityLevel::CodeSearch,
+        ToolDocumentationMode::Full,
+        ToolModelCapabilities { supports_apply_patch_tool: true },
+    );
+    assert_eq!(
+        project_model_tools(vec![descriptor], config),
+        vec![ToolDefinition::apply_patch("Apply a patch".to_string())]
+    );
+}
+
 pub(super) fn contains_json_key(value: &Value, key: &str) -> bool {
     match value {
         Value::Object(object) => object.iter().any(|(name, value)| name == key || contains_json_key(value, key)),
@@ -132,6 +149,11 @@ fn cached_projections_preserve_schema_and_deferral_across_documentation_modes() 
                 estimated_schema_tokens,
             );
         let definitions = catalogue.model_tools(config.clone());
+        assert_eq!(
+            project_model_tools(catalogue.descriptors(config.clone(), false), config.clone()),
+            definitions,
+            "neutral descriptor projection must preserve client-local loading and schema mode"
+        );
 
         for entry in visible_entries {
             let expected_deferred = should_defer_tool_loading(entry, &config) && !expose_tools_directly;
@@ -180,6 +202,12 @@ fn hosted_deferral_skips_schema_estimation_without_changing_tool_output() {
 
     let expected_schema = catalogue.schema_entries(config.clone());
     let definitions = catalogue.model_tools(config.clone());
+
+    assert_eq!(
+        project_model_tools(catalogue.descriptors(config.clone(), false), config.clone()),
+        definitions,
+        "neutral descriptor projection must preserve hosted deferral"
+    );
 
     assert_eq!(definitions.len(), expected_schema.len() + 1, "hosted search must be added to the catalogue");
     assert!(definitions.iter().any(ToolDefinition::is_tool_search));

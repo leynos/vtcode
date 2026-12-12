@@ -30,7 +30,7 @@ impl ZedAgent {
             ToolDescriptor::Local => {
                 self.execute_session_local_tool(SessionLocalToolRequest {
                     session: context.invocation.session,
-                    port: context.local_tool_registry,
+                    port: context.local_executor,
                     invocation: LocalToolInvocation {
                         tool_name,
                         args,

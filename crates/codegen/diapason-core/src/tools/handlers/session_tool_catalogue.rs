@@ -498,108 +498,16 @@ impl SessionToolCatalogue {
 
     /// Returns tool definitions for the LLM, including deferred loading support.
     pub fn model_tools(&self, config: SessionToolsConfig) -> Vec<ToolDefinition> {
-        let visible_entry_indices = self.visible_entry_indices(&config);
-        let deferable_tool_count = visible_entry_indices
-            .iter()
-            .filter(|&&index| should_defer_tool_loading(&self.entries[index], &config))
-            .count();
-        let has_mcp_tools = visible_entry_indices
-            .iter()
-            .any(|&index| matches!(self.entries[index].source, ToolCatalogueSource::Mcp));
-        // Hosted policies (Anthropic/OpenAI) rely on `defer_loading` markers in
-        // the wire payload, so they defer whenever the policy is enabled. The
-        // client-local policy instead OMITS deferred definitions from the wire;
-        // applying it to a small builtin-only catalogue (e.g. the plan-mode
-        // read-only filter) can leave zero tools on the wire, which makes
-        // models improvise textual XML tool calls. Below the exposure
-        // threshold, eager exposure is cheaper and simpler -- exactly the gate
-        // documented on `DIRECT_TOOL_EXPOSURE_THRESHOLD` and the
-        // `deferred_tool_policy_for_runtime` fallback arm.
-        let expose_tools_directly = if !config.deferred_tool_policy.is_enabled() {
-            // The disabled policy needs the estimate for its advisory warning.
-            let estimated_schema_tokens = self.estimate_schema_tokens(&visible_entry_indices, &config);
-
-            // Advisory one-shot: if deferred loading is disabled but this catalogue
-            // is large enough that deferral would engage, the user is paying the
-            // full tool-schema tax on every request they could shed by enabling
-            // `tools.client_tool_search`. Warn once per process -- the config
-            // choice is stable across a session and repeating per request is noise.
-            // (The system-prompt-exceeds-budget warning is emitted separately in
-            // `prompts::system::apply_token_budget`; this covers the tool side.)
-            if catalogue_would_benefit_from_deferral(has_mcp_tools, deferable_tool_count, estimated_schema_tokens) {
-                static DEFERRAL_DISABLED_WARNING: OnceLock<()> = OnceLock::new();
-                if DEFERRAL_DISABLED_WARNING.set(()).is_ok() {
-                    tracing::warn!(
-                        available_tools = visible_entry_indices.len(),
-                        deferable_tools = deferable_tool_count,
-                        has_mcp_tools,
-                        estimated_schema_tokens,
-                        threshold = DIRECT_TOOL_EXPOSURE_THRESHOLD,
-                        token_budget = DIRECT_TOOL_EXPOSURE_TOKEN_BUDGET,
-                        "Deferred tool loading is disabled (tools.client_tool_search = false) \
-                         but the catalogue is large enough to benefit from it; the full tool \
-                         schema tax is paid on every request. Enable tools.client_tool_search \
-                         to omit MCP/large schemas from the wire payload until needed."
-                    );
-                }
-            }
-
-            true
-        } else if config.deferred_tool_policy.is_client_local() {
-            // Client-local deferral uses the estimate to decide whether omitting
-            // the deferred definitions is worthwhile for this catalogue.
-            let estimated_schema_tokens = self.estimate_schema_tokens(&visible_entry_indices, &config);
-            !catalogue_would_benefit_from_deferral(has_mcp_tools, deferable_tool_count, estimated_schema_tokens)
-        } else {
-            // Hosted policies always keep their deferred definitions in the wire
-            // payload and therefore never need the schema-token estimate.
-            false
-        };
-
-        let mut tools = Vec::with_capacity(visible_entry_indices.len() + if expose_tools_directly { 0 } else { 1 });
-        let mut has_deferred_tools = false;
-
-        for index in visible_entry_indices {
-            let entry = &self.entries[index];
-            let descriptor = self.descriptor_for_entry(index, entry, &config);
-            let defer_loading = descriptor.defer_eligible;
-            match descriptor.kind {
-                ToolDescriptorKind::ApplyPatch if config.model_capabilities.supports_apply_patch_tool => {
-                    let mut tool = ToolDefinition::apply_patch(descriptor.description);
-                    if defer_loading && !expose_tools_directly {
-                        tool = tool.with_defer_loading(true);
-                        has_deferred_tools = true;
-                    }
-                    tools.push(tool);
-                }
-                _ => {
-                    let mut tool = if descriptor.name == tools::MEMORY {
-                        ToolDefinition::anthropic_memory()
-                    } else {
-                        ToolDefinition::function(descriptor.name, descriptor.description, descriptor.parameters)
-                    };
-                    if defer_loading && !expose_tools_directly {
-                        tool = tool.with_defer_loading(true);
-                        has_deferred_tools = true;
-                        // Namespace provenance accompanies only deferred tools;
-                        // provider serializers decide what reaches the wire.
-                        if let Some(namespace) = descriptor.namespace {
-                            tool = tool.with_namespace(ToolNamespace {
-                                name: namespace.name,
-                                description: namespace.description,
-                            });
-                        }
-                    }
-                    tools.push(tool);
-                }
-            }
-        }
-
-        if has_deferred_tools && let Some(search_tool) = config.deferred_tool_policy.tool_search_definition() {
-            tools.push(search_tool);
-        }
-
-        tools
+        let indices = self.visible_entry_indices(&config);
+        // Preserve the projection cache populated by the legacy accessor.
+        let estimated_schema_tokens = (!config.deferred_tool_policy.is_enabled()
+            || config.deferred_tool_policy.is_client_local())
+        .then(|| self.estimate_schema_tokens(&indices, &config));
+        let descriptors = indices
+            .into_iter()
+            .map(|index| self.descriptor_for_entry(index, &self.entries[index], &config))
+            .collect();
+        project_model_tools_with_estimate(descriptors, config, estimated_schema_tokens)
     }
 
     /// Returns the schema entry for a tool by name.
@@ -683,6 +591,121 @@ impl SessionToolCatalogue {
             .filter_map(|(index, entry)| entry.is_visible(config).then_some(index))
             .collect()
     }
+}
+
+/// Project visible, provider-neutral tool metadata into model definitions.
+pub fn project_model_tools(descriptors: Vec<ToolDescriptor>, config: SessionToolsConfig) -> Vec<ToolDefinition> {
+    project_model_tools_with_estimate(descriptors, config, None)
+}
+
+fn project_model_tools_with_estimate(
+    descriptors: Vec<ToolDescriptor>,
+    config: SessionToolsConfig,
+    estimated_schema_tokens: Option<usize>,
+) -> Vec<ToolDefinition> {
+    let deferable_tool_count = descriptors.iter().filter(|entry| entry.defer_eligible).count();
+    let has_mcp_tools = descriptors.iter().any(|entry| entry.source == ToolDescriptorSource::Mcp);
+    // Hosted policies (Anthropic/OpenAI) rely on `defer_loading` markers in
+    // the wire payload, so they defer whenever the policy is enabled. The
+    // client-local policy instead OMITS deferred definitions from the wire;
+    // applying it to a small builtin-only catalogue (e.g. the plan-mode
+    // read-only filter) can leave zero tools on the wire, which makes
+    // models improvise textual XML tool calls. Below the exposure
+    // threshold, eager exposure is cheaper and simpler -- exactly the gate
+    // documented on `DIRECT_TOOL_EXPOSURE_THRESHOLD` and the
+    // `deferred_tool_policy_for_runtime` fallback arm.
+    let expose_tools_directly = if !config.deferred_tool_policy.is_enabled() {
+        // The disabled policy needs the estimate for its advisory warning.
+        let estimated_schema_tokens =
+            estimated_schema_tokens.unwrap_or_else(|| estimate_descriptor_tokens(&descriptors));
+
+        // Advisory one-shot: if deferred loading is disabled but this catalogue
+        // is large enough that deferral would engage, the user is paying the
+        // full tool-schema tax on every request they could shed by enabling
+        // `tools.client_tool_search`. Warn once per process -- the config
+        // choice is stable across a session and repeating per request is noise.
+        // (The system-prompt-exceeds-budget warning is emitted separately in
+        // `prompts::system::apply_token_budget`; this covers the tool side.)
+        if catalogue_would_benefit_from_deferral(has_mcp_tools, deferable_tool_count, estimated_schema_tokens) {
+            static DEFERRAL_DISABLED_WARNING: OnceLock<()> = OnceLock::new();
+            if DEFERRAL_DISABLED_WARNING.set(()).is_ok() {
+                tracing::warn!(
+                    available_tools = descriptors.len(),
+                    deferable_tools = deferable_tool_count,
+                    has_mcp_tools,
+                    estimated_schema_tokens,
+                    threshold = DIRECT_TOOL_EXPOSURE_THRESHOLD,
+                    token_budget = DIRECT_TOOL_EXPOSURE_TOKEN_BUDGET,
+                    "Deferred tool loading is disabled (tools.client_tool_search = false) \
+                         but the catalogue is large enough to benefit from it; the full tool \
+                         schema tax is paid on every request. Enable tools.client_tool_search \
+                         to omit MCP/large schemas from the wire payload until needed."
+                );
+            }
+        }
+
+        true
+    } else if config.deferred_tool_policy.is_client_local() {
+        // Client-local deferral uses the estimate to decide whether omitting
+        // the deferred definitions is worthwhile for this catalogue.
+        let estimated_schema_tokens =
+            estimated_schema_tokens.unwrap_or_else(|| estimate_descriptor_tokens(&descriptors));
+        !catalogue_would_benefit_from_deferral(has_mcp_tools, deferable_tool_count, estimated_schema_tokens)
+    } else {
+        // Hosted policies always keep their deferred definitions in the wire
+        // payload and therefore never need the schema-token estimate.
+        false
+    };
+
+    let mut tools = Vec::with_capacity(descriptors.len() + if expose_tools_directly { 0 } else { 1 });
+    let mut has_deferred_tools = false;
+
+    for descriptor in descriptors {
+        let defer_loading = descriptor.defer_eligible;
+        match descriptor.kind {
+            ToolDescriptorKind::ApplyPatch if config.model_capabilities.supports_apply_patch_tool => {
+                let mut tool = ToolDefinition::apply_patch(descriptor.description);
+                if defer_loading && !expose_tools_directly {
+                    tool = tool.with_defer_loading(true);
+                    has_deferred_tools = true;
+                }
+                tools.push(tool);
+            }
+            _ => {
+                let mut tool = if descriptor.name == tools::MEMORY {
+                    ToolDefinition::anthropic_memory()
+                } else {
+                    ToolDefinition::function(descriptor.name, descriptor.description, descriptor.parameters)
+                };
+                if defer_loading && !expose_tools_directly {
+                    tool = tool.with_defer_loading(true);
+                    has_deferred_tools = true;
+                    // Namespace provenance accompanies only deferred tools;
+                    // provider serializers decide what reaches the wire.
+                    if let Some(namespace) = descriptor.namespace {
+                        tool = tool.with_namespace(ToolNamespace {
+                            name: namespace.name,
+                            description: namespace.description,
+                        });
+                    }
+                }
+                tools.push(tool);
+            }
+        }
+    }
+
+    if has_deferred_tools && let Some(search_tool) = config.deferred_tool_policy.tool_search_definition() {
+        tools.push(search_tool);
+    }
+
+    tools
+}
+
+fn estimate_descriptor_tokens(descriptors: &[ToolDescriptor]) -> usize {
+    descriptors
+        .iter()
+        .map(|entry| serialized_schema_token_estimate(&entry.name, &entry.description, &entry.parameters))
+        .sum()
 }
 
 fn serialized_schema_token_estimate(name: &str, description: &str, parameters: &Value) -> usize {

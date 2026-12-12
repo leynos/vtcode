@@ -10,6 +10,34 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+struct FakeAcpCatalogue;
+
+#[async_trait::async_trait]
+impl ToolCatalogue for FakeAcpCatalogue {
+    fn resolve_public_name(&self, name: &str) -> Result<String, diapason_core::tools::handlers::ToolCallError> {
+        Ok(name.to_string())
+    }
+
+    async fn descriptors(&self, config: SessionToolsConfig) -> Vec<ToolDescriptor> {
+        assert_eq!(config.surface, SessionSurface::Acp);
+        vec![ToolDescriptor::basic(
+            "mcp__healthy__search".to_string(),
+            "Search healthy source".to_string(),
+            serde_json::json!({"type":"object","properties":{"query":{"type":"string"}}}),
+        )]
+    }
+}
+
+#[tokio::test]
+async fn acp_workspace_projects_fake_catalogue_without_core_registry() {
+    let definitions = acp_local_tool_definitions(&FakeAcpCatalogue, &ToolsConfig::default()).await;
+    assert_eq!(definitions.len(), 1);
+    assert_eq!(definitions[0].function_name(), "mcp__healthy__search");
+    let surface = AcpToolRegistry::new(Path::new("/workspace"), false, false, definitions);
+    assert!(matches!(surface.lookup("mcp__healthy__search"), Some(crate::tooling::ToolDescriptor::Local)));
+    assert!(surface.lookup("mcp__stalled__search").is_none());
+}
+
 struct FailingAgentDiscovery;
 
 impl WorkspaceAgentDiscovery for FailingAgentDiscovery {
@@ -75,7 +103,7 @@ struct FailingToolProjection;
 impl AcpWorkspaceToolProjection for FailingToolProjection {
     fn project<'a>(
         &'a self,
-        _local_tool_registry: &'a CoreToolRegistry,
+        _catalogue: &'a dyn ToolCatalogue,
         _workspace_root: &'a Path,
         _zed_config: &'a AgentClientProtocolZedConfig,
         _tools_config: &'a ToolsConfig,
@@ -90,7 +118,7 @@ struct EmptyToolProjection;
 impl AcpWorkspaceToolProjection for EmptyToolProjection {
     fn project<'a>(
         &'a self,
-        _local_tool_registry: &'a CoreToolRegistry,
+        _catalogue: &'a dyn ToolCatalogue,
         workspace_root: &'a Path,
         zed_config: &'a AgentClientProtocolZedConfig,
         _tools_config: &'a ToolsConfig,
