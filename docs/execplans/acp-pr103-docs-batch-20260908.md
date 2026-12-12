@@ -90,7 +90,7 @@ the stack lead owns publication and review replies.
   calling `Path.relative_to` on an unrelated directory. The proposed source is
   frozen for the shared runner's focused six-test, Ruff, fresh-schema, and
   documentation gate packet.
-- 2026-09-08: The CodeScene follow-up extracted default serialisation and
+- 2026-09-08: The CodeScene follow-up extracted default serialization and
   truncation helpers, plus the field walker, branch handling, object maps, and
   array traversal into private functions. The generated 946-field reference
   remains untouched; shared gates must confirm byte identity and complexity
@@ -108,7 +108,7 @@ the stack lead owns publication and review replies.
   `custom_providers.rate_limit_headers` example, links to the existing
   developer reference for provider tables, distinguishes `Retry-After` from
   configured quota resets, and documents ACP/Lody notices without inferring
-  utilisation or account data from incomplete headers. The shared Markdown,
+  utilization or account data from incomplete headers. The shared Markdown,
   link, and spelling checks passed when the batch landed on the PR #103
   rate-limit branch.
 

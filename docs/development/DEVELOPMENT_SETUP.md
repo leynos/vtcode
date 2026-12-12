@@ -162,7 +162,7 @@ make fmt
 
 `--output <path>` writes somewhere other than the committed reference.
 `--schema <snapshot>` reads a previously captured schema JSON instead of
-invoking Cargo, and `--home-dir <path>` normalises absolute defaults against
+invoking Cargo, and `--home-dir <path>` normalizes absolute defaults against
 the snapshot host's home, for reviewing a change without running the schema
 example locally.
 

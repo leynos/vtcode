@@ -73,7 +73,7 @@ _MAX_WALK_DEPTH = 32
 # The walker emits a row for every leaf and for each branch of a union, but not
 # for an object that has properties: those contribute only their children. The
 # custom-provider pricing objects are exactly that shape, so their parent rows
-# exist only because they are hand-written in the reference. Emitting them here
+# exist only because they are handwritten in the reference. Emitting them here
 # keeps the reference complete across regeneration, for the same reason
 # ``STATE_LOCATIONS_SECTION`` is emitted rather than appended.
 #
@@ -139,7 +139,7 @@ def parse_args() -> argparse.Namespace:
         "--home-dir",
         type=Path,
         help=(
-            "Home directory to normalise absolute defaults against. Supply the "
+            "Home directory to normalize absolute defaults against. Supply the "
             "snapshot host's home when --schema was captured elsewhere; defaults "
             "to the current user's home."
         ),
@@ -287,7 +287,7 @@ def normalize_schema_node(
     return normalized
 
 
-def _normalise_home_prefix(value: Any, home_dir: str) -> Any:
+def _normalize_home_prefix(value: Any, home_dir: str) -> Any:
     """Replace complete home path prefixes recursively in structured defaults."""
     home_root = Path(home_dir).absolute()
     if isinstance(value, str):
@@ -299,10 +299,10 @@ def _normalise_home_prefix(value: Any, home_dir: str) -> Any:
             return "$HOME"
         return f"$HOME/{relative.as_posix()}"
     if isinstance(value, list):
-        return [_normalise_home_prefix(item, home_dir) for item in value]
+        return [_normalize_home_prefix(item, home_dir) for item in value]
     if isinstance(value, dict):
         return {
-            key: _normalise_home_prefix(item, home_dir) for key, item in value.items()
+            key: _normalize_home_prefix(item, home_dir) for key, item in value.items()
         }
     return value
 
@@ -311,7 +311,7 @@ def format_default(
     value: Any, float_format: str | None = None, home_dir: str | None = None
 ) -> str:
     """Render a default using the snapshot host's home directory."""
-    value = _normalise_home_prefix(value, home_dir or os.path.expanduser("~"))
+    value = _normalize_home_prefix(value, home_dir or os.path.expanduser("~"))
     return _format_default_value(value, float_format)
 
 
@@ -580,7 +580,7 @@ def collect_fields(
     root_schema : dict[str, Any]
         Decoded `vtcode-config` schema, either exported or read from a snapshot.
     home_dir : str or None, optional
-        Home directory used to normalise absolute defaults. When omitted, the
+        Home directory used to normalize absolute defaults. When omitted, the
         generator host's home is used.
 
     Returns

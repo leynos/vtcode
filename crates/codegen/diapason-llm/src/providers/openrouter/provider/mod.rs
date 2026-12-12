@@ -47,7 +47,7 @@ fn openrouter_error(failure: ProviderFailure<'_>) -> LLMError {
 ///
 /// OpenRouter reports exhausted quota with statuses other than 429, including
 /// 401 and 403. Classifying by status would turn those into a non-retryable
-/// authentication failure, so the recognised quota signal keeps the retryable
+/// authentication failure, so the recognized quota signal keeps the retryable
 /// rate-limit category while the mapped headers and retry metadata are still
 /// extracted.
 fn openrouter_quota_error(failure: ProviderFailure<'_>) -> LLMError {
