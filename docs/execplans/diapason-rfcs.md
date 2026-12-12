@@ -66,6 +66,13 @@ inconclusive allocator results.
 - [x] (2026-12-12 01:05Z) M4 worker selection. Capture the launcher value
   before dotenv and report the scheduler's own count. Binary Clippy passed. The
   default remains host parallelism until comparative runs are available.
+- [x] (2026-12-12 01:17Z) M4 replay control. The pre-fix server hung after
+  the second turn on EOF. After awaiting input closure, ten and then fifty
+  isolated one-worker processes completed both turns. A separate two-worker
+  trial cancelled during a 250 ms reader pause and recovered. Ten Python tests
+  passed against VidaiMock 0.4.0. The host denied access to smaps_rollup. These
+  debug runs establish correctness only. The preceding startup and feature
+  tests passed in both configurations (16 default, 23 enabled).
 - [ ] M4. Qualify forwarding budgets and cancellation under load.
 - [x] (2026-12-12 01:07Z) M5 historical report and paired analysis.
   Nine synthetic tests passed. The review identified two missing controls,
