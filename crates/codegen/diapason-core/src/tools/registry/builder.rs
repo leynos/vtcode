@@ -142,14 +142,13 @@ impl ToolRegistry {
         } = workspace_config;
         let edited_file_monitor = Arc::new(crate::tools::edited_file_monitor::EditedFileMonitor::new());
         let inventory = ToolInventory::new(workspace_root.clone(), Arc::clone(&edited_file_monitor));
-        // Composition boundary: install the concrete provider admission source
-        // explicitly so the core metrics module stays free of provider
-        // sampling. This is the construction path behind every `ToolRegistry`
-        // variant, so registry-owned collectors sample the live process-wide
-        // counters rather than a substitute.
-        let metrics = Arc::new(crate::metrics::MetricsCollector::with_admission_metrics_source(Arc::new(
-            crate::llm::admission_metrics::ProcessProviderAdmissionMetricsSource::new(),
-        )));
+        // `MetricsCollector::new` is the composition boundary that installs the
+        // concrete provider admission *and* Responses sources, so this path —
+        // behind every `ToolRegistry` variant, and the collector ACP exposes as
+        // `recovery_metrics()` — samples the live process-wide counters rather
+        // than an inert substitute. Using the admission-only test constructor
+        // here previously left the Responses counters permanently zeroed.
+        let metrics = Arc::new(crate::metrics::MetricsCollector::new());
         let planning_workflow_state = PlanningWorkflowState::new(workspace_root.clone()).with_metrics(metrics.clone());
 
         register_builtin_packs(&inventory, &planning_workflow_state, &tool_config).await;
@@ -339,5 +338,85 @@ tool_output_threshold = "oops"
         // proves neither path substitutes a permanently zero snapshot.
         let direct = crate::metrics::MetricsCollector::new().get_provider_request_metrics();
         assert_eq!(direct.custom_provider_queue_waits, exported.custom_provider_queue_waits);
+    }
+
+    /// The ACP agent emits its Responses counters from this registry collector
+    /// (`ZedAgent::recovery_metrics`). A sample taken here must therefore carry
+    /// a terminal outcome recorded through the production sink; the
+    /// admission-only constructor would have exported zeros forever.
+    #[tokio::test]
+    #[serial_test::serial(responses_stream_counters)]
+    async fn registry_metrics_sample_the_live_responses_stream_counters() {
+        use diapason_llm::providers::shared::{
+            ResponsesObservation, ResponsesStreamOutcome, ResponsesStreamPath, process_responses_recovery_telemetry,
+            process_responses_telemetry, responses_stream_metrics, responses_websocket_metrics,
+        };
+
+        let temp = tempdir().expect("workspace");
+        let registry = ToolRegistry::new(temp.path().to_path_buf()).await;
+        let collector = registry.metrics_collector();
+        let recovery_before = responses_websocket_metrics();
+        let recovery_telemetry = process_responses_recovery_telemetry();
+
+        let path = ResponsesStreamPath::Legacy;
+        let outcome = ResponsesStreamOutcome::TransportFailure;
+        let before = responses_total(&collector.get_responses_stream_metrics(), path, outcome);
+
+        process_responses_telemetry().record(&ResponsesObservation {
+            path,
+            provider: "registry-live-probe".to_string(),
+            outcome,
+        });
+
+        let after = responses_total(&collector.get_responses_stream_metrics(), path, outcome);
+        assert!(after > before, "the registry collector must observe the recorded outcome");
+
+        // The registry sample tracks the provider counters exactly, and the
+        // WebSocket recovery values are the live ones rather than constants.
+        let provider = responses_stream_metrics();
+        let provider_total = provider
+            .iter()
+            .find(|metric| metric.path == path && metric.outcome == outcome)
+            .map_or(0, |metric| metric.total);
+        assert_eq!(after, provider_total, "registry sample must equal the live provider counter");
+
+        // Trigger both recovery paths through the production sink, so the
+        // registry assertions cannot pass on counters that are permanently
+        // zero. Reading the live sample immediately afterwards keeps the
+        // comparison robust against other tests in the same process.
+        recovery_telemetry.replay_prohibited();
+        recovery_telemetry.http_fallback();
+
+        let exported = collector.get_responses_stream_metrics();
+        let websocket = responses_websocket_metrics();
+        assert!(
+            exported.websocket_replay_prohibited_total > recovery_before.replay_prohibited_total,
+            "the registry collector must observe the recorded replay prohibition"
+        );
+        assert!(
+            exported.websocket_http_fallback_total > recovery_before.http_fallback_total,
+            "the registry collector must observe the recorded HTTP fallback"
+        );
+        assert_eq!(
+            exported.websocket_replay_prohibited_total, websocket.replay_prohibited_total,
+            "registry must sample the live replay-prohibited counter"
+        );
+        assert_eq!(
+            exported.websocket_http_fallback_total, websocket.http_fallback_total,
+            "registry must sample the live HTTP fallback counter"
+        );
+    }
+
+    /// Terminal count for one `(path, outcome)` pair, or zero when unrecorded.
+    fn responses_total(
+        metrics: &crate::metrics::ResponsesStreamMetrics,
+        path: diapason_llm::providers::shared::ResponsesStreamPath,
+        outcome: diapason_llm::providers::shared::ResponsesStreamOutcome,
+    ) -> u64 {
+        metrics
+            .outcomes
+            .iter()
+            .find(|metric| metric.path == path.as_str() && metric.outcome == outcome.as_str())
+            .map_or(0, |metric| metric.total)
     }
 }

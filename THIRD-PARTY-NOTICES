@@ -39,8 +39,8 @@ Do not edit by hand — regenerate after dependency changes.
 --------------------------------------------------------------------------------
 License Overview
 --------------------------------------------------------------------------------
-  Apache License 2.0 (526 crates) — SPDX: Apache-2.0
-  MIT License (229 crates) — SPDX: MIT
+  Apache License 2.0 (528 crates) — SPDX: Apache-2.0
+  MIT License (230 crates) — SPDX: MIT
   ISC License (23 crates) — SPDX: ISC
   Unicode License v3 (19 crates) — SPDX: Unicode-3.0
   BSD 3-Clause "New" or "Revised" License (9 crates) — SPDX: BSD-3-Clause
@@ -1739,6 +1739,9 @@ Apache License 2.0 — SPDX: Apache-2.0
   sync_wrapper 1.0.2
     Source: https://github.com/Actyx/sync_wrapper
     License: Apache-2.0
+  target-tuple 1.0.2
+    Source: https://github.com/dtolnay/target-tuple
+    License: MIT OR Apache-2.0
   tauri-winrt-notification 0.7.3
     Source: https://github.com/tauri-apps/winrt-notification
     License: MIT OR Apache-2.0
@@ -1759,6 +1762,9 @@ Apache License 2.0 — SPDX: Apache-2.0
     License: MIT OR Apache-2.0
   time 0.3.54
     Source: https://github.com/time-rs/time
+    License: MIT OR Apache-2.0
+  trybuild 1.0.125
+    Source: https://github.com/dtolnay/trybuild
     License: MIT OR Apache-2.0
   typed-path 0.12.3
     Source: https://github.com/chipsenkbeil/typed-path
@@ -2913,6 +2919,9 @@ MIT License — SPDX: MIT
     License: Unlicense OR MIT
   memchr 2.8.3
     Source: https://github.com/BurntSushi/memchr
+    License: Unlicense OR MIT
+  termcolor 1.4.1
+    Source: https://github.com/BurntSushi/termcolor
     License: Unlicense OR MIT
   walkdir 2.5.0
     Source: https://github.com/BurntSushi/walkdir

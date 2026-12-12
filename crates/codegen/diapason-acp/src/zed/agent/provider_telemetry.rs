@@ -236,10 +236,9 @@ impl ProviderMetricSink {
             Self::Process => diapason_core::telemetry::perf::record_value(name, value, tags),
             #[cfg(test)]
             Self::Test(recorder) => {
-                recorder
-                    .record_value(name, value, tags)
-                    .await
-                    .expect("record test provider metric");
+                if let Err(error) = recorder.record_value(name, value, tags).await {
+                    tracing::debug!(%error, "test perf recorder rejected a provider metric");
+                }
             }
         }
     }

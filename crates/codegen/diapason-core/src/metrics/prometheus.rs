@@ -29,6 +29,7 @@ impl PrometheusMetricsSnapshot {
             task_lifecycle_notification_queue: collector.get_task_lifecycle_notification_queue_metrics(),
             acp_extension: collector.get_acp_extension_metrics(),
             workspace_runtime_cache_entries: collector.get_runtime_cache_entries(RuntimeCacheKind::Workspace),
+            responses_stream: collector.get_responses_stream_metrics(),
         }
     }
 
@@ -47,6 +48,7 @@ impl PrometheusMetricsSnapshot {
         self.append_task_lifecycle_notification_queue(&mut output);
         self.append_acp_extension(&mut output);
         self.append_workspace_runtime_cache(&mut output);
+        self.append_responses_stream(&mut output);
         self.append_tokens_created(&mut output);
         output
     }

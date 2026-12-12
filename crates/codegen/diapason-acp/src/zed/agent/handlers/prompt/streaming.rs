@@ -2,9 +2,12 @@
 use super::super::provider::*;
 
 mod event_collection;
+
+mod tool_input_previews;
 use super::buffered::refresh_resolved_tool_state;
 use super::*;
 use event_collection::classify_stream_failure;
+use tool_input_previews::{StreamedToolInputPreviews, publish_preview_updates};
 
 enum StreamAttemptOutcome {
     Completed(Box<LLMResponse>),
@@ -30,6 +33,7 @@ struct StreamCollectionRequest<'a> {
     span: &'a Span,
     started_at: Instant,
     attempt_index: u32,
+    previews: &'a mut StreamedToolInputPreviews,
     deadlines: &'a mut StreamDeadlineTracker,
     telemetry: &'a mut GenerationTelemetry,
     output: &'a mut ProviderOutput,
@@ -326,6 +330,7 @@ async fn collect_streaming_attempt(request: StreamAttemptRequest<'_>) -> Result<
     let mut deadlines = StreamDeadlineTracker::new(deadline_policy, Instant::now());
     let started_at = Instant::now();
     let span = stream_attempt_span(provider_runtime, attempt_index);
+    let mut previews = StreamedToolInputPreviews::default();
     let mut stream = match start_provider_stream(StreamStartRequest {
         turn,
         request,
@@ -360,6 +365,7 @@ async fn collect_streaming_attempt(request: StreamAttemptRequest<'_>) -> Result<
             span: &span,
             started_at,
             attempt_index,
+            previews: &mut previews,
             deadlines: &mut deadlines,
             telemetry: &mut telemetry,
             output,

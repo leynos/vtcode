@@ -223,6 +223,10 @@ proptest = "1.11"
 criterion = { workspace = true }
 serial_test = { workspace = true }
 rstest = { workspace = true }
+# Transport-level recovery tests drive the OpenAI provider against local HTTP
+# and WebSocket fixtures, then assert the registry-owned exports.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+wiremock = "0.6.5"
 
 [[bench]]
 name = "tool_pipeline"

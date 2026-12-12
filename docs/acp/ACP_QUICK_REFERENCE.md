@@ -193,6 +193,26 @@ characters or outside the HTTP delay and date formats. Failure telemetry
 includes the status, bounded error code and retry disposition. It omits the
 header value.
 
+### Responses profiles
+
+| Boundary                    | Behaviour                                                        |
+| --------------------------- | ---------------------------------------------------------------- |
+| HTTP/SSE completion         | Requires `response.completed`; EOF is not success                |
+| Partial output              | Checkpointed as incomplete; no automatic generation replay       |
+| Reasoning and custom inputs | Incremental visibility; done text reconciled as an aggregate     |
+| Usage                       | Missing/null is absent; invalid or overflowing counts are errors |
+| Optional WebSockets         | Cancelled exchanges discard their socket and continuation        |
+| Streamed tool input         | Bounded, non-executable previews of the first 8,192 characters   |
+
+Streamed tool input is previewed through `tool_call`/`tool_call_update` updates
+whose identifier is `provider-input-preview:<call id>`. Input beyond 8,192
+Unicode characters is discarded and marked `[preview truncated]`. A preview
+never executes a tool. When the stream ends, Diapason attempts to send a
+terminal update reporting `completed` or `failed`. Delivery is best effort.
+
+See
+[Responses hardening and verification](../development/responses-hardening.md).
+
 ## Legacy REST ACP client reference
 
 ## Initialize ACP Client
