@@ -76,3 +76,59 @@ fn retains_targets_in_stable_order(#[values(false, true)] reverse: bool) {
         .collect::<Vec<_>>();
     assert_eq!(ids, ["z", "a", "b"]);
 }
+
+mod replacement {
+    use super::*;
+    use diapason_policy::replacement::{Owner, Permission, Refusal, Scope, select};
+    use std::num::NonZeroU64;
+
+    const ID: NonZeroU64 = NonZeroU64::MIN;
+    const SCOPE: Scope = Scope { workspace: ID, epoch: 2, now: 100 };
+
+    #[rstest]
+    #[case(Owner::Default, Owner::User(ID), None)]
+    #[case(Owner::User(ID), Owner::User(ID), None)]
+    #[case(Owner::Administrator(ID), Owner::User(ID), Some(Refusal::Boundary))]
+    #[case(Owner::User(ID), Owner::Workspace(ID), Some(Refusal::Boundary))]
+    #[case(Owner::Workspace(ID), Owner::Workspace(ID), None)]
+    #[case(Owner::Default, Owner::Session(ID), Some(Refusal::Boundary))]
+    fn exact_owner_permission(#[case] issuer: Owner, #[case] subject: Owner, #[case] expected: Option<Refusal>) {
+        let z = unit("z", "z", None, false);
+        let a = unit("a", "a", Some(z.digest()), true);
+        let b = unit("b", "b", Some(z.digest()), false);
+        let catalogue = Catalogue::resolve([b, a, z]).expect("resolved");
+        let [old, new, dependent] = catalogue.sources() else {
+            panic!("missing snapshot")
+        };
+        let owner = |s: &Source| Some(if s.digest() == old.digest() { issuer } else { subject });
+        let grant = Permission {
+            issuer,
+            subject,
+            target: old.digest(),
+            replacement: new.digest(),
+            workspace: ID,
+            epoch: SCOPE.epoch,
+            expires: 101,
+        };
+        let outcome = select(&catalogue, SCOPE, owner, |_| Some(grant));
+        if let Some(reason) = expected {
+            assert_eq!(outcome.err(), Some(reason));
+            return;
+        }
+        let survivors = outcome.expect("authorized");
+        assert_eq!(survivors.iter().map(|s| s.digest()).collect::<Vec<_>>(), [new.digest(), dependent.digest()]);
+        assert_eq!(select(&catalogue, SCOPE, owner, |_| None).err(), Some(Refusal::Permission));
+        assert_eq!(select(&catalogue, SCOPE, |_| None, |_| Some(grant)).err(), Some(Refusal::Ownership));
+        for invalid in [
+            Permission { epoch: 1, ..grant },
+            Permission { expires: 100, ..grant },
+            Permission { workspace: NonZeroU64::MAX, ..grant },
+            Permission { target: new.digest(), ..grant },
+            Permission { replacement: dependent.digest(), ..grant },
+            Permission { issuer: Owner::Session(ID), ..grant },
+            Permission { subject: Owner::Session(ID), ..grant },
+        ] {
+            assert_eq!(select(&catalogue, SCOPE, owner, |_| Some(invalid)).err(), Some(Refusal::Permission));
+        }
+    }
+}

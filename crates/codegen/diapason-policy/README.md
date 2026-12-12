@@ -64,8 +64,16 @@ Pass up to 64 snapshots to `catalogue::Catalogue::resolve`. Each dependency and
 replacement must name a supplied unit and its exact digest. Duplicate IDs,
 shared namespaces, cycles and competing replacements fail validation. The
 result retains all targets, including units nominated for replacement. It
-orders referenced units first and breaks ties by logical ID. The host must
-still validate ownership and delegation before removing or activating units.
+orders referenced units first and breaks ties by logical ID.
+
+Pass that catalogue to `replacement::select` with the host workspace, time,
+revocation epoch and two lookups from one trusted installation snapshot. The
+first lookup identifies each owner. The second supplies a verified direct
+permission for each replacement. Both content digests, principals, workspace,
+epoch and expiry must match. A session cannot replace a persistent control, and
+a workspace can replace only its own units. Missing authority rejects the whole
+selection. Keep the catalogue for provenance. Selection neither installs units
+nor delegates any execution grant.
 
 ## Replay one unit's fixtures on Linux
 
