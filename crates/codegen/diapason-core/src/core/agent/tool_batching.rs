@@ -127,6 +127,7 @@ impl PreparedToolCall {
 
     /// A rewrite invalidates typed decoding and preflight evidence. The registry
     /// validates the final arguments again before dispatch.
+    #[cfg(test)]
     pub(crate) fn replace_effective_args(&mut self, args: Value) {
         self.effective_args = args;
         self.canonical_builtin = None;
