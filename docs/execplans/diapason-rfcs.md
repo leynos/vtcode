@@ -67,6 +67,10 @@ inconclusive allocator results.
   before dotenv and report the scheduler's own count. Binary Clippy passed. The
   default remains host parallelism until comparative runs are available.
 - [ ] M4. Qualify forwarding budgets and cancellation under load.
+- [x] (2026-12-12 01:07Z) M5 historical report and paired analysis.
+  Nine synthetic tests passed. The review identified two missing controls,
+  single-agent measurements and CPU cost at the intended density. Both now have
+  regression tests. No allocator change or measurement claim follows.
 - [ ] M5. Run the paired allocator experiment and record the decision.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
