@@ -24,22 +24,22 @@ broaden automatic permission.
 
 This step settles the seam between authorization decisions and telemetry before
 either feature claims complete end-to-end coverage. See
-[RFC 0001](rfcs/rfc-0001-diapason-shell-policy.md) and
-[RFC 0002](rfcs/rfc-0002-diapason-observability.md).
+[RFC 0001](../rfcs/rfc-0001-diapason-shell-policy.md) and
+[RFC 0002](../rfcs/rfc-0002-diapason-observability.md).
 
 - [ ] 1.1.1. Reconcile the policy route ledger with telemetry ownership.
   - Use policy roadmap tasks
-    [1.2.1-1.2.3](project/diapason-shell-policy-roadmap.md)
-    and observability tasks [1.1.2, 1.2.1](project/diapason-observability-roadmap.md).
+    [1.2.1-1.2.3](diapason-shell-policy-roadmap.md)
+    and observability tasks [1.1.2, 1.2.1](diapason-observability-roadmap.md).
   - Success: shell, argv, PTY, native, MCP, delegated-agent, safe-mode, and
     full-auto routes have a policy owner, a lifecycle observation owner, and
     an explicit outcome for missing or incomplete evidence.
 - [ ] 1.1.2. Fix the event privacy and identity boundary before policy events
   ship.
   - Requires observability tasks
-    [1.1.4, 1.2.1](project/diapason-observability-roadmap.md).
+    [1.1.4, 1.2.1](diapason-observability-roadmap.md).
   - Feed policy roadmap task
-    [5.1.5](project/diapason-shell-policy-roadmap.md) from host-authenticated,
+    [5.1.5](diapason-shell-policy-roadmap.md) from host-authenticated,
     bounded, redacted records; do not expose command contents, secrets, or
     policy inputs by default.
   - Success: seeded secret and command-content canaries are absent from
@@ -53,8 +53,8 @@ informs the release cutover and telemetry parity work.
 
 - [ ] 1.2.1. Integrate route cutover with policy lifecycle telemetry.
   - Requires policy tasks
-    [5.1.1-5.1.5](project/diapason-shell-policy-roadmap.md)
-    and observability tasks [4.1.1-4.1.4](project/diapason-observability-roadmap.md).
+    [5.1.1-5.1.5](diapason-shell-policy-roadmap.md)
+    and observability tasks [4.1.1-4.1.4](diapason-observability-roadmap.md).
   - Success: allow, deny, review, approval, enforcement, cancellation, and
     terminal execution outcomes can be joined by stable operation identity;
     each operation has one terminal count and telemetry failure cannot alter
@@ -62,8 +62,8 @@ informs the release cutover and telemetry parity work.
 - [ ] 1.2.2. Release the unified boundary only after route and parity gates
       pass.
   - Requires policy tasks
-    [5.2.1-5.3.4](project/diapason-shell-policy-roadmap.md)
-    and observability tasks [6.2.3, 7.1.3-7.1.4](project/diapason-observability-roadmap.md).
+    [5.2.1-5.3.4](diapason-shell-policy-roadmap.md)
+    and observability tasks [6.2.3, 7.1.3-7.1.4](diapason-observability-roadmap.md).
   - Success: every RFC 0001 R4 route uses the common authority, obsolete
     evaluators no longer grant access, and collector queries distinguish
     policy intent, observed enforcement, and missing evidence.
@@ -80,11 +80,11 @@ supported entrypoint.
 
 This step determines which observations remain canonical as the UI is removed
 and ACP scheduling changes. See
-[RFC 0002](rfcs/rfc-0002-diapason-observability.md).
+[RFC 0002](../rfcs/rfc-0002-diapason-observability.md).
 
 - [ ] 2.1.1. Define canonical records before instrumenting each runtime path.
   - Complete observability tasks
-    [1.1.2, 1.2.1-1.2.2](project/diapason-observability-roadmap.md).
+    [1.1.2, 1.2.1-1.2.2](diapason-observability-roadmap.md).
   - Include correlation identity, privacy class, signal owner, projection
     version, cardinality limits, and loss semantics.
   - Success: one representative session, provider attempt, tool operation,
@@ -92,9 +92,9 @@ and ACP scheduling changes. See
     outputs without double counting.
 - [ ] 2.1.2. Validate telemetry lifecycle against headless and ACP owners.
   - Coordinate observability tasks
-    [1.1.3, 2.1.3, 6.2.2](project/diapason-observability-roadmap.md)
-    with headless tasks [2.1.1, 2.2.1](project/diapason-headless-roadmap.md)
-    and ACP task [3.1.2](project/diapason-acp-hot-path-roadmap.md).
+    [1.1.3, 2.1.3, 6.2.2](diapason-observability-roadmap.md)
+    with headless tasks [2.1.1, 2.2.1](diapason-headless-roadmap.md)
+    and ACP task [3.1.2](diapason-acp-hot-path-roadmap.md).
   - Success: no provider/exporter worker depends on a TUI handle; shutdown
     flushes within the declared shared deadline while required session
     checkpointing and ACP cancellation remain responsive.
@@ -107,17 +107,17 @@ turn.
 
 - [ ] 2.2.1. Run the joint privacy, entrypoint, and exporter-failure matrix.
   - Requires observability task
-    [6.2.3](project/diapason-observability-roadmap.md), headless task
-    [3.1.1](project/diapason-headless-roadmap.md), and ACP tasks
-    [3.1.1-3.1.2](project/diapason-acp-hot-path-roadmap.md).
+    [6.2.3](diapason-observability-roadmap.md), headless task
+    [3.1.1](diapason-headless-roadmap.md), and ACP tasks
+    [3.1.1-3.1.2](diapason-acp-hot-path-roadmap.md).
   - Cover supported signal combinations, content opt-in, interactive/ACP/
     headless entrypoints, cancellation, slow readers, and collector failure.
   - Success: records remain bounded and redacted, required local outcomes are
     unchanged, and any dropped export is visible through the local status path.
 - [ ] 2.2.2. Publish one compatibility and known-gap report for consumers.
   - Requires observability tasks
-    [7.1.1-7.1.4](project/diapason-observability-roadmap.md)
-    and policy task [5.3.4](project/diapason-shell-policy-roadmap.md).
+    [7.1.1-7.1.4](diapason-observability-roadmap.md)
+    and policy task [5.3.4](diapason-shell-policy-roadmap.md).
   - Success: documented schemas and parity queries identify evidence source,
     unsupported joins, and absent data without treating an invocation as
     verified task success.
@@ -134,19 +134,19 @@ product closure.
 
 This step settles which behaviour survives and creates comparable pre-change
 evidence. It informs both the headless deletion and later ACP and allocator
-experiments. See [RFC 0003](rfcs/rfc-0003-diapason-headless-runtime.md).
+experiments. See [RFC 0003](../rfcs/rfc-0003-diapason-headless-runtime.md).
 
 - [ ] 3.1.1. Reconcile retained surfaces with policy and observability plans.
-  - Complete headless tasks [1.1.1-1.1.2](project/diapason-headless-roadmap.md).
-  - Reconcile policy routes in [1.2.1](project/diapason-shell-policy-roadmap.md)
+  - Complete headless tasks [1.1.1-1.1.2](diapason-headless-roadmap.md).
+  - Reconcile policy routes in [1.2.1](diapason-shell-policy-roadmap.md)
     and telemetry's TUI assumptions in observability tasks
-    [1.1.3, 2.1.3, 7.1.1](project/diapason-observability-roadmap.md).
+    [1.1.3, 2.1.3, 7.1.1](diapason-observability-roadmap.md).
   - Success: ACP, CLI, PTY, shell safety, MCP, WebMCP turns, approvals,
     recovery, and image handling each have a retained/removed decision and a
     production-path acceptance fixture where retained.
 - [ ] 3.1.2. Capture the pre-removal functional and resource baseline.
-  - Complete headless tasks [1.2.1-1.2.2](project/diapason-headless-roadmap.md)
-    and ACP tasks [1.1.1-1.2.1](project/diapason-acp-hot-path-roadmap.md).
+  - Complete headless tasks [1.2.1-1.2.2](diapason-headless-roadmap.md)
+    and ACP tasks [1.1.1-1.2.1](diapason-acp-hot-path-roadmap.md).
   - Record the same source revision, toolchain, feature graph, allocator,
     worker budget, fixtures, host limits, and build-cache condition for paired
     comparisons.
@@ -161,7 +161,7 @@ honest default dependency graph. The result supplies the post-change baseline
 for performance qualification.
 
 - [ ] 3.2.1. Complete the headless composition, WebMCP, and UI-removal slice.
-  - Follow headless tasks [2.1.1-2.2.2](project/diapason-headless-roadmap.md).
+  - Follow headless tasks [2.1.1-2.2.2](diapason-headless-roadmap.md).
   - Preserve the common policy boundary from phase 1 and the event lifecycle
     from phase 2 in ACP/CLI operation.
   - Success: default builds cannot start WebMCP or include the UI closure;
@@ -169,7 +169,7 @@ for performance qualification.
     ACP/CLI fixtures preserve approvals, tools, cancellation, recovery, and
     clean stdout.
 - [ ] 3.2.2. Qualify the new product graph and refresh active guidance.
-  - Complete headless tasks [3.1.1-3.2.2](project/diapason-headless-roadmap.md).
+  - Complete headless tasks [3.1.1-3.2.2](diapason-headless-roadmap.md).
   - Success: source and resolved-dependency checks enforce the boundary, the
     post-change resource report uses the 3.1.2 controls, and active docs state
     the new WebMCP pairing and feature-disabled behaviour.
@@ -186,19 +186,19 @@ changes, or headless build changes.
 
 This step establishes a post-headless production-path baseline and fixes the
 measurement controls before selecting optimizations. See
-[RFC 0004](rfcs/rfc-0004-diapason-acp-hot-path.md).
+[RFC 0004](../rfcs/rfc-0004-diapason-acp-hot-path.md).
 
 - [ ] 4.1.1. Ratify controls shared with headless, telemetry, and allocator
       work.
-  - Complete ACP tasks [1.1.1-1.1.2](project/diapason-acp-hot-path-roadmap.md).
+  - Complete ACP tasks [1.1.1-1.1.2](diapason-acp-hot-path-roadmap.md).
   - Set the effective feature graph and observability mode; keep allocator,
     profile, worker budget, fixtures, and host load fixed except for the
     variable under test.
   - Success: a preregistered record defines semantic traces, measurement
     boundaries, resource ceiling, materiality/regression limits, and rollback.
 - [ ] 4.1.2. Measure the headless production path and select evidenced changes.
-  - Complete ACP tasks [1.2.1-1.2.2](project/diapason-acp-hot-path-roadmap.md)
-    and headless task [3.1.2](project/diapason-headless-roadmap.md).
+  - Complete ACP tasks [1.2.1-1.2.2](diapason-acp-hot-path-roadmap.md)
+    and headless task [3.1.2](diapason-headless-roadmap.md).
   - Use the real binary and local fixtures at 1, 10, and resource-permitting
     50 processes; do not infer unavailable density results.
   - Success: each selected change has raw traces, a named bottleneck,
@@ -210,7 +210,7 @@ This step tests whether the selected scheduler, initialization, and queue
 changes remain safe when combined with authorization and telemetry.
 
 - [ ] 4.2.1. Deliver bounded scheduling and capability-aware setup.
-  - Complete ACP tasks [2.1.1-2.2.2](project/diapason-acp-hot-path-roadmap.md).
+  - Complete ACP tasks [2.1.1-2.2.2](diapason-acp-hot-path-roadmap.md).
   - Preserve stable tool discovery, workspace isolation, provenance-bound
     approvals, and policy enforcement; defer MCP setup only with a trusted,
     invalidatable descriptor.
@@ -218,16 +218,16 @@ changes remain safe when combined with authorization and telemetry.
     measured target without starving unrelated sessions, cancellation, or
     tool selection.
 - [ ] 4.2.2. Verify lossless forwarding and lifecycle under combinatorial load.
-  - Complete ACP tasks [3.1.1-3.2.1](project/diapason-acp-hot-path-roadmap.md)
-    and observability tasks [6.2.1-6.2.3](project/diapason-observability-roadmap.md).
+  - Complete ACP tasks [3.1.1-3.2.1](diapason-acp-hot-path-roadmap.md)
+    and observability tasks [6.2.1-6.2.3](diapason-observability-roadmap.md).
   - Exercise slow/stopped readers, bursty tools, steering, exporter stalls,
     cancellation, checkpointing, and shutdown together.
   - Success: item and byte limits hold; non-replaceable events retain exact
     order/content; overload and transport failure are explicit; owned work and
     children terminate within declared bounds.
 - [ ] 4.2.3. Qualify combined performance and document operating limits.
-  - Complete ACP tasks [4.1.1-4.1.2](project/diapason-acp-hot-path-roadmap.md)
-    and observability task [7.1.2](project/diapason-observability-roadmap.md).
+  - Complete ACP tasks [4.1.1-4.1.2](diapason-acp-hot-path-roadmap.md)
+    and observability task [7.1.2](diapason-observability-roadmap.md).
   - Success: paired runs show semantic equivalence and the targeted gain
     clears preregistered gates; disabled and metadata-only telemetry costs,
     tested process density, effective budgets, and rollback are recorded.
@@ -244,20 +244,20 @@ deployment conditions differ between paired runs.
 
 This step uses the ACP and headless results as controls rather than mixing
 their changes into allocator comparisons. See
-[RFC 0005](rfcs/rfc-0005-diapason-allocator-spike.md).
+[RFC 0005](../rfcs/rfc-0005-diapason-allocator-spike.md).
 
 - [ ] 5.1.1. Repair allocator evidence and verify the shipped baseline.
   - Complete allocator tasks
-    [1.1.1-1.1.2](project/diapason-allocator-roadmap.md).
+    [1.1.1-1.1.2](diapason-allocator-roadmap.md).
   - Identify the effective allocator per target, linked version/settings,
     profiling state, and benchmark selection; correct timing and task-failure
     handling before deciding runs.
   - Success: no candidate is labelled from OS or Cargo feature assumptions,
     and the immediate post-burst sample excludes the idle interval.
 - [ ] 5.1.2. Lock candidate matrix to the qualified ACP envelope.
-  - Requires ACP tasks [2.1.1, 4.1.1](project/diapason-acp-hot-path-roadmap.md)
-    and headless task [3.2.2](project/diapason-headless-roadmap.md).
-  - Complete allocator task [1.2.1](project/diapason-allocator-roadmap.md).
+  - Requires ACP tasks [2.1.1, 4.1.1](diapason-acp-hot-path-roadmap.md)
+    and headless task [3.2.2](diapason-headless-roadmap.md).
+  - Complete allocator task [1.2.1](diapason-allocator-roadmap.md).
   - Success: a single record pins commit, lockfile, profile, worker budget,
     feature graph, target, fixtures, allocator settings, host ceiling, and
     thresholds; only the allocator/configuration candidate differs.
@@ -271,7 +271,7 @@ default or inconclusive result is a valid completion.
 - [ ] 5.2.1. Run paired ACP allocator candidates and apply the preregistered
       gate.
   - Complete allocator tasks
-    [2.1.1-2.1.2](project/diapason-allocator-roadmap.md).
+    [2.1.1-2.1.2](diapason-allocator-roadmap.md).
   - Reuse deterministic provider, retained tool-result, checkpoint, and
     recovery workloads; use the same worker budget established in phase 4.
   - Success: at least five fresh-process paired repetitions report raw samples,
@@ -280,7 +280,7 @@ default or inconclusive result is a valid completion.
 - [ ] 5.2.2. Implement only a fully qualified win and publish the final
       decision.
   - Complete allocator tasks
-    [3.1.1-3.1.2](project/diapason-allocator-roadmap.md).
+    [3.1.1-3.1.2](diapason-allocator-roadmap.md).
   - Success: a go includes target-scoped selection, selection tests, a known
     baseline artefact, and exact rollback; no-go or inconclusive retains
     deployed defaults and removes losing scaffolding. The report records the
