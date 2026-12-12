@@ -57,3 +57,27 @@ The probe first requires rejection without prior workspace trust. It then pairs
 a loopback client and compares every event with exec JSON. The isolated
 Responses fixture uses single-agent mode with continuation off so a greeting
 can finish without a separate planning or verification conversation.
+
+## Guard a Linux replay trial
+
+For a measured trial, run in a fresh systemd user scope on cgroup v2. The
+following command exercises the guard with a debug build. Use the
+[registered build and controls](../../docs/development/diapason-replay-controls.md)
+for comparisons.
+
+```sh
+export TMPDIR=/var/tmp
+run=$(mktemp -d /var/tmp/diapason-replay.XXXXXX)
+systemd-run --user --scope --quiet --unit="diapason-replay-$$" \
+    python3 -B scripts/acp-replay/replay.py target/debug/diapason \
+    "$run/evidence" --guarded --workers 1
+```
+
+Keep `scope.jsonl` with the agent logs. It records the executable digest,
+affinity, inherited limits and samples before, during and after replay. A
+missing final `complete` record disqualifies the trial. The guard compares
+initial and final affinity and limits. Its roughly 250 ms samples can miss
+short-lived processes. The kernel's peak charged bytes include the driver,
+provider, children and charged file cache. They cannot establish per-agent
+physical savings. The summed resident bytes serve only as a stop counter.
+Report unavailable PSS explicitly. Unguarded runs are for functional checks.

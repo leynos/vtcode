@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import os
 import signal
@@ -12,6 +13,7 @@ import time
 from pathlib import Path
 
 from provider import Provider, local_provider
+from trial import watch
 
 
 def process_sample(pid: int) -> dict:
@@ -270,21 +272,30 @@ async def main():
     parser.add_argument("--cancel", action="store_true")
     parser.add_argument("--idle", action="store_true")
     parser.add_argument("--pause", type=float, default=0)
+    parser.add_argument(
+        "--guarded",
+        action="store_true",
+        help="enforce the registered Linux scope limits",
+    )
     args = parser.parse_args()
     if not 0 <= args.pause <= 10:
         parser.error("reader pause must be between 0 and 10 seconds")
     args.output.mkdir(mode=0o700)
-    with local_provider() as provider:
-        async with asyncio.TaskGroup() as group:
-            for index in range(args.agents):
-                group.create_task(
-                    run_agent(
-                        args.binary.resolve(strict=True),
-                        provider,
-                        args.output / f"agent-{index}.jsonl",
-                        args,
+    guard = (
+        watch(args.binary, args.output) if args.guarded else contextlib.nullcontext()
+    )
+    async with guard:
+        with local_provider() as provider:
+            async with asyncio.TaskGroup() as group:
+                for index in range(args.agents):
+                    group.create_task(
+                        run_agent(
+                            args.binary.resolve(strict=True),
+                            provider,
+                            args.output / f"agent-{index}.jsonl",
+                            args,
+                        )
                     )
-                )
 
 
 if __name__ == "__main__":
