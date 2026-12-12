@@ -631,7 +631,7 @@ main() {
     echo ""
     log_success "Next steps:"
     log_info "  diapason init          # scaffold project config and AGENTS.md"
-    log_info "  diapason               # launch interactive TUI"
+    log_info '  diapason ask "..."   # ask a one-shot question'
     log_info "  diapason --help        # see all commands"
     echo ""
     log_info "Docs: https://github.com/leynos/vtcode#readme"

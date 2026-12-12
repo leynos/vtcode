@@ -322,7 +322,6 @@ impl StartupContext {
                 return;
             }
             diapason_core::utils::session_archive::apply_session_history_config_from_diapason(&config);
-            diapason_core::utils::ansi::apply_file_opener_config(config.file_opener);
             diapason_core::telemetry::perf::initialize_perf_telemetry(&config.telemetry);
             diapason_core::tools::cache::configure_file_cache(&config.optimization.file_read_cache);
             diapason_core::tools::read_limits::configure_read_limits(&config.optimization.file_read_cache);

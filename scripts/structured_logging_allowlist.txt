@@ -16,13 +16,9 @@ crates/codegen/diapason-core/src/plugins/validation.rs | Plugin validation outpu
 crates/codegen/diapason-core/src/tool_policy.rs | Tool policy summaries are intentionally rendered for the user.
 crates/codegen/diapason-core/src/tools/ripgrep_installer/mod.rs | Dependency installer progress and remediation are intentionally terminal-facing.
 crates/codegen/diapason-core/src/tools/ripgrep_installer/platform.rs | Dependency installer fallback messaging is intentionally terminal-facing.
-crates/codegen/diapason-core/src/ui/** | UI helpers intentionally print prompts and formatted terminal output.
 crates/codegen/diapason-core/src/tools/cached_executor.rs | ToolExecutor report prints human-readable statistics.
 crates/codegen/diapason-core/src/utils/common.rs | Shared terminal formatting helpers intentionally write to stdout.
 crates/codegen/diapason-core/src/utils/safety.rs | Safety summaries are direct user-facing terminal output.
 crates/common/diapason-commons/src/startup_trace.rs | Opt-in bootstrap timings must reach stderr before tracing is initialized.
-crates/codegen/diapason-ui/src/tui/core_tui/mod.rs | TUI startup errors are reported via eprintln! before the UI loop is available.
-crates/codegen/diapason-ui/src/tui/core_tui/panic_hook/** | Panic-hook crash reports and setup failures must reach stderr before tracing is initialized.
-crates/codegen/diapason-ui/src/tui/session_options.rs | TUI startup errors are reported via eprintln! before the UI loop is available.
 crates/codegen/diapason-bash-runner/src/process.rs | Output stream lag warnings are user-facing diagnostics from the pty runner.
 crates/common/diapason-commons/src/startup_trace.rs | Pre-tracing startup phase recorder; tracing is not initialized at this point, so phases are reported via eprintln!.

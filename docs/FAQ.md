@@ -1,269 +1,64 @@
 # Diapason FAQ
 
-Based on best practices from Ratatui and terminal UI development, this FAQ
-addresses common questions about Diapason architecture and usage.
+Common questions about the headless CLI, ACP server, and tool surface.
 
-## Terminal & TUI
+## CLI and execution
 
-### Why don't I see duplicate key events on Windows?
+### What should I use instead of terminal chat?
 
-Diapason correctly filters key events to only process `KeyEventKind::Press`,
-avoiding duplicate events from both press and release.
+The fullscreen terminal chat interface has been removed. Use:
 
-See `crates/codegen/diapason-ui/src/tui/core_tui/runner/`:
+- `diapason ask "question"` for one tool-free model response;
+- `diapason exec "task"` for a headless, tool-enabled agent task; or
+- `diapason acp` to serve an IDE client over stdio.
 
-```rust
-if key.kind == KeyEventKind::Press {
-    let _ = _event_tx.send(Event::Key(key));
-}
-```
+See the
+[command reference](user-guide/commands.md), [ACP quick reference](acp/ACP_QUICK_REFERENCE.md),
+and [Zed ACP guide](guides/zed-acp.md).
 
-This pattern is **cross-platform compatible** (Windows, macOS, Linux).
+### How do I get machine-readable execution output?
 
-### Why should Diapason use tokio/async?
+Run `diapason exec --json "task"` to stream newline-delimited JSON events to
+stdout. Diagnostics go to stderr, so stdout can be consumed by another process.
+Use `--events PATH` to write the complete event transcript, or
+`--last-message-file PATH` to write only the final response. See the
+[Tool Specifications](tools/TOOL_SPECS.md) and CLI help for the full option set.
 
-Diapason uses Tokio for:
+### Can I use the browser bridge for an agent task?
 
-1. **Event multiplexing** - Handling terminal events, ticks, and renders
-   concurrently without blocking
-2. **Multi-tool execution** - Running MCP tools, PTY sessions, and API calls in
-   parallel
-3. **Lifecycle hooks** - Running shell commands asynchronously during agent
-   events
+Yes. Build with the `webmcp` feature, enable `[webmcp]` and
+`[automation.full_auto]`, and use a trusted workspace. Run
+`diapason exec --json --webmcp-origin http://localhost:5173`, pair the browser
+with the printed endpoint and one-time code, and submit one task. Each process
+handles one browser task. See the
+[WebMCP user guide](user-guide/webmcp.md#send-a-draft-to-an-active-diapason-session).
 
-The architecture uses `tokio::select!` to multiplex:
+## ACP and tools
 
-- Terminal input (blocking read in spawned task)
-- Frame rate ticks (60 FPS)
-- Event processing ticks (4 Hz)
+### How does an IDE connect to Diapason?
 
-**When NOT to use async:**
+Start `diapason acp` as the IDE's stdio server. It negotiates ACP capabilities
+at initialization and sends session updates over the protocol connection. Which
+optional capabilities are available depends on the launch workspace
+configuration. See the [ACP integration guide](acp/ACP_INTEGRATION.md).
 
-- Simple one-off CLI tasks (prefer synchronous main loop)
-- Tools that don't need concurrent execution
+### Which tools are available to the agent?
 
-Diapason's multi-agent coordination and tool execution justify async.
+The default public profile includes `exec_command`, `write_stdin`,
+`apply_patch`, and `search_tools`. The advanced Diapason profile adds
+`code_search`. `search_tools` discovers deferred capabilities; it does not add
+legacy tool aliases. See [Tool Specifications](tools/TOOL_SPECS.md) for
+contracts and profiles.
 
-### Why use stderr instead of stdout for terminal rendering?
+### How do I add or integrate a tool?
 
-Diapason renders to `stderr` (via `CrosstermBackend::new(std::io::stderr())` in
-the TUI runner).
+Use the existing tool registry for built-in tools. For external integrations,
+prefer MCP, skills, plugin manifests, or configuration over adding a public
+Rust trait. See the [tool registry guide](guides/tool_registry.md) and
+[extension boundaries](development/EXTENSION_BOUNDARIES.md).
 
-**Rationale:**
+## See also
 
-- Allows piping output: `diapason ask "task" | jq` doesn't break the TUI
-- Makes the TUI work out-of-the-box in pipes (no special TTY detection needed)
-- Compatible with shell pipelines and CI/CD environments
-
-### Can I run multiple terminal.draw() calls in the same loop?
-
-No. Diapason uses a single `terminal.draw()` call per frame that renders all
-widgets together. See
-`crates/codegen/diapason-core/src/ui/tui/session.rs:render()` method, which
-orchestrates all UI components in one closure.
-
-### How do I pipe output to other tools?
-
-Because Diapason strictly separates data (`stdout`) from metadata/logging
-(`stderr`), you can pipe the output of commands like `ask` and `exec` directly.
-
-```bash
-# Code goes to file, logs stay on screen
-diapason ask "code for a fibonacci function" > fib.py
-```
-
-Use `diapason exec --json` to get a pipeable stream of structured events.
-
-### How does Diapason handle terminal resizing?
-
-Diapason listens for `Event::Resize(x, y)` events and updates the layout
-automatically. The TUI widgets reflow based on the new terminal dimensions—no
-special handling needed.
-
-### Can I change font size in a Diapason terminal?
-
-No, Diapason can't control terminal font size. That's a terminal emulator
-setting. Diapason adapts to the terminal's actual size via `Event::Resize`.
-
-**Tip:** Use `tui-big-text` or `figlet` for large ASCII art titles within the
-TUI.
-
-### What characters look weird or display as ?
-
-Diapason assumes a **Nerd Font** for box-drawing and icon support. Install one
-of:
-
-- [Nerd Fonts](https://www.nerdfonts.com/) (recommended)
-- [Kreative Square](http://www.kreativekorp.com/software/fonts/ksquare/)
-
-## Architecture & Design
-
-### Is Diapason a library or framework?
-
-**Diapason is a tool/agent**, not a library or framework.
-
-However, `diapason-core` (the Rust crate) is a **library** you can use in your
-own Rust projects. The binary (`diapason` CLI) uses this library to implement a
-coding agent.
-
-**Philosophy:**
-
-- **Library-like:** You control the event loop and can extend Diapason's
-  functionality
-- **Agent-first:** The CLI provides opinionated defaults for common coding tasks
-
-### How does Diapason differ from similar tools?
-
-Diapason is an **AI coding agent** with:
-
-- **Security-first:** Execution policies, workspace isolation, tool policies,
-  and tree-sitter-bash command validation
-- **Multi-LLM:** OpenAI, Anthropic, Gemini, Ollama, LM Studio, etc.
-- **Semantic code understanding:** LLM-native analysis and navigation across
-  all modern languages
-- **Context engineering:** Token budget tracking, dynamic context curation
-- **Editor integration:** Agent Client Protocol (ACP) for Zed, Cursor, etc.
-
-### Why does Diapason use async/await extensively?
-
-**Reasons:**
-
-1. **Tool execution:** MCP tools, PTY sessions, API calls run concurrently
-2. **Event handling:** Terminal input, ticks, renders multiplexed with
-   `tokio::select!`
-3. **Streaming:** Real-time AI responses streamed without blocking
-4. **Lifecycle hooks:** Shell commands execute without blocking the agent loop
-
-**Result:** Diapason remains responsive even during long-running operations.
-
-### How does Diapason manage terminal state?
-
-The fullscreen TUI uses the shared runner in
-`crates/codegen/diapason-ui/src/tui/core_tui/runner/` and writes terminal
-control sequences through `stderr`.
-
-1. **Enter:** Save cursor position, enable terminal modes (raw mode, bracketed
-   paste, focus events, keyboard enhancements, optional mouse capture), then
-   enter alternate screen.
-2. **Running:** Process events, update state, and render only the current
-   viewport.
-3. **Exit:** Stop the event loop, clear the alternate viewport, finalize the
-   terminal, leave alternate screen, restore terminal modes in reverse order,
-   and restore the saved cursor position. A shared teardown gate prevents a
-   forced host cleanup from racing a final frame onto the main screen.
-
-The `ExternalAppLauncher` trait allows suspending the TUI to launch editors,
-git clients, etc.
-
-### Why suspend the TUI to launch external apps?
-
-Diapason suspends the event loop, drains pending terminal events, leaves
-alternate-screen rendering, launches the external app, and then restores the
-fullscreen session. The same pattern is used for editor launches and for the
-tool-output viewer's handoff to native scrollback.
-
-This prevents terminal artefacts and ensures external apps get clean
-input/output.
-
-### How does fullscreen Transcript Review work?
-
-Press the configured Transcript Review shortcut (default `Ctrl+T`) to open or
-close Transcript Review. Diapason composes the ordered session conversation
-with complete command output, including PTY captures and distinguishable pipe
-stdout/stderr streams. The live view stays compact, while the review retains
-the full capture. Rich rendering is the default; press the configured render
-toggle (default `R`) for ANSI-free raw text. You can:
-
-- search with `/`, `n`, and `N`
-- page through the conversation with `Ctrl+U`, `Ctrl+D`, `Ctrl+B`, and `Ctrl+F`
-- export the complete conversation to native terminal scrollback with `[`
-- open the complete conversation in your editor with `v`
-- copy the complete ANSI-free conversation with `Ctrl+O`
-
-Successful command rows are grouped only while they are contiguous. Their
-styled shortcut and `click to expand` suffix is clickable with mouse capture;
-clicking a grouped row opens the review at its first command. Failures,
-warnings, stderr, diffs, and meaningful artefacts remain inline.
-
-The Transcript Review title includes a clickable `[close]` control, and its
-footer lists the active open/close, rich/raw, search, and scrolling shortcuts.
-These hints and controls can be disabled independently in
-`ui.transcript_review`. `Alt+O` remains available as a compatibility alias. If
-the review action is explicitly unbound, `Ctrl+T` falls back to readline
-transpose behaviour.
-
-### What should I configure for tmux?
-
-If you want wheel scrolling and click support inside fullscreen rendering,
-enable tmux mouse mode:
-
-```tmux
-set -g mouse on
-```
-
-Diapason's alternate-screen fullscreen mode is intended for normal tmux
-sessions. Avoid using it with iTerm2 control mode (`tmux -CC`), where mouse
-capture and alternate-screen behaviour are unreliable.
-
-## Debugging & Troubleshooting
-
-### How do I enable debug logging?
-
-Set `RUST_LOG` environment variable:
-
-```bash
-RUST_LOG=diapason_core=debug,diapason=debug diapason
-```
-
-Or configure in `config.toml`:
-
-```toml
-[debug]
-enable_tracing = true
-trace_level = "debug"
-trace_targets = ["diapason_core", "diapason"]
-```
-
-See `src/main.rs` for initialization.
-
-### How does Diapason handle buffer overruns?
-
-The Ratatui FAQ recommends using `area.intersection(buf.area)` to prevent
-out-of-bounds rendering. This is applied in Diapason's widget implementations
-to clamp rendering to valid regions.
-
-**Best practice:** Use `Rect::intersection()` and `Rect::clamp()` when
-calculating layouts manually.
-
-## Performance & Optimization
-
-### What's Diapason's frame and tick rate?
-
-- **Frame rate:** 60 FPS (default in `diapason-ui`)
-- **Tick rate:** 4 Hz (default in `diapason-ui`)
-
-Both are configurable via builder methods:
-
-```rust
-tui.frame_rate(60.0).tick_rate(4.0)
-```
-
-### How does Diapason reduce latency?
-
-1. **Async event handling:** Non-blocking `tokio::select!` in the TUI event loop
-2. **Double buffering:** Ratatui only renders diffs, not full redraws
-3. **Lazy rendering:** Only recompute UI when state changes (not every frame)
-
-### Can I use Diapason in a pipe?
-
-Yes. Diapason detects when stdout is a pipe (not a TTY) and adapts:
-
-- **Interactive mode:** Full TUI if terminal is available
-- **Pipe mode:** Text output (if piped)
-
-Check `src/main.rs` for TTY detection.
-
-## See Also
-
-- [Ratatui FAQ](https://ratatui.rs/faq/) - Terminal UI best practices
-- [docs/ARCHITECTURE.md](./ARCHITECTURE.md) - Diapason system architecture
+- [CLI and user guides](users-guide.md)
+- [Architecture guide](ARCHITECTURE.md)
+- [Documentation index](INDEX.md)

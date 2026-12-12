@@ -4,18 +4,14 @@
 )]
 use anyhow::Result;
 use assert_fs::TempDir;
-use diapason_core::{
-    tools::ToolRegistry,
-    utils::ansi::{AnsiRenderer, MessageStyle},
-};
+use diapason_core::tools::ToolRegistry;
 use serde_json::json;
 
 #[tokio::test]
 #[expect(clippy::panic_in_result_fn, reason = "test function, assertions are expected")]
-async fn test_write_and_edit_rendered() -> Result<()> {
+async fn test_write_and_edit() -> Result<()> {
     let temp_dir = TempDir::new()?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
-    let mut renderer = AnsiRenderer::stdout();
     if let Err(err) = registry.allow_all_tools().await {
         eprintln!("Skipping policy configuration in test: {err}");
     }
@@ -27,7 +23,6 @@ async fn test_write_and_edit_rendered() -> Result<()> {
     });
     let write_res = registry.write_file(write_args).await?;
     assert!(write_res["success"].as_bool().unwrap_or(false));
-    renderer.line(MessageStyle::Info, "write ok")?;
 
     let edit_args = json!({
         "path": "file.txt",
@@ -36,7 +31,6 @@ async fn test_write_and_edit_rendered() -> Result<()> {
     });
     let edit_res = registry.edit_file(edit_args).await?;
     assert!(edit_res["success"].as_bool().unwrap_or(false));
-    renderer.line(MessageStyle::Info, "edit ok")?;
 
     let read_args = json!({ "path": "file.txt" });
     let read_res = registry.read_file(read_args).await?;

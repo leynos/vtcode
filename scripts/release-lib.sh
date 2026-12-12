@@ -480,7 +480,7 @@ trigger_docs_rs_rebuild() {
 	local crates=(
 		diapason-commons diapason-auth diapason-exec-events diapason-webmcp diapason-memory diapason-macros
 		diapason-config diapason-indexer diapason-bash-runner diapason-utility-tool-specs diapason-eval
-		diapason-safety diapason-a2a diapason-llm diapason-skills diapason-agent-plugins diapason-ui diapason-mcp
+		diapason-safety diapason-a2a diapason-llm diapason-skills diapason-agent-plugins diapason-mcp
 		diapason-core diapason-acp diapason
 	)
 	for crate in "${crates[@]}"; do

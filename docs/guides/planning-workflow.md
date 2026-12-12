@@ -189,18 +189,14 @@ the built-in `build` agent. If the dedicated `plan` agent was already active
 when planning began, approval uses the configured default execution agent only
 when that agent can mutate the workspace.
 
-The approval overlay shows a compact synopsis so its choices remain visible,
-while the complete plan markdown is appended to the scrollable TUI transcript
-and remains available from the persisted plan file. The queued implementation
-turn revalidates the handoff, exits any stale planning gate, and refreshes the
-selected agent's permission snapshot before tools are exposed. Mouse-wheel
-events outside the floating overlay are passed through to the transcript, so
-the full plan can be reviewed without dismissing the approval gate. Approval
-also distils the plan's numbered and checkbox steps into the `task_tracker`
-checklist; the implementation agent updates that checklist as work progresses.
-Approved-plan execution receives a separate implementation safety budget so
-planning research does not leave the build phase with only the ordinary
-short-turn allowance.
+The complete plan markdown remains available from the persisted plan file. The
+queued implementation turn revalidates the handoff, exits any stale planning
+gate, and refreshes the selected agent's permission snapshot before tools are
+exposed. Approval also distils the plan's numbered and checkbox steps into the
+`task_tracker` checklist; the implementation agent updates that checklist as
+work progresses. Approved-plan execution receives a separate implementation
+safety budget so planning research does not leave the build phase with only the
+ordinary short-turn allowance.
 
 That implementation turn also receives one internal `+50` tool-loop allowance
 at initialization. The allowance is clamped by the ordinary loop hard cap (for
@@ -433,9 +429,8 @@ the numbers drive the plan, then verify the win without breaking correctness:
   timing comparison or the correctness gate, so the optimization cannot ship as
   an unmeasured claim.
 
-**Root-cause bug fix.** For a behavioural bug — for example, a fullscreen TUI
-transcript leaking into the CLI scrollback after exit — the diagnosis-heavy
-plan maps onto the template section by section:
+**Root-cause bug fix.** For a behavioural bug, the diagnosis-heavy plan maps
+onto the template section by section:
 
 | Diagnosis plan part           | Template home                                                                    |
 | ----------------------------- | -------------------------------------------------------------------------------- |

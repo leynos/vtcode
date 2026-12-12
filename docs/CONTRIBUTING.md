@@ -1,8 +1,8 @@
 # Contributing to Diapason
 
-Welcome to Diapason! We're excited that you're interested in contributing to
-this Rust-based terminal coding agent. This document outlines the guidelines
-and best practices for contributing to the project.
+Welcome to Diapason! We're glad you're interested in contributing to this
+Rust-based coding agent, exposed through its CLI and Agent Client Protocol
+(ACP) server. This document outlines the project's contribution guidelines.
 
 ## Table of Contents
 
@@ -18,9 +18,11 @@ and best practices for contributing to the project.
 
 ## Getting Started
 
-Diapason is a Rust-based terminal coding agent with LLM-native code
-understanding and robust shell safety. It supports multiple LLM providers with
-automatic failover, prompt caching, and token-efficient context management.
+Diapason is a Rust-based coding agent with LLM-native code understanding and
+robust shell safety. It supports multiple LLM providers with automatic
+failover, prompt caching, and token-efficient context management. Use `ask` for
+a single tool-free response, `exec` for headless tool-enabled tasks, or `acp`
+to serve an IDE over stdio.
 
 Before contributing, please familiarize yourself with:
 
@@ -51,17 +53,17 @@ git clone https://github.com/leynos/vtcode.git diapason
 cd diapason
 
 # 2. Build the project
-cargo build
+cargo build --locked
 
 # 3. Run tests to ensure everything works
-cargo test
+cargo nextest run --locked
 
 # 4. Check code quality
-cargo clippy
-cargo fmt --check
+cargo clippy --locked
+cargo fmt --all --check
 
 # 5. Try running Diapason
-cargo run -- ask "Hello world"
+cargo run --locked -- ask "Hello world"
 ```
 
 ### Environment Setup
@@ -75,11 +77,10 @@ export OPENAI_API_KEY="sk-..."  # Replace with your actual API key
 
 ## Project Structure
 
-Cargo workspace with ~30 crates. Rust stable, MSRV 1.88, edition 2024.
+Cargo workspace. Rust stable, MSRV 1.93.0, edition 2024.
 
 - **`src/`** (root): Binary crate — CLI, session bootstrap
-- **`diapason-core/`**: Agent loop, tools, prompts, LLM orchestration, UI
-- **`diapason-ui/`**: Unified UI — design system, theme registry, TUI framework
+- **`diapason-core/`**: Agent loop, tools, prompts, and LLM orchestration
 - **`diapason-config/`**: Config loading and schema
 - **`diapason-bash-runner/`**: Shell execution sandbox
 - **`diapason-acp/`**: Agent Client Protocol (Zed)
@@ -156,23 +157,21 @@ let x = calculate_something(a, b, c);
 
 ```bash
 # Run all tests (preferred — parallel, fast)
-cargo nextest run
+cargo nextest run --locked
 
 # Run specific test
-cargo nextest run test_name
+cargo nextest run --locked test_name
 
 # Run single crate
-cargo nextest run -p diapason-core
-
-# Fallback if nextest is not installed
-cargo test --workspace
+cargo nextest run --locked -p diapason-core
 ```
 
 ### Test Structure
 
 - Unit tests: Inline with the code they test, in `#[cfg(test)]` modules
 - Integration tests: In the `tests/` directory at workspace root
-- Harness regressions: `cargo test -p diapason-core --test pty_tests`
+- Harness regressions: use `cargo nextest run --locked` with the relevant test
+  filter or package.
 - Follow the Arrange-Act-Assert pattern
 - Use descriptive test names that explain what is being tested
 
@@ -186,7 +185,7 @@ cargo test --workspace
 ./scripts/check.sh
 
 # Narrow checks
-cargo clippy && cargo fmt --check && cargo check
+cargo clippy --locked && cargo fmt --all --check && cargo check --locked
 ```
 
 ## Submitting Changes
@@ -276,11 +275,16 @@ pub async fn example_function(path: &str) -> Result<()> {
   and OS-native sandboxing
 - **MCP Integration**: Model Context Protocol support for extensible tooling
 
-### User Interface
+### Runtime Interfaces
 
-- **Ratatui TUI**: Reactive terminal user interface
-- **PTY Integration**: Real-time PTY for command streaming
-- **Slash Commands**: Fuzzy-matched commands for various actions
+- **CLI**: `diapason ask` returns one tool-free response; `diapason exec` runs
+  headless tool-enabled tasks and can emit newline-delimited JSON with `--json`.
+- **ACP**: `diapason acp` serves IDE integrations over stdio. See the
+  [ACP quick reference](acp/ACP_QUICK_REFERENCE.md).
+- **WebMCP**: The opt-in browser bridge is available through the WebMCP feature
+  and `exec --webmcp-origin`; see the [WebMCP user guide](user-guide/webmcp.md).
+- **Tools**: The public tool profiles and their contracts are documented in
+  [Tool Specifications](tools/TOOL_SPECS.md).
 
 ## Community
 
