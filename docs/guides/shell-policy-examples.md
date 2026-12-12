@@ -1,0 +1,119 @@
+# Shell policy examples
+
+The Linux `diapason-policy` probe evaluates snapshots offline. It does not
+install policies, approve requests or execute the command being analysed. The
+worktree rule below is a tested design example with synthetic inputs. The
+current shell analyser cannot prove these path facts.
+
+## Quick reference
+
+| Question                                                     | Example                                       | Result                                    |
+| ------------------------------------------------------------ | --------------------------------------------- | ----------------------------------------- |
+| Does an existing inventory denial win over a matching allow? | [Compare a snapshot](#compare-a-snapshot)     | Forbidden for that rule family            |
+| What happens when analysis is incomplete?                    | [Opaque input](#opaque-input)                 | Review                                    |
+| Can a recursive forced deletion reach outside this worktree? | [Worktree confinement](#worktree-confinement) | Deny unless every target is proven inside |
+
+## Compare a snapshot
+
+The following snapshot has a raw allow prefix and a more restrictive deny glob.
+The text is a sample string. The comparison uses only the supplied inventory
+and environment.
+
+```json
+{
+  "schema_version": 1,
+  "expected": "forbidden",
+  "command": {
+    "family": "inventory",
+    "text": "sample one",
+    "config": {"allow_list": ["sample"], "deny_glob": ["*one"]},
+    "environment": {}
+  }
+}
+```
+
+From the repository root, run the matching
+[fixture](../../crates/codegen/diapason-policy/tests/fixtures/migration.jsonl)
+through the
+[legacy rule selector](../../crates/codegen/diapason-policy/src/legacy.rego).
+
+```sh
+cargo build --locked -p diapason-policy
+sed -n '4p' crates/codegen/diapason-policy/tests/fixtures/migration.jsonl |
+    target/debug/diapason-policy --compare-legacy
+```
+
+Exit status 2 denotes a report. Check `agrees` against the frozen expectation.
+Status 1 means the comparison failed. An allow in one family leaves all other
+permission checks in force. The
+[probe guide](../../crates/codegen/diapason-policy/README.md#compare-legacy-rules-offline)
+covers token rules, compound commands, limits and source positions.
+
+## Opaque input
+
+The
+[uncertainty rule](../../crates/codegen/diapason-policy/src/uncertainty.rego)
+asks for review of effect IDs supplied by the host. Even a simple command
+requires review while the probe lacks enough evidence to classify it.
+
+```sh
+printf '%s\n' 'echo example' | target/debug/diapason-policy
+```
+
+Expect `review` and exit status 2. An evaluator fault blocks the request.
+
+## Worktree confinement
+
+The
+[Rego example](../../crates/codegen/diapason-policy/examples/worktree_delete.rego)
+expresses the requirement “do not run recursive forced removal outside the
+assigned worktree”. It evaluates deletion effects. The spelling of `rm -rf`
+alone does not establish which paths a process can affect.
+
+For example, a host could present the following synthetic node after resolving
+two operands, one inside and one outside the assigned worktree.
+
+```json
+{
+  "graph": {
+    "schema_version": 2,
+    "nodes": [{
+      "id": 3,
+      "operation": "delete",
+      "recursive": true,
+      "force": true,
+      "all_targets_inside_assigned_worktree": false
+    }]
+  }
+}
+```
+
+The rule denies effect 3 with reason `worktree_containment_unproven`. It also
+denies a missing, null or non-boolean containment assertion. With a boolean
+`true` this rule contributes no denial. Without a separate authorized grant the
+host still requests review. Ordinary deletions without both flags are outside
+this particular rule's scope.
+
+A production host would need to perform the following steps before relying on
+such a rule.
+
+1. Bind a trusted worktree identity to the session. A sibling checkout of
+   the same repository is outside the boundary.
+2. Normalize flags and resolve every expanded operand from the effective
+   working directory. Include intermediate symlink traversal and mount
+   boundaries. A string prefix is insufficient. Reject malformed effect records
+   and keep unknown executable behaviour opaque.
+3. Require a confinement profile that enforces the boundary through dispatch
+   and execution, including changes after analysis. Block when enforcement is
+   unavailable. Protecting the worktree root itself requires an additional
+   restriction.
+
+Exercise the example in memory with the pinned Regorus engine and the host
+finding reducer. The tests do not issue filesystem commands.
+
+```sh
+cargo nextest run --locked -p diapason-policy --test worktree_delete
+```
+
+For another proposed policy, see the
+[secret-egress example](../design/diapason-shell-policy-design.md#6-regorus-contract-and-decision-algebra).
