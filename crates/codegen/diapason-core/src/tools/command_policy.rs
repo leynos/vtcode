@@ -333,7 +333,7 @@ impl CommandPolicyEvaluator {
 /// Candidate forms used solely to find configured denials.
 fn deny_candidates(command: &str) -> Result<Vec<String>, &'static str> {
     let mut candidates = Vec::new();
-    let commands = diapason_safety::command_safety::shell_parser::parse_shell_commands(command)
+    let commands = diapason_safety::command_safety::shell_parser::parse_shell_commands_tree_sitter(command)
         .map_err(|_parse_error| "command syntax could not be evaluated")?;
     for words in commands {
         candidates.push(words.join(" "));
