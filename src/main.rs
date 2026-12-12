@@ -60,17 +60,6 @@ struct PreparedRun {
     runtime_worker_threads_source: startup::runtime::WorkerThreadSource,
 }
 
-struct BootstrapReady {
-    prepared: PreparedRun,
-    runtime: tokio::runtime::Runtime,
-}
-
-enum BootstrapOutcome {
-    ExitEarly,
-    Ready(Box<BootstrapReady>),
-}
-
-#[cfg_attr(feature = "profiling", hotpath::main)]
 fn main() -> std::process::ExitCode {
     // Apply process hardening before any other operations.
     // This disables core dumps, caps RLIMIT_STACK (defence-in-depth complement
@@ -88,17 +77,8 @@ fn main() -> std::process::ExitCode {
     let handle = match std::thread::Builder::new()
         .name("diapason-main".to_string())
         .stack_size(MAIN_THREAD_STACK_BYTES)
-        .spawn(|| -> Result<()> {
-            match bootstrap_main()? {
-                BootstrapOutcome::ExitEarly => Ok(()),
-                BootstrapOutcome::Ready(ready) => {
-                    // Reuse the multi-threaded runtime created during bootstrap
-                    // instead of building a second one.
-                    let BootstrapReady { prepared, runtime } = *ready;
-                    runtime.block_on(run(prepared))
-                }
-            }
-        }) {
+        .spawn(bootstrap_main)
+    {
         Ok(handle) => handle,
         Err(err) => {
             eprintln!("Error: failed to spawn diapason main thread: {err}");
@@ -133,7 +113,7 @@ fn remove_runtime_env_var(key: &str) {
     env_lock::remove_var(key);
 }
 
-fn bootstrap_main() -> Result<BootstrapOutcome> {
+fn bootstrap_main() -> Result<()> {
     // Capture the launcher-owned override before an optional dotenv load can
     // introduce a repository-local value for the runtime's resource budget.
     let trusted_worker_threads = std::env::var_os(startup::runtime::TOKIO_WORKER_THREADS_ENV);
@@ -191,7 +171,7 @@ fn bootstrap_main() -> Result<BootstrapOutcome> {
     diapason_commons::startup_trace::record_milestone("hardening_ready");
 
     if diapason_core::maybe_run_zsh_exec_wrapper_mode()? {
-        return Ok(BootstrapOutcome::ExitEarly);
+        return Ok(());
     }
 
     let cli_start = std::time::Instant::now();
@@ -213,7 +193,7 @@ fn bootstrap_main() -> Result<BootstrapOutcome> {
     let no_otel = matches.get_flag("no_otel");
     if let Some(diapason_core::cli::args::Commands::Telemetry { command }) = &args.command {
         startup::telemetry::inspect(&args, command, no_otel)?;
-        return Ok(BootstrapOutcome::ExitEarly);
+        return Ok(());
     }
     // Usage is offline. Preserve explicit one-shot and session requests.
     if args.command.is_none()
@@ -225,13 +205,29 @@ fn bootstrap_main() -> Result<BootstrapOutcome> {
         && args.fork_session.is_none()
     {
         command.print_help().context("failed to write command usage")?;
-        return Ok(BootstrapOutcome::ExitEarly);
+        return Ok(());
     }
     startup::ensure_webmcp_feature_available(matches!(
         args.command.as_ref(),
         Some(diapason_core::cli::args::Commands::Webmcp { .. })
     ))?;
     diapason_commons::startup_trace::record_phase("cli_parsing", cli_phase);
+    let observation = startup::observation::Launch::capture(no_otel);
+    startup::observation::Launch::clear_exporter_environment();
+
+    run_command(args, observation, trusted_worker_threads, bootstrap_start, bootstrap_phase)
+}
+
+// The profiling guard owns a listener and writes a report at shutdown.
+// Start it only after offline exits, before workspace dotenv can configure it.
+#[cfg_attr(feature = "profiling", hotpath::main)]
+fn run_command(
+    args: Cli,
+    observation: startup::observation::Launch,
+    trusted_worker_threads: Option<std::ffi::OsString>,
+    bootstrap_start: std::time::Instant,
+    bootstrap_phase: Option<std::time::Instant>,
+) -> Result<()> {
     let startup_policy = startup::command_startup_policy(&args);
     panic_hook::set_debug_mode(args.debug);
     let colour_eyre_enabled = debug_runtime_flag_enabled(args.debug, "DIAPASON_COLOR_EYRE");
@@ -239,8 +235,6 @@ fn bootstrap_main() -> Result<BootstrapOutcome> {
     let tui_log_capture_enabled = debug_runtime_flag_enabled(args.debug, "DIAPASON_TUI_LOGS");
     diapason_ui::tui::log::set_tui_log_capture_enabled(tui_log_capture_enabled);
 
-    let observation = startup::observation::Launch::capture(no_otel);
-    startup::observation::Launch::clear_exporter_environment();
     // Load environment files only when the command needs provider credentials.
     if startup_policy.load_dotenv() {
         let environment_phase = diapason_commons::startup_trace::phase_started();
@@ -335,17 +329,14 @@ fn bootstrap_main() -> Result<BootstrapOutcome> {
         "bootstrap ready"
     );
 
-    Ok(BootstrapOutcome::Ready(Box::new(BootstrapReady {
-        prepared: PreparedRun {
-            observation,
-            args,
-            startup,
-            print_mode,
-            runtime_worker_threads: effective_worker_threads,
-            runtime_worker_threads_source: worker_threads.source,
-        },
-        runtime,
-    })))
+    runtime.block_on(run(PreparedRun {
+        observation,
+        args,
+        startup,
+        print_mode,
+        runtime_worker_threads: effective_worker_threads,
+        runtime_worker_threads_source: worker_threads.source,
+    }))
 }
 
 async fn run(prepared: PreparedRun) -> Result<()> {
