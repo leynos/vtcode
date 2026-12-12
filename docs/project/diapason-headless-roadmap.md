@@ -112,7 +112,9 @@ without creating a parallel runtime or a no-op renderer.
     chat launch path in `init`.
   - Remove screens, overlays, raw-mode input, rendering, themes, TUI-only
     clipboard/notifications, fixtures, examples, and benchmarks.
-  - Remove the `tui` feature, public re-exports, and the LLM Ratatui edge.
+  - [x] Remove the `tui` feature, UI crate, renderer exports and LLM Ratatui
+    edge. Keep [PTY sessions and plain diffs](../development/diapason-headless-migration.md#headless-builds)
+    independent of presentation.
   - Success: no dormant feature, vendored copy, no-op renderer, or renamed TUI
     remains; retained shell/PTY functionality passes its existing tests.
   - Requires 2.1.1 and the relevant bridge separation in 2.1.2.

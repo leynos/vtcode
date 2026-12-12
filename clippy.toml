@@ -31,7 +31,6 @@ absolute-paths-allowed-crates = [
     "diapason-core",
     "diapason-commons",
     "diapason-config",
-    "diapason-ui",
     "diapason-indexer",
     "diapason-bash-runner",
     "diapason-exec-events",

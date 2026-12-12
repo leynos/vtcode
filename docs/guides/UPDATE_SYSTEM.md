@@ -22,13 +22,11 @@ updates from GitHub Releases. The system supports:
 Standalone updates use Diapason's native replacement pipeline: the updater
 selects the exact target archive, streams it with the configured timeout,
 verifies published SHA-256 metadata when available, rejects unsafe archive
-paths, and replaces only the `diapason`/`diapason.exe` executable. When an
-update is triggered from the TUI (`/update` or the startup update prompt), the
-pipeline reports per-phase progress — a live download progress bar with byte
-count and percentage, plus `Verifying checksum`, `Extracting archive`, and
-`Installing new binary` phase messages — so the update never appears to hang.
-Binaries built with the former `self_update`-based updater (v0.141.0–v0.141.4)
-cannot use this flow directly, but the
+paths, and replaces only the `diapason`/`diapason.exe` executable. The headless
+update command reports progress through standard error. The former TUI
+`/update` command and startup update prompt are retired. Binaries built with
+the former `self_update`-based updater (v0.141.0–v0.141.4) cannot use this flow
+directly, but the
 [legacy updater compatibility bridge](#legacy-updater-compatibility-bridge-v01410-v01414)
 lets them self-update to v0.141.6+ without a manual bootstrap install.
 

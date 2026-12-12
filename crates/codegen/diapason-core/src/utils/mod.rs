@@ -15,7 +15,7 @@
 //! - **Command Sanitization**: Safe command execution
 //! - **Input Validation**: User input sanitization
 //!
-//! ### ANSI and Colours (`ansi`, `colours`)
+//! ### ANSI and Colours (`ansi_parser`, `colours`)
 //! - **Terminal Colours**: ANSI colour codes and styling
 //! - **Colour Management**: Theme support and colour schemes
 //! - **Cross-platform**: Works on different terminal types
@@ -66,19 +66,6 @@
 //! }
 //! ```
 //!
-//! ### ANSI Colours
-//! ```rust,ignore
-//! use diapason_core::utils::ansi::{colorize, Color};
-//!
-//! let message = "Hello, World!";
-//! let coloured = colorize(message, Color::Green);
-//! println!("{}", coloured); // Prints green text
-//!
-//! // Or use styling functions
-//! let bold_text = diapason_core::utils::ansi::bold("Important message");
-//! let red_error = colorize("Error occurred", Color::Red);
-//! ```
-//!
 //! ### Git Integration
 //! ```rust,ignore
 //! use diapason_core::utils::diapasongitignore::initialize_diapason_gitignore;
@@ -95,7 +82,6 @@
 //! }
 //! ```
 
-pub mod ansi;
 pub mod ansi_capabilities;
 pub mod ansi_codes;
 pub mod ansi_parser;
@@ -118,10 +104,10 @@ pub mod formatting;
 pub mod gatekeeper;
 pub mod http_client;
 pub mod image_processing;
-pub mod message_style;
 pub mod migration;
 pub mod path;
 pub mod safety;
+pub mod search;
 pub mod serde_helpers;
 pub mod session_archive;
 pub mod session_debug;
@@ -130,7 +116,6 @@ pub mod style_helpers;
 pub mod tokens;
 pub mod tool_name_parsing;
 pub mod trace_writer;
-pub mod transcript;
 pub mod tty;
 pub mod unicode_monitor;
 pub mod validation;

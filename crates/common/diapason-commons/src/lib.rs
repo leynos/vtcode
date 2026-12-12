@@ -1,12 +1,7 @@
 //! Shared primitives and helper types reused across Diapason crates.
 //!
-//! This crate provides the foundational building blocks that both the core
-//! agent library (`diapason-core`) and the terminal UI (`diapason-ui`) depend on.
-//! Modules include ANSI processing, diff rendering, file traversal, colour
-//! policy, error classification, and shared protocol types.
-//!
-//! Items live here (rather than `diapason-ui`) when they are consumed by
-//! `diapason-core` or the main binary -- keeping the dependency direction clean.
+//! Shared modules include ANSI processing, structured diffs, file traversal,
+//! colour policy and error classification.
 //!
 //! See `docs/modules/diapason_commons_reference.md` for ready-to-use adapters.
 
@@ -63,7 +58,6 @@ pub mod thread_safety;
 pub mod tokens;
 pub mod tool_types;
 pub mod trace_flush;
-pub mod ui_protocol;
 pub mod unicode;
 pub mod utils;
 pub mod validation;

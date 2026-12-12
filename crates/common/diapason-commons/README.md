@@ -10,13 +10,8 @@ internal configuration and telemetry wiring while sharing common contracts.
 
 Shared primitives and helper types reused across Diapason crates.
 
-This crate provides the foundational building blocks that both the core agent
-library (`diapason-core`) and the terminal UI (`diapason-ui`) depend on.
-Modules include ANSI processing, diff rendering, file traversal, colour policy,
-error classification, and shared protocol types.
-
-Items live here (rather than `diapason-ui`) when they are consumed by
-`diapason-core` or the main binary -- keeping the dependency direction clean.
+Shared modules include ANSI processing, structured diffs, file traversal,
+colour policy and error classification.
 
 See `docs/modules/diapason_commons_reference.md` for ready-to-use adapters.
 
@@ -42,7 +37,7 @@ See `docs/modules/diapason_commons_reference.md` for ready-to-use adapters.
 | `telemetry`                                        | Telemetry sink trait                                               |
 | `tokens`                                           | Token estimation and truncation                                    |
 | `unicode`                                          | Unicode width monitoring                                           |
-| `styling`, `preview`, `ui_protocol`                | Rendering and UI protocol types                                    |
+| `styling`, `preview`                               | CLI styling and previews                                           |
 
 ## Public entrypoints
 

@@ -24,7 +24,7 @@ echo "Environment variable test: ✓ Success"
 
 echo
 echo "4. To test hooks in Diapason with your configuration, run:"
-echo "   DIAPASON_CONFIG_PATH=./test_hooks_valid.toml cargo run -- chat"
+echo '   DIAPASON_CONFIG_PATH=./test_hooks_valid.toml cargo run --quiet -- exec "Summarize this project without changing files."'
 echo "   (Then observe the hook outputs during session start/end)"
 
 echo
@@ -39,6 +39,6 @@ echo "   - run-linter.sh: Runs appropriate linters after code modifications"
 echo
 echo "6. To try hooks interactively, you may also use the example config in your project:"
 echo "   cp test_hooks_valid.toml diapason_hooks_test.toml"
-echo "   DIAPASON_CONFIG_PATH=./diapason_hooks_test.toml cargo run -- chat"
+echo '   DIAPASON_CONFIG_PATH=./diapason_hooks_test.toml cargo run --quiet -- exec "Summarize this project without changing files."'
 
 rm -f /tmp/test_payload.json

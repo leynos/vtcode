@@ -1,6 +1,6 @@
 //! Global trace log flush hook.
 //!
-//! Allows any crate (including `diapason-ui`) to trigger a trace log flush
+//! Allows any crate to trigger a trace log flush
 //! without depending on `diapason-core`. The flush callback is registered once
 //! during tracing initialization and can be invoked from signal handlers or
 //! shutdown sequences.

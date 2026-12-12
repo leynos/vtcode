@@ -1,6 +1,6 @@
 # diapason-core
 
-Core library for Diapason — a Rust-based terminal coding agent.
+Core library for Diapason — a Rust-based headless coding agent.
 
 `diapason-core` powers the Diapason agent runtime. It provides the reusable
 building blocks for multi-provider LLM orchestration, tool execution, semantic
@@ -40,7 +40,7 @@ the sibling `AGENTS.md`. Workspace project configuration continues to use
 
 ### diapason-core - Runtime for Diapason
 
-`diapason-core` powers the Diapason terminal coding agent. It provides the
+`diapason-core` powers the Diapason headless coding agent. It provides the
 reusable building blocks for multi-provider LLM orchestration, tool execution,
 semantic code analysis, and configurable safety policies.
 
@@ -205,7 +205,6 @@ async fn main() -> anyhow::Result<()> {
 
 | Flag                    | Description                           |
 | ----------------------- | ------------------------------------- |
-| `tui` (default)         | Terminal UI via crossterm             |
 | `schema`                | JSON Schema generation via `schemars` |
 | `a2a-server`            | Agent2Agent Protocol HTTP server      |
 | `anthropic-api`         | Anthropic-compatible API server       |
