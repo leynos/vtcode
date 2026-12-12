@@ -15,6 +15,7 @@ pub(super) struct ResponsesToolCallState {
     next_tool_call_index: usize,
     fabricated_ids: HashMap<usize, String>,
     fabricated_fallback_id: Option<String>,
+    received_arguments: HashSet<String>,
 }
 
 impl ResponsesToolCallState {
@@ -53,6 +54,16 @@ impl ResponsesToolCallState {
                 "name": name,
             }
         })]);
+        if item.get("status").and_then(Value::as_str) == Some("completed")
+            && let Some(arguments) = item.get("arguments").and_then(Value::as_str).filter(|value| !value.is_empty())
+            && self.received_arguments.insert(call_id.to_string())
+        {
+            aggregator.handle_tool_calls(&[json!({
+                "index": index,
+                "id": call_id,
+                "function": { "arguments": arguments }
+            })]);
+        }
     }
 
     pub(super) fn handle_arguments_delta(
@@ -77,6 +88,7 @@ impl ResponsesToolCallState {
         let progress = if delta.is_empty() {
             None
         } else {
+            self.received_arguments.insert(call_id.clone());
             aggregator.handle_tool_calls(&[json!({
                 "index": index,
                 "id": call_id,
@@ -138,6 +150,14 @@ impl ResponsesToolCallState {
             .collect()
     }
 
+    pub(super) fn received_arguments(&self) -> &HashSet<String> {
+        &self.received_arguments
+    }
+
+    pub(super) fn fabricated_call_output_indexes(&self) -> HashMap<String, usize> {
+        self.fabricated_ids.iter().map(|(index, id)| (id.clone(), *index)).collect()
+    }
+
     fn resolve_tool_call_index(&mut self, call_id: &str, output_index: Option<usize>) -> usize {
         if let Some(index) = output_index {
             self.tool_call_indexes.insert(call_id.to_string(), index);
@@ -162,6 +182,39 @@ mod tests {
     use crate::provider::ToolCall;
     use crate::providers::shared::StreamAggregator;
     use serde_json::json;
+
+    #[test]
+    fn completed_argument_snapshot_is_distinct_from_missing_arguments() {
+        let mut aggregator = StreamAggregator::new("gpt-5".to_string());
+        let mut state = ResponsesToolCallState::default();
+        state.capture_metadata(
+            &mut aggregator,
+            &json!({
+                "type": "function_call",
+                "call_id": "call_1",
+                "name": "search",
+                "arguments": "",
+                "status": "in_progress"
+            }),
+            Some(0),
+        );
+        assert!(!state.received_arguments().contains("call_1"));
+
+        state.capture_metadata(
+            &mut aggregator,
+            &json!({
+                "type": "function_call",
+                "call_id": "call_1",
+                "name": "search",
+                "arguments": "{}",
+                "status": "completed"
+            }),
+            Some(0),
+        );
+        assert!(state.received_arguments().contains("call_1"));
+        let calls = aggregator.finalize().tool_calls.expect("completed call");
+        assert_eq!(calls[0].raw_input(), Some("{}"));
+    }
 
     #[test]
     fn responses_tool_call_state_uses_provider_call_id_when_item_id_differs() {
@@ -230,6 +283,8 @@ mod tests {
         assert_eq!(calls.len(), 1, "both deltas must land on one builder");
         assert!(calls[0].id.starts_with("call_"));
         assert_ne!(calls[0].id, "call_0");
+        assert_eq!(tool_call_state.fabricated_call_output_indexes().get(&calls[0].id), Some(&0));
+        assert!(tool_call_state.received_arguments().contains(&calls[0].id));
         let function = calls[0].function.as_ref().expect("function expected");
         assert_eq!(function.arguments, "{\"query\":\"diapason\"}");
     }

@@ -12,15 +12,16 @@ from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path
 
-
 REPO_ROOT = Path(__file__).resolve().parent.parent
 UNWRAP_EXPECT_RE = re.compile(r"\.(unwrap|expect)\s*\(")
-# Match only a test-only predicate: `cfg(test)` or `cfg(all(test, ...))`.
+# Match cfg(test) or a direct test operand of cfg(all(...)).
 # Substring matching would also accept `cfg(feature = "latest")` and
 # `cfg(any(test, ...))`, which can still compile as production code.
-CFG_TEST_RE = re.compile(r"#\s*\[\s*cfg\s*\(\s*(?:all\s*\(\s*)?test\s*[,)]")
+CFG_TEST_RE = re.compile(
+    r"#\s*\[\s*cfg\s*\(\s*(?:test\s*\)|all\s*\(\s*(?:[^(),]+\s*,\s*)*test\s*[,)])"
+)
 PATH_ATTRIBUTE_RE = re.compile(r'#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]')
-OUT_OF_LINE_MODULE_RE = re.compile(r"(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+\w+\s*;")
+OUT_OF_LINE_MODULE_RE = re.compile(r"(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(\w+)\s*;")
 TEST_ROOT_DIRECTORIES = ("fuzz", "target", "tests")
 NESTED_TEST_DIRECTORIES = ("tests", "benches", "examples")
 TEST_SOURCE_SUFFIXES = ("_test.rs", "_tests.rs")
@@ -29,6 +30,7 @@ TEST_SOURCE_SUFFIXES = ("_test.rs", "_tests.rs")
 @dataclass
 class AllowRule:
     """One allowlist entry, optionally pinned to a single line number."""
+
     pattern: str
     line: int | None = None
 
@@ -71,37 +73,56 @@ def list_tracked_rust_files() -> list[Path]:
     return [REPO_ROOT / Path(rel) for rel in raw.split("\0") if rel]
 
 
-def _declared_cfg_test_modules(path: Path) -> set[Path]:
-    """Return paths declared by `#[cfg(test)] #[path = ...] mod x;` in one file."""
+def _declared_modules(path: Path) -> tuple[set[Path], set[Path]]:
+    """Return test-gated and production module targets declared in one file."""
     try:
         lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
     except OSError:
-        return set()
+        return set(), set()
 
-    declared: set[Path] = set()
+    test_only: set[Path] = set()
+    production: set[Path] = set()
     cfg_test_pending = False
     declared_path: str | None = None
+    module_dir = (
+        path.parent
+        if path.name in ("lib.rs", "main.rs", "mod.rs")
+        else path.parent / path.stem
+    )
     for raw_line in lines:
         line = raw_line.strip()
         if not line or line.startswith(("//", "/*")):
             continue
-        # Every token is collected before the line advances, so a declaration
-        # that puts the attribute and the `mod` item on one line is still seen.
         cfg_test_pending = cfg_test_pending or bool(CFG_TEST_RE.search(line))
         path_match = PATH_ATTRIBUTE_RE.search(line)
         if path_match:
             declared_path = path_match.group(1)
-        if cfg_test_pending and declared_path and OUT_OF_LINE_MODULE_RE.search(line):
-            declared.add((path.parent / declared_path).resolve())
+        module_match = OUT_OF_LINE_MODULE_RE.search(line)
+        if module_match:
+            if declared_path:
+                targets = {(path.parent / declared_path).resolve()}
+            else:
+                name = module_match.group(1)
+                targets = {
+                    (module_dir / f"{name}.rs").resolve(),
+                    (module_dir / name / "mod.rs").resolve(),
+                }
+            (test_only if cfg_test_pending else production).update(targets)
             cfg_test_pending = False
             declared_path = None
             continue
-        if line.startswith("#"):
-            continue
-        cfg_test_pending = False
-        declared_path = None
+        # A line with attributes and an item ends the attribute group.
+        # Attribute-only lines keep their state for the next declaration.
+        if re.sub(r"^(?:#\s*\[[^]]*\]\s*)+", "", line).strip():
+            cfg_test_pending = False
+            declared_path = None
 
-    return declared
+    return test_only, production
+
+
+def _declared_cfg_test_modules(path: Path) -> set[Path]:
+    """Return test-gated module targets declared in one file."""
+    return _declared_modules(path)[0]
 
 
 @functools.lru_cache(maxsize=1)
@@ -120,10 +141,13 @@ def cfg_test_path_modules() -> frozenset[Path]:
         test-only `#[path]` module.
     """
     declared: set[Path] = set()
+    production: set[Path] = set()
     for path in list_tracked_rust_files():
-        declared |= _declared_cfg_test_modules(path)
+        test_targets, production_targets = _declared_modules(path)
+        declared.update(test_targets)
+        production.update(production_targets)
 
-    return frozenset(declared)
+    return frozenset(declared - production)
 
 
 def is_test_path(path: Path) -> bool:

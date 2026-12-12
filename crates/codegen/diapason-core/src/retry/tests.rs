@@ -298,3 +298,25 @@ async fn run_with_retry_surfaces_give_up_immediately() {
     assert!(result.is_err());
     assert_eq!(attempts.load(Ordering::SeqCst), 1, "GiveUp should short-circuit retries");
 }
+
+#[rstest::rstest]
+fn responses_output_started_blocks_transient_retries(
+    #[values("network timeout", "rate limit exceeded")] message: &str,
+) {
+    let error = LLMError::Provider {
+        message: message.to_owned(),
+        metadata: Some(LLMErrorMetadata::new(
+            "OpenAI",
+            Some(503),
+            Some("responses_output_started".to_owned()),
+            None,
+            None,
+            Some("5".to_owned()),
+            None,
+        )),
+    };
+    let policy = floor_policy();
+    assert!(!policy.decision_for_llm_error(&error, 0).retryable);
+    assert!(!policy.decision_for_llm_error_at(&error, 0, SystemTime::UNIX_EPOCH).retryable);
+    assert!(!policy.is_retryable_anyhow(&anyhow::Error::new(error), 0, None));
+}

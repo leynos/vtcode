@@ -49,7 +49,12 @@ Reasoning done events contain aggregate text, not another delta. Reconciliation
 preserves repeated legitimate deltas while avoiding a second copy of their
 aggregate. Function and raw custom-tool input streams receive the same
 incremental treatment, but incomplete tool arguments are never permission to
-execute a tool. Execution still requires the completed response.
+execute a tool. Execution still requires the completed response. If that
+response has an empty output array, a streamed function name without argument
+bytes or a completed argument snapshot fails the response; the adapter does
+not invent `{}` as executable input. A non-empty completed output can supply
+arguments absent from the stream, while an explicit streamed `{}` is checked
+against the completed input.
 
 ACP publishes partial tool input as a standard pending tool preview with an
 explicit “not executed” label. Preview IDs are distinct from execution IDs and
@@ -115,7 +120,7 @@ identifiers, and provider diagnostics are never exported.
 `(path, outcome)`. The first terminal observation wins, so an early error that
 later propagates is not counted twice, and a stream dropped before any terminal
 outcome is recorded once as `Abandoned`. `ProcessResponsesTelemetry` also emits
-one `vtcode::llm::responses::stream` tracing record with the coarse `outcome`
+one `diapason::llm::responses::stream` tracing record with the coarse `outcome`
 (`completed`/`rejected`/`abandoned`) and a fixed `error_category`. Tests inject
 a `ResponsesTelemetrySink` instead of mutating process state.
 
@@ -150,7 +155,7 @@ live WebSocket recovery values appear in its snapshot.
 
 Operators read the counters through two paths. The ACP agent calls
 `MetricsCollector::emit_responses_stream_metrics()` once per prompt turn,
-including a failed attempt, which emits one `vtcode::metrics::responses_stream`
+including a failed attempt, which emits one `diapason::metrics::responses_stream`
 debug record carrying the per-path `(outcome, total)` series and the two
 WebSocket counters; collect it by enabling that target in `RUST_LOG`. Hosts
 that embed the collector can instead call `get_responses_stream_metrics()`,

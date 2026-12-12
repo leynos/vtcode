@@ -22,7 +22,7 @@ use super::responses_observability::{
     ResponsesOutcomeRecorder, ResponsesStreamOutcome, ResponsesStreamPath, ResponsesTelemetrySink,
     observe_responses_stream, process_responses_telemetry,
 };
-use super::responses_tool_calls::correlated_response_call;
+use super::responses_tool_calls::{correlated_response_call, missing_streamed_function_arguments};
 
 // Retained shared Responses stream processor.
 // Rig 0.40 can consume SSE, but Diapason needs a provider-agnostic
@@ -131,6 +131,7 @@ struct ResponsesNormalizedStreamProcessor<P> {
     next_tool_call_index: usize,
     fabricated_ids: HashMap<usize, String>,
     fabricated_fallback_id: Option<String>,
+    received_arguments: HashSet<String>,
     final_response: Option<Value>,
     reconciler: ResponsesStreamReconciler,
     recorder: Arc<ResponsesOutcomeRecorder>,
@@ -168,6 +169,7 @@ where
             next_tool_call_index: 0,
             fabricated_ids: HashMap::new(),
             fabricated_fallback_id: None,
+            received_arguments: HashSet::new(),
             final_response: None,
             reconciler: ResponsesStreamReconciler::default(),
         }
@@ -208,10 +210,12 @@ where
     }
 
     fn handle_payload_data(&mut self, payload: &str) -> Result<Vec<NormalizedStreamEvent>, LLMError> {
-        let event = ResponsesStreamAdapter::parse_sse_data_for_provider(self.options.provider_name, payload)
-            .inspect_err(|_| {
-                self.recorder.record(ResponsesStreamOutcome::MalformedEvent);
-            })?;
+        let event = ResponsesStreamAdapter::parse_ordered(self.options.provider_name, payload, |seq| {
+            self.reconciler.ignores(seq)
+        })
+        .inspect_err(|_| {
+            self.recorder.record(ResponsesStreamOutcome::MalformedEvent);
+        })?;
         self.handle_event(event)
     }
 
@@ -287,6 +291,7 @@ where
                 self.push_tool_call_start(&mut events, call_id.clone(), name);
 
                 if !delta.is_empty() {
+                    self.received_arguments.insert(call_id.clone());
                     self.aggregator.handle_tool_calls(&[json!({
                         "index": index,
                         "id": call_id,
@@ -303,6 +308,9 @@ where
                 self.record_tool_call_item_id(item_id.as_deref(), &call_id);
                 let index = self.record_tool_call_name(&call_id, &name, output_index);
                 self.push_tool_call_start(&mut events, call_id.clone(), Some(name));
+                if !arguments.is_empty() {
+                    self.received_arguments.insert(call_id.clone());
+                }
                 self.aggregator.handle_tool_calls(&[json!({
                     "index": index,
                     "id": call_id,
@@ -321,7 +329,7 @@ where
                 ..
             } => {
                 let identity = ResponsesItemIdentity::new(item_id, call_id, output_index);
-                let progress_call_id = identity.response_call_id().map(ToOwned::to_owned);
+                let progress_call_id = self.reconciler.preview_id(&identity);
                 self.reconciler
                     .capture_custom_call(identity, name.as_deref(), input.as_deref(), input_complete)
                     .inspect_err(|_| {
@@ -334,7 +342,7 @@ where
             }
             ResponsesStreamEvent::CustomToolCallInputDelta { item_id, call_id, delta, output_index, .. } => {
                 let identity = ResponsesItemIdentity::new(item_id, call_id, output_index);
-                let progress_call_id = identity.response_call_id().map(ToOwned::to_owned).ok_or_else(|| {
+                let progress_call_id = self.reconciler.preview_id(&identity).ok_or_else(|| {
                     self.recorder.record(ResponsesStreamOutcome::MalformedEvent);
                     provider_error(self.options.provider_name, "custom tool input has no call id")
                 })?;
@@ -352,7 +360,7 @@ where
             }
             ResponsesStreamEvent::CustomToolCallInputDone { item_id, call_id, input, output_index, .. } => {
                 let identity = ResponsesItemIdentity::new(item_id, call_id, output_index);
-                let progress_call_id = identity.response_call_id().map(ToOwned::to_owned).ok_or_else(|| {
+                let progress_call_id = self.reconciler.preview_id(&identity).ok_or_else(|| {
                     self.recorder.record(ResponsesStreamOutcome::MalformedEvent);
                     provider_error(self.options.provider_name, "custom tool input has no call id")
                 })?;
@@ -456,6 +464,9 @@ where
             return Err(provider_error(provider_name, message));
         }
         let fabricated_tool_call_ids = self.fabricated_tool_call_ids();
+        let fabricated_output_indexes: HashMap<String, usize> =
+            self.fabricated_ids.iter().map(|(index, id)| (id.clone(), *index)).collect();
+        let received_arguments = self.received_arguments;
         let Some(final_response) = self.final_response else {
             self.recorder.record(ResponsesStreamOutcome::MissingFinalResponse);
             return Err(provider_error(provider_name, "response.completed event did not contain a response"));
@@ -485,10 +496,18 @@ where
                 },
             )?;
         }
-        merge_streamed_response(&mut response, streamed, &fabricated_tool_call_ids, final_output_empty, provider_name)
-            .inspect_err(|_| {
-                self.recorder.record(ResponsesStreamOutcome::ToolCallReconciliationFailed);
-            })?;
+        merge_streamed_response(
+            &mut response,
+            streamed,
+            &fabricated_tool_call_ids,
+            &fabricated_output_indexes,
+            &received_arguments,
+            &final_response,
+            provider_name,
+        )
+        .inspect_err(|_| {
+            self.recorder.record(ResponsesStreamOutcome::ToolCallReconciliationFailed);
+        })?;
         self.recorder.record(ResponsesStreamOutcome::Completed);
 
         let mut events = Vec::new();
@@ -648,7 +667,7 @@ fn final_response_output_is_empty(final_response: &Value) -> bool {
 
 /// Fill an incomplete completed response from the streamed aggregate.
 ///
-/// `final_output_empty` is the only state in which streamed tool calls may be
+/// An empty completed output is the only state in which streamed tool calls may be
 /// adopted wholesale: an empty completed output is the documented recovery
 /// case, while a non-empty output that omits a streamed call is a contract
 /// violation and must not become executable input.
@@ -656,7 +675,9 @@ fn merge_streamed_response(
     response: &mut LLMResponse,
     streamed: LLMResponse,
     fabricated_tool_call_ids: &HashSet<String>,
-    final_output_empty: bool,
+    fabricated_output_indexes: &HashMap<String, usize>,
+    received_arguments: &HashSet<String>,
+    final_response: &Value,
     provider_name: &str,
 ) -> Result<(), LLMError> {
     if response.content.as_deref().unwrap_or_default().is_empty() {
@@ -672,7 +693,9 @@ fn merge_streamed_response(
         response,
         streamed.tool_calls.as_deref(),
         fabricated_tool_call_ids,
-        final_output_empty,
+        fabricated_output_indexes,
+        received_arguments,
+        final_response,
         provider_name,
     )?;
 
@@ -717,7 +740,7 @@ fn merge_reconciled_custom_calls(
     for streamed_call in streamed_calls {
         let tool_call = ToolCall::custom(streamed_call.call_id, streamed_call.name, streamed_call.input);
         if let Some(existing) = response_calls.iter_mut().find(|call| call.id == tool_call.id) {
-            reconcile_tool_call(existing, &tool_call, provider_name)?;
+            reconcile_tool_call(existing, &tool_call, true, provider_name)?;
         } else {
             response_calls.push(tool_call);
         }
@@ -757,9 +780,15 @@ fn reconcile_streamed_tool_calls(
     response: &mut LLMResponse,
     streamed_calls: Option<&[ToolCall]>,
     fabricated_tool_call_ids: &HashSet<String>,
-    final_output_empty: bool,
+    fabricated_output_indexes: &HashMap<String, usize>,
+    received_arguments: &HashSet<String>,
+    final_response: &Value,
     provider_name: &str,
 ) -> Result<(), LLMError> {
+    let final_output_empty = final_response_output_is_empty(final_response);
+    if final_output_empty && missing_streamed_function_arguments(streamed_calls, received_arguments) {
+        return Err(provider_error(provider_name, "completed response has no arguments for a streamed function call"));
+    }
     let Some(streamed_calls) = streamed_calls.filter(|calls| !calls.is_empty()) else {
         return Ok(());
     };
@@ -773,10 +802,22 @@ fn reconcile_streamed_tool_calls(
 
     let mut claimed = vec![false; response_calls.len()];
     for streamed_call in streamed_calls {
-        let position = correlated_response_call(response_calls, &claimed, streamed_call, fabricated_tool_call_ids)
-            .ok_or_else(|| provider_error(provider_name, "completed response omitted a streamed tool call"))?;
+        let position = correlated_response_call(
+            response_calls,
+            &claimed,
+            streamed_call,
+            fabricated_tool_call_ids,
+            fabricated_output_indexes.get(streamed_call.id.as_str()).copied(),
+            final_response,
+        )
+        .ok_or_else(|| provider_error(provider_name, "completed response omitted a streamed tool call"))?;
         claimed[position] = true;
-        reconcile_tool_call(&mut response_calls[position], streamed_call, provider_name)?;
+        reconcile_tool_call(
+            &mut response_calls[position],
+            streamed_call,
+            received_arguments.contains(streamed_call.id.as_str()),
+            provider_name,
+        )?;
     }
     Ok(())
 }
@@ -785,10 +826,14 @@ fn reconcile_streamed_tool_calls(
 fn reconcile_tool_call(
     final_call: &mut ToolCall,
     streamed_call: &ToolCall,
+    received_arguments: bool,
     provider_name: &str,
 ) -> Result<(), LLMError> {
     if final_call.call_type != streamed_call.call_type || final_call.tool_name() != streamed_call.tool_name() {
         return Err(provider_error(provider_name, "completed tool metadata contradicts streamed metadata"));
+    }
+    if !received_arguments {
+        return Ok(());
     }
     let final_input = final_call.raw_input().unwrap_or_default();
     let streamed_input = streamed_call.raw_input().unwrap_or_default();
@@ -796,7 +841,11 @@ fn reconcile_tool_call(
         .map_err(|message| provider_error(provider_name, message))?
     {
         FinalInputPreference::Final => {}
-        FinalInputPreference::Streamed => *final_call = streamed_call.clone(),
+        FinalInputPreference::Streamed => {
+            let id = final_call.id.clone();
+            *final_call = streamed_call.clone();
+            final_call.id = id;
+        }
     }
     Ok(())
 }
@@ -835,15 +884,105 @@ mod tests {
 
     use super::{
         ResponsesNormalizedStreamOptions, ResponsesNormalizedStreamProcessor, ResponsesStreamEventPolicy,
-        merge_streamed_response, process_responses_telemetry, provider_error, response_stream_event_policy,
+        merge_streamed_response, process_responses_telemetry, provider_error, reconcile_streamed_tool_calls,
+        response_stream_event_policy,
     };
     use crate::provider::{FinishReason, LLMResponse, NormalizedStreamEvent, ToolCall};
     use crate::providers::shared::{
         ResponsesObservation, ResponsesStreamOutcome, ResponsesStreamPath, ResponsesTelemetrySink,
     };
-    use hashbrown::HashSet;
+    use hashbrown::{HashMap, HashSet};
     use serde_json::{Value, json};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn final_arguments_replace_missing_streamed_arguments_but_not_explicit_empty_object() {
+        let streamed = vec![ToolCall::function("call_1".into(), "search".into(), "{}".into())];
+        let final_call = ToolCall::function("call_1".into(), "search".into(), r#"{"query":"x"}"#.into());
+        let final_response = json!({"output": [{"type": "function_call", "call_id": "call_1", "name": "search"}]});
+        let mut response = LLMResponse {
+            tool_calls: Some(vec![final_call.clone()]),
+            ..Default::default()
+        };
+        reconcile_streamed_tool_calls(
+            &mut response,
+            Some(&streamed),
+            &HashSet::new(),
+            &HashMap::new(),
+            &HashSet::new(),
+            &final_response,
+            "TestProvider",
+        )
+        .expect("missing streamed arguments should use final arguments");
+        assert_eq!(response.tool_calls.as_ref().unwrap()[0], final_call);
+
+        let received = HashSet::from(["call_1".to_string()]);
+        let mut response = LLMResponse {
+            tool_calls: Some(vec![final_call]),
+            ..Default::default()
+        };
+        let error = reconcile_streamed_tool_calls(
+            &mut response,
+            Some(&streamed),
+            &HashSet::new(),
+            &HashMap::new(),
+            &received,
+            &final_response,
+            "TestProvider",
+        )
+        .expect_err("explicit streamed empty object must be checked");
+        assert!(error.to_string().contains("diverges from streamed prefix"));
+    }
+
+    #[test]
+    fn empty_final_output_rejects_function_without_arguments() {
+        let streamed = vec![ToolCall::function("call_1".into(), "search".into(), "{}".into())];
+        let mut response = LLMResponse::default();
+        let error = reconcile_streamed_tool_calls(
+            &mut response,
+            Some(&streamed),
+            &HashSet::new(),
+            &HashMap::new(),
+            &HashSet::new(),
+            &json!({"output": []}),
+            "TestProvider",
+        )
+        .expect_err("missing arguments cannot become executable");
+        assert!(error.to_string().contains("no arguments"));
+        assert!(response.tool_calls.is_none());
+    }
+
+    #[test]
+    fn fabricated_index_reconciles_second_same_name_call() {
+        let final_calls = vec![
+            ToolCall::function("call_0".into(), "search".into(), r#"{"query":"wrong"}"#.into()),
+            ToolCall::function("call_1".into(), "search".into(), r#"{"query":"right"}"#.into()),
+        ];
+        let streamed = vec![ToolCall::function(
+            "generated".into(),
+            "search".into(),
+            r#"{"query":"right"}"#.into(),
+        )];
+        let final_response = json!({"output": [
+            {"type": "function_call", "call_id": "call_0", "name": "search"},
+            {"type": "function_call", "call_id": "call_1", "name": "search"}
+        ]});
+        let mut response = LLMResponse {
+            tool_calls: Some(final_calls.clone()),
+            ..Default::default()
+        };
+        reconcile_streamed_tool_calls(
+            &mut response,
+            Some(&streamed),
+            &HashSet::from(["generated".into()]),
+            &HashMap::from([("generated".into(), 1)]),
+            &HashSet::from(["generated".into()]),
+            &final_response,
+            "TestProvider",
+        )
+        .expect("wire index should select the second call");
+        assert_eq!(response.tool_calls.as_ref().unwrap(), &final_calls);
+    }
 
     /// Prove reasoning-part events carry text and reconciliation metadata.
     #[test]
@@ -1012,6 +1151,25 @@ mod tests {
             [NormalizedStreamEvent::Done { response }]
                 if response.content.as_deref() == Some("hello")
         ));
+    }
+
+    #[test]
+    fn stale_malformed_event_is_ignored_before_body_validation() {
+        let mut processor = ResponsesNormalizedStreamProcessor::new(options(), |_| Ok(LLMResponse::default()));
+        processor.handle_payload(json!({"type":"response.output_text.delta","sequence_number":7,"delta":"first","output_index":0,"content_index":0,"item_id":"m"})).expect("accepted");
+        for sequence in [6, 7] {
+            assert!(
+                processor
+                    .handle_payload(json!({"type":"response.output_text.delta","sequence_number":sequence,"delta":42}))
+                    .expect("stale")
+                    .is_empty()
+            );
+        }
+        assert!(
+            processor
+                .handle_payload(json!({"type":"response.output_text.delta","sequence_number":8,"delta":42}))
+                .is_err()
+        );
     }
 
     #[test]
@@ -2212,12 +2370,21 @@ mod tests {
                 tool_calls: Some(vec![final_call.clone()]),
                 ..Default::default()
             };
+            let received_arguments = HashSet::from([streamed_call.id.clone()]);
             let streamed = LLMResponse {
                 tool_calls: Some(vec![streamed_call]),
                 ..Default::default()
             };
-            let error = merge_streamed_response(&mut response, streamed, &HashSet::new(), false, "TestProvider")
-                .expect_err("divergent completed input must fail");
+            let error = merge_streamed_response(
+                &mut response,
+                streamed,
+                &HashSet::new(),
+                &HashMap::new(),
+                &received_arguments,
+                &Value::Null,
+                "TestProvider",
+            )
+            .expect_err("divergent completed input must fail");
             assert!(error.to_string().contains("diverges from streamed prefix"));
             assert_eq!(response.tool_calls.as_mut().and_then(|calls| calls.pop()), Some(final_call));
         }

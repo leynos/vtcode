@@ -201,6 +201,7 @@ struct TextTrack {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct CustomCallTrack {
+    preview_id: Option<String>,
     identity: ResponsesItemIdentity,
     name: Option<String>,
     input: String,
@@ -241,6 +242,15 @@ pub(crate) struct ResponsesStreamReconciler {
 }
 
 impl ResponsesStreamReconciler {
+    /// Check the envelope before decoding the event body.
+    pub(crate) fn ignores(&self, sequence_number: Option<u64>) -> bool {
+        self.terminal != ResponsesTerminalState::Active
+            || self
+                .last_sequence_number
+                .zip(sequence_number)
+                .is_some_and(|(last, current)| current <= last)
+    }
+
     /// Admit one wire event according to the Responses sequence contract.
     ///
     /// Unsequenced compatibility events are accepted while active. Sequenced
@@ -248,17 +258,12 @@ impl ResponsesStreamReconciler {
     /// duplicate and stale frames are ignored. Once terminal, all later frames
     /// are ignored, making both successful and failed terminal states absorbing.
     pub(crate) fn admit(&mut self, sequence_number: Option<u64>) -> bool {
-        if self.terminal != ResponsesTerminalState::Active {
+        if self.ignores(sequence_number) {
             return false;
         }
-
         let Some(sequence_number) = sequence_number else {
             return true;
         };
-        if self.last_sequence_number.is_some_and(|last| sequence_number <= last) {
-            return false;
-        }
-
         self.last_sequence_number = Some(sequence_number);
         true
     }
@@ -335,9 +340,12 @@ impl ResponsesStreamReconciler {
             track.name = Some(name.to_string());
         }
         if let Some(input_snapshot) = input_snapshot {
+            if input_complete && !input_snapshot.starts_with(&track.input) {
+                return Err("completed input contradicts streamed prefix");
+            }
             reconcile_snapshot(&mut track.input, input_snapshot)?;
+            track.input_complete |= input_complete;
         }
-        track.input_complete |= input_complete;
         Ok(())
     }
 
@@ -347,7 +355,11 @@ impl ResponsesStreamReconciler {
         identity: ResponsesItemIdentity,
         delta: &str,
     ) -> Result<String, &'static str> {
-        self.custom_track(identity)?.input.push_str(delta);
+        let track = self.custom_track(identity)?;
+        if track.input_complete && !delta.is_empty() {
+            return Err("input delta after custom tool completion");
+        }
+        track.input.push_str(delta);
         Ok(delta.to_string())
     }
 
@@ -361,6 +373,9 @@ impl ResponsesStreamReconciler {
         snapshot: &str,
     ) -> Result<Option<String>, &'static str> {
         let track = self.custom_track(identity)?;
+        if !snapshot.starts_with(&track.input) {
+            return Err("completed input contradicts streamed prefix");
+        }
         let delta = reconcile_snapshot(&mut track.input, snapshot)?;
         track.input_complete = true;
         Ok(delta)
@@ -388,16 +403,31 @@ impl ResponsesStreamReconciler {
     }
 
     /// Find or create the custom-call track for an identity, rejecting alias conflicts.
+    /// Keep preview updates on the first identifier even if later frames add aliases.
+    pub(crate) fn preview_id(&self, identity: &ResponsesItemIdentity) -> Option<String> {
+        let tracks = &self.custom_call_tracks;
+        let position = correlated_custom_track_position(tracks.iter().map(|track| &track.identity), identity)
+            .ok()
+            .flatten();
+        position
+            .and_then(|index| tracks.get(index)?.preview_id.clone())
+            .or_else(|| identity.response_call_id().map(ToOwned::to_owned))
+    }
+
     fn custom_track(&mut self, identity: ResponsesItemIdentity) -> Result<&mut CustomCallTrack, &'static str> {
         let position =
             correlated_custom_track_position(self.custom_call_tracks.iter().map(|track| &track.identity), &identity)?;
         if let Some(position) = position {
             let track = &mut self.custom_call_tracks[position];
+            if track.preview_id.is_none() {
+                track.preview_id = identity.response_call_id().map(ToOwned::to_owned);
+            }
             track.identity.merge_from(&identity);
             return Ok(track);
         }
 
         self.custom_call_tracks.push(CustomCallTrack {
+            preview_id: identity.response_call_id().map(ToOwned::to_owned),
             identity,
             name: None,
             input: String::new(),

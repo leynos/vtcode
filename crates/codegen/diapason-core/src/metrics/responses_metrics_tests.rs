@@ -330,10 +330,9 @@ fn transport_test_request() -> diapason_llm::provider::LLMRequest {
     }
 }
 
-/// Serve one non-streaming Responses completion over HTTP, or `None` when
-/// the sandbox forbids binding a listener.
-async fn start_http_responses_server() -> Option<wiremock::MockServer> {
-    let server = tokio::spawn(async { wiremock::MockServer::start().await }).await.ok()?;
+/// Serve one non-streaming completion. Fixture startup errors must fail the test.
+async fn start_http_responses_server() -> wiremock::MockServer {
+    let server = wiremock::MockServer::start().await;
     wiremock::Mock::given(wiremock::matchers::method("POST"))
         .and(wiremock::matchers::path("/v1/responses"))
         .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -349,7 +348,7 @@ async fn start_http_responses_server() -> Option<wiremock::MockServer> {
         })))
         .mount(&server)
         .await;
-    Some(server)
+    server
 }
 
 /// Assert one recovery counter advanced in the collector, the JSON summary,
@@ -405,9 +404,7 @@ fn assert_counter_reached_every_export(
 #[tokio::test]
 #[serial_test::serial(responses_stream_counters)]
 async fn transport_http_fallback_reaches_the_registry_exports() {
-    let Some(server) = start_http_responses_server().await else {
-        return;
-    };
+    let server = start_http_responses_server().await;
     let provider = transport_test_provider(format!("{}/v1", server.uri()));
     let collector = MetricsCollector::new();
     let before = collector.get_responses_stream_metrics();

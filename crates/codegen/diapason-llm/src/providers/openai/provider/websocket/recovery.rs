@@ -9,7 +9,7 @@ use super::error::responses_output_started_error;
 pub(super) fn prohibit_websocket_replay(telemetry: &impl ResponsesRecoveryTelemetry, error: LLMError) -> LLMError {
     telemetry.record(ResponsesRecoveryObservation::ReplayProhibited);
     tracing::warn!(
-        target = "diapason::llm::responses::websocket",
+        target: "diapason::llm::responses::websocket",
         outcome = "replay_prohibited",
         error_category = "responses_websocket_output_started",
         "Responses WebSocket failed after output began; automatic replay is disabled"
