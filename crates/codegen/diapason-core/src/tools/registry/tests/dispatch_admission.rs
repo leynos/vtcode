@@ -1,7 +1,6 @@
 //! Regression coverage for final admission, revalidation and single-use approvals.
 use super::*;
 
-#[cfg(unix)]
 #[tokio::test]
 async fn rewritten_prepared_payload_requires_fresh_preflight() -> Result<()> {
     let temp_dir = TempDir::new()?;
