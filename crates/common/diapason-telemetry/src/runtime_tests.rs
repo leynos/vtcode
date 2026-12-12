@@ -355,8 +355,10 @@ fn full_inference_budget_preserves_turns_and_root() -> Result<()> {
 }
 
 #[rstest]
+#[case(false)]
+#[case(true)]
 #[tokio::test]
-async fn concurrent_dispatches_isolate_physical_retries() -> Result<()> {
+async fn concurrent_dispatches_isolate_physical_retries(#[case] websocket_first: bool) -> Result<()> {
     use opentelemetry_proto::tonic::{
         common::v1::any_value::Value,
         metrics::v1::{metric::Data, number_data_point},
@@ -381,9 +383,19 @@ async fn concurrent_dispatches_isolate_physical_retries() -> Result<()> {
             .attempts()
             .run(async {
                 if retry {
-                    assert_eq!(send("/busy").await.unwrap().status(), 429);
+                    if websocket_first {
+                        let failed = async { Err::<(), _>("SOCKET_CANARY") };
+                        assert_eq!(observe_provider_websocket(failed).await, Err("SOCKET_CANARY"));
+                    } else {
+                        assert_eq!(send("/busy").await.unwrap().status(), 429);
+                    }
                 }
-                assert_eq!(send("/ok").await.unwrap().status(), 200);
+                if websocket_first && !retry {
+                    let success = async { Ok::<_, ()>("REPLY_CANARY") };
+                    assert_eq!(observe_provider_websocket(success).await, Ok("REPLY_CANARY"));
+                } else {
+                    assert_eq!(send("/ok").await.unwrap().status(), 200);
+                }
             })
             .await;
         inference.finish(InferenceResult::Complete);
@@ -460,7 +472,7 @@ async fn concurrent_dispatches_isolate_physical_retries() -> Result<()> {
             }
             counts.sort();
             assert_eq!(counts, [vec![1], vec![1, 2]]);
-            assert_eq!(String::from_utf8_lossy(body).matches("rate_limit").count(), 1);
+            assert_eq!(String::from_utf8_lossy(body).matches("rate_limit").count(), usize::from(!websocket_first));
         }
     }
     Ok(())

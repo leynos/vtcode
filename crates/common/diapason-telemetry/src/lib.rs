@@ -2,7 +2,7 @@
 //! durable storage and supply event identity before fan-out.
 
 mod attempts;
-pub use attempts::{AttemptScope, agent_attempt, agent_retry, observe_provider_http};
+pub use attempts::{AttemptScope, agent_attempt, agent_retry, observe_provider_http, observe_provider_websocket};
 mod inference;
 pub use inference::{Inference, InferenceResult};
 mod logs;
