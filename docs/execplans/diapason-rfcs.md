@@ -218,6 +218,11 @@ inconclusive allocator results.
   reducer. Nextest passed all 61 policy tests. Both offline CLI examples exited
   2 with the expected denial comparison and review. Path facts are synthetic
   and the example has no runtime authority.
+- [x] (2026-12-12 08:38Z) M3 enforce the headless product boundary. All
+  five locked normal dependency graphs passed across targets. Seeded
+  regressions caught renderer imports and dependencies, native notification
+  selection and a default browser bridge. The policy gate and 13 workflow
+  validation tests passed. Graph checks do not imply target compilation.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries

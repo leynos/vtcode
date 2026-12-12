@@ -415,6 +415,11 @@ jobs:
       - name: Set up Rust with the compiler cache
         uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
 
+      - name: Check headless imports and product graphs
+        run: |
+          PYTHONPATH=scripts python3 -m unittest discover -s scripts/tests -p "test_headless.py"
+          ./scripts/check-webmcp-features.sh
+
       - name: Install cargo-nextest
         uses: taiki-e/install-action@fae525311e5e299134b606bf247d465dd0df8190  # nextest
 

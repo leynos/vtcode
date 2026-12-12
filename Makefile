@@ -87,6 +87,7 @@ lint-shell:
 	done
 
 lint-policies:
+	PYTHONPATH=scripts $(PYTHON) -m unittest discover -s scripts/tests -p "test_headless.py"
 	CARGO="$(CARGO)" ./scripts/check-webmcp-features.sh
 	./scripts/check_workflow_security.sh
 	./scripts/check-workflow-scripts.sh
