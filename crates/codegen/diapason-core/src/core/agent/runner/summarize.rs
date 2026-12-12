@@ -1,3 +1,9 @@
+//! Drive automatic compaction for the core `AgentRunner`.
+//!
+//! This runtime adapter delegates candidate creation to `compaction::auto`,
+//! then applies its session effects. It supplies the process observer and
+//! system clock so the shared engine does not own those runtime resources.
+
 use super::AgentRunner;
 use crate::compaction::SYSTEM_CLOCK;
 use crate::compaction::auto::{AutoCompactionInput, AutoCompactionOutcome, auto_compact_messages};

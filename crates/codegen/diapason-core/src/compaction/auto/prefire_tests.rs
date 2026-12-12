@@ -200,10 +200,16 @@ fn assert_metric_vocabulary(events: &[TelemetryEvent]) {
         "diapason.compaction.auto_no_change_total",
         "diapason.compaction.auto_failure_total",
         "diapason.compaction.auto_protected_budget_refusal_total",
+        "diapason.compaction.auto_prefire_fallback_total",
         "diapason.compaction.auto_duration_ms",
     ];
     for event in events {
         assert!(names.contains(&event.name.as_str()));
+        if event.name == "diapason.compaction.auto_prefire_fallback_total" {
+            assert_eq!(event.tags.len(), 1);
+            assert!(event.tags.contains_key("reason"));
+            continue;
+        }
         assert_eq!(event.tags.len(), 3);
         assert!(
             event
@@ -372,11 +378,17 @@ async fn successful_prefire_bounds_oversized_summary_before_memory_envelope_inje
     let budget = crate::compaction::compaction_history_budget(&scenario.provider, MODEL).expect("known context");
     assert!(Message::system(scenario.provider.summary.clone()).estimate_tokens() > budget);
 
-    let compacted =
-        try_two_pass_with_prefire(&scenario.prefire, &scenario.provider, MODEL, &scenario.history, &scenario.engine)
-            .await
-            .expect("valid prefire succeeds")
-            .expect("cached path produces bounded history");
+    let compacted = try_two_pass_with_prefire(
+        &scenario.prefire,
+        &scenario.provider,
+        MODEL,
+        &scenario.history,
+        &scenario.engine,
+        &scenario.observer,
+    )
+    .await
+    .expect("valid prefire succeeds")
+    .expect("cached path produces bounded history");
 
     let users = compacted
         .iter()

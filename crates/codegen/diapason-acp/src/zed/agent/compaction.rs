@@ -31,7 +31,7 @@ mod failure;
 mod plan;
 
 mod report;
-use admission::{AdmissionCandidate, AdmissionMetricSink, admit_and_publish};
+use admission::{AdmissionCandidate, AdmissionMetricSink, StaleCompactionSnapshot, admit_and_publish};
 use execution::verify_compaction_result;
 use failure::CompactionFailure;
 pub(super) use plan::{
@@ -60,8 +60,8 @@ pub(super) trait CompactionActivitySource: Send + Sync {
 
 /// System implementation of [`CompactionActivitySource`].
 ///
-/// This is the edge: it is the only place in the compaction path that reads the
-/// process clock or generates a random identity.
+/// This source supplies activity identities and monotonic instants. The
+/// generation deadline uses its own process instant in `execution`.
 struct SystemCompactionActivitySource;
 
 impl CompactionActivitySource for SystemCompactionActivitySource {
@@ -215,6 +215,7 @@ impl ZedAgent {
         let model = run.model;
         let decision = run.decision;
         let original_len = run.snapshot.history.len();
+        let source_history = run.snapshot.history.clone();
         let attempt = match self.run_compaction(run).await {
             Ok(attempt) => attempt,
             Err(error) => return CompactionAttemptResult::failed(error),
@@ -231,6 +232,7 @@ impl ZedAgent {
             .commit_compacted_history(CompactionCommit {
                 session,
                 thread: attempt.thread,
+                source_history,
                 history: attempt.history,
                 tools,
                 decision,
@@ -277,6 +279,7 @@ impl ZedAgent {
         let unchanged = admit_and_publish(
             AdmissionCandidate {
                 thread: attempt.thread,
+                source_history: Vec::new(),
                 history: attempt.history,
                 prompt_tokens: decision.prompt_tokens,
                 original_history_tokens: 0,
@@ -298,19 +301,34 @@ impl ZedAgent {
 
     /// Admit a candidate before publication, then checkpoint and estimate it.
     ///
-    /// Refusal leaves history and checkpoint unchanged. A later estimate
-    /// failure reports committed effects so the caller cannot replay them.
+    /// A stale source snapshot or budget refusal leaves history and checkpoint
+    /// unchanged. A later estimate failure reports committed effects so the
+    /// caller cannot replay them.
     async fn commit_compacted_history(
         &self,
         commit: CompactionCommit<'_>,
     ) -> std::result::Result<AdoptedCompaction, CompactionCommitFailure> {
-        let CompactionCommit { session, thread, history, tools, decision } = commit;
-        let original_history_tokens = thread.messages().iter().map(Message::estimate_tokens).sum();
+        let CompactionCommit {
+            session,
+            thread,
+            source_history,
+            history,
+            tools,
+            decision,
+        } = commit;
+        let original_history_tokens = source_history.iter().map(Message::estimate_tokens).sum();
+        let prompt_tokens = estimated_prompt_tokens(
+            &self
+                .resolved_messages(session)
+                .map_err(|error| CompactionCommitFailure::Refused(CompactionFailure::provider(&error).into_error()))?,
+            tools,
+        );
         let admitted_tokens = admit_and_publish(
             AdmissionCandidate {
                 thread,
+                source_history,
                 history,
-                prompt_tokens: decision.prompt_tokens,
+                prompt_tokens,
                 original_history_tokens,
                 configured_threshold: decision.configured_threshold,
                 admission_budget: decision.admission_budget,
@@ -321,7 +339,14 @@ impl ZedAgent {
         )
         .await
         .map_err(|error| {
-            CompactionCommitFailure::Refused(CompactionFailure::admission_budget(error.to_string()).into_error())
+            // Keep the ACP failure vocabulary stable. The admission metric
+            // distinguishes stale source history from a budget refusal.
+            let failure = if error.is::<StaleCompactionSnapshot>() {
+                CompactionFailure::provider(&error)
+            } else {
+                CompactionFailure::admission_budget(error.to_string())
+            };
+            CompactionCommitFailure::Refused(failure.into_error())
         })?;
         if let Err(error) = self.checkpoint_session(session).await {
             warn!(

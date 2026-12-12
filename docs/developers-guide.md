@@ -342,6 +342,10 @@ publish its result.
 - `history.rs` composes retained turns, summaries, and the continuity tail. It
   preserves the complete initial task and the latest steering messages, and
   normalizes provider-compacted output.
+- `history/retention.rs` reserves protected user anchors and retains correlated
+  assistant tool calls with their results. `UserRetentionPolicy::BeforeContinuityTail`
+  treats intermediate user turns as optional when the tail owns latest steering;
+  discarded work enters the summary request when it fits the model budget.
 - `bounded_history.rs` limits optional payloads (tool previews) without
   breaking tool-call/result correlation.
 - `protocol.rs` selects complete, correlatable protocol prefixes and the
@@ -349,9 +353,14 @@ publish its result.
 - `auto.rs` is the single automatic-compaction entry point. It checks
   enablement, trigger, and suppression, produces a candidate, persists the
   recoverable artefact, and publishes the compacted history.
+- `auto/attempt.rs` carries `AutoCompactionAttempt` through eligibility,
+  candidate creation, persistence, and publication; `auto.rs` delegates these
+  stages to it.
 - `telemetry.rs` defines the bounded observation vocabulary and the
   `AutoCompactionObserver`/`MonotonicClock` ports. The process metric adapter
   lives in `diapason-core::telemetry::compaction`, not in the compaction domain.
+  Consumed prefire caches that fall back emit a finite reason without cache
+  content or request identifiers.
 
 ### Automatic-compaction candidate lifecycle
 
@@ -369,11 +378,12 @@ publish its result.
 ### ACP admission and publication
 
 `diapason-acp::zed::agent::compaction` treats the core result as a candidate.
-`admission.rs` validates the complete resolved prompt (system/tool overhead and
-output reservation) before replacing live history. The order is:
+`admission.rs` estimates the candidate from a freshly resolved prompt, including
+system/tool overhead and output reservation. The order is:
 
 1. admit the candidate against the provider admission budget;
-2. publish the accepted history to the thread;
+2. compare live history with the source snapshot and publish under one thread
+   lock, refusing a stale snapshot;
 3. checkpoint the session.
 
 A refusal leaves history and checkpoint bytes untouched. Admission metrics are

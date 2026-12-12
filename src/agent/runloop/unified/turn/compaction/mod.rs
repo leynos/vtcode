@@ -1,3 +1,9 @@
+//! Adapt shared compaction to the unified runloop.
+//!
+//! This facade re-exports `diapason_core::compaction` helpers and owns the
+//! `memory_envelope` and `recovery_preview` adapters. Automatic compaction
+//! supplies the process observer and system clock before publishing its result.
+
 mod memory_envelope;
 mod recovery_preview;
 

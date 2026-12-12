@@ -79,7 +79,10 @@ impl<'a> AutoCompactionAttempt<'a> {
     }
 
     /// Try cached prefire before consulting capabilities or choosing fallback.
-    pub(super) async fn produce_candidate(&mut self) -> Result<Option<CompactionCandidate>> {
+    pub(super) async fn produce_candidate(
+        &mut self,
+        observer: &dyn crate::compaction::AutoCompactionObserver,
+    ) -> Result<Option<CompactionCandidate>> {
         if let Some(prefire) = self.input.prefire {
             self.selected_mode = CompactionMode::Local;
             if let Some(history) = try_two_pass_with_prefire(
@@ -88,6 +91,7 @@ impl<'a> AutoCompactionAttempt<'a> {
                 self.input.model,
                 &self.original_history,
                 &self.input.engine_cfg,
+                observer,
             )
             .await?
             {

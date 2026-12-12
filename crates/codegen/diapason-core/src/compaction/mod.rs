@@ -6,6 +6,7 @@
 //! Callers publish history only after compaction and their own admission succeed.
 
 use anyhow::{Context, Result};
+use chrono::Utc;
 use diapason_commons::llm::FinishReason;
 use diapason_config::constants::context::DEFAULT_COMPACTION_TRIGGER_RATIO;
 use serde_json::{Value, json};
@@ -29,7 +30,8 @@ pub mod two_pass;
 #[cfg(any(test, feature = "telemetry-test-support"))]
 pub use telemetry::TestClock;
 pub use telemetry::{
-    AutoCompactionEvent, AutoCompactionObserver, FailureCategory, MonotonicClock, Outcome, SYSTEM_CLOCK, SystemClock,
+    AutoCompactionEvent, AutoCompactionObserver, FailureCategory, MonotonicClock, Outcome, PrefireFallbackReason,
+    SYSTEM_CLOCK, SystemClock,
 };
 
 #[cfg(test)]
@@ -197,7 +199,7 @@ pub async fn compact_history(
 
     let effective_config = context_bounded_compaction_config(provider, model, history, config);
     let summary_history = summary_history_for_request(history, provider, model)?;
-    let summary_prompt = build_summary_prompt(summary_history.as_ref(), &effective_config.summary_prompt);
+    let summary_prompt = build_summary_prompt(summary_history.as_ref(), &effective_config.summary_prompt, Utc::now());
     let request = LLMRequest {
         messages: std::sync::Arc::new(vec![Message::user(summary_prompt)]),
         model: model.to_string(),
@@ -455,7 +457,7 @@ async fn summarize_locally(
     let effective_config =
         context_bounded_compaction_config(provider, model, history, &config.clone().with_manual_overrides(options));
     let summary_history = summary_history_for_request(history, provider, model)?;
-    let summary_prompt = build_summary_prompt(summary_history.as_ref(), &effective_config.summary_prompt);
+    let summary_prompt = build_summary_prompt(summary_history.as_ref(), &effective_config.summary_prompt, Utc::now());
     let request = LLMRequest {
         messages: std::sync::Arc::new(vec![Message::user(summary_prompt)]),
         model: model.to_string(),
@@ -510,7 +512,7 @@ async fn summarize_locally_hierarchical(
     let abstract_prompt = format!(
         "In 1-2 sentences, what was the overall goal and major progress in this \
          portion of the conversation?\n\n{}",
-        build_summary_prompt(abstract_band, ""),
+        build_summary_prompt(abstract_band, "", Utc::now()),
     );
     let abstract_request = LLMRequest {
         messages: std::sync::Arc::new(vec![Message::user(abstract_prompt)]),
@@ -529,7 +531,7 @@ async fn summarize_locally_hierarchical(
     // Include recent work in the detail summary even when its protocol tail
     // needs a bounded preview.
     let detail_band = &summary_history.as_ref()[abstract_end..];
-    let detail_prompt = build_summary_prompt(detail_band, &effective_config.summary_prompt);
+    let detail_prompt = build_summary_prompt(detail_band, &effective_config.summary_prompt, Utc::now());
     let detail_request = LLMRequest {
         messages: std::sync::Arc::new(vec![Message::user(detail_prompt)]),
         model: model.to_string(),
@@ -1433,8 +1435,12 @@ mod tests {
                 .with_reasoning(Some("SECRET_REASONING: I computed 2+2=4.".to_string())),
         ];
 
-        let prompt = build_summary_prompt(&history, instructions);
+        let fixed_time = chrono::DateTime::parse_from_rfc3339("2026-12-12T12:34:56Z")
+            .expect("fixed timestamp")
+            .with_timezone(&Utc);
+        let prompt = build_summary_prompt(&history, instructions, fixed_time);
 
+        assert!(prompt.starts_with("Summary requested at 2026-12-12T12:34:56+00:00.\nSummarize the conversation.\n"));
         assert!(prompt.contains("The answer is 4."), "visible assistant text must appear in the summary prompt");
         assert!(
             !prompt.contains("SECRET_REASONING"),

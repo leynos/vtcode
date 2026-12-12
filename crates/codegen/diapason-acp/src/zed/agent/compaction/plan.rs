@@ -167,6 +167,7 @@ pub(in crate::zed::agent) struct CompactionAttempt {
 pub(in crate::zed::agent) struct CompactionCommit<'a> {
     pub(super) session: &'a SessionHandle,
     pub(super) thread: ThreadRuntimeHandle,
+    pub(super) source_history: Vec<Message>,
     pub(super) history: Vec<Message>,
     pub(super) tools: Option<&'a Arc<Vec<ToolDefinition>>>,
     pub(super) decision: CompactionDecision,

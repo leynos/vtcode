@@ -1,5 +1,14 @@
 # Context Engineering in Diapason
 
+## Protected compaction decision (12 December 2026)
+
+Compaction reserves the full initial task and latest user steering. Intermediate
+turns may be optional when the continuity tail already holds the latest
+steering, but their work is offered to summarization within the model budget.
+When protected instructions exceed that budget, compaction refuses the
+candidate instead of truncating them. If earlier work cannot fit in the
+summary request, an omission notice accompanies the retained summary.
+
 ## Overview
 
 Diapason implements context engineering principles based on

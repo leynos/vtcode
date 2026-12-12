@@ -10,8 +10,11 @@
 use std::path::Path;
 
 use anyhow::Result;
+use chrono::Utc;
 
-use super::telemetry::{AutoCompactionObserver, AutoCompactionTelemetry, MonotonicClock};
+use super::telemetry::{
+    AutoCompactionEvent, AutoCompactionObserver, AutoCompactionTelemetry, MonotonicClock, PrefireFallbackReason,
+};
 use crate::compaction::memory_envelope::{MemoryEnvelopePlacement, SessionMemoryEnvelopeUpdate};
 use crate::compaction::two_pass::fingerprint_prefix;
 use crate::compaction::{
@@ -103,7 +106,7 @@ async fn auto_compact_messages_with_observer(
     let observation = AutoCompactionTelemetry::start(observer, clock, history);
     let mut attempt = AutoCompactionAttempt::new(input, history);
     let compaction_result: Result<Option<AutoCompactionOutcome>> = async {
-        let Some(candidate) = attempt.produce_candidate().await? else {
+        let Some(candidate) = attempt.produce_candidate(observer).await? else {
             return Ok(None);
         };
         let prepared = attempt.persist_candidate(candidate).await?;
@@ -127,6 +130,7 @@ async fn try_two_pass_with_prefire(
     model: &str,
     history: &[Message],
     config: &CompactionConfig,
+    observer: &dyn AutoCompactionObserver,
 ) -> Result<Option<Vec<Message>>> {
     crate::compaction::ensure_protected_user_budget(history, provider, model)?;
     let cache = match prefire.take() {
@@ -135,20 +139,23 @@ async fn try_two_pass_with_prefire(
     };
 
     if cache.prefix_len == 0 || cache.prefix_len > history.len() {
+        observe_prefire_fallback(observer, PrefireFallbackReason::InvalidPrefix);
         return Ok(None);
     }
 
     if cache.model_slug != model {
+        observe_prefire_fallback(observer, PrefireFallbackReason::ModelMismatch);
         return Ok(None);
     }
 
     let prefix = &history[..cache.prefix_len];
     if fingerprint_prefix(prefix) != cache.fingerprint {
+        observe_prefire_fallback(observer, PrefireFallbackReason::FingerprintMismatch);
         return Ok(None);
     }
 
     let tail = &history[cache.prefix_len..];
-    let prompt = build_summary_prompt(tail, &config.summary_prompt);
+    let prompt = build_summary_prompt(tail, &config.summary_prompt, Utc::now());
     let pass2_history = crate::compaction::two_pass::build_two_pass_pass2_history(prefix, tail, &cache.note1, &prompt);
 
     // The cached note and duplicated tail prompt can exceed the model window.
@@ -157,6 +164,7 @@ async fn try_two_pass_with_prefire(
     if crate::compaction::compaction_history_budget(provider, model)
         .is_some_and(|budget| pass2_history.iter().map(Message::estimate_tokens).sum::<usize>() > budget)
     {
+        observe_prefire_fallback(observer, PrefireFallbackReason::PassTwoBudget);
         return Ok(None);
     }
 
@@ -170,6 +178,7 @@ async fn try_two_pass_with_prefire(
     let note2 = response.content.unwrap_or_default().trim().to_string();
 
     if note2.trim().is_empty() {
+        observe_prefire_fallback(observer, PrefireFallbackReason::EmptySecondSummary);
         return Ok(None);
     }
 
@@ -177,6 +186,12 @@ async fn try_two_pass_with_prefire(
     let compacted = build_local_compacted_history(history, &note2, &effective_config, true);
 
     Ok(Some(crate::compaction::bound_compacted_history_to_context(compacted, provider, model)?))
+}
+
+/// Record a consumed-cache fallback without cache, prompt, or model content.
+fn observe_prefire_fallback(observer: &dyn AutoCompactionObserver, reason: PrefireFallbackReason) {
+    observer.observe(AutoCompactionEvent::PrefireFallback { reason });
+    tracing::debug!(reason = reason.as_str(), "Prefire cache fell back to ordinary compaction");
 }
 
 #[cfg(test)]

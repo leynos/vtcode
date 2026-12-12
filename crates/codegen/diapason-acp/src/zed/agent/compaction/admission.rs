@@ -20,6 +20,7 @@ const DURATION_MS: &str = "diapason.acp.compaction_admission_duration_ms";
 
 pub(super) struct AdmissionCandidate {
     pub(super) thread: ThreadRuntimeHandle,
+    pub(super) source_history: Vec<Message>,
     pub(super) history: Vec<Message>,
     pub(super) prompt_tokens: usize,
     pub(super) original_history_tokens: usize,
@@ -27,6 +28,11 @@ pub(super) struct AdmissionCandidate {
     pub(super) admission_budget: Option<usize>,
     pub(super) changed: bool,
 }
+
+/// The live thread changed while a candidate was being prepared.
+#[derive(Debug, thiserror::Error)]
+#[error("ACP compaction source history changed before publication")]
+pub(super) struct StaleCompactionSnapshot;
 
 impl AdmissionCandidate {
     /// Validate the candidate against the provider admission budget, returning
@@ -57,8 +63,8 @@ impl AdmissionCandidate {
 }
 
 /// The same boundary serves runtime and recorder-owned tests. Admission remains
-/// pure; observation is awaited before successful history publication, and the
-/// caller checkpoints only after this boundary returns an accepted candidate.
+/// pure; source comparison and publication share one thread lock, then the
+/// decision is observed. The caller checkpoints only after acceptance.
 /// `clock` supplies the monotonic instants used for the duration metric.
 pub(super) async fn admit_and_publish(
     candidate: AdmissionCandidate,
@@ -66,14 +72,23 @@ pub(super) async fn admit_and_publish(
     clock: &dyn MonotonicClock,
 ) -> Result<usize> {
     let started_at = clock.now();
-    let result = candidate.admit();
-    let outcome = AdmissionOutcome::from_decision(candidate.changed, result.is_ok());
+    let changed = candidate.changed;
+    let result = candidate.admit().and_then(|prompt_tokens| {
+        if !changed {
+            return Ok(prompt_tokens);
+        }
+        let AdmissionCandidate { thread, source_history, history, .. } = candidate;
+        thread.mutate_messages(|live| {
+            if live.as_slice() != source_history.as_slice() {
+                return Err(StaleCompactionSnapshot.into());
+            }
+            *live = history;
+            Ok(prompt_tokens)
+        })
+    });
+    let outcome = AdmissionOutcome::from_result(changed, &result);
     sink.record(outcome, clock.now().saturating_duration_since(started_at)).await;
-    let prompt_tokens = result?;
-    if candidate.changed {
-        candidate.thread.replace_messages(candidate.history);
-    }
-    Ok(prompt_tokens)
+    result
 }
 
 #[derive(Clone, Copy)]
@@ -82,13 +97,17 @@ enum AdmissionOutcome {
     NoChange,
     CandidateOverBudget,
     UnchangedOverBudget,
+    StaleSnapshot,
 }
 
 impl AdmissionOutcome {
     /// Classify the boundary decision from whether history changed and whether
     /// admission accepted it.
-    const fn from_decision(changed: bool, admitted: bool) -> Self {
-        match (changed, admitted) {
+    fn from_result(changed: bool, result: &Result<usize>) -> Self {
+        if result.as_ref().is_err_and(|error| error.is::<StaleCompactionSnapshot>()) {
+            return Self::StaleSnapshot;
+        }
+        match (changed, result.is_ok()) {
             (true, true) => Self::Accepted,
             (false, true) => Self::NoChange,
             (true, false) => Self::CandidateOverBudget,
@@ -101,7 +120,7 @@ impl AdmissionOutcome {
         match self {
             Self::Accepted => "accepted",
             Self::NoChange => "no_change",
-            Self::CandidateOverBudget | Self::UnchangedOverBudget => "refused",
+            Self::CandidateOverBudget | Self::UnchangedOverBudget | Self::StaleSnapshot => "refused",
         }
     }
 
@@ -112,6 +131,7 @@ impl AdmissionOutcome {
             Self::NoChange => "unchanged_within_budget",
             Self::CandidateOverBudget => "candidate_over_budget",
             Self::UnchangedOverBudget => "unchanged_over_budget",
+            Self::StaleSnapshot => "stale_snapshot",
         }
     }
 

@@ -44,12 +44,39 @@ async fn invalid_prefire_cache_native_failure_records_selected_provider_mode() {
     assert_eq!(scenario.provider.native_requests.load(Ordering::Relaxed), 1);
     let metrics = scenario.recorded_metrics();
     assert_terminal_metrics(&metrics, "failure", "provider");
+    let fallback = metrics
+        .iter()
+        .find(|event| event.name == "diapason.compaction.auto_prefire_fallback_total")
+        .expect("consumed invalid cache is observed");
+    assert_eq!(fallback.tags.get("reason").map(String::as_str), Some("fingerprint_mismatch"));
     assert!(
         metrics
             .iter()
+            .filter(|event| event.name != "diapason.compaction.auto_prefire_fallback_total")
             .skip(1)
             .all(|event| event.tags.get("mode").map(String::as_str) == Some("provider"))
     );
+    assert_metric_privacy(&metrics);
+}
+
+#[tokio::test]
+async fn oversized_pass_two_fallback_records_bounded_reason_without_cache_content() {
+    let mut scenario = AutoScenario::new(2_048);
+    scenario
+        .prefire
+        .store(scenario.cache("PROMPT_PAYLOAD cached note".repeat(1_000)));
+
+    assert!(scenario.run(true).await.expect("single pass fallback").is_some());
+
+    let metrics = scenario.recorded_metrics();
+    let fallback = metrics
+        .iter()
+        .find(|event| event.name == "diapason.compaction.auto_prefire_fallback_total")
+        .expect("pass-two budget fallback is observed");
+    assert_eq!(fallback.value.to_bits(), 1.0_f64.to_bits());
+    assert_eq!(fallback.tags.len(), 1);
+    assert_eq!(fallback.tags.get("reason").map(String::as_str), Some("pass_two_budget"));
+    assert_metric_privacy(&metrics);
 }
 
 #[tokio::test]

@@ -135,11 +135,44 @@ impl FailureCategory {
     }
 }
 
+/// Finite reasons for consuming a prefire cache without using its note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrefireFallbackReason {
+    /// The cached prefix length is invalid for current history.
+    InvalidPrefix,
+    /// The cached note belongs to another model.
+    ModelMismatch,
+    /// The source prefix changed since the note was prepared.
+    FingerprintMismatch,
+    /// The second request would exceed the model history budget.
+    PassTwoBudget,
+    /// The second summary contained no usable text.
+    EmptySecondSummary,
+}
+
+impl PrefireFallbackReason {
+    /// Stable metric label, independent of cache content.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::InvalidPrefix => "invalid_prefix",
+            Self::ModelMismatch => "model_mismatch",
+            Self::FingerprintMismatch => "fingerprint_mismatch",
+            Self::PassTwoBudget => "pass_two_budget",
+            Self::EmptySecondSummary => "empty_second_summary",
+        }
+    }
+}
+
 /// Bounded, payload-free observation of one automatic-compaction pass.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AutoCompactionEvent {
     /// An eligible pass started.
     Attempt,
+    /// A consumed prefire cache fell back to normal compaction.
+    PrefireFallback {
+        /// Bounded reason for the fallback.
+        reason: PrefireFallbackReason,
+    },
     /// The pass produced a compacted history.
     Success {
         /// Mode that produced the compacted history.

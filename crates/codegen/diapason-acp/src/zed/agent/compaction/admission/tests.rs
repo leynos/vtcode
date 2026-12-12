@@ -31,6 +31,7 @@ async fn run_admission(changed: bool, budget: Option<usize>) -> AdmissionRun {
     let sink = AdmissionMetricSink::Test(Arc::clone(&recorder));
     let candidate = AdmissionCandidate {
         thread: thread.clone(),
+        source_history: original_history.clone(),
         history: candidate_history.clone(),
         original_history_tokens: original_history.iter().map(Message::estimate_tokens).sum(),
         prompt_tokens: 400,
@@ -46,6 +47,39 @@ async fn run_admission(changed: bool, budget: Option<usize>) -> AdmissionRun {
         current_history: thread.messages(),
         events: recorder.drain().await,
     }
+}
+
+#[tokio::test]
+async fn intervening_append_refuses_stale_candidate_without_losing_live_work() {
+    let original = vec![Message::user(format!("{PRIVATE_MARKER}: original task"))];
+    let appended = Message::assistant(format!("{PRIVATE_MARKER}: work during compaction"));
+    let candidate_history = vec![Message::user("compacted task".into())];
+    let thread = ThreadManager::new()
+        .start_thread_with_identifier(PRIVATE_MARKER, ThreadBootstrap::new(None).with_messages(original.clone()));
+    let candidate = AdmissionCandidate {
+        thread: thread.clone(),
+        source_history: original.clone(),
+        history: candidate_history.clone(),
+        prompt_tokens: 400,
+        original_history_tokens: original.iter().map(Message::estimate_tokens).sum(),
+        configured_threshold: Some(1),
+        admission_budget: Some(1_000),
+        changed: true,
+    };
+    thread.append_message(appended.clone());
+    let recorder = Arc::new(TestPerfRecorder::new());
+    let sink = AdmissionMetricSink::Test(Arc::clone(&recorder));
+
+    let error = admit_and_publish(candidate, &sink, &TestClock::new())
+        .await
+        .expect_err("stale source must be refused");
+
+    assert!(error.is::<super::StaleCompactionSnapshot>());
+    assert_eq!(thread.messages(), vec![original[0].clone(), appended]);
+    assert_ne!(thread.messages(), candidate_history);
+    let events = recorder.drain().await;
+    assert_metric_vocabulary(&events, "refused", "stale_snapshot");
+    assert_metric_values(&events);
 }
 
 /// Assert the exact metric names, closed label set, and payload-free property.

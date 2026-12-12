@@ -68,6 +68,11 @@ fn project(event: AutoCompactionEvent) -> (&'static str, f64, HashMap<String, St
             1.0,
             tags(CompactionMode::Unknown, Outcome::Attempt, FailureCategory::None),
         ),
+        AutoCompactionEvent::PrefireFallback { reason } => (
+            "diapason.compaction.auto_prefire_fallback_total",
+            1.0,
+            HashMap::from([("reason".to_owned(), reason.as_str().to_owned())]),
+        ),
         AutoCompactionEvent::Success { mode } => {
             ("diapason.compaction.auto_success_total", 1.0, tags(mode, Outcome::Success, FailureCategory::None))
         }

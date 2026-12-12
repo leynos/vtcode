@@ -20,14 +20,14 @@ const SUMMARY_ARGUMENT_OMISSION: &str = " [tool arguments truncated]";
 
 /// Format visible history for summarization without provider reasoning traces.
 /// Include the provided work independently of later retention decisions;
-/// request-budget admission remains the caller's responsibility.
-pub(crate) fn build_summary_prompt(history: &[Message], instructions: &str) -> String {
+/// request-budget admission remains the caller's responsibility. The timestamp
+/// is supplied by the caller so this formatter stays deterministic.
+pub(crate) fn build_summary_prompt(history: &[Message], instructions: &str, now: DateTime<Utc>) -> String {
     // Pre-size for the header plus every (non-empty) message body, avoiding
     // repeated reallocations while the summary prompt is assembled.
     let estimated_len =
         instructions.len() + history.iter().map(|m| m.content.as_text().len()).sum::<usize>() + history.len() * 16;
     let mut formatted = String::with_capacity(estimated_len);
-    let now: DateTime<Utc> = Utc::now();
     let _ = writeln!(&mut formatted, "Summary requested at {}.\n{}", now.to_rfc3339(), instructions);
 
     for message in history {
