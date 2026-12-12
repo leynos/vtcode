@@ -20,6 +20,7 @@ use tracing_subscriber::{Layer, Registry};
 struct TraceCapture(Arc<Mutex<Vec<String>>>);
 
 impl TraceCapture {
+    /// Record the fields of a storage span, ignoring unrelated spans.
     fn record_storage_fields(&self, span_name: &str, record: impl FnOnce(&mut CapturedFields)) {
         if span_name != "acp_session_storage" {
             return;
@@ -47,6 +48,7 @@ where
         self.record_storage_fields(span.name(), |fields| values.record(fields));
     }
 
+    /// Capture events emitted inside the storage span, including their fields.
     fn on_event(&self, event: &tracing::Event<'_>, context: Context<'_, S>) {
         let Some(span) = context.lookup_current() else { return };
         if span.name() != "acp_session_storage" {
@@ -76,6 +78,8 @@ impl Visit for CapturedFields {
     }
 }
 
+/// Assert the storage trace carries the required fields and leaks none of the
+/// forbidden values.
 fn assert_storage_trace(captured: &str, operation: &str, outcome: &str, forbidden_values: &[&str]) {
     let operation_field = format!("operation={operation:?}");
     let outcome_field = format!("outcome={outcome:?}");
@@ -263,6 +267,8 @@ fn archived_workspace_matching_distinguishes_resolution_mismatch_and_match() {
     assert!(!formatted_error.contains(&missing_workspace.display().to_string()));
 }
 
+/// Attachment must accept a matching workspace, report a mismatch, and
+/// surface resolution errors.
 #[tokio::test]
 async fn active_session_attachment_distinguishes_resolution_mismatch_and_match() {
     let workspace = TempDir::new().unwrap();

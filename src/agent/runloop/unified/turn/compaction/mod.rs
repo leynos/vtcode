@@ -27,11 +27,13 @@ pub(crate) use diapason_core::compaction::memory_envelope::{
 pub(crate) use diapason_core::persistent_memory::{GroundedFactRecord, dedup_latest_facts};
 
 use anyhow::Result;
+use diapason_core::compaction::SYSTEM_CLOCK;
 use diapason_core::compaction::auto::{AutoCompactionInput, auto_compact_messages};
 use diapason_core::config::loader::DiapasonConfig;
 use diapason_core::hooks::LifecycleHookEngine;
 use diapason_core::llm::provider::{LLMProvider, Message, MessageRole};
 use diapason_core::persistent_memory::normalize_whitespace;
+use diapason_core::telemetry::PROCESS_AUTO_COMPACTION_OBSERVER;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -815,6 +817,8 @@ pub(crate) async fn maybe_auto_compact_history(
             steering_update: steering_update.as_ref(),
         },
         &mut compacted_history,
+        &PROCESS_AUTO_COMPACTION_OBSERVER,
+        &SYSTEM_CLOCK,
     )
     .await?
     else {
