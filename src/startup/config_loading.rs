@@ -102,6 +102,9 @@ pub(super) async fn load_startup_config(args: &Cli) -> Result<LoadedStartupConfi
     }
     diapason_commons::startup_trace::record_duration("config_loading", config_duration);
     let effective = manager.effective_config();
+    if let Some(warning) = presentation_warning(&effective)? {
+        eprintln!("Configuration warning: {warning}");
+    }
     let telemetry_settings = super::observation::Settings::trusted(&effective);
     let primary_agent_explicitly_configured = has_explicit_default_primary_agent(&effective);
     let config = manager.config().clone();
@@ -240,5 +243,53 @@ provider = "openai""#
 
         assert!(has_explicit_default_primary_agent(&with_key));
         assert!(!has_explicit_default_primary_agent(&without_key));
+    }
+}
+
+/// Inspect explicit merged settings only. Never include configured values in diagnostics.
+fn presentation_warning(config: &toml::Value) -> Result<Option<&'static str>> {
+    let tui = config.get("tui");
+    if tui
+        .and_then(|value| value.get("alternate_screen"))
+        .and_then(toml::Value::as_str)
+        == Some("always")
+    {
+        bail!("tui.alternate_screen requests the removed terminal renderer. Remove the setting and use ACP or exec.");
+    }
+    let has_theme = config.get("agent").and_then(|agent| agent.get("theme")).is_some();
+    let has_presentation = tui.is_some_and(|table| {
+        ["animations", "alternate_screen", "show_tooltips"]
+            .iter()
+            .any(|key| table.get(*key).is_some())
+    });
+    Ok((has_theme || has_presentation).then_some(
+        "Remove deprecated presentation settings (agent.theme, tui.animations, tui.alternate_screen, tui.show_tooltips). The headless runtime ignores them.",
+    ))
+}
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::presentation_warning;
+    use rstest::rstest;
+
+    #[rstest]
+    #[case("", false)]
+    #[case("syntax_highlighting.theme = 'other'", false)]
+    #[case("tui.show_tooltips = false", true)]
+    #[case("tui.alternate_screen = 'never'", true)]
+    #[case("agent.theme = 'private-marker'\ntui.animations = true", true)]
+    fn presentation_warning_only_for_explicit_keys(#[case] source: &str, #[case] expected: bool) {
+        let config = toml::from_str(source).unwrap();
+        let warning = presentation_warning(&config).unwrap();
+        assert_eq!(warning.is_some(), expected);
+        assert!(!warning.unwrap_or_default().contains("private-marker"));
+    }
+
+    #[rstest]
+    fn renderer_request_takes_precedence_over_warning() {
+        let config = toml::from_str("tui.alternate_screen = 'always'\nagent.theme = 'private-marker'").unwrap();
+        let error = presentation_warning(&config).unwrap_err().to_string();
+        assert!(error.contains("tui.alternate_screen"));
+        assert!(!error.contains("private-marker"));
     }
 }
