@@ -71,6 +71,7 @@ async fn friendli_responses_selected_compatibility_probes() -> Result<()> {
     };
     ensure!(request_policy.max_retries == 0, "paid probe must not retry");
     let client = reqwest::Client::builder()
+        .retry(reqwest::retry::never())
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(180))
         .build()?;

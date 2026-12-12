@@ -142,4 +142,11 @@ async fn vidaimock_paced_reasoning_and_prose_with_tools_enabled_remain_non_execu
         ["one", "two", "three", "four"]
     );
     assert!(run.output_times.len() >= 4, "VidaiMock must emit paced prose chunks");
+    assert!(
+        run.output_times
+            .windows(2)
+            .take(3)
+            .all(|pair| pair[1].duration_since(pair[0]) >= Duration::from_millis(200)),
+        "the 250 ms stream must reach ACP incrementally"
+    );
 }

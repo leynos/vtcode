@@ -301,15 +301,33 @@ fn decode_terminal(body: &str) -> Result<Value> {
     if let Ok(value) = serde_json::from_str::<Value>(body) {
         return Ok(value);
     }
-    body.lines()
-        .filter_map(|line| line.strip_prefix("data: "))
-        .filter(|data| *data != "[DONE]")
-        .map(serde_json::from_str::<Value>)
-        .collect::<std::result::Result<Vec<_>, _>>()?
-        .into_iter()
-        .rev()
-        .find(|event| event["type"] == "response.completed")
-        .context("stream ended without response.completed")
+    let normalized = body.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
+    let mut data = Vec::new();
+    let mut terminal = None;
+    for line in normalized.split_terminator('\n') {
+        if let Some(value) = line.strip_prefix("data:") {
+            data.push(value.strip_prefix(' ').unwrap_or(value));
+        } else if line == "data" {
+            data.push("");
+        } else if line.is_empty() && !data.is_empty() {
+            let payload = data.join("\n");
+            data.clear();
+            if payload == "[DONE]" {
+                ensure!(terminal.is_some(), "stream ended before response.completed");
+                break;
+            }
+            let event: Value = serde_json::from_str(&payload)?;
+            ensure!(terminal.is_none(), "event after terminal response");
+            match event.get("type").and_then(Value::as_str) {
+                Some("response.completed") => terminal = Some(event),
+                Some("response.failed" | "response.incomplete" | "response.cancelled" | "error") => {
+                    bail!("stream reported an unsuccessful terminal event")
+                }
+                _ => {}
+            }
+        }
+    }
+    terminal.context("stream ended without response.completed")
 }
 
 fn classify_terminal(case: ProbeCase, terminal: Value) -> ProbeOutcome {

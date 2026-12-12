@@ -262,42 +262,75 @@ fn every_case_respects_the_per_request_cap_and_only_buffered_text_disables_strea
     }
 }
 
-#[tokio::test]
-async fn partial_response_is_captured_before_read_failure_is_reported() {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[rstest::rstest]
+#[case::compact("data:", "\n\n")]
+#[case::crlf("data: ", "\r\n\r\n")]
+#[case::cr("data:", "\r\r")]
+fn complete_sse_event_joins_data_fields(#[case] prefix: &str, #[case] terminator: &str) {
+    let mut response = completed_response(serde_json::json!([]));
+    response.body = format!(
+        r#"{prefix}{{"type":"response.completed",
+{prefix}"response":{{"status":"completed","output":[],"usage":{{"input_tokens":1}}}}}}{terminator}"#
+    )
+    .into_bytes();
+    assert_eq!(reported_usage(&response), Some(serde_json::json!({"input_tokens":1})));
+}
 
+#[rstest::rstest]
+#[case::missing_boundary("", "")]
+#[case::conflict("data:{\"type\":\"response.incomplete\"}\n\n", "\n\n")]
+#[case::failed("data:{\"type\":\"response.failed\"}\n\n", "\n\n")]
+#[case::duplicate("data:{\"type\":\"response.completed\"}\n\n", "\n\n")]
+fn invalid_stream_never_reports_completion(#[case] before: &str, #[case] end: &str) {
+    let mut response = completed_response(serde_json::json!([]));
+    let event = std::str::from_utf8(&response.body).expect("synthetic UTF-8").trim_end();
+    response.body = format!("{before}{event}{end}").into_bytes();
+    assert!(matches!(classify(ProbeCase::Function, &response), ProbeOutcome::DecodeFailure { .. }));
+    assert!(reported_usage(&response).is_none());
+}
+
+#[rstest::fixture]
+fn capture() -> anyhow::Result<tempfile::TempDir> {
+    tempfile::tempdir().context("probe capture directory")
+}
+
+async fn capture_wire_response(capture: &std::path::Path, bytes: Vec<u8>) -> anyhow::Result<CapturedResponse> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
-        .expect("bind partial response fixture");
-    let address = listener.local_addr().expect("partial response address");
+        .context("bind probe fixture")?;
+    let address = listener.local_addr().context("probe address")?;
     let server = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.expect("accept probe request");
+        let (mut socket, _) = listener.accept().await.context("accept probe request")?;
         let mut request = vec![0_u8; 8_192];
-        let _bytes_read = socket.read(&mut request).await.expect("read probe request");
-        socket
-            .write_all(
-                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 999\r\nX-Ratelimit-Limit-Requests: 100\r\nAuthorization: Bearer must-not-be-captured\r\nX-Unrelated: must-not-be-captured\r\n\r\ndata: partial",
-            )
-            .await
-            .expect("write truncated probe response");
+        let _bytes_read = socket.read(&mut request).await.context("read probe request")?;
+        socket.write_all(&bytes).await.context("write probe response")?;
+        anyhow::Ok(())
     });
-    let capture = tempfile::tempdir().expect("partial capture directory");
     let client = reqwest::Client::builder()
+        .retry(reqwest::retry::never())
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .expect("partial response client");
+        .context("probe client")?;
     let response = send_case_to(
         &client,
         "synthetic-key",
         ProbeCase::StreamedText,
         0,
-        capture.path(),
+        capture,
         &format!("http://{address}/responses"),
     )
     .await
-    .expect("capture truncated response");
-    server.await.expect("partial response server");
+    .context("capture wire response")?;
+    server.await.context("probe server")??;
+    Ok(response)
+}
 
+#[rstest::rstest]
+#[tokio::test]
+async fn partial_response_is_captured_before_read_failure_is_reported(capture: anyhow::Result<tempfile::TempDir>) {
+    let capture = capture.expect("capture fixture");
+    let response = capture_wire_response(capture.path(), b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 999\r\nX-Ratelimit-Limit-Requests: 100\r\nAuthorization: Bearer must-not-be-captured\r\nX-Unrelated: must-not-be-captured\r\n\r\ndata: partial".to_vec()).await.expect("capture response");
     assert_eq!(response.body, b"data: partial");
     assert_eq!(response.safe_headers.get("content-type").map(String::as_str), Some("text/event-stream"));
     assert_eq!(response.safe_headers.get("content-length").map(String::as_str), Some("999"));
@@ -311,44 +344,15 @@ async fn partial_response_is_captured_before_read_failure_is_reported() {
     );
 }
 
+#[rstest::rstest]
 #[tokio::test]
-async fn oversized_response_is_captured_as_a_bounded_prefix_and_rejected() {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("bind oversized response fixture");
-    let address = listener.local_addr().expect("oversized response address");
-    let server = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.expect("accept probe request");
-        let mut request = vec![0_u8; 8_192];
-        let _bytes_read = socket.read(&mut request).await.expect("read probe request");
-        let body = vec![b'x'; MAX_CAPTURE_BYTES + 1];
-        let header =
-            format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n", body.len());
-        socket
-            .write_all(header.as_bytes())
-            .await
-            .expect("write oversized response header");
-        socket.write_all(&body).await.expect("write oversized response body");
-    });
-    let capture = tempfile::tempdir().expect("oversized capture directory");
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .expect("oversized response client");
-    let response = send_case_to(
-        &client,
-        "synthetic-key",
-        ProbeCase::StreamedText,
-        0,
-        capture.path(),
-        &format!("http://{address}/responses"),
-    )
-    .await
-    .expect("capture oversized response");
-    server.await.expect("oversized response server");
-
+async fn oversized_response_is_captured_as_a_bounded_prefix_and_rejected(capture: anyhow::Result<tempfile::TempDir>) {
+    let capture = capture.expect("capture fixture");
+    let len = MAX_CAPTURE_BYTES + 1;
+    let mut bytes =
+        format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {len}\r\n\r\n").into_bytes();
+    bytes.resize(bytes.len() + len, b'x');
+    let response = capture_wire_response(capture.path(), bytes).await.expect("capture response");
     assert!(response.capture_truncated);
     assert_eq!(response.body.len(), MAX_CAPTURE_BYTES);
     assert!(matches!(classify(ProbeCase::StreamedText, &response), ProbeOutcome::DecodeFailure { .. }));
