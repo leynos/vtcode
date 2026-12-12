@@ -10,6 +10,7 @@ use crate::core::threads::ThreadManager;
 use crate::subagents::controller_tree::ChildRuntimePublication;
 use crate::subagents::types::ChildRunRequest;
 use crate::tools::registry::PtySessionManager;
+use crate::utils::session_archive::{clear_sessions_dir_override_for_tests, override_sessions_dir_for_tests};
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -96,6 +97,72 @@ fn child_record(
         child_controller: None,
         closed: false,
     }
+}
+
+#[tokio::test]
+#[serial_test::serial(session_dir_override)]
+async fn runner_construction_failure_keeps_accepted_prompt_discoverable() -> Result<()> {
+    struct ResetSessions;
+    impl Drop for ResetSessions {
+        fn drop(&mut self) {
+            clear_sessions_dir_override_for_tests();
+        }
+    }
+
+    let workspace = TempDir::new()?;
+    let sessions = TempDir::new()?;
+    override_sessions_dir_for_tests(sessions.path());
+    let _reset = ResetSessions;
+
+    let mut config = test_controller_config(workspace.path().to_path_buf());
+    config.parent_model = config.vt_cfg.agent.default_model.clone();
+    config.vt_cfg.agent.provider = "unsupported-test-provider".to_string();
+    let controller = SubagentController::new(config).await?;
+    let spec = explorer_spec();
+    controller
+        .state
+        .write()
+        .await
+        .children
+        .insert("child".to_string(), child_record("child", "parent-session", &spec, SubagentStatus::Running, 1));
+
+    let result = controller
+        .run_child_once(
+            "child",
+            ChildRunRequest {
+                prompt: "accepted request".to_string(),
+                max_turns: None,
+                model_override: None,
+                reasoning_override: None,
+            },
+        )
+        .await;
+    assert!(
+        result
+            .as_ref()
+            .is_err_and(|error| format!("{error:#}").contains("Failed to create client provider")),
+        "the failure must occur during runner construction"
+    );
+    assert_eq!(controller.apply_child_run_result("child", result).await, Some(false));
+
+    let status = controller.status_for(TaskOwner::Workspace, "child").await?;
+    assert_eq!(status.status, SubagentStatus::Failed);
+    let path = status.transcript_path.expect("failed child status links its checkpoint");
+    let listing = load_session_listing(&path).await?;
+    assert_eq!(
+        listing
+            .snapshot
+            .messages
+            .last()
+            .map(|message| message.content.as_text())
+            .as_deref(),
+        Some("accepted request")
+    );
+
+    let snapshot = controller.snapshot_for_thread(TaskOwner::Workspace, "child").await?;
+    assert_eq!(snapshot.archive_path.as_deref(), Some(path.as_path()));
+    assert!(snapshot.snapshot.archive_listing.is_some(), "archive retrieval loads the saved checkpoint");
+    Ok(())
 }
 
 /// A rejected attachment must not publish the runtime of a runner that

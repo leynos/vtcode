@@ -62,6 +62,9 @@ mod retry;
 mod summarize;
 mod summary;
 mod task_setup;
+pub(crate) use task_setup::TerminalPersistenceFailure;
+#[cfg(test)]
+pub(crate) use task_setup::finish_failed_setup_result;
 mod telemetry;
 mod tool_access;
 mod tool_args;

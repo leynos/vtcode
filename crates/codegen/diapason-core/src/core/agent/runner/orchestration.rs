@@ -7,7 +7,7 @@ use crate::core::agent::harness_artefacts;
 use crate::core::agent::session::AgentSessionState;
 use crate::core::agent::task::Task;
 use crate::exec::events::HarnessEventKind;
-use crate::llm::provider::{FinishReason, LLMRequest, Message, ToolDefinition};
+use crate::llm::provider::{FinishReason, LLMError, LLMRequest, Message, ToolDefinition};
 use crate::tools::handlers::TaskTrackerTool;
 use crate::tools::traits::Tool;
 use anyhow::{Context, Result};
@@ -47,6 +47,10 @@ pub(crate) struct PlanningDiagnostic {
     finish_reason: Option<&'static str>,
     content_bytes: Option<usize>,
     request_id: Option<String>,
+    provider_kind: Option<&'static str>,
+    http_status: Option<u16>,
+    provider_code: Option<String>,
+    provider_name: Option<String>,
     line: Option<usize>,
     column: Option<usize>,
     reason: Option<&'static str>,
@@ -61,6 +65,10 @@ impl PlanningDiagnostic {
             finish_reason: None,
             content_bytes: None,
             request_id: None,
+            provider_kind: None,
+            http_status: None,
+            provider_code: None,
+            provider_name: None,
             line,
             column,
             reason: None,
@@ -70,6 +78,35 @@ impl PlanningDiagnostic {
 
     pub(crate) fn provider(phase: &'static str) -> Self {
         Self::parse(PlanningFailureKind::ProviderTransport, None, None).with_phase(phase)
+    }
+
+    fn from_provider_error(phase: &'static str, error: &LLMError) -> Self {
+        let (kind, metadata) = match error {
+            LLMError::Authentication { metadata, .. } => ("authentication", metadata.as_deref()),
+            LLMError::RateLimit { metadata } => ("rate_limit", metadata.as_deref()),
+            LLMError::InvalidRequest { metadata, .. } => ("invalid_request", metadata.as_deref()),
+            LLMError::Network { metadata, .. } => ("network", metadata.as_deref()),
+            LLMError::Provider { metadata, .. } => ("provider", metadata.as_deref()),
+        };
+        let mut diagnostic = Self::provider(phase);
+        diagnostic.provider_kind = Some(kind);
+        if let Some(metadata) = metadata {
+            diagnostic.http_status = metadata.status;
+            diagnostic.provider_code = safe_request_id(metadata.code.as_deref());
+            // The metadata type keeps these identifiers private. Its serializer
+            // exposes them without requiring us to include its diagnostic body.
+            if let Ok(value) = serde_json::to_value(metadata) {
+                diagnostic.request_id = value
+                    .get("request_id")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|id| safe_request_id(Some(id)));
+                diagnostic.provider_name = value
+                    .get("provider")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|name| safe_request_id(Some(name)));
+            }
+        }
+        diagnostic
     }
 
     fn with_phase(mut self, phase: &'static str) -> Self {
@@ -108,6 +145,18 @@ impl std::fmt::Display for PlanningDiagnostic {
         }
         if let Some(id) = &self.request_id {
             write!(formatter, " request_id={id}")?;
+        }
+        if let Some(kind) = self.provider_kind {
+            write!(formatter, " provider_kind={kind}")?;
+        }
+        if let Some(status) = self.http_status {
+            write!(formatter, " http_status={status}")?;
+        }
+        if let Some(code) = &self.provider_code {
+            write!(formatter, " provider_code={code}")?;
+        }
+        if let Some(provider) = &self.provider_name {
+            write!(formatter, " provider={provider}")?;
         }
         if let (Some(line), Some(column)) = (self.line, self.column) {
             write!(formatter, " line={line} column={column}")?;
@@ -433,7 +482,7 @@ impl AgentRunner {
                 ..Default::default()
             })
             .await
-            .map_err(|_provider_error| PlanningDiagnostic::provider(request_label))?;
+            .map_err(|provider_error| PlanningDiagnostic::from_provider_error(request_label, &provider_error))?;
         let finish_reason = safe_finish_reason(&response.finish_reason);
         let request_id = safe_request_id(response.request_id.as_deref());
         let content = response.content.unwrap_or_default();
@@ -985,6 +1034,35 @@ mod planner_parse_diagnostic_tests {
         assert_eq!(PlanningDiagnostic::parse(PlanningFailureKind::Io, None, None).kind, PlanningFailureKind::Io);
         assert_eq!(provider.kind, PlanningFailureKind::ProviderTransport);
         assert_eq!(provider.status_label(), "child planning failed: provider transport");
+    }
+
+    #[test]
+    fn provider_failure_retains_safe_error_metadata_without_body() {
+        use super::PlanningDiagnostic;
+        use crate::llm::provider::{LLMError, LLMErrorMetadata};
+
+        let error = LLMError::Provider {
+            message: "PRIVATE_PROVIDER_BODY token=secret".to_string(),
+            metadata: Some(LLMErrorMetadata::new(
+                "friendli-glm",
+                Some(429),
+                Some("quota_exceeded".to_string()),
+                Some("req-42\napi_key=PRIVATE_SECRET".to_string()),
+                None,
+                None,
+                Some("PRIVATE_METADATA_BODY".to_string()),
+            )),
+        };
+        let diagnostic = PlanningDiagnostic::from_provider_error("planner request failed", &error);
+        let rendered = diagnostic.to_string();
+        assert!(rendered.contains("parse_class=provider_transport"));
+        assert!(rendered.contains("provider_kind=provider"));
+        assert!(rendered.contains("http_status=429"));
+        assert!(rendered.contains("provider_code=quota_exceeded"));
+        assert!(rendered.contains("provider=friendli-glm"));
+        assert!(rendered.contains("request_id=req-42"));
+        assert!(!rendered.contains("PRIVATE_"));
+        assert!(!rendered.contains('\n'));
     }
 
     #[test]

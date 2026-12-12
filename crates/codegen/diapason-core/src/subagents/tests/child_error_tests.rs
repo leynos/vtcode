@@ -73,3 +73,42 @@ fn typed_direct_provider_failure_keeps_only_a_safe_class() {
             .contains("PRIVATE_BODY")
     );
 }
+
+#[test]
+fn canonical_store_close_failure_keeps_a_safe_warning_in_child_status() {
+    let spec = diapason_config::builtin_subagents()
+        .into_iter()
+        .find(|spec| spec.name == "worker")
+        .expect("worker");
+    let mut record = test_child_record(
+        "planner-store-error",
+        "planner-store-session",
+        "parent",
+        &spec,
+        SubagentStatus::Running,
+        0,
+        None,
+    );
+    let error = anyhow::Error::new(crate::core::agent::runner::PlanningDiagnostic::provider(
+        "PRIVATE_BODY api_key=secret-value",
+    ));
+    let error = crate::core::agent::runner::finish_failed_setup_result(
+        error,
+        "planner-store-session",
+        Err(anyhow!("injected store failure: PRIVATE_BODY")),
+    );
+    assert!(!record.apply_result(Err(error)));
+    assert_eq!(record.terminal_classification, Some(ChildTerminalClassification::PlanningProviderTransport));
+    let entry = record.build_status_entry();
+    let message = entry.error.as_deref().expect("terminal error");
+    assert_eq!(
+        message,
+        "child planning failed: provider transport; terminal setup events may be missing from canonical history: session persistence failed"
+    );
+    let serialized = serde_json::to_string(&entry).expect("serialize child status");
+    assert!(serialized.contains("session persistence failed"));
+    assert!(!serialized.contains("PRIVATE_BODY"));
+    assert!(!serialized.contains("secret-value"));
+    record.status = SubagentStatus::Queued;
+    assert_eq!(record.build_status_entry().error, None);
+}

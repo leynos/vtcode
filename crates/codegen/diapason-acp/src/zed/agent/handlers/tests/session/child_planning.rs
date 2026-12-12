@@ -336,6 +336,11 @@ async fn assert_failed_child_projection(case: ChildFailureCase) {
                 .expect("reload failed child archive")
                 .expect("failed child archive remains discoverable");
             assert_eq!(reloaded.path, archive_path);
+            assert_eq!(
+                reloaded.snapshot.metadata.child_terminal_classification(),
+                live_status.terminal_classification,
+                "fresh history must retain the typed terminal reason",
+            );
             assert!(
                 reloaded
                     .snapshot

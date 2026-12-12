@@ -144,6 +144,40 @@ impl StatusEntryBuilder for ChildRecord {
     }
 }
 
+impl ChildTerminalClassification {
+    pub(crate) fn from_outcome(outcome: &TaskOutcome) -> Option<Self> {
+        match outcome {
+            TaskOutcome::Success | TaskOutcome::StoppedNoAction => None,
+            TaskOutcome::TurnLimitReached { .. } => Some(Self::TurnLimit),
+            TaskOutcome::BudgetLimitReached { .. } => Some(Self::BudgetLimit),
+            TaskOutcome::ToolLoopLimitReached { .. } => Some(Self::ToolLoopLimit),
+            TaskOutcome::LoopDetected => Some(Self::LoopDetected),
+            TaskOutcome::Cancelled => Some(Self::Cancelled),
+            TaskOutcome::Failed { .. } => Some(Self::Failed),
+            TaskOutcome::Unknown | TaskOutcome::HandedOff { .. } | TaskOutcome::Escalated { .. } => Some(Self::Unknown),
+        }
+    }
+
+    pub(crate) fn from_failure(error: &anyhow::Error) -> Self {
+        let planning = error.chain().find_map(|cause| cause.downcast_ref::<PlanningDiagnostic>());
+        let provider = error.chain().any(|cause| cause.downcast_ref::<LLMError>().is_some());
+        if let Some(diagnostic) = planning {
+            match diagnostic.kind {
+                PlanningFailureKind::Empty => Self::PlanningEmpty,
+                PlanningFailureKind::Truncated => Self::PlanningTruncated,
+                PlanningFailureKind::MalformedJson => Self::PlanningMalformedJson,
+                PlanningFailureKind::SchemaMismatch => Self::PlanningSchemaMismatch,
+                PlanningFailureKind::ProviderTransport => Self::PlanningProviderTransport,
+                PlanningFailureKind::Io => Self::PlanningIo,
+            }
+        } else if provider {
+            Self::ProviderTransport
+        } else {
+            Self::Unknown
+        }
+    }
+}
+
 impl ChildRecord {
     pub(crate) fn dequeue_run(&mut self) -> Option<ChildRunRequest> {
         let prompt = self.queued_prompts.pop_front()?;
@@ -176,18 +210,7 @@ impl ChildRecord {
                 } else {
                     Some(result.outcome.description())
                 };
-                self.terminal_classification = match result.outcome {
-                    TaskOutcome::Success | TaskOutcome::StoppedNoAction => None,
-                    TaskOutcome::TurnLimitReached { .. } => Some(ChildTerminalClassification::TurnLimit),
-                    TaskOutcome::BudgetLimitReached { .. } => Some(ChildTerminalClassification::BudgetLimit),
-                    TaskOutcome::ToolLoopLimitReached { .. } => Some(ChildTerminalClassification::ToolLoopLimit),
-                    TaskOutcome::LoopDetected => Some(ChildTerminalClassification::LoopDetected),
-                    TaskOutcome::Cancelled => Some(ChildTerminalClassification::Cancelled),
-                    TaskOutcome::Failed { .. } => Some(ChildTerminalClassification::Failed),
-                    TaskOutcome::Unknown | TaskOutcome::HandedOff { .. } | TaskOutcome::Escalated { .. } => {
-                        Some(ChildTerminalClassification::Unknown)
-                    }
-                };
+                self.terminal_classification = ChildTerminalClassification::from_outcome(&result.outcome);
                 self.transcript_path = result.transcript_path;
                 self.stored_messages = result.messages;
             }
@@ -196,22 +219,7 @@ impl ChildRecord {
                 self.summary = None;
                 let planning = error.chain().find_map(|cause| cause.downcast_ref::<PlanningDiagnostic>());
                 let provider = error.chain().any(|cause| cause.downcast_ref::<LLMError>().is_some());
-                self.terminal_classification = if let Some(diagnostic) = planning {
-                    Some(match diagnostic.kind {
-                        PlanningFailureKind::Empty => ChildTerminalClassification::PlanningEmpty,
-                        PlanningFailureKind::Truncated => ChildTerminalClassification::PlanningTruncated,
-                        PlanningFailureKind::MalformedJson => ChildTerminalClassification::PlanningMalformedJson,
-                        PlanningFailureKind::SchemaMismatch => ChildTerminalClassification::PlanningSchemaMismatch,
-                        PlanningFailureKind::ProviderTransport => {
-                            ChildTerminalClassification::PlanningProviderTransport
-                        }
-                        PlanningFailureKind::Io => ChildTerminalClassification::PlanningIo,
-                    })
-                } else if provider {
-                    Some(ChildTerminalClassification::ProviderTransport)
-                } else {
-                    Some(ChildTerminalClassification::Unknown)
-                };
+                self.terminal_classification = Some(ChildTerminalClassification::from_failure(&error));
                 let safe_message = planning.map_or(
                     if provider {
                         "child execution failed: provider transport"
@@ -220,7 +228,15 @@ impl ChildRecord {
                     },
                     PlanningDiagnostic::status_label,
                 );
-                self.error = Some(safe_message.to_string());
+                self.error = Some(
+                    if let Some(warning) =
+                        error.downcast_ref::<crate::core::agent::runner::TerminalPersistenceFailure>()
+                    {
+                        format!("{safe_message}; {warning}")
+                    } else {
+                        safe_message.to_string()
+                    },
+                );
             }
         }
         let has_more_work = !self.queued_prompts.is_empty();

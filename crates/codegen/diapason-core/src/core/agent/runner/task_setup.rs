@@ -54,15 +54,19 @@ async fn finish_failed_setup(
     finish_failed_setup_result(error, session_id, session_store_handle.close().await)
 }
 
-fn finish_failed_setup_result(error: Error, session_id: &str, close_result: Result<()>) -> Error {
+/// Marks a missing terminal event without exposing the underlying store error.
+#[derive(Debug, thiserror::Error)]
+#[error("terminal setup events may be missing from canonical history: session persistence failed")]
+pub(crate) struct TerminalPersistenceFailure;
+
+pub(crate) fn finish_failed_setup_result(error: Error, session_id: &str, close_result: Result<()>) -> Error {
     if let Err(close_error) = close_result {
         tracing::error!(
             session_id,
             error = %close_error,
             "failed to close canonical session store after setup failure"
         );
-        return error
-            .context("terminal setup events may be missing from canonical history: session persistence failed");
+        return error.context(TerminalPersistenceFailure);
     }
     error
 }

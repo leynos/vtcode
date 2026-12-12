@@ -61,7 +61,7 @@ impl SubagentController {
     ) -> BoxFuture<'a, Result<ChildRunResult>> {
         Box::pin(async move {
             let context = self.begin_child_run(child_id).await?;
-            let mut execution = self.prepare_child_execution(context, request).await?;
+            let mut execution = self.prepare_child_execution(child_id, context, request).await?;
             self.attach_nested_controller(child_id, &mut execution).await;
             let thread_handle = self.record_child_runtime(child_id, &execution).await?;
             self.run_child_start_hook(child_id, &execution, &thread_handle).await;
@@ -69,11 +69,12 @@ impl SubagentController {
         })
     }
 
-    fn prepare_child_execution(
-        &self,
+    fn prepare_child_execution<'a>(
+        &'a self,
+        child_id: &'a str,
         context: ChildExecutionContext,
         request: ChildRunRequest,
-    ) -> BoxFuture<'_, Result<PreparedChildExecution>> {
+    ) -> BoxFuture<'a, Result<PreparedChildExecution>> {
         Box::pin(async move {
             let runtime = self.resolve_child_runtime(&context, &request).await?;
             let ChildExecutionContext {
@@ -96,6 +97,11 @@ impl SubagentController {
                 accepted_prompt: &prompt,
             })
             .await?;
+            // The accepted prompt is durable now. Publish its reference before
+            // constructing the runner, which can fail without producing a
+            // thread handle or reaching the runtime publication below.
+            self.record_child_archive(child_id, &session_id, &runtime.child_cfg, &archive)
+                .await?;
             let mut runner = Box::pin(
                 AgentRunner::new_with_bootstrap(
                     agent_type_for_spec(&spec),
@@ -205,6 +211,28 @@ impl SubagentController {
         // Keep the bootstrap unchanged so execute_task submits the prompt only once.
         checkpoint_subagent_archive_start(&archive, request.bootstrap_messages, request.accepted_prompt).await?;
         Ok(PreparedChildArchive { metadata, bootstrap, archive })
+    }
+
+    async fn record_child_archive(
+        &self,
+        child_id: &str,
+        session_id: &str,
+        child_cfg: &DiapasonConfig,
+        archive: &PreparedChildArchive,
+    ) -> Result<()> {
+        let mut state = self.state.write().await;
+        let record = state
+            .children
+            .get_mut(child_id)
+            .ok_or_else(|| anyhow!("Unknown subagent id {child_id}"))?;
+        if record.session_id != session_id || record.closed || record.status.is_terminal() {
+            bail!("Subagent {child_id} was closed or replaced before its archive could be linked");
+        }
+        record.archive_metadata = Some(archive.metadata.clone());
+        record.archive_path = Some(archive.archive.path().to_path_buf());
+        record.transcript_path = Some(archive.archive.path().to_path_buf());
+        record.effective_config = Some(child_cfg.clone());
+        Ok(())
     }
 
     async fn child_controller_for(
@@ -386,6 +414,15 @@ impl SubagentController {
             task.instructions = Some(compose_subagent_instructions(&execution.spec, memory_appendix));
 
             let task_result = Box::pin(execution.runner.execute_task(&task, &[])).await;
+            // Persist the same typed classification as live status in the
+            // existing final write, before publishing a terminal record.
+            let classification = match &task_result {
+                Ok(task) => ChildTerminalClassification::from_outcome(&task.outcome),
+                Err(error) => Some(ChildTerminalClassification::from_failure(error)),
+            };
+            let mut metadata = execution.archive.metadata().clone();
+            metadata.set_child_terminal_classification(classification);
+            execution.archive.replace_metadata(metadata);
             let messages = execution.runner.session_messages();
             let archive_result =
                 persist_child_archive(&execution.archive, &messages, execution.spec.name.as_str()).await;
