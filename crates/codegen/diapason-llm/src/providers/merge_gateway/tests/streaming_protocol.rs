@@ -170,9 +170,26 @@ async fn native_stream_fallback_restart_discards_previous_snapshot() {
                 {"type": "tool_use", "id": "call_old", "name": "exec_command"}
             ],
             "finish_reason": "tool_use"
-        }]
+        }],
+        "usage": {
+            "input_tokens": 2,
+            "output_tokens": 7,
+            "total_tokens": 9,
+            "output_tokens_details": {"reasoning_tokens": 6}
+        }
     });
     let new_response = json!({
+        "id": "resp_new",
+        "object": "response",
+        "model": "xai/grok-4.6",
+        "output": [{
+            "type": "message",
+            "role": "assistant",
+            "content": [{"type": "text", "text": "new"}],
+            "finish_reason": "stop"
+        }]
+    });
+    let new_terminal_response = json!({
         "id": "resp_new",
         "object": "response",
         "model": "xai/grok-4.6",
@@ -187,8 +204,8 @@ async fn native_stream_fallback_restart_discards_previous_snapshot() {
     let stream_body = [
         sse("response.stream", old_response),
         sse_data(json!({"fallback_restart": true, "model": "xai/grok-4.6", "vendor": "xai"})),
-        sse("response.stream", new_response.clone()),
-        sse("response.done", new_response),
+        sse("response.stream", new_response),
+        sse("response.done", new_terminal_response),
     ]
     .concat();
 
@@ -239,6 +256,11 @@ async fn native_stream_fallback_restart_discards_previous_snapshot() {
         Some(NormalizedStreamEvent::Done { response })
             if response.content.as_deref() == Some("new")
                 && response.request_id.as_deref() == Some("resp_new")
+                && response.usage.as_ref().is_some_and(|usage| usage.reasoning_output_tokens.is_none())
+    ));
+    assert!(matches!(
+        events.iter().find(|event| matches!(event, NormalizedStreamEvent::Usage { .. })),
+        Some(NormalizedStreamEvent::Usage { usage }) if usage.reasoning_output_tokens.is_none()
     ));
 }
 

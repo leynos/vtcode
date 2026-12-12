@@ -2,6 +2,7 @@
 
 use crate::provider::NormalizedStreamEvent;
 use diapason_config::constants::models;
+use rstest::rstest;
 use serde_json::json;
 
 use super::{collect_normalized_events, sse};
@@ -159,6 +160,82 @@ async fn native_stream_snapshots_emit_tool_arguments_and_done_terminal() {
                     && calls[0].parsed_arguments().expect("tool args") == json!({"cmd": "pwd"})
             })
     ));
+}
+
+#[rstest]
+#[case::terminal_breakdown_omitted(None, 7)]
+#[case::terminal_nonzero_count_wins(Some(4), 4)]
+#[case::terminal_zero_count_wins(Some(0), 0)]
+#[tokio::test]
+async fn native_stream_terminal_reasoning_count_has_precedence(
+    #[case] terminal_reasoning_tokens: Option<u32>,
+    #[case] expected_reasoning_tokens: u32,
+) {
+    let earlier_response = json!({
+        "id": "resp_123",
+        "object": "response",
+        "model": "xai/grok-4.6",
+        "output": [{
+            "type": "message",
+            "role": "assistant",
+            "content": [{"type": "text", "text": "thinking"}],
+            "finish_reason": null
+        }],
+        "usage": {
+            "input_tokens": 10,
+            "output_tokens": 8,
+            "total_tokens": 18,
+            "output_tokens_details": {"reasoning_tokens": 7}
+        }
+    });
+    let mut terminal_usage = json!({
+        "input_tokens": 10,
+        "output_tokens": 8,
+        "total_tokens": 18
+    });
+    if let Some(reasoning_tokens) = terminal_reasoning_tokens {
+        terminal_usage["output_tokens_details"] = json!({"reasoning_tokens": reasoning_tokens});
+    }
+    let terminal_response = json!({
+        "id": "resp_123",
+        "object": "response",
+        "model": "xai/grok-4.6",
+        "output": [{
+            "type": "message",
+            "role": "assistant",
+            "content": [{"type": "text", "text": "thinking"}],
+            "finish_reason": "stop"
+        }],
+        "usage": terminal_usage
+    });
+    let stream_body = [
+        sse("response.stream", earlier_response),
+        sse("response.done", terminal_response),
+    ]
+    .concat();
+
+    let events = collect_normalized_events(models::merge_gateway::XAI_GROK_4_6, stream_body).await;
+
+    let usage = events
+        .iter()
+        .find_map(|event| match event {
+            NormalizedStreamEvent::Usage { usage } => Some(usage),
+            _ => None,
+        })
+        .expect("terminal usage event");
+    let response = events
+        .iter()
+        .find_map(|event| match event {
+            NormalizedStreamEvent::Done { response } => Some(response),
+            _ => None,
+        })
+        .expect("terminal response event");
+
+    assert_eq!(usage.reasoning_output_tokens, Some(expected_reasoning_tokens));
+    assert_eq!(
+        response.usage.as_ref().and_then(|usage| usage.reasoning_output_tokens),
+        Some(expected_reasoning_tokens)
+    );
 }
 
 #[tokio::test]
