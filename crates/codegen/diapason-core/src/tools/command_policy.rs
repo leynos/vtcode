@@ -334,7 +334,7 @@ impl CommandPolicyEvaluator {
 fn deny_candidates(command: &str) -> Result<Vec<String>, &'static str> {
     let mut candidates = Vec::new();
     let commands = diapason_safety::command_safety::shell_parser::parse_shell_commands(command)
-        .map_err(|_| "command syntax could not be evaluated")?;
+        .map_err(|_parse_error| "command syntax could not be evaluated")?;
     for words in commands {
         candidates.push(words.join(" "));
         if let Some(normalized) = normalized_deny_words(&words) {

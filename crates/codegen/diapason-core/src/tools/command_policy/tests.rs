@@ -48,7 +48,7 @@ proptest! {
         config.deny_glob.clear();
         let evaluator = CommandPolicyEvaluator::from_config(&config);
         prop_assert_eq!(evaluator.decision_text(&format!("harmless_{suffix}")), CommandPolicyDecision::AllowedWithoutAllowRuleMatch);
-        prop_assert!(matches!(evaluator.decision_text(&format!("blocked {suffix}")), CommandPolicyDecision::DeniedByRule { .. }));
+        prop_assert!(matches!(evaluator.decision_text(&format!("blocked {suffix}")), CommandPolicyDecision::DeniedByRule { .. }), "expected explicit denial");
     }
 
     #[test]
@@ -57,11 +57,11 @@ proptest! {
         character in "[a-z0-9]",
     ) {
         let literal_match = isolated_glob_evaluator(&literal).decision_text(&literal);
-        prop_assert!(matches!(literal_match, CommandPolicyDecision::AllowedByRule { rule: CommandPolicyRule::AllowGlob, .. }));
+        prop_assert!(matches!(literal_match, CommandPolicyDecision::AllowedByRule { rule: CommandPolicyRule::AllowGlob, .. }), "expected a glob allow rule");
         let any_match = isolated_glob_evaluator("*").decision_text(&literal);
-        prop_assert!(matches!(any_match, CommandPolicyDecision::AllowedByRule { rule: CommandPolicyRule::AllowGlob, .. }));
+        prop_assert!(matches!(any_match, CommandPolicyDecision::AllowedByRule { rule: CommandPolicyRule::AllowGlob, .. }), "expected a glob allow rule");
         let one = isolated_glob_evaluator("a?b");
-        prop_assert!(matches!(one.decision_text(&format!("a{character}b")), CommandPolicyDecision::AllowedByRule { rule: CommandPolicyRule::AllowGlob, .. }));
+        prop_assert!(matches!(one.decision_text(&format!("a{character}b")), CommandPolicyDecision::AllowedByRule { rule: CommandPolicyRule::AllowGlob, .. }), "expected a glob allow rule");
         prop_assert_eq!(one.decision_text("ab"), CommandPolicyDecision::AllowedWithoutAllowRuleMatch);
         prop_assert_eq!(one.decision_text("a00b"), CommandPolicyDecision::AllowedWithoutAllowRuleMatch);
     }
