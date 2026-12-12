@@ -322,7 +322,7 @@ fn shell_browse_guidance(shell_profile: ResolvedShellPromptProfile) -> &'static 
 fn shell_task_guidance(shell_profile: ResolvedShellPromptProfile) -> &'static str {
     match shell_profile {
         ResolvedShellPromptProfile::UnixLike => {
-            "- Use `exec_command.cmd`: build tools, test tools, `git diff -- <path>`, shell tasks. One-shot `exec_command` calls: do not use `!!`, `!$`, `!ssh`, or `fc`; write full command arguments explicitly from conversation or tool results. Interactive shells: use review-safe history expansion (Bash `histverify`, zsh `HIST_VERIFY`)."
+            "- Use `exec_command.cmd`: build tools, test tools, `git diff -- <path>`, shell tasks. One-shot `exec_command` calls: do not use `!!`, `!$`, `!ssh`, or `fc`; write full command arguments explicitly from conversation or tool results. Interactive shells: use review-safe history expansion (Bash `histverify`, zsh `HIST_VERIFY`). Workspace deletion needs one static `rm` and `confirm: true`; other shapes are refused."
         }
         ResolvedShellPromptProfile::PowerShell => {
             "- Use `exec_command.cmd` for build tools, test tools, `git diff -- <path>`, and shell-only tasks using native PowerShell syntax."
