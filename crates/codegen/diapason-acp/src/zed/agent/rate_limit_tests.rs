@@ -8,12 +8,15 @@ use super::rate_limit_test_support::{
 use super::tests::build_wire_test_agent_with_providers;
 use crate::acp;
 use crate::zed::agent::ZedAgent;
-use crate::zed::agent::lody_notice::ObservedRateLimitNotice;
+use crate::zed::agent::lody_notice::RateLimitNotice;
+use crate::zed::agent::provider_telemetry::ProviderMetricSink;
+use crate::zed::provider_runtime::ProviderClass;
 use agent_client_protocol::schema::v1::{InitializeRequest, NewSessionRequest};
 use agent_client_protocol::{Agent, Channel, Client, ConnectionTo, on_receive_notification};
 use assert_fs::TempDir;
 use diapason_commons::llm::RateLimitMetadata;
 use diapason_core::llm::provider::{LLMError, LLMErrorMetadata};
+use diapason_core::telemetry::perf::TestPerfRecorder;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration as StdDuration, UNIX_EPOCH};
@@ -255,7 +258,9 @@ async fn run_fixed_epoch_client(client_channel: Channel, client: FixedEpochClien
             let session = cx.send_request(NewSessionRequest::new(workspace_path)).block_task().await?;
             let error = fixed_epoch_rate_limit_error();
             agent
-                .publish_rate_limit_notice_at(ObservedRateLimitNotice {
+                .publish_rate_limit_notice_with_context(RateLimitNotice {
+                    metric_sink: &ProviderMetricSink::test(Arc::new(TestPerfRecorder::new())),
+                    provider_class: ProviderClass::Custom,
                     session_id: &session.session_id,
                     provider: PROVIDER,
                     model: "captured-model",

@@ -2,7 +2,11 @@
 //! terminal streamed 429, a streamed 429 the retry budget can resume from, and
 //! a buffered 429 that is retried before the turn answers.
 use super::*;
+use crate::zed::agent::lody_notice::RateLimitNotice;
+use crate::zed::agent::provider_telemetry::ProviderMetricSink;
+use crate::zed::provider_runtime::ProviderClass;
 use agent_client_protocol::schema::v1::{InitializeRequest, NewSessionRequest};
+use diapason_core::telemetry::perf::TestPerfRecorder;
 use rstest::rstest;
 
 /// Build the wire-test provider policy with a short retry floor.
@@ -210,7 +214,16 @@ fn disconnected_client_counts_a_failed_notice_publication() {
         {
             let _guard = tracing::subscriber::set_default(Registry::default().with(trace.clone()));
             agent
-                .publish_rate_limit_notice(&session_id, "baseten", "test-model", &error, None)
+                .publish_rate_limit_notice_with_context(RateLimitNotice {
+                    session_id: &session_id,
+                    provider: "baseten",
+                    model: "test-model",
+                    error: &error,
+                    retry_delay: None,
+                    observed_at: UNIX_EPOCH,
+                    metric_sink: &ProviderMetricSink::test(Arc::new(TestPerfRecorder::new())),
+                    provider_class: ProviderClass::Custom,
+                })
                 .await;
         }
 
