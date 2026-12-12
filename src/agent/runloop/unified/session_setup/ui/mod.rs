@@ -38,7 +38,7 @@ use diapason_core::ui::{
     to_tui_keyboard_protocol, to_tui_slash_commands, to_tui_surface,
 };
 use diapason_core::utils::ansi::{AnsiRenderer, MessageStyle};
-use diapason_core::utils::dot_config::{load_user_config, take_startup_user_config};
+use diapason_core::utils::dot_config::load_user_config;
 use diapason_core::utils::session_archive::SessionArchive;
 use diapason_core::utils::transcript;
 use diapason_ui::tui::app::{
@@ -206,14 +206,7 @@ pub(crate) async fn initialize_session_ui(
     slash_command_items.extend(template_slash_commands);
 
     // Load user keybindings from dot config (best-effort)
-    let user_dot_config = match take_startup_user_config() {
-        Some(config) => Some(config),
-        None => {
-            // Embedded callers can enter session setup without the normal CLI
-            // bootstrap, so retain the old best-effort fallback for them.
-            load_user_config().await.ok()
-        }
-    };
+    let user_dot_config = load_user_config().await.ok();
     let legacy_key_bindings: HashMap<String, Vec<String>> = match user_dot_config {
         Some(dot) => dot
             .preferences

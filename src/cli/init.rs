@@ -3,28 +3,17 @@ use diapason_core::commands::init::{
     GuidedInitAnswer, GuidedInitAnswers, GuidedInitOverwriteState, GuidedInitQuestion, GuidedInitQuestionKey,
     prepare_guided_init, render_agents_md, write_agents_file,
 };
-use diapason_core::config::core::PromptCachingConfig;
 use diapason_core::config::loader::DiapasonConfig;
-use diapason_core::config::models::Provider;
-use diapason_core::config::types::{
-    AgentConfig as CoreAgentConfig, ModelSelectionSource, ReasoningEffortLevel, UiSurfacePreference,
-};
-use diapason_core::core::agent::snapshots::{DEFAULT_CHECKPOINTS_ENABLED, DEFAULT_MAX_AGE_DAYS, DEFAULT_MAX_SNAPSHOTS};
-use diapason_core::core::interfaces::session::PlanningEntrySource;
-use diapason_core::ui::theme::DEFAULT_THEME_ID;
-use diapason_core::utils::colours::style;
 use diapason_core::utils::file_utils::ensure_dir_exists;
 use diapason_core::utils::tty::TtyExt;
-use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::Path;
 
 /// Handle the init command
-pub async fn handle_init_command(workspace: &Path, force: bool, run: bool) -> Result<()> {
-    println!("{}", style("[INIT]").cyan().bold());
+pub async fn handle_init_command(workspace: &Path, force: bool) -> Result<()> {
+    println!("[INIT]");
     println!("  {:16} {}", "workspace", workspace.display());
     println!("  {:16} {}", "force", force);
-    println!("  {:16} {}\n", "run", run);
 
     ensure_dir_exists(workspace).await?;
 
@@ -51,11 +40,7 @@ pub async fn handle_init_command(workspace: &Path, force: bool, run: bool) -> Re
         } else if stdin_is_tty {
             prompt_guided_answers(&plan.questions)?
         } else {
-            println!(
-                "{} Using inferred defaults for {} guided /init question(s).",
-                style("Info").cyan(),
-                plan.questions.len()
-            );
+            println!("Using inferred defaults for {} guided /init question(s).", plan.questions.len());
             GuidedInitAnswers::default()
         };
 
@@ -65,43 +50,7 @@ pub async fn handle_init_command(workspace: &Path, force: bool, run: bool) -> Re
         let report = write_agents_file(workspace, &content, overwrite_existing)?;
         println!("  {:16} {}", "agents", report.path.display());
     } else {
-        println!("{} Keeping existing AGENTS.md; other workspace scaffolding still completed.", style("Info").cyan());
-    }
-
-    if run {
-        let config = CoreAgentConfig {
-            model: String::new(),
-            api_key: String::new(),
-            provider: String::new(),
-            api_key_env: Provider::Gemini.default_api_key_env().to_string(),
-            workspace: workspace.to_path_buf(),
-            verbose: false,
-            quiet: false,
-            theme: DEFAULT_THEME_ID.to_string(),
-            reasoning_effort: ReasoningEffortLevel::default(),
-            ui_surface: UiSurfacePreference::default(),
-            prompt_cache: PromptCachingConfig::default(),
-            model_source: ModelSelectionSource::WorkspaceConfig,
-            custom_api_keys: BTreeMap::new(),
-            checkpointing_enabled: DEFAULT_CHECKPOINTS_ENABLED,
-            checkpointing_storage_dir: None,
-            checkpointing_max_snapshots: DEFAULT_MAX_SNAPSHOTS,
-            checkpointing_max_age_days: Some(DEFAULT_MAX_AGE_DAYS),
-            max_conversation_turns: 50,
-            model_behaviour: None,
-            openai_chatgpt_auth: None,
-        };
-        crate::agent::agents::run_single_agent_loop(
-            &config,
-            None,
-            false,
-            false,
-            false,
-            PlanningEntrySource::None,
-            None,
-        )
-        .await
-        .with_context(|| "failed to start chat session")?;
+        println!("Keeping existing AGENTS.md. Other workspace scaffolding still completed.");
     }
 
     Ok(())
@@ -130,7 +79,7 @@ fn prompt_guided_answers(questions: &[GuidedInitQuestion]) -> Result<GuidedInitA
 
     for question in questions {
         println!();
-        println!("{} {}", style(question.header.as_str()).cyan(), question.prompt);
+        println!("{} {}", question.header, question.prompt);
 
         for (index, option) in question.options.iter().enumerate() {
             println!("  {}) {}{}", index + 1, option.label, if option.recommended { " [default]" } else { "" });
