@@ -1,14 +1,9 @@
 use hashbrown::HashMap;
-use ratatui::crossterm::{
-    cursor::MoveToColumn,
-    execute,
-    terminal::{Clear, ClearType},
-};
-use std::io;
-use std::io::Write;
+use std::io::{self, Write};
+use std::time::Instant;
 
 /// Ollama model pull functionality with progress reporting.
-/// Adapted from OpenAI Codex's codex-ollama/src/pull.rs
+/// Adapted from OpenAI Codex's codex-ollama/src/pull.rs.
 /// Events emitted while pulling a model from Ollama.
 #[derive(Debug, Clone)]
 pub enum OllamaPullEvent {
@@ -26,141 +21,146 @@ pub enum OllamaPullEvent {
     Error(String),
 }
 
-/// A progress reporter for pull operations. Implementations decide how to render progress
-/// (CLI, TUI, logs, etc.).
+/// A progress reporter for pull operations.
 ///
-/// `Send` is required so pull progress can run inside the `Send` provider futures
-/// (e.g. `ensure_oss_ready` invoked from `OllamaProvider::generate`).
+/// `Send` is required so pull progress can run inside the `Send` provider
+/// futures (e.g. `ensure_oss_ready` invoked from `OllamaProvider::generate`).
 pub trait OllamaPullProgressReporter: Send {
     fn on_event(&mut self, event: &OllamaPullEvent) -> io::Result<()>;
 }
 
-/// A minimal CLI reporter that writes inline progress to stderr.
+/// Writes plain-text pull progress to stderr, one line per update.
+#[derive(Default)]
 pub struct CliPullProgressReporter {
-    printed_header: bool,
-    last_line_len: usize,
     last_completed_sum: u64,
-    last_instant: std::time::Instant,
+    last_reported_percent: Option<u8>,
+    last_instant: Option<Instant>,
     totals_by_digest: HashMap<String, (u64, u64)>,
-}
-
-impl Default for CliPullProgressReporter {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 impl CliPullProgressReporter {
     pub(crate) fn new() -> Self {
-        Self {
-            printed_header: false,
-            last_line_len: 0,
-            last_completed_sum: 0,
-            last_instant: std::time::Instant::now(),
-            totals_by_digest: HashMap::new(),
+        Self::default()
+    }
+
+    fn format_event(&mut self, event: &OllamaPullEvent) -> Option<String> {
+        match event {
+            OllamaPullEvent::Status(status) => {
+                if status.eq_ignore_ascii_case("pulling manifest") {
+                    return None;
+                }
+                Some(sanitize_status(status))
+            }
+            OllamaPullEvent::ChunkProgress { digest, total, completed } => {
+                let progress = self.totals_by_digest.entry(digest.clone()).or_default();
+                if let Some(total) = total {
+                    progress.0 = *total;
+                }
+                if let Some(completed) = completed {
+                    progress.1 = *completed;
+                }
+
+                let (sum_total, sum_completed) = self.totals_by_digest.values().fold(
+                    (0_u64, 0_u64),
+                    |(total, completed), (next_total, next_completed)| {
+                        (total.saturating_add(*next_total), completed.saturating_add(*next_completed))
+                    },
+                );
+
+                if sum_total == 0 {
+                    return None;
+                }
+
+                let percent = u8::try_from(u128::from(sum_completed) * 100 / u128::from(sum_total))
+                    .unwrap_or(100)
+                    .min(100);
+                if self.last_reported_percent == Some(percent) {
+                    return None;
+                }
+
+                let now = Instant::now();
+                let elapsed = self
+                    .last_instant
+                    .replace(now)
+                    .map_or(0.0, |last| now.duration_since(last).as_secs_f64().max(0.001));
+                let bytes_per_second = if elapsed > 0.0 {
+                    sum_completed.saturating_sub(self.last_completed_sum) as f64 / elapsed
+                } else {
+                    0.0
+                };
+                self.last_completed_sum = sum_completed;
+                self.last_reported_percent = Some(percent);
+
+                let completed_gb = sum_completed as f64 / (1024.0 * 1024.0 * 1024.0);
+                let total_gb = sum_total as f64 / (1024.0 * 1024.0 * 1024.0);
+                let speed_mb_s = bytes_per_second / (1024.0 * 1024.0);
+                Some(format!("Downloading model: {completed_gb:.2}/{total_gb:.2} GB ({percent}%) {speed_mb_s:.1} MB/s"))
+            }
+            OllamaPullEvent::Error(_) => None,
+            OllamaPullEvent::Success => Some("Model download complete.".to_string()),
         }
     }
 }
 
 impl OllamaPullProgressReporter for CliPullProgressReporter {
     fn on_event(&mut self, event: &OllamaPullEvent) -> io::Result<()> {
-        let mut out = io::stderr();
-        match event {
-            OllamaPullEvent::Status(status) => {
-                // Avoid noisy manifest messages; otherwise show status inline.
-                if status.eq_ignore_ascii_case("pulling manifest") {
-                    return Ok(());
-                }
-                let pad = self.last_line_len.saturating_sub(status.len());
-                let line = format!("\r{status}{}", " ".repeat(pad));
-                self.last_line_len = status.len();
-                out.write_all(line.as_bytes())?;
-                out.flush()
-            }
-            OllamaPullEvent::ChunkProgress { digest, total, completed } => {
-                if let Some(t) = total {
-                    self.totals_by_digest.entry(digest.clone()).or_insert((0, 0)).0 = *t;
-                }
-                if let Some(c) = completed {
-                    self.totals_by_digest.entry(digest.clone()).or_insert((0, 0)).1 = *c;
-                }
-                let (sum_total, sum_completed) = self
-                    .totals_by_digest
-                    .values()
-                    .fold((0u64, 0u64), |acc, (t, c)| (acc.0 + t, acc.1 + c));
-
-                if sum_total > 0 {
-                    if !self.printed_header {
-                        let gb = (sum_total as f64) / (1024.0 * 1024.0 * 1024.0);
-                        let header = format!("Downloading model: total {gb:.2} GB\n");
-                        execute!(out, MoveToColumn(0), Clear(ClearType::CurrentLine))?;
-                        out.write_all(header.as_bytes())?;
-                        self.printed_header = true;
-                    }
-                    let now = std::time::Instant::now();
-                    let dt = now.duration_since(self.last_instant).as_secs_f64().max(0.001);
-                    let dbytes = sum_completed.saturating_sub(self.last_completed_sum) as f64;
-                    let speed_mb_s = dbytes / (1024.0 * 1024.0) / dt;
-                    self.last_completed_sum = sum_completed;
-                    self.last_instant = now;
-                    let done_gb = (sum_completed as f64) / (1024.0 * 1024.0 * 1024.0);
-                    let total_gb = (sum_total as f64) / (1024.0 * 1024.0 * 1024.0);
-                    let pct = (sum_completed as f64) * 100.0 / (sum_total as f64);
-                    let text = format!("{done_gb:.2}/{total_gb:.2} GB ({pct:.1}%) {speed_mb_s:.1} MB/s");
-                    let pad = self.last_line_len.saturating_sub(text.len());
-                    let line = format!("\r{text}{}", " ".repeat(pad));
-                    self.last_line_len = text.len();
-                    out.write_all(line.as_bytes())?;
-                    out.flush()
-                } else {
-                    Ok(())
-                }
-            }
-            OllamaPullEvent::Error(_) => {
-                // This will be handled by the caller, so we don't do anything
-                // here or the error will be printed twice.
-                Ok(())
-            }
-            OllamaPullEvent::Success => {
-                out.write_all(b"\n")?;
-                out.flush()
-            }
+        if let Some(line) = self.format_event(event) {
+            writeln!(io::stderr().lock(), "{line}")?;
         }
+        Ok(())
     }
 }
 
-/// For now the TUI reporter delegates to the CLI reporter. This keeps UI and
-/// CLI behaviour aligned until a dedicated TUI integration is implemented.
-#[derive(Default)]
-pub struct TuiPullProgressReporter(CliPullProgressReporter);
-
-impl OllamaPullProgressReporter for TuiPullProgressReporter {
-    fn on_event(&mut self, event: &OllamaPullEvent) -> io::Result<()> {
-        self.0.on_event(event)
-    }
+fn sanitize_status(status: &str) -> String {
+    status
+        .chars()
+        .map(|character| if character.is_control() { ' ' } else { character })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rstest::rstest;
 
-    #[test]
-    fn cli_reporter_formats_status_messages() {
+    #[rstest]
+    #[case("verifying", "verifying")]
+    #[case("pulling\u{1b}[31m model", "pulling [31m model")]
+    #[case("status\r\nnext", "status  next")]
+    fn status_output_is_plain_text(#[case] status: &str, #[case] expected: &str) {
         let mut reporter = CliPullProgressReporter::new();
-        let event = OllamaPullEvent::Status("verifying".to_string());
-        let result = reporter.on_event(&event);
-        result.unwrap();
+        let output = reporter.format_event(&OllamaPullEvent::Status(status.to_string())).unwrap();
+
+        assert_eq!(output, expected);
+        assert!(output.chars().all(|character| !character.is_control()));
     }
 
-    #[test]
-    fn cli_reporter_tracks_download_progress() {
+    #[rstest]
+    fn pull_progress_is_reported_as_plain_text_lines() {
+        let mut reporter = CliPullProgressReporter::new();
+        let output = reporter
+            .format_event(&OllamaPullEvent::ChunkProgress {
+                digest: "sha256:layer".to_string(),
+                total: Some(1_000_000_000),
+                completed: Some(500_000_000),
+            })
+            .unwrap();
+
+        assert!(output.contains("Downloading model:"));
+        assert!(output.contains("(50%)"));
+        assert!(output.chars().all(|character| !character.is_control()));
+    }
+
+    #[rstest]
+    fn repeated_percentage_updates_are_coalesced() {
         let mut reporter = CliPullProgressReporter::new();
         let event = OllamaPullEvent::ChunkProgress {
-            digest: "sha256:abc".to_string(),
-            total: Some(1_000_000_000), // 1 GB
-            completed: Some(500_000_000),
+            digest: "sha256:layer".to_string(),
+            total: Some(100),
+            completed: Some(50),
         };
-        let result = reporter.on_event(&event);
-        result.unwrap();
+
+        assert!(reporter.format_event(&event).is_some());
+        assert!(reporter.format_event(&event).is_none());
     }
 }
