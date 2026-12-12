@@ -256,6 +256,10 @@ inconclusive allocator results.
 - [x] (2026-12-12 13:09Z) M1 replaced the global child signal handler with
       per-worker Linux process descriptors (#322). All 166 policy tests passed.
       Both example replay modes returned status 2 inside the restricted sandbox.
+- [x] (2026-12-12 13:21Z) M3 added headless presentation warnings and explicit
+      alternate-screen rejection. Locked Clippy and 72 startup tests passed.
+      Isolated CLI runs verified silent defaults, stderr-only warnings and
+      rejection before output.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries

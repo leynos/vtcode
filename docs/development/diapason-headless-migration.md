@@ -38,9 +38,25 @@ scripts. The binary rejects these retired options before loading configuration.
 Startup no longer activates a theme or writes a theme preference. Preserve
 saved sessions and move useful resume, fork and history selection to explicit
 identifiers. Never silently reinterpret an interactive picker as the latest
-session. Warn for one migration boundary on inert presentation settings. Reject
-explicit renderer activation and keep unknown-key validation. Preserve ordinary
-MCP and provider WebSockets in both WebMCP feature states.
+session.
+
+### Retired presentation settings
+
+Remove `agent.theme`, `tui.show_tooltips`, `tui.animations` and
+`tui.alternate_screen` from your configuration. During the transition, startup
+accepts these settings with one warning on standard error. The warning lists
+the retired keys without printing your values. Defaults do not trigger it.
+
+One setting requires action before startup. Remove
+`tui.alternate_screen = "always"`, which explicitly requests the retired
+renderer. Use ACP for an interactive client or `exec` for a single task. The
+effective value after configuration merging determines the diagnostic. This
+change leaves syntax highlighting and tool output limits alone.
+
+### Initialization and protocols
+
+Ordinary MCP and provider WebSockets remain available in both WebMCP feature
+states.
 
 `init` and `init-project` work without provider credentials and print plain
 text. Initialization writes project scaffolding and can ask line-oriented setup
