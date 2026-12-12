@@ -1,4 +1,5 @@
 //! A caller-owned interaction scope. Nothing is installed globally.
+use crate::outcome::Outcome;
 use crate::{EventQueue, logs::encode_logs, metrics::Metrics, traces::Interaction, transport::Transport};
 use anyhow::Result;
 use chrono::Utc;
@@ -6,6 +7,7 @@ use diapason_exec_events::{
     ThreadEvent,
     projection::{EvidenceProvenance, ProjectionContext},
 };
+use std::cell::{Cell, RefCell};
 use std::{
     sync::{
         Arc,
@@ -24,10 +26,34 @@ tokio::task_local! {
     static CURRENT: Observer;
 }
 
-#[derive(Default, Clone)]
+#[derive(Default)]
 struct Observer {
+    outcome: Cell<Outcome>,
+    trace: RefCell<Option<Interaction>>,
+    started: Cell<Option<Instant>>,
     queue: Option<Arc<EventQueue>>,
     metrics: Option<Arc<Metrics>>,
+}
+
+impl Observer {
+    fn finish(&self, outcome: Outcome) -> Option<Interaction> {
+        let started = self.started.take()?;
+        if let Some(metrics) = &self.metrics {
+            metrics.finish_interaction(outcome, started.elapsed());
+        }
+        let mut trace = self.trace.take();
+        if let Some(span) = trace.as_mut() {
+            span.end(outcome);
+        }
+        trace
+    }
+}
+
+impl Drop for Observer {
+    fn drop(&mut self) {
+        // Close local observations only. An aborted command cannot flush.
+        drop(self.finish(Outcome::Abandoned));
+    }
 }
 
 /// Observe once at the event owner, before forwarding to subscribers. Outside
@@ -35,6 +61,12 @@ struct Observer {
 pub fn observe(event: &ThreadEvent) {
     static SEQUENCE: AtomicU64 = AtomicU64::new(1);
     let _scoped = CURRENT.try_with(|owner| {
+        if let ThreadEvent::ThreadCompleted(terminal) = event {
+            owner.outcome.set(owner.outcome.get().terminal(terminal.subtype));
+        }
+        if let Some(trace) = owner.trace.borrow_mut().as_mut() {
+            trace.observe(event);
+        }
         if let Some(queue) = &owner.queue {
             let now = Utc::now();
             let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
@@ -176,21 +208,30 @@ impl TelemetryRuntime {
             ));
             observer.metrics = Some(metrics);
         }
-        let start = Instant::now();
-        let (result, observer) = CURRENT
+        let client = trace.map(|(span, client)| {
+            observer.trace = RefCell::new(Some(span));
+            client
+        });
+        let queue = observer.queue.clone();
+        observer.started.set(Some(Instant::now()));
+        let (result, finished) = CURRENT
             .scope(observer, async {
                 let result = operation.await;
-                (result, CURRENT.with(Observer::clone))
+                let finished = CURRENT.with(|owner| {
+                    let outcome = if result.is_err() {
+                        Outcome::Failure
+                    } else {
+                        owner.outcome.get()
+                    };
+                    owner.finish(outcome)
+                });
+                (result, finished)
             })
             .await;
-        if let Some(metrics) = observer.metrics {
-            metrics.finish_interaction(result.is_ok(), start.elapsed());
-        }
         let _stop = stop.send(true);
-        if let Some((span, client)) = trace {
-            let success = result.is_ok();
+        if let (Some(span), Some(client)) = (finished, client) {
             let _worker = workers.spawn(async move {
-                match span.finish(success) {
+                match span.encode() {
                     Ok(Some(bytes)) => matches!(client.send(bytes).await, Ok(0)),
                     Ok(None) => true,
                     Err(_) => false,
@@ -208,10 +249,41 @@ impl TelemetryRuntime {
         if healthy.is_err() {
             workers.shutdown().await;
         }
-        let dropped = observer.queue.map_or(0, |queue| queue.dropped());
+        let dropped = queue.map_or(0, |queue| queue.dropped());
         if !matches!(healthy, Ok(true)) || dropped > 0 {
             tracing::warn!(dropped, "telemetry export incomplete");
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rstest::rstest;
+
+    #[rstest]
+    #[tokio::test]
+    async fn aborted_scope_records_abandonment_locally() -> Result<()> {
+        let metrics = Arc::new(Metrics::new("aborted", false));
+        let owner = Observer {
+            started: Cell::new(Some(Instant::now())),
+            metrics: Some(metrics.clone()),
+            outcome: Cell::default(),
+            trace: RefCell::default(),
+            queue: None,
+        };
+        let (ready, wait) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(CURRENT.scope(owner, async move {
+            ready.send(()).expect("receiver alive");
+            std::future::pending::<()>().await;
+        }));
+        wait.await?;
+        task.abort();
+        assert!(task.await.expect_err("task must abort").is_cancelled());
+        let bytes = metrics.collect()?;
+        let request = <opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest as prost::Message>::decode(bytes.as_slice())?;
+        assert_eq!(crate::runtime_tests::interaction_outcome(&request), "abandoned");
+        Ok(())
     }
 }

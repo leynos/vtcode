@@ -47,11 +47,21 @@ URL, including its signal path. Keep headers in the launch environment.
 Diapason removes OTLP exporter variables before starting tools. Use `--no-otel`
 for a single invocation without export.
 
-A sampled trace represents the command. Metrics include completion and elapsed
-time. Log records require an observed runtime event on the dispatch task. A
-simple ask can therefore produce a trace and metrics without logs. Detached
-tasks and long-lived ACP sessions are outside this scope. Use an ASCII service
-name starting with a letter or digit and containing only letters, digits, dots,
+A sampled trace contains one command span and up to 32 turn spans. A turn
+starts on `turn.started`. Its first completion, failure or block closes it. An
+overlapping start abandons an unfinished turn. Later turns beyond the cap can
+still produce logs and metrics.
+
+Completion metrics and the root span share one outcome. A command error or
+failed or unknown thread completion records failure even when exec returns a
+zero exit code. A cancelled thread records cancellation unless the command also
+failed. Dropping an active operation records abandonment locally. An aborted
+operation cannot guarantee export.
+
+Log records require an observed runtime event on the dispatch task. A simple
+ask can therefore produce a trace and metrics without logs. Detached tasks and
+long-lived ACP sessions are outside this scope. Use an ASCII service name
+starting with a letter or digit and containing only letters, digits, dots,
 hyphens and underscores. Other names and names over 64 bytes fall back to
 `diapason`.
 

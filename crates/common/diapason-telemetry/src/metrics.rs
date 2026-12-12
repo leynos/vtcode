@@ -87,8 +87,8 @@ impl Metrics {
         self.events.add(1, &[KeyValue::new("event.name", kind.as_str())]);
     }
 
-    pub(crate) fn finish_interaction(&self, success: bool, duration: Duration) {
-        let labels = [KeyValue::new("outcome", if success { "success" } else { "failure" })];
+    pub(crate) fn finish_interaction(&self, outcome: crate::outcome::Outcome, duration: Duration) {
+        let labels = [KeyValue::new("outcome", outcome.label())];
         self.interactions.add(1, &labels);
         self.duration.record(duration.as_secs_f64(), &labels);
     }
@@ -146,8 +146,8 @@ mod tests {
         let metrics = Metrics::new("diapason-test", delta);
         metrics.observe(&ThreadEvent::ThreadStarted(ThreadStartedEvent { thread_id: "PRIVATE-CANARY".to_owned() }));
         metrics.observe(&ThreadEvent::Unknown);
-        metrics.finish_interaction(true, Duration::from_millis(1250));
-        metrics.finish_interaction(false, Duration::from_millis(250));
+        metrics.finish_interaction(crate::outcome::Outcome::Success, Duration::from_millis(1250));
+        metrics.finish_interaction(crate::outcome::Outcome::Failure, Duration::from_millis(250));
 
         let encoded = metrics.collect().expect("metrics collection succeeds");
         assert!(!String::from_utf8_lossy(&encoded).contains("PRIVATE-CANARY"));
