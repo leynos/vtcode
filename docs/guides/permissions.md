@@ -115,15 +115,15 @@ leading environment prefixes cannot hide a denied command from evaluation.
 
 ### GitHub CLI
 
-The default command policy permits `gh --version`. Its deny rules cover
-credential operations such as `gh auth token`, selected changes such as
-`gh repo delete` and `gh workflow run`, and explicit `gh api` requests with a
-POST, PUT, PATCH or DELETE method. These rules cover selected operations. They
-do not guarantee that every permitted command is read-only.
+The curated validator accepts only `gh --version` and `gh version`. The
+configured command policy recognizes these exact forms and applies deny
+rules first. Its defaults block selected operations including `gh auth token`,
+`gh repo delete`, `gh workflow run` and API writes with explicit POST, PUT,
+PATCH or DELETE methods. API fields and input files can imply POST, so the
+default rules conservatively refuse those options even with an explicit GET.
 
-Add a narrow `[commands]` deny rule for any further restrictions. Deny rules
-take precedence. The curated command validator has no separate GitHub CLI
-allow-list.
+Unmatched commands may still pass the configured policy. Set additional
+`[commands]` deny rules for operations you need to prohibit.
 
 ## Classifier Review Settings
 

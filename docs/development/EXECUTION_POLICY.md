@@ -24,12 +24,12 @@ tools work automatically, while dangerous operations require confirmation.
 
 ### GitHub CLI
 
-- **Allowed by default**: harmless queries such as `gh --version`,
-  `gh auth status`, and read-only `gh api` calls
-- **Denied by default**: credential disclosure, mutating API methods, and
-  destructive resource operations such as `gh repo delete` and `gh workflow run`
-- The configured policy is a deny-list safety net; additional operations can
-  be blocked with `[commands]` deny rules
+The curated validator accepts only `gh --version` and `gh version`. The
+configured command policy evaluates other commands independently. Its shipped
+deny rules cover selected operations such as `gh auth token`, `gh repo delete`,
+`gh workflow run`, and API calls with fields, input files or explicit write
+methods. An unmatched command may still run on paths that use only this
+configured policy.
 
 ### Build Tools (Cargo)
 

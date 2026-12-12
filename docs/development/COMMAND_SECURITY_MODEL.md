@@ -137,12 +137,12 @@ Inspect repository state and manage commits safely:
 
 #### 2a. GitHub CLI
 
-The configured policy admits harmless queries such as `gh --version`,
-`gh auth status`, and read-only `gh api` calls without a `gh` allow rule.
-Default deny rules block credential disclosure (`gh auth token`), mutating API
-methods, and destructive resource operations such as `gh repo delete` and
-`gh workflow run`. These rules also apply to path-qualified and wrapped
-commands. The curated command validator keeps no separate GitHub CLI allow-list.
+The shipped version rule matches only `gh --version` and `gh version`.
+The curated validator accepts these two forms. The configured policy
+evaluates other commands against its own rules, including selected denials
+for credential disclosure, API payloads and resource changes. Aliases,
+extensions and compound commands receive no version allowance. Unmatched
+commands can still pass the configured policy.
 
 #### 3. Build Systems
 

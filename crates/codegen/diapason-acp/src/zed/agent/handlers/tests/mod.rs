@@ -58,4 +58,5 @@ use provider_runtime_fixtures::*;
 
 pub(super) use prompt_fixtures::{
     PROMPT_PROVIDER_TEST_LOCK, PromptProviderFactoryGuard, build_wire_test_agent_with_providers,
+    build_wire_test_agent_with_providers_and_permission_mode,
 };

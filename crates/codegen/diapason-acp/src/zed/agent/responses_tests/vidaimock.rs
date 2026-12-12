@@ -301,6 +301,15 @@ async fn function_remap_gateway(State(state): State<ResponsesGatewayState>, body
 }
 
 async fn run_tool_fixture(route: &str, prompt: &str, remap: bool) -> AcpRun {
+    run_tool_fixture_with_permission_mode(route, prompt, remap, true).await
+}
+
+async fn run_tool_fixture_with_permission_mode(
+    route: &str,
+    prompt: &str,
+    remap: bool,
+    skip_confirmations: bool,
+) -> AcpRun {
     let vidaimock = RunningVidaiMock::start("trickled-stream.toml", route).expect("start tool VidaiMock fixture");
     let paths = Arc::new(Mutex::new(Vec::new()));
     let attempts = Arc::new(AtomicUsize::new(0));
@@ -325,7 +334,7 @@ async fn run_tool_fixture(route: &str, prompt: &str, remap: bool) -> AcpRun {
     config.supports_tools = Some(true);
     config.responses_allow_function_call_id_remap = Some(remap);
 
-    let run = run_acp_prompts(config, &[prompt], Duration::from_secs(6)).await;
+    let run = run_acp_prompts_with_permission_mode(config, &[prompt], Duration::from_secs(6), skip_confirmations).await;
     gateway_task.abort();
     drop(gateway_task.await);
 
@@ -339,6 +348,25 @@ async fn run_tool_fixture(route: &str, prompt: &str, remap: bool) -> AcpRun {
 #[ignore = "requires pinned VidaiMock 0.3.1 and the GitHub CLI on PATH"]
 async fn vidaimock_acp_gh_version_reaches_dispatch_with_skip_confirmations() {
     let run = run_tool_fixture("responses-gh-version", "Report the installed GitHub CLI version", false).await;
+    assert_eq!(run.permission_requests, 0, "skip mode must not ask for ordinary approval");
+    assert_gh_version_reached_dispatch(&run);
+}
+
+#[tokio::test]
+#[ignore = "requires pinned VidaiMock 0.3.1 and the GitHub CLI on PATH"]
+async fn vidaimock_acp_gh_version_reaches_dispatch_with_ordinary_confirmations() {
+    let run = run_tool_fixture_with_permission_mode(
+        "responses-gh-version",
+        "Report the installed GitHub CLI version",
+        false,
+        false,
+    )
+    .await;
+    assert_eq!(run.permission_requests, 1, "normal mode must request ACP approval");
+    assert_gh_version_reached_dispatch(&run);
+}
+
+fn assert_gh_version_reached_dispatch(run: &AcpRun) {
     assert_eq!(super::remap::executable_tool_call_ids(&run.notifications), ["call_gh_version"]);
     let result = run
         .messages

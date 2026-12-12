@@ -4,11 +4,11 @@
 //! deadline, and gateway tests observe the same protocol and provider wiring.
 
 use super::super::tests::{
-    PROMPT_PROVIDER_TEST_LOCK, PromptProviderFactoryGuard, build_wire_test_agent_with_providers,
+    PROMPT_PROVIDER_TEST_LOCK, PromptProviderFactoryGuard, build_wire_test_agent_with_providers_and_permission_mode,
 };
 use super::super::*;
 use crate::acp::{InitializeRequest, NewSessionRequest, SetSessionConfigOptionRequest};
-use agent_client_protocol::{Channel, on_receive_notification};
+use agent_client_protocol::{Channel, on_receive_notification, on_receive_request};
 use assert_fs::TempDir;
 use diapason_config::core::{
     AnthropicConfig, CustomProviderApiFormat, CustomProviderConfig, CustomProviderRequestPolicyConfig,
@@ -77,6 +77,7 @@ pub(super) struct AcpRun {
     pub(super) messages: Vec<ProviderMessage>,
     pub(super) checkpoint_json: Option<String>,
     pub(super) active_acp_requests: usize,
+    pub(super) permission_requests: usize,
 }
 
 /// Builds the custom Responses provider config used by the wire harness.
@@ -121,6 +122,16 @@ pub(super) fn custom_provider(config: CustomProviderConfig) -> CustomProviderBac
 
 /// Drives the prompts over a duplex ACP connection and returns captured notifications and session state.
 pub(super) async fn run_acp_prompts(config: CustomProviderConfig, prompts: &[&str], timeout: Duration) -> AcpRun {
+    run_acp_prompts_with_permission_mode(config, prompts, timeout, true).await
+}
+
+/// Runs the same wire harness with the selected application confirmation mode.
+pub(super) async fn run_acp_prompts_with_permission_mode(
+    config: CustomProviderConfig,
+    prompts: &[&str],
+    timeout: Duration,
+    skip_confirmations: bool,
+) -> AcpRun {
     let _test_lock = PROMPT_PROVIDER_TEST_LOCK.lock().await;
     let factory_config = config.clone();
     let _factory_guard = PromptProviderFactoryGuard::install(
@@ -129,7 +140,16 @@ pub(super) async fn run_acp_prompts(config: CustomProviderConfig, prompts: &[&st
     );
     let workspace = TempDir::new().expect("Responses ACP workspace");
     let workspace_path = workspace.path().to_path_buf();
-    let agent = Arc::new(build_wire_test_agent_with_providers(workspace.path(), &[config]).await);
+    let agent = Arc::new(
+        build_wire_test_agent_with_providers_and_permission_mode(
+            workspace.path(),
+            &[config],
+            None,
+            None,
+            skip_confirmations,
+        )
+        .await,
+    );
     let failures = Arc::new(Mutex::new(Vec::new()));
     let _guard = super::provider_failure_capture_tests::ProviderFailureCaptureGuard::install(
         agent.provider_runtime.for_provider(PROVIDER),
@@ -137,6 +157,8 @@ pub(super) async fn run_acp_prompts(config: CustomProviderConfig, prompts: &[&st
     );
     let (agent_channel, client_channel) = Channel::duplex();
     let (notifications_tx, mut notifications_rx) = mpsc::unbounded_channel();
+    let permission_requests = Arc::new(AtomicUsize::new(0));
+    let observed_permission_requests = Arc::clone(&permission_requests);
     let output_times = Arc::new(Mutex::new(Vec::new()));
     let observed_output_times = Arc::clone(&output_times);
 
@@ -168,6 +190,20 @@ pub(super) async fn run_acp_prompts(config: CustomProviderConfig, prompts: &[&st
                 Ok(())
             },
             on_receive_notification!(),
+        )
+        .on_receive_request(
+            async move |request: acp::RequestPermissionRequest, responder, _cx| {
+                if skip_confirmations {
+                    return responder
+                        .respond_with_internal_error("unexpected ACP permission request in skip-mode fixture");
+                }
+                let _previous = observed_permission_requests.fetch_add(1, Ordering::SeqCst);
+                assert_eq!(request.options.len(), 4, "expected standard ACP tool approval options");
+                responder.respond(acp::RequestPermissionResponse::new(acp::RequestPermissionOutcome::Selected(
+                    acp::SelectedPermissionOutcome::new(crate::reports::TOOL_PERMISSION_ALLOW_OPTION_ID),
+                )))
+            },
+            on_receive_request!(),
         )
         .connect_with(client_channel, async move |cx: ConnectionTo<Agent>| {
             drop(
@@ -222,6 +258,7 @@ pub(super) async fn run_acp_prompts(config: CustomProviderConfig, prompts: &[&st
         .active_acp_requests;
     let notifications = std::iter::from_fn(|| notifications_rx.try_recv().ok()).collect();
     let output_times = output_times.lock().expect("Responses output times").clone();
+    let permission_requests = permission_requests.load(Ordering::SeqCst);
 
     AcpRun {
         provider_failures: failures.lock().expect("provider failures").clone(),
@@ -231,6 +268,7 @@ pub(super) async fn run_acp_prompts(config: CustomProviderConfig, prompts: &[&st
         messages,
         checkpoint_json,
         active_acp_requests,
+        permission_requests,
     }
 }
 

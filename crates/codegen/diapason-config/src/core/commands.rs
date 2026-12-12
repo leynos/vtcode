@@ -294,6 +294,7 @@ impl Default for CommandsConfig {
                 "kubectl *".into(),
             ],
             allow_regex: vec![
+                r"^gh (--version|version)$".into(),
                 // File and text utilities
                 r"^(ls|pwd|cat|grep|find|head|tail|wc|echo|printf|date|tree|stat|file|sort|uniq|cut|awk|sed|tar|zip|unzip|gzip|gunzip)\b".into(),
                 // Version control
@@ -327,6 +328,9 @@ impl Default for CommandsConfig {
                 r"\bgh\b.*\bauth\b.*\b(token|refresh|setup-git)\b".into(),
                 r"\bgh\b.*\b(repo|release|workflow|secret|variable|ssh-key|gpg-key)\b.*\b(delete|remove|run|create|set|edit|upload)\b".into(),
                 r"(?i)\bgh\b.*\bapi\b.*(-X|--method)[ =]*(DELETE|PUT|PATCH|POST)\b".into(),
+                // Fields and input can implicitly select POST. Refuse them
+                // conservatively even when paired with an explicit method.
+                r"\bgh\b.*\bapi\b.*\s(-[fF]|--(raw-)?field(\s|=)|--input(\s|=))".into(),
                 // Refuse direct writes to device nodes regardless of `dd` option order.
                 r"\bdd\b.*\bof=/dev/".into(),
                 // Sudo commands

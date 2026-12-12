@@ -870,7 +870,7 @@ deny_glob = [
 ]
 
 # Regular expression patterns for allowed commands (if needed)
-allow_regex = []
+allow_regex = ['^gh (--version|version)$']
 
 # Regular expression patterns for denied commands (if needed)
 deny_regex = [
@@ -878,6 +878,7 @@ deny_regex = [
     '\bgh\b.*\bauth\b.*\b(token|refresh|setup-git)\b',             # Credential disclosure
     '\bgh\b.*\b(repo|release|workflow|secret|variable|ssh-key|gpg-key)\b.*\b(delete|remove|run|create|set|edit|upload)\b', # Mutating operations
     '(?i)\bgh\b.*\bapi\b.*(-X|--method)[ =]*(DELETE|PUT|PATCH|POST)\b', # Mutating API methods
+    '\bgh\b.*\bapi\b.*\s(-[fF]|--(raw-)?field(\s|=)|--input(\s|=))', # API payloads
     '\bdd\b.*\bof=/dev/',                                           # Direct device writes
 ]
 

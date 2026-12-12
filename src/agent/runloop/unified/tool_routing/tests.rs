@@ -1250,58 +1250,84 @@ async fn skip_confirmations_does_not_bypass_tool_policy_deny() {
 #[tokio::test]
 async fn gh_version_query_is_admitted_with_and_without_skip_confirmations() {
     for skip_confirmations in [false, true] {
-        let temp_dir = tempfile::TempDir::new().expect("temp dir");
-        let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
-        let mut session = create_headless_session();
-        let handle = session.clone_inline_handle();
-        let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
-        let ctrl_c_state = Arc::new(crate::agent::runloop::unified::state::CtrlCState::new());
-        let ctrl_c_notify = Arc::new(Notify::new());
-        let permissions = PermissionsConfig::default();
-        let agent_permissions = AgentPermissionsConfig::new(PermissionDefault::Allow);
-        let approval_policy = if skip_confirmations {
-            reject_all_approvals()
-        } else {
-            AskForApproval::OnRequest
-        };
+        for (command, version) in [
+            ("gh --version", true),
+            ("gh alias list", false),
+            ("gh extension list", false),
+            ("gh --version && gh alias list", false),
+        ] {
+            let temp_dir = tempfile::TempDir::new().expect("temp dir");
+            let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+            let mut config = diapason_core::config::CommandsConfig::default();
+            config.deny_regex.push(r"\bgh\s+(alias|extension)\b".to_owned());
+            registry.apply_commands_config(&config);
+            let args = json!({"command": command, "working_dir": "."});
+            let mut session = create_headless_session();
+            let handle = session.clone_inline_handle();
+            let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
+            let ctrl_c_state = Arc::new(crate::agent::runloop::unified::state::CtrlCState::new());
+            let ctrl_c_notify = Arc::new(Notify::new());
+            let permissions = PermissionsConfig::default();
+            let agent_permissions = AgentPermissionsConfig::new(PermissionDefault::Allow);
+            let approval_policy = if skip_confirmations {
+                reject_all_approvals()
+            } else {
+                AskForApproval::OnRequest
+            };
 
-        let flow = ensure_tool_permission(
-            ToolPermissionsContext {
-                tool_registry: &registry,
-                renderer: &mut renderer,
-                handle: &handle,
-                session: &mut session,
-                default_placeholder: None,
-                ctrl_c_state: &ctrl_c_state,
-                ctrl_c_notify: &ctrl_c_notify,
-                hooks: None,
-                justification: None,
-                approval_recorder: None,
-                decision_ledger: None,
-                tool_permission_cache: None,
-                permissions_state: None,
-                active_agent_permissions: Some(&agent_permissions),
-                hitl_notification_bell: false,
-                approval_policy,
-                skip_confirmations,
-                permissions_config: Some(&permissions),
-                auto_permission_runtime: None,
-                active_thread_label: None,
-                session_stats: None,
-                safety_approval_justification: None,
-                harness_emitter: None,
-            },
-            tools::EXEC_COMMAND,
-            Some(&json!({"command": ["gh", "--version"], "working_dir": "."})),
-        )
-        .await
-        .expect("permission flow");
+            let flow = ensure_tool_permission(
+                ToolPermissionsContext {
+                    tool_registry: &registry,
+                    renderer: &mut renderer,
+                    handle: &handle,
+                    session: &mut session,
+                    default_placeholder: None,
+                    ctrl_c_state: &ctrl_c_state,
+                    ctrl_c_notify: &ctrl_c_notify,
+                    hooks: None,
+                    justification: None,
+                    approval_recorder: None,
+                    decision_ledger: None,
+                    tool_permission_cache: None,
+                    permissions_state: None,
+                    active_agent_permissions: Some(&agent_permissions),
+                    hitl_notification_bell: false,
+                    approval_policy,
+                    skip_confirmations,
+                    permissions_config: Some(&permissions),
+                    auto_permission_runtime: None,
+                    active_thread_label: None,
+                    session_stats: None,
+                    safety_approval_justification: None,
+                    harness_emitter: None,
+                },
+                tools::EXEC_COMMAND,
+                Some(&args),
+            )
+            .await
+            .expect("permission flow");
 
-        assert_eq!(
-            flow,
-            ToolPermissionFlow::Approved { updated_args: None },
-            "skip_confirmations={skip_confirmations}: gh --version must be admitted"
-        );
+            if version {
+                assert_eq!(
+                    flow,
+                    ToolPermissionFlow::Approved { updated_args: None },
+                    "skip_confirmations={skip_confirmations}: gh --version must be admitted"
+                );
+            } else if let ToolPermissionFlow::Approved { updated_args } = flow {
+                // Tool approval alone cannot relax configured execution denials.
+                let outcome = registry.execute_tool(tools::EXEC_COMMAND, updated_args.unwrap_or(args)).await;
+                let diagnostic = match outcome {
+                    Ok(value) => value.to_string(),
+                    Err(error) => format!("{error:#}"),
+                };
+                assert!(
+                    diagnostic.contains("deny_regex"),
+                    "{command}, skip_confirmations={skip_confirmations}: {diagnostic}"
+                );
+            } else {
+                assert_eq!(flow, ToolPermissionFlow::Denied);
+            }
+        }
     }
 }
 

@@ -237,6 +237,18 @@ pub(super) async fn build_wire_test_agent_with_providers_and_options(
     vt_config: Option<&DiapasonConfig>,
     audit_logger: Option<Arc<crate::audit::AcpAuditLogger>>,
 ) -> ZedAgent {
+    build_wire_test_agent_with_providers_and_permission_mode(workspace, providers, vt_config, audit_logger, true).await
+}
+
+/// Keep existing wire fixtures in skip mode while allowing a test to exercise
+/// the ordinary ACP permission flow.
+pub(in crate::zed::agent::handlers) async fn build_wire_test_agent_with_providers_and_permission_mode(
+    workspace: &std::path::Path,
+    providers: &[CustomProviderConfig],
+    vt_config: Option<&DiapasonConfig>,
+    audit_logger: Option<Arc<crate::audit::AcpAuditLogger>>,
+    skip_confirmations: bool,
+) -> ZedAgent {
     let audit_logger = match (audit_logger, vt_config) {
         (Some(audit_logger), _) => Some(audit_logger),
         (None, Some(vt_config)) => crate::audit::initialize_acp_audit_logger(vt_config)
@@ -286,7 +298,7 @@ pub(super) async fn build_wire_test_agent_with_providers_and_options(
         system_prompt: String::new(),
         title: Some("Wire test".to_string()),
         primary_agents,
-        skip_confirmations: true,
+        skip_confirmations,
         vt_config,
         audit_logger,
     }))

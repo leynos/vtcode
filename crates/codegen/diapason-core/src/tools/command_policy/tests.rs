@@ -117,6 +117,12 @@ fn default_policy_allows_gh_invocations() {
         "/usr/bin/gh workflow run ci",
         "env gh secret delete NAME",
         "gh api repos/owner/repo -X DELETE",
+        "gh api repos/owner/repo/issues -f title=example",
+        "gh api repos/owner/repo/issues -Ftitle=example",
+        "gh api repos/owner/repo/issues --field title=example",
+        "gh api repos/owner/repo/issues --raw-field=title=example",
+        "gh api user --input payload.json",
+        "gh --version && gh api user -f name=example",
     ] {
         assert!(!evaluator.allows_text(command), "expected denial: {command}");
     }
@@ -200,4 +206,22 @@ fn allow_list_allows_exact_git_and_cargo_commands() {
     assert!(evaluator.allows_text("cargo"));
     assert!(evaluator.allows(&["git".into()]));
     assert!(evaluator.allows(&["cargo".into()]));
+}
+
+#[test]
+fn only_exact_gh_version_queries_match_the_shipped_version_rule() {
+    let evaluator = CommandPolicyEvaluator::from_config(&CommandsConfig::default());
+    for command in [
+        "gh --version",
+        "gh version",
+        "gh --version more",
+        "gh alias list",
+        "gh extension list",
+        "gh api user",
+        "gh auth status",
+        "gh --version && gh api user",
+    ] {
+        let explicit = matches!(evaluator.decision_text(command), CommandPolicyDecision::AllowedByRule { .. });
+        assert_eq!(explicit, matches!(command, "gh --version" | "gh version"), "{command}");
+    }
 }
