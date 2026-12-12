@@ -2,6 +2,44 @@
 //! pre-initialization exits that still record one outcome.
 
 use super::*;
+use std::future::Future;
+use std::pin::Pin;
+use std::task::Poll;
+use tokio::sync::OwnedMutexGuard;
+
+type GateFuture = Pin<Box<dyn Future<Output = OwnedMutexGuard<()>> + Send>>;
+
+/// A prompt's FIFO gate position, reserved before its task is spawned.
+pub(in super::super) struct PromptGateAdmission {
+    gate: GateFuture,
+    ready: Option<OwnedMutexGuard<()>>,
+    cancellation_reset: Option<bool>,
+    queued_prompts: usize,
+    started: Instant,
+}
+
+/// Reserve the gate on the dispatch task without waiting for another turn.
+pub(in super::super) async fn reserve_prompt_gate(session: SessionHandle) -> PromptGateAdmission {
+    let queued_prompts = session.admitted_prompt_count().saturating_sub(1);
+    let started = Instant::now();
+    let gate_session = session.clone();
+    let mut gate: GateFuture = Box::pin(async move { gate_session.acquire_prompt_gate().await });
+    let ready = match std::future::poll_fn(|cx| Poll::Ready(gate.as_mut().poll(cx))).await {
+        Poll::Ready(guard) => Some(guard),
+        Poll::Pending => None,
+    };
+    // The first turn already owns the gate. Clear stale cancellation now,
+    // before a following session/cancel can arrive on the dispatch loop. A
+    // queued steer clears it only after the prior turn releases the gate.
+    let cancellation_reset = ready.as_ref().map(|_| session.cancellation.reset());
+    PromptGateAdmission {
+        gate,
+        ready,
+        cancellation_reset,
+        queued_prompts,
+        started,
+    }
+}
 
 /// Milliseconds between two samples of the prompt-gate clock.
 ///
@@ -10,12 +48,23 @@ pub(in super::super) fn gate_wait_ms(started: Instant, finished: Instant) -> u64
     u64::try_from(finished.saturating_duration_since(started).as_millis()).unwrap_or(u64::MAX)
 }
 
-/// Runs a prompt with production clocks and metrics.
+/// Test helper for callers that invoke the prompt runner directly.
+#[cfg(test)]
 pub(in super::super) async fn run_prompt(
     agent: Arc<ZedAgent>,
     args: PromptRequest,
 ) -> Result<PromptResponse, SdkError> {
     run_prompt_with_retry_observer(agent, args, SystemTime::now, Instant::now, ProviderMetricSink::production()).await
+}
+
+/// Continue a prompt whose gate position was fixed during request admission.
+pub(in super::super) async fn run_prompt_with_admission(
+    agent: Arc<ZedAgent>,
+    args: PromptRequest,
+    admission: PromptGateAdmission,
+) -> Result<PromptResponse, SdkError> {
+    run_prompt_inner(agent, args, SystemTime::now, Instant::now, ProviderMetricSink::production(), Some(admission))
+        .await
 }
 
 /// Test entry point that substitutes the provider metric sink.
@@ -39,6 +88,17 @@ pub(in super::super) async fn run_prompt_with_retry_observer(
     gate_clock: impl Fn() -> Instant + Send + Sync,
     metric_sink: ProviderMetricSink,
 ) -> Result<PromptResponse, SdkError> {
+    run_prompt_inner(agent, args, retry_observed_at, gate_clock, metric_sink, None).await
+}
+
+async fn run_prompt_inner(
+    agent: Arc<ZedAgent>,
+    args: PromptRequest,
+    retry_observed_at: impl Fn() -> SystemTime + Send + Sync,
+    gate_clock: impl Fn() -> Instant + Send + Sync,
+    metric_sink: ProviderMetricSink,
+    admission: Option<PromptGateAdmission>,
+) -> Result<PromptResponse, SdkError> {
     let session = agent
         .session_handle(&args.session_id)
         .map_err(|error| session_access_error(&args.session_id, "looking up session", error))?
@@ -52,8 +112,10 @@ pub(in super::super) async fn run_prompt_with_retry_observer(
     // prompt joined, including any turn already holding the gate. Reporting it
     // alongside the wait keeps a stalled turn visible without capping steers,
     // which ACP deliberately allows.
-    let queued_prompts = session.admitted_prompt_count().saturating_sub(1);
-    let gate_wait_started = gate_clock();
+    let queued_prompts = admission
+        .as_ref()
+        .map_or_else(|| session.admitted_prompt_count().saturating_sub(1), |a| a.queued_prompts);
+    let gate_wait_started = admission.as_ref().map_or_else(&gate_clock, |a| a.started);
     if queued_prompts > 0 {
         // Emit before waiting: a turn stalled on the gate must be visible
         // while it is stalled, not only once it finally runs.
@@ -63,7 +125,16 @@ pub(in super::super) async fn run_prompt_with_retry_observer(
             "Waiting for the ACP prompt gate"
         );
     }
-    let _prompt_gate = session.acquire_prompt_gate().await;
+    let (_prompt_gate, cancellation_reset) = match admission {
+        Some(admission) => {
+            let gate = match admission.ready {
+                Some(gate) => gate,
+                None => admission.gate.await,
+            };
+            (gate, admission.cancellation_reset)
+        }
+        None => (session.acquire_prompt_gate().await, None),
+    };
     let wait_ms = gate_wait_ms(gate_wait_started, gate_clock());
     metric_sink
         .record_prompt(PromptMetricObservation::GateQueueDepth { depth: queued_prompts })
@@ -81,7 +152,7 @@ pub(in super::super) async fn run_prompt_with_retry_observer(
     // that finishes during admission never reaches `PromptExecution::run`, so
     // it is counted here under the fixed pre-initialization mode.
     let preflight_sink = metric_sink.clone();
-    match run_admitted_prompt(agent, args, &session, &retry_observed_at, metric_sink).await {
+    match run_admitted_prompt(agent, args, &session, cancellation_reset, &retry_observed_at, metric_sink).await {
         AdmittedPrompt::Turned(result) => result,
         AdmittedPrompt::Finished(result) => {
             preflight_sink
@@ -108,10 +179,11 @@ async fn run_admitted_prompt(
     agent: Arc<ZedAgent>,
     args: PromptRequest,
     session: &SessionHandle,
+    cancellation_reset: Option<bool>,
     retry_observed_at: &provider::RetryObservationClock<'_>,
     metric_sink: ProviderMetricSink,
 ) -> AdmittedPrompt {
-    let prepared = match prepare_admitted_prompt(agent, args, session).await {
+    let prepared = match prepare_admitted_prompt(agent, args, session, cancellation_reset).await {
         Ok(prepared) => prepared,
         Err(error) => return AdmittedPrompt::Finished(Err(error)),
     };
@@ -138,10 +210,11 @@ async fn prepare_admitted_prompt(
     agent: Arc<ZedAgent>,
     args: PromptRequest,
     session: &SessionHandle,
+    cancellation_reset: Option<bool>,
 ) -> Result<PreparedPrompt, SdkError> {
     // Clear cancellation only once the previous turn has fully completed. A
     // queued steer must not clear a cancel aimed at the turn it waited for.
-    if !session.cancellation.reset() {
+    if !cancellation_reset.unwrap_or_else(|| session.cancellation.reset()) || session.cancellation.is_cancelled() {
         return Ok(PreparedPrompt::Finished(PromptResponse::new(acp::StopReason::Cancelled)));
     }
     let input = match input::prepare_prompt_input(agent, args).await? {

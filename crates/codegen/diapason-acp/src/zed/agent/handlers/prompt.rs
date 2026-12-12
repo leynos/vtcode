@@ -36,8 +36,10 @@ pub(crate) use cancelled::commit_cancelled_draft_for_test;
 pub(super) use cancelled::{finish_cancelled_output, finish_failed_or_cancelled_output};
 pub(super) use checkpoint::{persist_session_checkpoint, persist_terminal_tool_results};
 #[cfg(test)]
+pub(super) use entry::run_prompt;
+#[cfg(test)]
 pub(super) use entry::run_prompt_with_metric_sink;
-pub(super) use entry::{gate_wait_ms, run_prompt, run_prompt_with_retry_observer};
+pub(super) use entry::{gate_wait_ms, reserve_prompt_gate, run_prompt_with_admission, run_prompt_with_retry_observer};
 pub(super) use finish::{finish_failed_output, finish_failed_provider_turn};
 pub(super) use outcome::prompt_outcome;
 pub(super) use output::ProviderOutput;

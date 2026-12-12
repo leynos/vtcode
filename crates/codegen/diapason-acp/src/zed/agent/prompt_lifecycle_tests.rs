@@ -90,6 +90,83 @@ async fn overlapping_prompts_run_sequentially_and_both_answer() {
     );
 }
 
+/// A later spawned task cannot overtake a request whose task has not yet
+/// reached the prompt runner. The first request owns the gate at admission.
+#[tokio::test]
+async fn admission_order_survives_delayed_first_spawned_task() {
+    let harness = lifecycle_harness(
+        vec![
+            ScriptedStep::Answer("first-answer"),
+            ScriptedStep::Answer("second-answer"),
+        ],
+        false,
+    )
+    .await;
+    let agent = std::sync::Arc::clone(&harness.agent);
+    agent.checkpoint_pause.arm("prompt_spawn");
+
+    let _notifications = run_client(&harness, async move |cx, workspace, _provider| {
+        let session_id = initialize_and_create_session(&cx, workspace).await?;
+        let mut first = Box::pin(cx.send_request(prompt_request(&session_id, "first prompt")).block_task());
+        let _first_poll = poll_once(first.as_mut()).await;
+        agent.checkpoint_pause.reached().await;
+
+        let mut second = Box::pin(cx.send_request(prompt_request(&session_id, "second prompt")).block_task());
+        let _second_poll = poll_once(second.as_mut()).await;
+        wait_for_gate_waiters(&agent, &session_id, 1).await;
+        agent.checkpoint_pause.release();
+
+        assert_eq!(first.await?.stop_reason, StopReason::EndTurn);
+        assert_eq!(second.await?.stop_reason, StopReason::EndTurn);
+        Ok(())
+    })
+    .await;
+
+    let requests = harness.provider.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(conversation(&requests[0]).last(), Some(&(MessageRole::User, "first prompt".to_string())),);
+    assert_eq!(
+        conversation(&requests[1]),
+        vec![
+            (MessageRole::User, "first prompt".to_string()),
+            (MessageRole::Assistant, "first-answer".to_string()),
+            (MessageRole::User, "second prompt".to_string()),
+        ],
+    );
+}
+
+/// Cancellation after admission and before the spawned task runs must remain
+/// attached to that prompt. Its following prompt starts with a fresh signal.
+#[tokio::test]
+async fn cancel_before_spawned_prompt_runs_prevents_provider_execution() {
+    let harness = lifecycle_harness(vec![ScriptedStep::Answer("fresh-answer")], false).await;
+    let agent = std::sync::Arc::clone(&harness.agent);
+    agent.checkpoint_pause.arm("prompt_spawn");
+
+    let notifications = run_client(&harness, async move |cx, workspace, _provider| {
+        let session_id = initialize_and_create_session(&cx, workspace).await?;
+        let mut first = Box::pin(cx.send_request(prompt_request(&session_id, "cancelled prompt")).block_task());
+        let _first_poll = poll_once(first.as_mut()).await;
+        agent.checkpoint_pause.reached().await;
+
+        cx.send_notification(CancelNotification::new(session_id.clone()))?;
+        wait_for_cancellation(&agent, &session_id).await;
+        agent.checkpoint_pause.release();
+        assert_eq!(first.await?.stop_reason, StopReason::Cancelled);
+
+        let second = cx
+            .send_request(prompt_request(&session_id, "fresh prompt"))
+            .block_task()
+            .await?;
+        assert_eq!(second.stop_reason, StopReason::EndTurn);
+        Ok(())
+    })
+    .await;
+
+    assert_eq!(harness.provider.call_count(), 1);
+    assert_eq!(assistant_messages(&notifications), vec!["fresh-answer".to_string()]);
+}
+
 /// A cancelled turn must not poison a prompt that was queued behind it.
 #[tokio::test]
 async fn cancel_then_immediate_prompt_starts_a_fresh_turn() {

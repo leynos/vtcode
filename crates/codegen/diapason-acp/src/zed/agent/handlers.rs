@@ -130,6 +130,13 @@ async fn handle_prompt(
     cx: ConnectionTo<Client>,
 ) -> Result<(), SdkError> {
     let prompt_guard = agent.begin_session_prompt(&req.session_id)?;
+    let session = agent
+        .session_handle(&req.session_id)
+        .map_err(|error| prompt::session_access_error(&req.session_id, "looking up admitted session", error))?
+        .ok_or_else(|| SdkError::invalid_params().data(json!({ "reason": "unknown_session" })))?;
+    // Poll the gate once on the dispatch task so its FIFO position is fixed
+    // before any later prompt request can be admitted. This does not wait.
+    let admission = prompt::reserve_prompt_gate(session).await;
     // The prompt handler drives several SACP RPCs (`fs/read_text_file`,
     // `terminal/create`, `session/request_permission`) from inside the
     // prompt loop. Those would deadlock if called directly on the
@@ -141,7 +148,9 @@ async fn handle_prompt(
     cx.spawn({
         let agent = Arc::clone(&agent);
         async move {
-            let result = Box::pin(prompt::run_prompt(agent, req)).await;
+            #[cfg(test)]
+            agent.checkpoint_pause.wait_at("prompt_spawn").await;
+            let result = Box::pin(prompt::run_prompt_with_admission(agent, req, admission)).await;
             let result = if prompt_guard.is_closing() && result.is_err() {
                 Ok(PromptResponse::new(acp::StopReason::Cancelled))
             } else {

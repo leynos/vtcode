@@ -172,10 +172,8 @@ pub(crate) struct SessionHandle {
     /// Serializes prompt turns for this session. ACP permits clients to send a
     /// new `session/prompt` while another turn is active; turns run one at a
     /// time instead of failing the turn guard or racing the cancellation flag.
-    /// Waiters acquire the gate in the order their spawned tasks reach it, so
-    /// queued steers have no stricter arrival-order guarantee. The mutex is
-    /// held for the whole turn, so the guard must only be awaited inside a
-    /// spawned task.
+    /// The dispatch task polls each admission once, fixing FIFO order before
+    /// spawning the turn. Only the spawned task may wait for the guard.
     pub(crate) prompt_gate: Arc<AsyncMutex<()>>,
     /// Prompts currently inside `acquire_prompt_gate`, including one whose
     /// acquisition is ready without yielding. Observability and test
