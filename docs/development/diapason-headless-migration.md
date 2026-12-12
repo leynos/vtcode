@@ -55,6 +55,17 @@ as a fallback. The
 [resume replay](../../scripts/acp-replay/README.md#resume-an-exec-session)
 checks identity and the persisted event order.
 
+## Authentication and interruption
+
+Browser approval defaults to no. A known host still requires explicit approval.
+When either input or output is a pipe, open the displayed link manually. The
+login command never reads browser approval from a pipe.
+
+A first interrupt requests cancellation. A second interrupt within one second
+requests exit once cancellation has been handled. While cancellation is still
+pending, repeated signals less than 200 milliseconds apart count as one.
+Changing the system clock cannot extend this window.
+
 ## Diagnostics
 
 Headless commands write errors to stderr with their cause chain and without
