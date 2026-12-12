@@ -1281,7 +1281,7 @@ async fn confirmed_supported_deletion_is_approved_under_skip_confirmations() {
             safety_approval_justification: Some("Destructive command requires approval".to_string()),
             harness_emitter: None,
         },
-        tools::UNIFIED_EXEC,
+        tools::EXEC_COMMAND,
         Some(&json!({"cmd": "rm -f scratch/tmp.txt", "confirm": true})),
     )
     .await
