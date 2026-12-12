@@ -35,6 +35,21 @@ Workspace crates separate the main runtime responsibilities:
   `diapason-memory` owns per-session event storage and derived queries.
 - `diapason-exec-events` defines the shared `ThreadEvent` contract and ATIF
   export; `diapason-safety` owns command safety and sandboxing.
+- `diapason-application` owns the first inward application contract: the
+  `write_stdin` operation selected from a public request. Core policy and
+  execution consume that same selector. The dependency direction is from
+  `diapason-core` and adapters into `diapason-application`; no UI, protocol,
+  provider, HTTP, process or filesystem implementation belongs inside it.
+  `scripts/check_dependency_boundary.py` checks its resolved Cargo dependency
+  closure and source imports in CI. Issue #43 owns the next migration to a
+  fully canonical built-in invocation and outcome model.
+
+The seed temporarily permits `serde_json` as its only direct dependency to
+decode the existing public request shape. Issue #43 owns removal or narrowing
+of this allowance when typed requests replace the JSON input. Core's
+`command_args` re-export preserves existing internal call sites during that
+same migration; #43 owns its removal. New direct dependencies to the
+application crate fail the ratchet until their scope and owner are recorded.
 
 Keep reusable logic in a narrow existing crate where it fits, and keep the
 runtime event contract in `diapason-exec-events` rather than defining a

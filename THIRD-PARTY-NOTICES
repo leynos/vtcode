@@ -39,7 +39,7 @@ Do not edit by hand — regenerate after dependency changes.
 --------------------------------------------------------------------------------
 License Overview
 --------------------------------------------------------------------------------
-  Apache License 2.0 (526 crates) — SPDX: Apache-2.0
+  Apache License 2.0 (527 crates) — SPDX: Apache-2.0
   MIT License (229 crates) — SPDX: MIT
   ISC License (23 crates) — SPDX: ISC
   Unicode License v3 (19 crates) — SPDX: Unicode-3.0
@@ -1411,6 +1411,8 @@ Apache License 2.0 — SPDX: Apache-2.0
     License: MIT OR Apache-2.0
   diapason-acp 0.156.1
     Source: https://github.com/leynos/vtcode
+    License: MIT OR Apache-2.0
+  diapason-application 0.156.1
     License: MIT OR Apache-2.0
   diapason-auth 0.156.1
     Source: https://github.com/leynos/vtcode
