@@ -58,6 +58,15 @@ big-endian byte counts. Formatting changes affect the digest. The host still
 has to verify pins, check authority and validate the complete set of units.
 Concurrent changes to a live installation do not constitute an atomic update.
 
+## Resolve a candidate set on Linux
+
+Pass up to 64 snapshots to `catalogue::Catalogue::resolve`. Each dependency and
+replacement must name a supplied unit and its exact digest. Duplicate IDs,
+shared namespaces, cycles and competing replacements fail validation. The
+result retains all targets, including units nominated for replacement. It
+orders referenced units first and breaks ties by logical ID. The host must
+still validate ownership and delegation before removing or activating units.
+
 ## Experimental boundary
 
 Brush parser 0.5.0 (MIT, Rust 1.88, default PEG parser) parses up to 256 KiB of

@@ -229,6 +229,9 @@ inconclusive allocator results.
 - [x] (2026-12-12 09:39Z) M1 checked Linux unit snapshots and deterministic
       digests.
   All 116 policy tests passed. Cross-unit resolution remains open.
+- [x] (2026-12-12 09:49Z) M1 resolved pinned candidate sets without activating
+      units.
+  Locked Clippy and all 123 policy tests passed, including seven new cases.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
