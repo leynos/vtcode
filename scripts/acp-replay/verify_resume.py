@@ -79,7 +79,7 @@ def completed(result: subprocess.CompletedProcess, expected: str) -> list[dict]:
     return events
 
 
-def replay(binary: Path, last: bool) -> None:
+def replay(binary: Path, last: bool, *, fork: bool) -> None:
     """Compare the persisted sequence with the two independent stdout streams."""
     fixture = Path(__file__).resolve().with_name("webmcp")
     with tempfile.TemporaryDirectory() as directory:
@@ -93,6 +93,11 @@ def replay(binary: Path, last: bool) -> None:
                 invoke(binary, root, first.base_url, ["Give a short greeting."]), FIRST
             )
         session = before[-1]["session_id"]
+        state = root / ".local/state/diapason/workspaces"
+        source = state.parent / "sessions" / f"{session}.json"
+        original = source.read_bytes()
+        (source_log,) = state.glob("*/sessions/*/events.jsonl")
+        original_events = source_log.read_bytes()
         # Duplicate replies should still trip the loop guard. Vary the reply
         # and response identity while keeping the same streaming lifecycle.
         providers = root / "second" / "providers"
@@ -128,22 +133,72 @@ def replay(binary: Path, last: bool) -> None:
                 raise RuntimeError(
                     "workspace-scoped resume crossed a workspace boundary"
                 )
+            if fork and not last:
+                config = root / "config.toml"
+                settings = config.read_text()
+                config.write_text(settings + '\n[history]\npersistence="none"\n')
+                disabled = invoke(
+                    binary,
+                    root,
+                    second.base_url,
+                    ["resume", "--fork", session, "No history."],
+                )
+                config.write_text(settings)
+                if (
+                    disabled.returncode == 0
+                    or disabled.stdout
+                    or b"requires session history persistence" not in disabled.stderr
+                ):
+                    raise RuntimeError(
+                        "fork without durable history did not fail closed"
+                    )
             selector = "--last" if last else session
             after = completed(
                 invoke(
                     binary,
                     root,
                     second.base_url,
-                    ["resume", selector, "Second prompt."],
+                    [
+                        "resume",
+                        *(["--fork"] if fork else []),
+                        selector,
+                        "Second prompt.",
+                    ],
                 ),
                 SECOND,
             )
+        if fork:
+            child = after[-1]["session_id"]
+            if child == session or before[0]["thread_id"] == after[0]["thread_id"]:
+                raise RuntimeError("fork reused the parent session or thread")
+            if (
+                source.read_bytes() != original
+                or source_log.read_bytes() != original_events
+            ):
+                raise RuntimeError("fork changed parent history")
+            archive = state.parent / "sessions" / f"{child}.json"
+            copied = json.loads(archive.read_bytes())
+            if copied["metadata"].get("parent_session_id") != session:
+                raise RuntimeError("fork lost parent identity")
+            messages = json.dumps(copied["messages"])
+            if FIRST not in messages or SECOND not in messages:
+                raise RuntimeError("fork lost conversation history")
+            (log,) = (
+                path
+                for path in state.glob("*/sessions/*/events.jsonl")
+                if path != source_log
+            )
+            if [
+                json.loads(line)["event"] for line in log.read_bytes().splitlines()
+            ] != after:
+                raise RuntimeError("fork log differs from child stdout")
+            print(f"exec fork {'--last' if last else 'by ID'} passed")
+            return
         if (
             after[-1]["session_id"] != session
             or after[0]["thread_id"] != before[0]["thread_id"]
         ):
             raise RuntimeError("exec resume changed the session or thread")
-        state = root / ".local/state/diapason/workspaces"
         (path,) = state.glob("*/sessions/*/events.jsonl")
         stored = [json.loads(line)["event"] for line in path.read_bytes().splitlines()]
         if stored != before + after:
@@ -157,7 +212,8 @@ def main() -> None:
     parser.add_argument("binary", type=Path)
     binary = parser.parse_args().binary.resolve(strict=True)
     for last in (False, True):
-        replay(binary, last)
+        replay(binary, last, fork=False)
+        replay(binary, last, fork=True)
 
 
 if __name__ == "__main__":

@@ -32,6 +32,9 @@ pub struct ExecEvalArgs {
 /// Arguments for `diapason exec resume`.
 #[derive(Args, Debug, Clone)]
 pub struct ExecResumeArgs {
+    /// Copy history into a new archive and leave the source unchanged
+    #[arg(long)]
+    pub fork: bool,
     /// Resume the most recent archived exec session
     #[arg(long)]
     pub last: bool,
