@@ -59,9 +59,9 @@ inconclusive allocator results.
   The host still needs to validate modules and construct profile masks.
 - [ ] M1. Qualify policy dependencies, migrate decisions and audit routes.
 - [x] (2026-12-12 01:29Z) M2 event admission. All 64 event and queue
-  tests passed with all features. The compatibility emitters now share
-  a content-free projection. The queue rejects oversized records and
-  drops on contention. It has no export worker yet.
+  tests passed with all features. The compatibility emitters now share a
+  content-free projection. The queue rejects oversized records and drops on
+  contention. It has no export worker yet.
 - [ ] M2. Export privacy-safe signals and verify collector parity.
 - [x] (2026-12-12 01:03Z) M3 dependency selection. The four normal
   dependency trees matched the requested feature states. Both default and
