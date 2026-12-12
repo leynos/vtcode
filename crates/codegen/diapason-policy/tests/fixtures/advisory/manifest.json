@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "input_version": 1,
+  "unit_id": "user.advisory",
+  "revision": "1",
+  "namespace": "diapason.units.advisory",
+  "entrypoint": "data.diapason.units.advisory.result",
+  "modules": ["policy.rego"],
+  "data_files": ["data.json"],
+  "fixtures": ["case.json"],
+  "dependency_digests": {},
+  "mode": "add"
+}

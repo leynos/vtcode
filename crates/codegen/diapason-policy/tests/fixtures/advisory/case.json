@@ -1,0 +1,10 @@
+{
+  "input": {"schema_version": 1, "ids": [1]},
+  "effect_ids": [1],
+  "expected": {
+    "schema_version": 1,
+    "findings": [
+      {"kind": "review", "rule_id": "review", "node_ids": [1], "reason_code": "manual_review"}
+    ]
+  }
+}
