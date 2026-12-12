@@ -45,6 +45,22 @@ def _imports(node: Node, prefix: str = "") -> Iterator[tuple[int, str]]:
     yield node.start_point.row + 1, name
 
 
+def _macro_paths(tree: Node) -> Iterator[tuple[int, str]]:
+    """Read adjacent path segments in an unexpanded macro token tree.
+
+    Rust's grammar leaves macro arguments as tokens. A pair is sufficient
+    for the boundary check, which matches crate names and module pairs.
+    Nested groups are visited by the normal tree walk.
+    """
+    tokens = [token for token in tree.children if not token.is_extra]
+    for index, separator in enumerate(tokens[1:-1], start=1):
+        if separator.type != "::":
+            continue
+        left, right = tokens[index - 1], tokens[index + 1]
+        if left.type == right.type == "identifier":
+            yield left.start_point.row + 1, _join(_name(left), _name(right))
+
+
 def rust_paths(source: str) -> Iterator[tuple[int, str]]:
     """Visit paths in parsed source, including unused and conditional imports."""
     root = Parser(RUST).parse(source.encode()).root_node
@@ -58,6 +74,8 @@ def rust_paths(source: str) -> Iterator[tuple[int, str]]:
         elif node.type == "extern_crate_declaration":
             yield node.start_point.row + 1, _name(node.child_by_field_name("name"))
         else:
-            if node.type in {"scoped_identifier", "scoped_type_identifier"}:
+            if node.type == "token_tree":
+                yield from _macro_paths(node)
+            elif node.type in {"scoped_identifier", "scoped_type_identifier"}:
                 yield node.start_point.row + 1, _name(node)
             pending.extend(reversed(node.named_children))

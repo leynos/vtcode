@@ -68,6 +68,22 @@ class DependencyBoundaryTests(unittest.TestCase):
             graph_errors(metadata),
         )
 
+    def test_paths_inside_nested_macro_arguments(self) -> None:
+        """Inspect literal Rust paths without treating macro strings as code."""
+        path = Path("src/lib.rs")
+        source = """
+fn sample() {
+    let _ = vec![std::fs::read("x")];
+    outer!(inner!(::std /* gap */ ::r#process::Command::new("x")));
+    outer!(std::fmt::Debug, tokio::fs::read("x"));
+    log!("std::fs::read", /* std::net */ std::fmt::Error);
+}
+"""
+        self.assertEqual(
+            import_errors(source, path),
+            [f"src/lib.rs:{line}: forbidden outward import" for line in (3, 4, 5)],
+        )
+
     def test_disallow_application_build_scripts(self) -> None:
         """Reject a build target regardless of its custom path."""
         metadata = {
