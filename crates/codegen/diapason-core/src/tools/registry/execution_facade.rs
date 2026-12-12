@@ -318,13 +318,13 @@ impl ToolRegistry {
         }
     }
 
-    /// Inline-delegating wrapper that returns the inner future directly to
-    /// avoid an extra coroutine state machine (audit section 16).
+    /// Box the registry future at its public boundary so callers do not carry
+    /// the full built-in dispatch state in their own async state machines.
     pub fn execute_public_tool_request(
         &self,
         request: ToolExecutionRequest,
     ) -> impl Future<Output = ToolExecutionOutcome> + '_ {
-        self.execute_tool_request_internal(request)
+        Box::pin(self.execute_tool_request_internal(request))
     }
 
     pub async fn execute_prepared_public_tool_request(
@@ -333,6 +333,7 @@ impl ToolRegistry {
         policy: ExecutionPolicySnapshot,
     ) -> ToolExecutionOutcome {
         let request = ToolExecutionRequest::new(prepared.canonical_name.clone(), prepared.effective_args.clone())
+            .with_canonical_builtin(prepared.canonical_builtin.as_deref().cloned())
             .with_policy(
                 policy
                     .with_prevalidated(prepared.already_preflighted)
@@ -341,8 +342,35 @@ impl ToolRegistry {
         self.execute_tool_request_internal(request).await
     }
 
-    async fn execute_tool_request_internal(&self, request: ToolExecutionRequest) -> ToolExecutionOutcome {
+    async fn execute_tool_request_internal(&self, mut request: ToolExecutionRequest) -> ToolExecutionOutcome {
+        if request.canonical_builtin.is_none() {
+            match diapason_application::decode_builtin(&request.tool_name, &request.args) {
+                Ok(invocation) => request.canonical_builtin = invocation,
+                Err(message) => {
+                    return ToolExecutionOutcome::failure(
+                        request.tool_name.clone(),
+                        0,
+                        ToolExecutionError::new(request.tool_name, ToolErrorType::InvalidParameters, message),
+                    );
+                }
+            }
+        }
+        if let Some(invocation) = &request.canonical_builtin {
+            if invocation.tool_name() != request.tool_name {
+                return ToolExecutionOutcome::failure(
+                    request.tool_name.clone(),
+                    0,
+                    ToolExecutionError::new(
+                        request.tool_name,
+                        ToolErrorType::InvalidParameters,
+                        "canonical built-in does not match tool name",
+                    ),
+                );
+            }
+            request.args = invocation.executor_args(&request.args);
+        }
         let tool_name = &request.tool_name;
+        let may_have_effects = crate::tools::tool_intent::classify_tool_intent(tool_name, &request.args).mutating;
         let policy = request.policy.clone();
         let mut retry_policy = crate::retry::RetryPolicy::from_retries(
             policy.max_retries as u32,
@@ -385,6 +413,7 @@ impl ToolRegistry {
                 .execute_public_tool_ref_dispatch(
                     tool_name,
                     &request.args,
+                    request.canonical_builtin.as_ref(),
                     policy.prevalidated,
                     execution_kernel::DispatchMode::Harness,
                     policy.exec_settlement_mode,
@@ -398,12 +427,21 @@ impl ToolRegistry {
                             .with_tool_call_context(tool_name, &request.args)
                             .with_attempt(attempt_index + 1)
                             .with_surface("tool_registry");
+                        let mut decorated = decorated;
+                        if may_have_effects {
+                            decorated.dispatch_effect = super::error::DispatchEffect::UnknownAfterDispatch;
+                        }
+                        let permitted_attempts = if may_have_effects {
+                            attempt_index + 1
+                        } else {
+                            max_attempts
+                        };
                         if let Some(terminal) = Self::classify_and_step(
                             decorated,
                             &retry_policy,
                             tool_name,
                             &mut attempt_index,
-                            max_attempts,
+                            permitted_attempts,
                             &mut last_error,
                         )
                         .await
@@ -424,23 +462,21 @@ impl ToolRegistry {
                         false,
                         Some("tool_registry"),
                     );
-                    let lower_message = base.message.to_ascii_lowercase();
-                    let lower_original = base.original_error.as_deref().unwrap_or_default().to_ascii_lowercase();
-                    if lower_message.contains("circuit breaker") || lower_original.contains("circuit breaker") {
-                        base.category = ErrorCategory::CircuitOpen;
-                        base.retryable = true;
-                        base.is_recoverable = true;
-                        if base.retry_delay_ms.is_none() {
-                            base.retry_delay_ms = Some(policy.retry_base_delay.as_millis() as u64);
-                        }
+                    if may_have_effects {
+                        base.dispatch_effect = super::error::DispatchEffect::UnknownAfterDispatch;
                     }
+                    let permitted_attempts = if may_have_effects {
+                        attempt_index + 1
+                    } else {
+                        max_attempts
+                    };
 
                     if let Some(terminal) = Self::classify_and_step(
                         base,
                         &retry_policy,
                         tool_name,
                         &mut attempt_index,
-                        max_attempts,
+                        permitted_attempts,
                         &mut last_error,
                     )
                     .await
@@ -569,12 +605,14 @@ impl ToolRegistry {
 
     pub fn admit_public_tool_call(&self, name: &str, args: &Value) -> Result<PreparedToolCall> {
         let preflight = self.preflight_validate_harness_call(name, args)?;
-        Ok(PreparedToolCall::new(
+        let mut prepared = PreparedToolCall::new(
             preflight.normalized_tool_name,
             preflight.readonly_classification,
             preflight.parallel_safe_after_preflight,
             preflight.effective_args,
-        ))
+        );
+        prepared.canonical_builtin = preflight.canonical_builtin.map(Box::new);
+        Ok(prepared)
     }
 
     pub async fn execute_tool(&self, name: &str, args: Value) -> Result<Value> {
@@ -589,7 +627,7 @@ impl ToolRegistry {
     /// Reference-taking version of execute_tool to avoid cloning by callers
     /// that already have access to an existing `Value`.
     pub async fn execute_tool_ref(&self, name: &str, args: &Value) -> Result<Value> {
-        self.execute_tool_ref_internal(name, args, false, ExecSettlementMode::Manual)
+        self.execute_tool_ref_internal(name, args, None, false, ExecSettlementMode::Manual)
             .await
     }
 
@@ -598,7 +636,7 @@ impl ToolRegistry {
     /// This avoids re-running argument/schema/path/command preflight in hot paths
     /// where validation already happened in the runloop.
     pub async fn execute_tool_ref_prevalidated(&self, name: &str, args: &Value) -> Result<Value> {
-        self.execute_tool_ref_internal(name, args, true, ExecSettlementMode::Manual)
+        self.execute_tool_ref_internal(name, args, None, true, ExecSettlementMode::Manual)
             .await
     }
 
@@ -630,6 +668,7 @@ impl ToolRegistry {
         self.execute_public_tool_ref_dispatch(
             prepared.canonical_name.as_str(),
             &prepared.effective_args,
+            prepared.canonical_builtin.as_deref(),
             prepared.already_preflighted,
             execution_kernel::DispatchMode::Harness,
             exec_settlement_mode,
@@ -641,6 +680,7 @@ impl ToolRegistry {
         self.execute_public_tool_ref_dispatch(
             name,
             args,
+            None,
             prevalidated,
             execution_kernel::DispatchMode::ModelPublic,
             ExecSettlementMode::Manual,
@@ -658,6 +698,7 @@ impl ToolRegistry {
         self.execute_public_tool_ref_dispatch(
             name,
             args,
+            None,
             prevalidated,
             execution_kernel::DispatchMode::ModelPublic,
             exec_settlement_mode,
@@ -678,17 +719,31 @@ impl ToolRegistry {
         &self,
         name: &str,
         args: &Value,
+        canonical_builtin: Option<&diapason_application::BuiltinInvocation>,
         prevalidated: bool,
         dispatch_mode: execution_kernel::DispatchMode,
         exec_settlement_mode: ExecSettlementMode,
     ) -> Result<Value> {
         let routed_name = execution_kernel::resolve_dispatch_target(self, name, dispatch_mode)
             .map_err(|err| anyhow!(err.to_string()))?;
-        let effective_args = execution_kernel::remap_public_file_operation_alias_args(name, routed_name.as_str(), args)
-            .or_else(|| execution_kernel::remap_consolidated_action_alias_args(name, routed_name.as_str(), args));
+        let decoded_builtin = if canonical_builtin.is_none() {
+            diapason_application::decode_builtin(&routed_name, args).map_err(|error| anyhow!(error))?
+        } else {
+            None
+        };
+        let canonical_builtin = canonical_builtin.or(decoded_builtin.as_ref());
+        let canonical_args = canonical_builtin.map(|builtin| builtin.executor_args(args));
+        let args = canonical_args.as_ref().unwrap_or(args);
+        let effective_args = if canonical_builtin.is_some() {
+            None
+        } else {
+            execution_kernel::remap_public_file_operation_alias_args(name, routed_name.as_str(), args)
+                .or_else(|| execution_kernel::remap_consolidated_action_alias_args(name, routed_name.as_str(), args))
+        };
         self.execute_tool_ref_internal(
             routed_name.as_str(),
             effective_args.as_ref().unwrap_or(args),
+            canonical_builtin,
             prevalidated,
             exec_settlement_mode,
         )
@@ -700,6 +755,7 @@ impl ToolRegistry {
         &self,
         name: &str,
         args: &Value,
+        canonical_builtin: Option<&diapason_application::BuiltinInvocation>,
         prevalidated: bool,
         exec_settlement_mode: ExecSettlementMode,
     ) -> Result<Value> {
@@ -776,7 +832,11 @@ impl ToolRegistry {
             .inventory
             .registration_for(&tool_name)
             .and_then(|registration| registration.parameter_schema().cloned());
-        let normalized_args = execution_kernel::normalize_tool_args(&tool_name, args, parameter_schema.as_ref())?;
+        let normalized_args = if canonical_builtin.is_some() {
+            Cow::Borrowed(args)
+        } else {
+            execution_kernel::normalize_tool_args(&tool_name, args, parameter_schema.as_ref())?
+        };
         let max_output_tokens = crate::tools::output_limits::max_output_tokens(normalized_args.as_ref())?;
         let handler_args = if crate::tools::output_limits::handler_accepts_output_metadata(parameter_schema.as_ref()) {
             Cow::Borrowed(normalized_args.as_ref())
@@ -1530,6 +1590,33 @@ impl ToolRegistry {
                     .as_deref()
                     .context("MCP tool routing inconsistency: resolved MCP tool name missing")?;
                 self.execute_mcp_tool(mcp_name, args).await
+            } else if let Some(builtin) = canonical_builtin {
+                match builtin {
+                    diapason_application::BuiltinInvocation::ExecCommand(_) => {
+                        self.execute_command_session_run_internal(args.clone(), exec_settlement_mode)
+                            .await
+                    }
+                    diapason_application::BuiltinInvocation::WriteStdin { operation, .. } => match operation {
+                        diapason_application::WriteStdinOperation::Write(_) => {
+                            self.execute_command_session_write_for_tool(args.clone(), tools::WRITE_STDIN)
+                                .await
+                        }
+                        diapason_application::WriteStdinOperation::Poll => {
+                            self.execute_command_session_poll_for_tool(
+                                args.clone(),
+                                exec_settlement_mode,
+                                tools::WRITE_STDIN,
+                            )
+                            .await
+                        }
+                        diapason_application::WriteStdinOperation::Wait => {
+                            self.execute_command_session_wait(args.clone(), tools::WRITE_STDIN).await
+                        }
+                    },
+                    diapason_application::BuiltinInvocation::ApplyPatch(_) => {
+                        self.execute_apply_patch(args.clone()).await
+                    }
+                }
             } else if exec_settlement_mode.settle_noninteractive()
                 && matches!(tool_name.as_str(), tools::UNIFIED_EXEC | tools::EXEC_COMMAND | tools::EXEC_PTY_CMD)
             {

@@ -75,9 +75,7 @@ async fn write_stdin_losing_session_after_delivery_reports_partial_state(
 
     let (outcome, closed) = tokio::join!(write, close_after_delivery);
     closed.expect("the session should close after the input was delivered");
-    let error = outcome
-        .error
-        .ok_or_else(|| anyhow::anyhow!("losing the session after the write must fail"))?;
+    let error = outcome.result.expect_err("losing the session after the write must fail");
 
     assert_eq!(error.category, ErrorCategory::ResourceNotFound);
     assert_eq!(error.error_type, ToolErrorType::ResourceNotFound);
@@ -176,7 +174,7 @@ async fn write_stdin_closed_writer_before_delivery_is_stale_without_partial_stat
             .with_policy(policy),
         )
         .await;
-    let error = outcome.error.expect("a closed writer should return a structured error");
+    let error = outcome.result.expect_err("a closed writer should return a structured error");
 
     assert_eq!(error.category, ErrorCategory::ResourceNotFound);
     assert_eq!(error.error_type, ToolErrorType::ResourceNotFound);
@@ -317,7 +315,7 @@ async fn stale_write_stdin_modes_are_resource_not_found_without_partial_state(
         let outcome = registry
             .execute_public_tool_request(ToolExecutionRequest::new(tools::WRITE_STDIN, args).with_policy(policy))
             .await;
-        let error = outcome.error.expect("stale continuation should return a structured error");
+        let error = outcome.result.expect_err("stale continuation should return a structured error");
 
         let rendered_details = error.rendered_details();
         let observed = (

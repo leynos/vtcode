@@ -583,6 +583,7 @@ mod tests {
             tool_call: Box::leak(Box::new(PreparedAssistantToolCall::new(raw_tool_call))),
             prepared: PreparedToolCall {
                 canonical_name: tool_name.to_string(),
+                canonical_builtin: None,
                 readonly_classification,
                 parallel_safe_after_preflight,
                 effective_args: effective_args.clone(),
@@ -675,6 +676,7 @@ mod tests {
             tool_call: Box::leak(Box::new(PreparedAssistantToolCall::new(raw_tool_call))),
             prepared: PreparedToolCall {
                 canonical_name: tools::UNIFIED_EXEC.to_string(),
+                canonical_builtin: None,
                 readonly_classification: true,
                 parallel_safe_after_preflight: false,
                 effective_args: serde_json::json!({"action":"run","command":"git status"}),

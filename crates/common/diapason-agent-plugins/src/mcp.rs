@@ -223,3 +223,31 @@ fn expect_string_map(value: &serde_json::Value, context: &str) -> Result<HashMap
         })
         .unwrap_or_else(|| Err(ServerConfigError::WrongType(format!("{context} must be an object"))))
 }
+
+#[cfg(test)]
+mod schema_boundary_tests {
+    use super::McpConfig;
+
+    #[test]
+    fn versioned_plugin_mcp_config_keeps_extensions() {
+        let config = McpConfig::parse(
+            r#"{
+            "$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+            "mcpServers":{}, "vendorExtension":{"enabled":true}
+        }"#,
+        )
+        .expect("supported plugin MCP schema");
+        assert!(config.unknown_fields.contains(&"vendorExtension".to_string()));
+    }
+
+    #[test]
+    fn unsupported_plugin_mcp_schema_fails_closed() {
+        let result = McpConfig::parse(
+            r#"{
+            "$schema":"https://agent-plugins.org/schemas/2.0.0/mcp.schema.json",
+            "mcpServers":{}
+        }"#,
+        );
+        assert!(result.is_err());
+    }
+}

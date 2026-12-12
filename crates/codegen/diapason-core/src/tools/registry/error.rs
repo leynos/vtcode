@@ -56,8 +56,19 @@ impl StaleExecSession {
     }
 }
 
+/// Whether a failed call could already have caused an external effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DispatchEffect {
+    #[default]
+    PreDispatch,
+    UnknownAfterDispatch,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct ToolExecutionError {
+    /// Internal retry guard; compatibility JSON does not carry this state.
+    #[serde(skip)]
+    pub dispatch_effect: DispatchEffect,
     pub tool_name: String,
     pub error_type: ToolErrorType,
     pub category: ErrorCategory,
@@ -172,6 +183,7 @@ impl ToolExecutionError {
             generate_recovery_info(tool_name.as_str(), category, error_type);
 
         Self {
+            dispatch_effect: DispatchEffect::PreDispatch,
             tool_name,
             error_type,
             category,

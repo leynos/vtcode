@@ -36,6 +36,10 @@ Other recognized fields (`version`, `description`, `author`, `homepage`,
 `repository`, `license`, `keywords`, `extensions`) are optional. Unknown
 top-level fields are non-fatal and reported.
 
+The optional `mcp.json` uses the matching Agent Plugins 1.0.0 MCP schema URL.
+Unsupported versions are rejected at parsing; unknown top-level extension
+fields are retained for diagnostics.
+
 ## Discovery roots
 
 Diapason discovers plugins from two roots:

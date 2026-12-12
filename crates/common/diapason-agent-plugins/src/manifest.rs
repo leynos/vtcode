@@ -190,3 +190,34 @@ fn parse_author(value: &serde_json::Value) -> Result<PluginAuthor, PluginError> 
 
     Ok(author)
 }
+
+#[cfg(test)]
+mod schema_boundary_tests {
+    use super::PluginManifest;
+    use serde_json::json;
+
+    #[test]
+    fn versioned_manifest_retains_extension_payload() {
+        let (manifest, _) = PluginManifest::parse(
+            r#"{
+            "$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+            "name":"sample", "extensions":{"vendor":{"threshold":3}}
+        }"#,
+        )
+        .expect("supported plugin manifest");
+        assert_eq!(manifest.extensions.as_ref().unwrap().get("vendor"), Some(&json!({"threshold":3})));
+    }
+
+    #[test]
+    fn unsupported_manifest_version_fails_closed() {
+        assert!(
+            PluginManifest::parse(
+                r#"{
+            "$schema":"https://agent-plugins.org/schemas/2.0.0/plugin.schema.json",
+            "name":"sample"
+        }"#
+            )
+            .is_err()
+        );
+    }
+}

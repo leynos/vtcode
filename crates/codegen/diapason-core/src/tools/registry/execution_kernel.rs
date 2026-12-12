@@ -72,6 +72,7 @@ impl DispatchMode {
 #[derive(Debug, Clone)]
 pub struct ToolPreflightOutcome {
     pub normalized_tool_name: String,
+    pub canonical_builtin: Option<diapason_application::BuiltinInvocation>,
     pub readonly_classification: bool,
     pub parallel_safe_after_preflight: bool,
     pub effective_args: Value,
@@ -537,6 +538,10 @@ pub(super) fn preflight_validate_resolved_call(
     normalized_tool_name: &str,
     args: &Value,
 ) -> Result<ToolPreflightOutcome> {
+    let canonical_builtin =
+        diapason_application::decode_builtin(normalized_tool_name, args).map_err(|error| anyhow!(error))?;
+    let canonical_args = canonical_builtin.as_ref().map(|builtin| builtin.executor_args(args));
+    let args = canonical_args.as_ref().unwrap_or(args);
     let mut routed_tool_name = normalized_tool_name.to_string();
     let mut validation_tool_name = routed_tool_name.clone();
     let parameter_schema = registry
@@ -680,6 +685,7 @@ pub(super) fn preflight_validate_resolved_call(
 
     Ok(ToolPreflightOutcome {
         normalized_tool_name: routed_tool_name.clone(),
+        canonical_builtin,
         readonly_classification,
         parallel_safe_after_preflight: crate::tools::tool_intent::is_parallel_safe_call(
             &validation_tool_name,
@@ -1227,7 +1233,26 @@ mod tests {
         assert_eq!(result.normalized_tool_name, tool_names::WRITE_STDIN);
         assert_eq!(result.effective_args["action"], "write");
         assert_eq!(result.effective_args["input"], "git reset --hard HEAD~1\n");
+        assert!(matches!(
+            result.canonical_builtin,
+            Some(diapason_application::BuiltinInvocation::WriteStdin {
+                operation: diapason_application::WriteStdinOperation::Write(_),
+                ..
+            })
+        ));
         assert!(!result.readonly_classification);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn built_in_preflight_retains_the_policy_and_dispatch_invocation() -> Result<()> {
+        let (_temp, registry) = new_test_registry().await;
+        let source = json!({"cmd":"cat <<'EOF'\nhello\nEOF\n", "workdir":"."});
+        let preflight = preflight_validate_call(&registry, tool_names::EXEC_COMMAND, &source)?;
+        let builtin = preflight.canonical_builtin.expect("typed exec invocation");
+        assert_eq!(preflight.effective_args, builtin.executor_args(&preflight.effective_args));
+        assert!(preflight.effective_args.get("cmd").is_none());
+        assert_eq!(preflight.effective_args["command"], source["cmd"]);
         Ok(())
     }
 

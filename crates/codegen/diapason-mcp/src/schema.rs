@@ -28,8 +28,28 @@ pub(crate) fn validate_against_schema(schema: &Value, input: &Value) -> Result<(
         anyhow::bail!("Input cannot be null");
     }
 
-    // Use jsonschema for full JSON Schema 2020-12 validation
-    jsonschema::validate(schema, input).map_err(|err| anyhow::anyhow!("Schema validation failed: {err}"))
+    // Missing $schema follows the MCP default. Explicit dialects are pinned
+    // so an unknown future schema cannot silently be treated as today's one.
+    if let Some(dialect) = schema.get("$schema") {
+        let supported = matches!(
+            dialect.as_str(),
+            Some("https://json-schema.org/draft/2020-12/schema")
+                | Some("https://json-schema.org/draft/2020-12/schema#")
+                | Some("https://json-schema.org/draft/2019-09/schema")
+                | Some("https://json-schema.org/draft/2019-09/schema#")
+                | Some("http://json-schema.org/draft-07/schema#")
+                | Some("https://json-schema.org/draft-07/schema")
+        );
+        if !supported {
+            anyhow::bail!("Unsupported MCP tool input schema dialect: {dialect}");
+        }
+    }
+
+    let validator =
+        jsonschema::validator_for(schema).map_err(|err| anyhow::anyhow!("Invalid MCP tool input schema: {err}"))?;
+    validator
+        .validate(input)
+        .map_err(|err| anyhow::anyhow!("Schema validation failed: {err}"))
 }
 
 /// Validate tool input parameters (Phase 2 - Full validation)
@@ -214,5 +234,30 @@ mod tests {
         let schema = json!({"type": "object"});
         let null_input = json!(null);
         assert!(validate_against_schema(&schema, &null_input).is_err());
+    }
+
+    #[test]
+    fn versioned_schema_preserves_extensions_and_rejects_invalid_input() {
+        let schema = json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {"known": {"type": "string"}},
+            "required": ["known"],
+            "additionalProperties": true
+        });
+        validate_tool_input(Some(&schema), &json!({"known":"ok", "extension":{"nested": 1}})).unwrap();
+        assert!(validate_tool_input(Some(&schema), &json!({"known": 4})).is_err());
+    }
+
+    #[test]
+    fn unknown_dialect_and_invalid_schema_fail_closed() {
+        assert!(validate_tool_input(Some(&json!({"$schema":"https://example.invalid/future"})), &json!({})).is_err());
+        assert!(
+            validate_tool_input(
+                Some(&json!({"$schema":"https://json-schema.org/draft/2020-12/schema", "type":"unknown"})),
+                &json!({})
+            )
+            .is_err()
+        );
     }
 }
