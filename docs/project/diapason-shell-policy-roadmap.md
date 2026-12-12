@@ -208,6 +208,8 @@ does not yet grant workspace files authority. See design §7; RFC 0001 §§4–5
     engine with semantic package checks and private data.
   - [x] Check every parsed rule against the offline builtin profile before
     running synthetic fixtures, including calls in unused rules.
+  - [x] Replay each retained unit in a separate supervised worker after
+    resolving the whole offline directory. Reject partial success.
   - Supply only that unit's modules/data and immutable host-built input.
   - Validate Rego v1, builtin profile, required result envelope, and execution
     limits against the pinned Regorus build.
