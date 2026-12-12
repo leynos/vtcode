@@ -175,6 +175,7 @@ pub(crate) enum ResponsesLifecycleEvent {
 
 #[derive(Debug, Deserialize)]
 struct ResponsesEventHeader<'a> {
+    sequence_number: Option<u64>,
     #[serde(rename = "type")]
     event_type: Option<&'a str>,
     #[serde(borrow)]
@@ -189,9 +190,18 @@ impl ResponsesStreamAdapter {
         Self::parse_sse_data_for_provider("OpenAI", data)
     }
 
+    #[cfg(test)]
     pub(crate) fn parse_sse_data_for_provider(
         provider_name: &str,
         data: &str,
+    ) -> Result<ResponsesStreamEvent, LLMError> {
+        Self::parse_ordered(provider_name, data, |_| false)
+    }
+
+    pub(crate) fn parse_ordered(
+        provider_name: &str,
+        data: &str,
+        ignores: impl FnOnce(Option<u64>) -> bool,
     ) -> Result<ResponsesStreamEvent, LLMError> {
         let trimmed = data.trim();
         if trimmed.is_empty() || trimmed == "[DONE]" {
@@ -200,6 +210,9 @@ impl ResponsesStreamAdapter {
 
         let header: ResponsesEventHeader<'_> = serde_json::from_str(trimmed)
             .map_err(|err| StreamAssemblyError::InvalidPayload(err.to_string()).into_llm_error(provider_name))?;
+        if ignores(header.sequence_number) {
+            return Ok(ResponsesStreamEvent::Unknown { sequence_number: header.sequence_number });
+        }
         let event_type = header.event_type.ok_or_else(|| {
             StreamAssemblyError::InvalidPayload("missing Responses stream event type".to_string())
                 .into_llm_error(provider_name)
@@ -214,6 +227,9 @@ impl ResponsesStreamAdapter {
             });
         }
 
+        if event_type == "response.reasoning_summary_text.done" {
+            return adapt_overlay_conversion(provider_name, &parse_raw_payload(provider_name, trimmed)?);
+        }
         let policy = response_stream_event_policy_for_type(event_type);
         if policy == ResponsesStreamEventPolicy::DocumentedStatusMarkerNoop {
             let raw_payload = parse_raw_payload(provider_name, trimmed)?;
@@ -627,7 +643,7 @@ fn adapt_overlay_conversion(provider_name: &str, payload: &Value) -> Result<Resp
             ),
             payload.get("sequence_number").and_then(Value::as_u64),
         )),
-        Some("response.reasoning_text.done") => {
+        Some(kind @ ("response.reasoning_text.done" | "response.reasoning_summary_text.done")) => {
             let text = optional_string_field(provider_name, payload, "text")?;
             let delta = optional_string_field(provider_name, payload, "delta")?;
             if let Some(text) = text.or(delta) {
@@ -637,7 +653,11 @@ fn adapt_overlay_conversion(provider_name: &str, payload: &Value) -> Result<Resp
                         optional_owned_string(payload, "item_id"),
                         optional_output_index(payload),
                         optional_sub_index(payload),
-                        ReasoningChannel::Raw,
+                        if kind == "response.reasoning_summary_text.done" {
+                            ReasoningChannel::Summary
+                        } else {
+                            ReasoningChannel::Raw
+                        },
                     ),
                     payload.get("sequence_number").and_then(Value::as_u64),
                 ))
@@ -731,9 +751,9 @@ fn response_stream_event_policy_for_type(event_type: &str) -> ResponsesStreamEve
         | "response.refusal.delta"
         | "response.function_call_arguments.delta"
         | "response.reasoning_summary_text.delta"
-        | "response.reasoning_summary_text.done"
         | "response.reasoning_text.delta" => ResponsesStreamEventPolicy::RigSupportedTyped,
         "response.reasoning_text.done"
+        | "response.reasoning_summary_text.done"
         | "response.reasoning_content.delta"
         | "response.reasoning_part.added"
         | "response.reasoning_part.done" => ResponsesStreamEventPolicy::DiapasonOverlayConversion,

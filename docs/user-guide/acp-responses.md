@@ -1,6 +1,6 @@
 # Use OpenAI Responses providers through ACP
 
-Use this guide when an editor or agent client connects to VT Code through the
+Use this guide when an editor or agent client connects to Diapason through the
 Agent Client Protocol (ACP) and the selected provider serves the OpenAI
 Responses wire format. It explains the events visible while a turn runs, how an
 interrupted response recovers, and which limits apply to tool previews.
@@ -21,28 +21,22 @@ model = "my-model"
 ```
 
 The environment variable named by `api_key_env` must be present in the
-environment that the ACP client passes to the VT Code process. An editor or
+environment that the ACP client passes to the Diapason process. An editor or
 agent client spawns the ACP server itself, so a `VAR=value` prefix typed before
-an interactive `vtcode` run never reaches it, and the `api_key_env` lookup
+an interactive `diapason` run never reaches it, and the `api_key_env` lookup
 fails.
 
-Supply the variable through the environment the client launches the ACP server
-with, not as a literal in a settings file. The preferred route is to start the
-editor from a shell that already exports the key, for example from a shell
-profile or a secrets-manager wrapper:
-
-```text
-MY_RESPONSES_GATEWAY_API_KEY=... zed
-```
+Start the editor from a shell or secrets manager that already exports the
+variable. Keep the value out of settings files and command history.
 
 The agent-server entry then only needs the non-secret launch fields:
 
 ```json
 {
     "agent_servers": {
-        "vtcode": {
+        "diapason": {
             "type": "custom",
-            "command": "/absolute/path/to/vtcode",
+            "command": "/absolute/path/to/diapason",
             "args": ["acp"]
         }
     }
@@ -54,10 +48,7 @@ agent-server `env` map instead, keeping that settings file untracked and
 readable only by your user. Never commit a real key: the Zed guide advises
 against hard-coding secrets in agent configuration.
 
-See the [Zed ACP guide](../guides/zed-acp.md) for the full client setup. An
-interactive terminal run may still use a shell prefix such as
-`MY_RESPONSES_GATEWAY_API_KEY=... vtcode`, because the shell starts that
-process directly.
+See the [Zed ACP guide](../guides/zed-acp.md) for the full client setup.
 
 Select the provider and model in the ACP client, then start a session as usual.
 The Responses format does not by itself enable WebSocket transport; the
@@ -71,8 +62,8 @@ a successful completion.
 
 - **Completed turn.** Assistant text, reasoning, and tool calls arrive normally.
 - **Incomplete turn.** Output that was already shown stays visible, and the
-  session checkpoint records the provider's stop reason. VT Code does not retry
-  a generation automatically after any of its output has become visible.
+  session checkpoint records the provider's stop reason. Diapason does not
+  retry a generation automatically after any of its output has become visible.
 - **Interrupted tool call.** Partial tool input is never permission to execute
   the tool. Execution requires the completed response.
 - **Continuing the conversation.** Send a follow-up prompt. The next turn
@@ -83,8 +74,8 @@ a successful completion.
 
 ## Streamed tool-input previews
 
-While a provider streams tool input, VT Code publishes a pending preview on the
-tool call. The preview is advisory:
+While a provider streams tool input, Diapason publishes a pending preview on
+the tool call. The preview is advisory:
 
 - it is labelled as **not executed** in both the pending and terminal states;
 - it shows at most **8,192 characters** and appends `[preview truncated]` when
@@ -97,27 +88,28 @@ tool call. The preview is advisory:
 - preview text is kept out of assistant messages and durable executable
   tool-call history.
 
-When a turn fails or is cancelled, any open preview is closed as failed with a
-short reason. Nothing is executed.
+When a turn fails or is cancelled, Diapason attempts to mark each open preview
+as failed. The preview cannot trigger execution. Earlier tool calls in the turn
+may already have run.
 
 ## Cancellation
 
-Cancelling a turn stops the provider request and closes open previews. If the
-provider had already produced output, that output remains in the session
-checkpoint and the next prompt continues from it. VT Code does not replay the
+Cancelling a turn stops the provider request and requests preview closure. If
+the provider had already produced output, that output remains in the session
+checkpoint and the next prompt continues from it. Diapason does not replay the
 cancelled generation.
 
 ## Usage errors
 
-If the provider returns usage counters that are negative, too large for VT
-Code's counters, or not numeric, the turn fails with a provider error. VT Code
-does not silently treat malformed counters as zero. A missing total is derived
-from input and output when both are valid.
+If the provider returns usage counters that are negative, too large for
+Diapason's counters, or not numeric, the turn fails with a provider error.
+Diapason does not silently treat malformed counters as zero. A missing total is
+derived from input and output when both are valid.
 
 ## Optional WebSocket transport
 
 When WebSocket transport is configured and the connection fails before any
-output begins, VT Code may recover or fall back to HTTP. After output has
+output begins, Diapason may recover or fall back to HTTP. After output has
 begun, it never replays the request over a new connection, because the provider
 may already have acted on it. Reset the session or start a new prompt instead
 of expecting an automatic replay.

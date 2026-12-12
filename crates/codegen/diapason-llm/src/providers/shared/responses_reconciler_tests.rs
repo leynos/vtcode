@@ -370,3 +370,26 @@ proptest! {
         prop_assert_eq!(reconciler.terminal_state(), terminal);
     }
 }
+
+#[rstest::rstest]
+fn missing_or_short_input_cannot_finalize_custom_calls() {
+    let mut r = ResponsesStreamReconciler::default();
+    r.capture_custom_call(item(0), Some("patch"), None, false).expect("metadata");
+    r.custom_input_delta(item(0), "partial").expect("delta");
+    r.capture_custom_call(item(0), Some("patch"), None, true)
+        .expect("metadata only");
+    assert!(r.custom_input_done(item(0), "part").is_err());
+    assert!(r.capture_custom_call(item(0), Some("patch"), Some("part"), true).is_err());
+    assert!(r.completed_custom_tool_calls().is_empty());
+    r.custom_input_done(item(0), "partial").expect("complete snapshot");
+    assert!(r.custom_input_delta(item(0), "late").is_err());
+    assert_eq!(r.completed_custom_tool_calls().len(), 1);
+}
+
+#[rstest::rstest]
+fn preview_keeps_first_id_when_item_and_call_aliases_arrive_separately() {
+    let mut r = ResponsesStreamReconciler::default();
+    r.capture_custom_call(item(0), Some("patch"), None, false).expect("start");
+    let delta = ResponsesItemIdentity::new(Some("item_0".into()), None, Some(0));
+    assert_eq!(r.preview_id(&delta).as_deref(), Some("call_0"));
+}

@@ -175,7 +175,7 @@ impl ResponsesTelemetrySink for ProcessResponsesTelemetry {
         // multiply this record's cardinality. The path and outcome are closed
         // sets, and `error_category` is a fixed code.
         tracing::debug!(
-            target = "diapason::llm::responses::stream",
+            target: "diapason::llm::responses::stream",
             path = observation.path.as_str(),
             outcome = observation.outcome.log_outcome(),
             error_category = observation.outcome.error_category(),

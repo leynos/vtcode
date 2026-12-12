@@ -35,7 +35,6 @@ route generates four distinct content chunks at
 trickle, and disconnect behaviour to actual model frames rather than to an
 already-rendered capture.
 
-
 The
 [`providers/responses-physics.yaml`](../../tests/fixtures/vidaimock/providers/responses-physics.yaml)
 route uses VidaiMock 0.3.1 to apply the same deterministic scenarios to OpenAI

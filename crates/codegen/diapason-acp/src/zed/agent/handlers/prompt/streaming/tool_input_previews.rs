@@ -192,7 +192,7 @@ fn record_preview_publish_failure(session_id: &acp::SessionId, phase: &'static s
     let _previous = tags.insert("phase".to_string(), phase.to_string());
     diapason_core::telemetry::perf::record_value(PREVIEW_PUBLISH_FAILURE_TOTAL, 1.0, tags);
     tracing::warn!(
-        %session_id,
+        session = %crate::zed::agent::redaction::session_correlation(&session_id.to_string()),
         phase,
         error_category = "acp_preview_publish_failed",
         "Streamed tool input preview was not published"
