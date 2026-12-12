@@ -24,7 +24,7 @@ Please describe the tests that you ran to verify your changes. Provide
 instructions so others can reproduce. Include any relevant details for your
 test configuration.
 
-- [ ] Rust tests: `cargo test`
+- [ ] Rust tests: `cargo nextest run --locked` and `make test-harness`
 - [ ] Linting: `cargo clippy`
 - [ ] Formatting: `cargo fmt`
 - [ ] Build: `cargo build`
@@ -44,7 +44,7 @@ test configuration.
 - [ ] I have made corresponding changes to the documentation
 - [ ] My changes generate no new warnings
 - [ ] I have added tests that prove my fix is effective or that my feature works
-- [ ] New and existing unit tests pass locally with my changes (`cargo test`)
+- [ ] Unit tests pass locally with `cargo nextest run --locked`
 - [ ] I have run `cargo clippy` and addressed any issues
 - [ ] I have run `cargo fmt` to ensure proper formatting
 - [ ] Any dependent changes have been merged and published in downstream modules

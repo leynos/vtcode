@@ -178,3 +178,7 @@ fn set_executable_permissions(path: &Path) -> Result<()> {
 
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "archive/zip_tests.rs"]
+mod zip_tests;
