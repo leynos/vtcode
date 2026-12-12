@@ -66,6 +66,9 @@ without creating a parallel runtime or a no-op renderer.
 
 - [ ] 2.1.1. Move required application behaviour out of presentation modules.
   - Reuse canonical `ThreadEvent` contracts and the narrow #42/#49/#50 seams.
+  - [x] Separate
+        [CLI diagnostics](../development/diapason-headless-migration.md#diagnostics)
+    and tracing from UI panic handling and log capture.
   - Replace UI-owned bootstrap errors, logging, progress, and approvals with
     existing headless mechanisms; preserve security and persistence boundaries.
   - Success: retained flows pass 1.2.1 without constructing any UI adapter.
