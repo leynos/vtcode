@@ -136,10 +136,7 @@ impl provider::LLMProvider for OpenAIProvider {
     }
 
     async fn generate(&self, request: provider::LLMRequest) -> Result<provider::LLMResponse, provider::LLMError> {
-        // Composition edge: the production sink owns the process-wide recovery
-        // counters, and the orchestration below receives it as a dependency.
-        let recovery_telemetry = crate::providers::shared::process_responses_recovery_telemetry();
-        Box::pin(self.generate_request(request, &recovery_telemetry)).await
+        Box::pin(self.generate_request(request, &self.recovery_telemetry)).await
     }
 
     async fn compact_history(

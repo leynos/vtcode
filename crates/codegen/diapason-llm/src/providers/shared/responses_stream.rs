@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use super::responses_observability::{
     ResponsesOutcomeRecorder, ResponsesStreamOutcome, ResponsesStreamPath, ResponsesTelemetrySink,
-    observe_responses_stream, process_responses_telemetry,
+    observe_responses_stream,
 };
 use super::responses_tool_calls::{correlated_response_call, missing_streamed_function_arguments};
 
@@ -897,8 +897,7 @@ mod tests {
 
     use super::{
         ResponsesNormalizedStreamOptions, ResponsesNormalizedStreamProcessor, ResponsesStreamEventPolicy,
-        merge_streamed_response, process_responses_telemetry, provider_error, reconcile_streamed_tool_calls,
-        response_stream_event_policy,
+        merge_streamed_response, provider_error, reconcile_streamed_tool_calls, response_stream_event_policy,
     };
     use crate::provider::{FinishReason, LLMResponse, NormalizedStreamEvent, ToolCall};
     use crate::providers::shared::{
@@ -1033,7 +1032,7 @@ mod tests {
             model: "gpt-5".to_string(),
             emit_reasoning: true,
             include_cached_prompt_metrics: false,
-            telemetry: process_responses_telemetry(),
+            telemetry: Arc::new(TestSink::default()),
         }
     }
 

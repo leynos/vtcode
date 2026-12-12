@@ -7,7 +7,6 @@ use super::{create_chat_stream, create_responses_stream};
 use crate::provider::{self, LLMError};
 use crate::providers::shared::{
     ResponsesObservation, ResponsesStreamOutcome, ResponsesStreamPath, ResponsesTelemetrySink,
-    process_responses_telemetry,
 };
 use futures::StreamExt;
 use std::sync::{Arc, Mutex};
@@ -142,7 +141,7 @@ async fn responses_stream_classifies_post_header_disconnect_for_custom_provider(
         "custom-model".to_owned(),
         false,
         false,
-        process_responses_telemetry(),
+        Arc::new(TestSink::default()),
     );
 
     assert_custom_provider_body_error(stream).await;

@@ -1,3 +1,9 @@
+//! Copilot ACP provider adapter.
+//!
+//! `generate` accumulates streamed text and reasoning but ignores partial
+//! `ToolCallStart` and `ToolCallDelta` progress. Only final completed calls
+//! from `Completed` are executable tool calls in its response.
+
 use std::fmt::Write;
 use std::path::PathBuf;
 use std::sync::Arc;

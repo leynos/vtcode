@@ -75,6 +75,7 @@ async fn api_key_responses_stream_sends_metadata_and_preserves_usage() {
         .mount(&server)
         .await;
 
+    let sink = Arc::new(RecordingResponsesSink::default());
     let provider = OpenAIProvider::new_with_client(
         "test-key".to_string(),
         None,
@@ -82,7 +83,8 @@ async fn api_key_responses_stream_sends_metadata_and_preserves_usage() {
         reqwest::Client::builder().no_proxy().build().expect("test client"),
         native_openai_mock_base_url(&server),
         TimeoutsConfig::default(),
-    );
+    )
+    .with_responses_telemetry(sink.clone());
 
     let mut stream = provider
         .stream(provider::LLMRequest {
@@ -121,6 +123,15 @@ async fn api_key_responses_stream_sends_metadata_and_preserves_usage() {
     assert_eq!(usage.total_tokens, 27);
     assert_eq!(usage.cached_prompt_tokens, None);
 
+    assert_eq!(
+        sink.observations.lock().expect("sink mutex should lock").as_slice(),
+        &[crate::providers::shared::ResponsesObservation {
+            path: crate::providers::shared::ResponsesStreamPath::Legacy,
+            provider: "OpenAI".to_string(),
+            outcome: crate::providers::shared::ResponsesStreamOutcome::Completed,
+        }],
+    );
+
     let captured = captured.lock().expect("not poisoned").clone().expect("request captured");
     assert_eq!(captured.get("beta").and_then(Value::as_str), Some("responses=v1"));
     assert!(
@@ -134,6 +145,54 @@ async fn api_key_responses_stream_sends_metadata_and_preserves_usage() {
     assert_eq!(payload.get("stream").and_then(Value::as_bool), Some(true));
     assert_eq!(payload.get("store").and_then(Value::as_bool), Some(false));
     assert_ne!(payload.get("include").and_then(Value::as_array), Some(&vec![json!("reasoning.encrypted_content")]));
+}
+
+#[tokio::test]
+async fn normalized_responses_stream_uses_provider_sink() {
+    let Some(server) = start_mock_server_or_skip().await else {
+        return;
+    };
+    Mock::given(method("POST"))
+        .and(path("/responses"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(
+                    "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"object\":\"response\",\"created_at\":1,\"status\":\"completed\",\"error\":null,\"incomplete_details\":null,\"instructions\":null,\"max_output_tokens\":null,\"model\":\"gpt-5\",\"usage\":null,\"output\":[{\"type\":\"message\",\"id\":\"msg_1\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"hello\"}]}],\"tools\":[]}}\n\n",
+                ),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let sink = Arc::new(RecordingResponsesSink::default());
+    let provider = OpenAIProvider::new_with_client(
+        "test-key".to_string(),
+        None,
+        models::openai::GPT_5.to_string(),
+        reqwest::Client::builder().no_proxy().build().expect("test client"),
+        native_openai_mock_base_url(&server),
+        TimeoutsConfig::default(),
+    )
+    .with_responses_telemetry(sink.clone());
+    let mut stream = provider
+        .stream_normalized(provider::LLMRequest {
+            messages: vec![provider::Message::user("Hello".to_string())].into(),
+            model: models::openai::GPT_5.to_string(),
+            ..Default::default()
+        })
+        .await
+        .expect("normalized stream should start");
+    while let Some(event) = stream.next().await {
+        event.expect("normalized stream event should parse");
+    }
+    assert_eq!(
+        sink.observations.lock().expect("sink mutex should lock").as_slice(),
+        &[crate::providers::shared::ResponsesObservation {
+            path: crate::providers::shared::ResponsesStreamPath::Shared,
+            provider: "OpenAI".to_string(),
+            outcome: crate::providers::shared::ResponsesStreamOutcome::Completed,
+        }],
+    );
 }
 
 #[tokio::test]

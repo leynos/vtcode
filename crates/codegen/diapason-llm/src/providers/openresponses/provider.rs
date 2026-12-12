@@ -1,3 +1,12 @@
+//! OpenResponses request and streaming adapter.
+//!
+//! `stream_normalized` selects native Responses when available and passes
+//! `ResponsesNormalizedStreamOptions` to the shared processor: the provider
+//! name and request model, model-specific reasoning support, cached-prompt
+//! metrics disabled, and this provider's telemetry sink. The processor
+//! reconciles partial events with the completed response. A missing native
+//! endpoint uses the legacy stream path.
+
 use crate::error_display;
 use crate::provider::{
     FinishReason, LLMError, LLMNormalizedStream, LLMProvider, LLMRequest, LLMResponse, LLMStream, LLMStreamEvent,
@@ -7,9 +16,9 @@ use crate::providers::common::{
     append_normalized_reasoning_detail_items, chat_completions_url, serialize_message_content_openai,
 };
 use crate::providers::shared::{
-    ResponsesNormalizedStreamOptions, Utf8StreamDecoder, collect_tool_references_from_tool_search_output,
-    create_responses_normalized_stream, function_output_value_from_message_content, parse_compacted_output_messages,
-    process_responses_telemetry,
+    ResponsesNormalizedStreamOptions, ResponsesTelemetrySink, Utf8StreamDecoder,
+    collect_tool_references_from_tool_search_output, create_responses_normalized_stream,
+    function_output_value_from_message_content, parse_compacted_output_messages, process_responses_telemetry,
 };
 use anyhow::Result;
 use async_stream::try_stream;
@@ -21,12 +30,14 @@ use futures::StreamExt;
 use reqwest::Client as HttpClient;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 use super::super::common::{override_base_url, resolve_model};
 use super::super::error_handling::{format_network_error, format_parse_error};
 
 pub struct OpenResponsesProvider {
     http_client: HttpClient,
+    responses_telemetry: Arc<dyn ResponsesTelemetrySink>,
     base_url: String,
     model: String,
     api_key: String,
@@ -68,6 +79,12 @@ struct ChatCompletionDeltaWire<'a> {
 }
 
 impl OpenResponsesProvider {
+    #[cfg(test)]
+    fn with_responses_telemetry(mut self, sink: Arc<dyn ResponsesTelemetrySink>) -> Self {
+        self.responses_telemetry = sink;
+        self
+    }
+
     fn parse_native_response_payload(json: Value, model: String) -> Result<LLMResponse, LLMError> {
         let output = json
             .get("output")
@@ -177,6 +194,7 @@ impl OpenResponsesProvider {
     ) -> Self {
         Self {
             http_client,
+            responses_telemetry: process_responses_telemetry(),
             base_url,
             model,
             api_key,
@@ -215,6 +233,7 @@ impl OpenResponsesProvider {
 
         Self {
             http_client: HttpClientFactory::for_llm(&timeouts),
+            responses_telemetry: process_responses_telemetry(),
             base_url: override_base_url(urls::OPENRESPONSES_API_BASE, base_url, Some(env_vars::OPENRESPONSES_BASE_URL)),
             model,
             api_key,
@@ -242,7 +261,7 @@ impl OpenResponsesProvider {
         };
         let request = LLMRequest {
             model: resolved_model.clone(),
-            messages: std::sync::Arc::new(history.to_vec()),
+            messages: Arc::new(history.to_vec()),
             ..Default::default()
         };
         let native_payload = self.build_native_payload(&request, false)?;
@@ -960,7 +979,7 @@ impl LLMProvider for OpenResponsesProvider {
                 model: model.clone(),
                 emit_reasoning,
                 include_cached_prompt_metrics: false,
-                telemetry: process_responses_telemetry(),
+                telemetry: Arc::clone(&self.responses_telemetry),
             },
             move |value| Self::parse_native_response_payload(value, model.clone()),
         ))
@@ -974,6 +993,20 @@ mod tests {
     use futures::StreamExt;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[derive(Default)]
+    struct RecordingResponsesSink {
+        observations: std::sync::Mutex<Vec<crate::providers::shared::ResponsesObservation>>,
+    }
+
+    impl ResponsesTelemetrySink for RecordingResponsesSink {
+        fn record(&self, observation: &crate::providers::shared::ResponsesObservation) {
+            self.observations
+                .lock()
+                .expect("sink mutex should lock")
+                .push(observation.clone());
+        }
+    }
 
     fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
         if let Some(message) = payload.downcast_ref::<String>() {
@@ -1387,7 +1420,10 @@ data: [DONE]\n\n",
         let Some(server) = start_mock_server_or_skip().await else {
             return;
         };
-        let provider = test_provider(&server.uri());
+        let sink = Arc::new(RecordingResponsesSink::default());
+        let other_sink = Arc::new(RecordingResponsesSink::default());
+        let other_provider = test_provider(&server.uri()).with_responses_telemetry(other_sink.clone());
+        let provider = test_provider(&server.uri()).with_responses_telemetry(sink.clone());
 
         Mock::given(method("POST"))
             .and(path("/responses"))
@@ -1403,7 +1439,7 @@ data: {\"type\":\"response.completed\",\"sequence_number\":5,\"response\":{\"sta
 data: [DONE]\n\n",
                     ),
             )
-            .expect(1)
+            .expect(2)
             .mount(&server)
             .await;
 
@@ -1438,5 +1474,30 @@ data: [DONE]\n\n",
                 && second_delta == "ase\"}"
                 && delta == "done"
         ));
+        assert_eq!(
+            sink.observations.lock().expect("sink mutex should lock").as_slice(),
+            &[crate::providers::shared::ResponsesObservation {
+                path: crate::providers::shared::ResponsesStreamPath::Shared,
+                provider: "OpenResponses".to_string(),
+                outcome: crate::providers::shared::ResponsesStreamOutcome::Completed,
+            }],
+        );
+        assert!(other_sink.observations.lock().expect("sink mutex should lock").is_empty());
+        let mut other_stream = other_provider
+            .stream_normalized(LLMRequest {
+                model: "gpt-5".to_string(),
+                messages: vec![Message::user("hello".to_string())].into(),
+                ..Default::default()
+            })
+            .await
+            .expect("second normalized stream should succeed");
+        while let Some(event) = other_stream.next().await {
+            event.expect("second stream event should parse");
+        }
+        assert_eq!(
+            other_sink.observations.lock().expect("sink mutex should lock").as_slice(),
+            sink.observations.lock().expect("sink mutex should lock").as_slice(),
+        );
+        assert_eq!(sink.observations.lock().expect("sink mutex should lock").len(), 1);
     }
 }

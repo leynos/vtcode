@@ -28,6 +28,20 @@
   migration actions, including the `catalog` to `catalogue` Rust API rename and
   the external spellings that remain unchanged.
 
+## Responses streaming
+
+In `diapason-llm`, `responses_wire` frames events and `responses_adapter`
+normalizes them. The `responses_reconciler` reducer checks item identity and
+completion. The shared `responses_stream` processor coordinates delivery. ACP
+can display up to 8,192 characters of tool input as a preview. Only a
+validated, completed call can run.
+
+Use `ResponsesTelemetrySink` for stream outcomes and
+`ResponsesRecoveryTelemetry` for WebSocket recovery. Production composition uses
+`MetricsCollector::new()` to include process-wide counts. See the
+[Responses hardening contract](./development/responses-hardening.md) for the
+bounded checks and the metrics source used by tests.
+
 ## Catalogue naming
 
 The naming and compatibility decisions are recorded in
