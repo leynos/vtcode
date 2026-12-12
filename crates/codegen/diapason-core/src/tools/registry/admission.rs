@@ -207,7 +207,8 @@ impl ToolRegistry {
             )
             .await
         {
-            return Err(anyhow!(error.to_string()).context("safety gateway denied final invocation"));
+            super::execution_facade::record_typed_failure(&error);
+            return Err(anyhow!(error).context("safety gateway denied final invocation"));
         }
         // Never transfer an earlier approval to a different binding, even if
         // the current gateway would independently allow the changed request.

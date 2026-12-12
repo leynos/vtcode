@@ -795,12 +795,12 @@ async fn prepared_heredoc_keeps_canonical_source_through_dispatch() -> Result<()
     registry.allow_all_tools().await?;
     let literal = "a;b $(printf expanded) `printf backtick`";
     let raw = format!("cat <<'EOF'\n{literal}\nEOF\n");
-    let prepared = registry.admit_public_tool_call(tools::EXEC_COMMAND, &json!({"cmd":raw}))?;
+    let call_id = "prepared-heredoc";
+    let prepared = registry.admit_public_tool_call_with_id(tools::EXEC_COMMAND, &json!({"cmd":raw}), Some(call_id))?;
     assert!(matches!(prepared.canonical_builtin.as_deref(),
         Some(diapason_application::BuiltinInvocation::ExecCommand(
             diapason_application::CommandSource::Shell(command)
         )) if command == &raw));
-    let call_id = "prepared-heredoc";
     let pending = registry
         .begin_approval(tools::EXEC_COMMAND, prepared.effective_args(), call_id)
         .await?;
@@ -2385,18 +2385,26 @@ async fn mutating_call_retries_only_after_pre_dispatch_rate_limit() -> Result<()
     gateway.record_execution();
 
     let path = temp_dir.path().join("after-retry.txt");
-    let mut policy = ExecutionPolicySnapshot::default().with_max_retries(1);
+    // exec_command is model-public and mutating for a shell redirection.
+    // The safety fixture handles review; the rate-limit reservation remains active.
+    gateway.preapprove(tools::EXEC_COMMAND);
+    let command = format!("printf 'written once' > '{}'", path.display());
+    let mut policy = ExecutionPolicySnapshot::default()
+        .with_max_retries(1)
+        .with_exec_settlement_mode(ExecSettlementMode::SettleNonInteractive);
     policy.retry_base_delay = Duration::from_millis(1);
     policy.retry_max_delay = Duration::from_millis(1);
     let outcome = registry
         .execute_public_tool_request(
-            ToolExecutionRequest::new(tools::WRITE_FILE, json!({"path": path, "content": "written once"}))
-                .with_policy(policy),
+            ToolExecutionRequest::new(tools::EXEC_COMMAND, json!({"cmd": command})).with_policy(policy),
         )
         .await;
 
     assert_eq!(outcome.attempts, 2, "the pre-dispatch rejection should use one retry");
-    outcome.result.expect("mutating write should run after the rate limit expires");
+    let output = outcome
+        .result
+        .expect("mutating command should run after the rate limit expires");
+    assert_eq!(output["exit_code"], 0);
     assert_eq!(fs::read_to_string(path)?, "written once");
     Ok(())
 }

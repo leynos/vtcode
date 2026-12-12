@@ -26,16 +26,17 @@ async fn reprepare_revalidates_before_replacing_the_prepared_value() -> Result<(
         Some("rewrite-call"),
     )?;
     registry.reprepare_public_tool_call(&mut prepared, json!({"cmd":"printf second"}))?;
-    assert_eq!(prepared.effective_args()["cmd"], "printf second");
+    assert_eq!(prepared.effective_args()["command"], "printf second");
+    assert_eq!(prepared.effective_args()["action"], "run");
     assert!(registry.reprepare_public_tool_call(&mut prepared, json!({"cmd":17})).is_err());
-    assert_eq!(prepared.effective_args()["cmd"], "printf second");
+    assert_eq!(prepared.effective_args()["command"], "printf second");
     registry.policy_gateway.set_enforce_safe_mode_prompts(true);
     assert!(
         registry
             .reprepare_public_tool_call(&mut prepared, json!({"cmd":"printf third"}))
             .is_err()
     );
-    assert_eq!(prepared.effective_args()["cmd"], "printf second");
+    assert_eq!(prepared.effective_args()["command"], "printf second");
     Ok(())
 }
 

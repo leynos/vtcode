@@ -619,15 +619,14 @@ mod tests {
         let temp_dir = TempDir::new().expect("temp dir");
         let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
         registry.allow_all_tools().await.expect("allow fixture tools");
-        let admitted_path = temp_dir.path().join("admitted.txt");
         let different_path = temp_dir.path().join("different.txt");
         let prepared = registry
-            .admit_public_tool_call("write_file", &json!({"path": admitted_path, "content": "admitted content"}))
-            .expect("prepare public write");
+            .admit_public_tool_call("exec_command", &json!({"cmd": "printf admitted"}))
+            .expect("prepare public command");
         let status = execute_tool_with_timeout_ref_prevalidated(
             &registry,
-            "write_file",
-            &json!({"path": different_path, "content": "different content"}),
+            "exec_command",
+            &json!({"cmd": "touch different.txt"}),
             &Arc::new(CtrlCState::new()),
             &Arc::new(Notify::new()),
             None,
@@ -644,8 +643,8 @@ mod tests {
 
         let matching = execute_tool_with_timeout_ref_prevalidated(
             &registry,
-            "write_file",
-            &json!({"path": admitted_path, "content": "admitted content"}),
+            "exec_command",
+            &json!({"cmd": "printf admitted"}),
             &Arc::new(CtrlCState::new()),
             &Arc::new(Notify::new()),
             None,
@@ -658,7 +657,7 @@ mod tests {
             matches!(matching, ToolExecutionStatus::Success { .. }),
             "matching admission should dispatch: {matching:?}"
         );
-        assert_eq!(std::fs::read_to_string(admitted_path).expect("matching write output"), "admitted content");
+        assert!(!different_path.exists());
     }
     #[test]
     fn first_retry_backoff_is_non_zero_and_meaningful() {

@@ -115,7 +115,11 @@ impl ZedAgent {
             );
         }
 
-        let prepared = match registry.admit_public_tool_call(invocation.tool_name, invocation.args) {
+        let prepared = match registry.admit_public_tool_call_with_id(
+            invocation.tool_name,
+            invocation.args,
+            Some(invocation.call_id),
+        ) {
             Ok(prepared) => prepared,
             Err(error) => return ToolExecutionReport::failure(invocation.tool_name, &error.to_string()),
         };

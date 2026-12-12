@@ -286,9 +286,10 @@ impl<'a> CopilotRuntimeHost<'a> {
             return Ok(tool_not_exposed_response(&request.tool_name));
         }
 
+        let tool_item_id = harness_call_item_id(&self.harness_item_prefix, &request.tool_call_id, &request.tool_name);
         let mut prepared = self
             .tool_registry
-            .admit_public_tool_call(&request.tool_name, &request.arguments)
+            .admit_public_tool_call_with_id(&request.tool_name, &request.arguments, Some(&tool_item_id))
             .with_context(|| format!("copilot tool preflight for '{}'", request.tool_name))?;
         let canonical_tool_name = prepared.canonical_name().to_string();
         let effective_arguments = prepared.effective_args().clone();
@@ -298,12 +299,7 @@ impl<'a> CopilotRuntimeHost<'a> {
         }
 
         if let Some(response) = self
-            .prepare_diapason_tool_execution(
-                renderer,
-                &request.tool_call_id,
-                &canonical_tool_name,
-                &effective_arguments,
-            )
+            .prepare_diapason_tool_execution(renderer, &tool_item_id, &canonical_tool_name, &effective_arguments)
             .await?
         {
             return Ok(response);
@@ -311,12 +307,12 @@ impl<'a> CopilotRuntimeHost<'a> {
 
         let rewritten_arguments = self
             .pending_hook_rewritten_args
-            .remove(request.tool_call_id.as_str())
+            .remove(tool_item_id.as_str())
             .unwrap_or(effective_arguments);
         if &rewritten_arguments != prepared.effective_args() {
             prepared = self
                 .tool_registry
-                .admit_public_tool_call(&canonical_tool_name, &rewritten_arguments)
+                .admit_public_tool_call_with_id(&canonical_tool_name, &rewritten_arguments, Some(&tool_item_id))
                 .with_context(|| format!("copilot rewritten tool preflight for '{canonical_tool_name}'"))?;
         }
         let effective_arguments = prepared.effective_args().clone();
@@ -337,7 +333,6 @@ impl<'a> CopilotRuntimeHost<'a> {
 
         let tools = Arc::new(RwLock::new(self.exposed_tools.clone()));
         let turn_index = self.harness_state.tool_calls;
-        let tool_item_id = harness_call_item_id(&self.harness_item_prefix, &request.tool_call_id, &canonical_tool_name);
         let (pipeline_outcome, last_stdout) = {
             let mut run_loop_ctx = RunLoopContext::new(
                 renderer,

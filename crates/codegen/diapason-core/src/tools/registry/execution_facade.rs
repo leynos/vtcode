@@ -54,7 +54,7 @@ fn mark_dispatch_started() {
     let _ = DISPATCH_RECEIPT.try_with(|receipt| receipt.borrow_mut().started = true);
 }
 
-fn record_typed_failure(error: &ToolExecutionError) {
+pub(super) fn record_typed_failure(error: &ToolExecutionError) {
     let _ = DISPATCH_RECEIPT.try_with(|receipt| receipt.borrow_mut().failure = Some(error.clone()));
 }
 

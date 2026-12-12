@@ -141,7 +141,10 @@ pub(crate) async fn run_tool_call_with_args(
     }
     let prepared = match admitted.cloned() {
         Some(prepared) => prepared,
-        None => match ctx.tool_registry.admit_public_tool_call(requested_name, args_val) {
+        None => match ctx
+            .tool_registry
+            .admit_public_tool_call_with_id(requested_name, args_val, Some(&tool_item_id))
+        {
             Ok(prepared) => prepared,
             Err(err) => {
                 return Ok(ToolPipelineOutcome::from_status(ToolExecutionStatus::Failure {
@@ -215,7 +218,10 @@ pub(crate) async fn run_tool_call_with_args(
                 // original payload, so a rewrite could otherwise bypass schema
                 // checks. A hook-produced invalid payload is a hook error —
                 // block instead of executing malformed input.
-                prepared = match ctx.tool_registry.admit_public_tool_call(name, &rewritten) {
+                prepared = match ctx
+                    .tool_registry
+                    .admit_public_tool_call_with_id(name, &rewritten, Some(tool_call_id))
+                {
                     Ok(prepared) => prepared,
                     Err(err) => {
                         return Ok(finish_with_status(
@@ -286,21 +292,25 @@ pub(crate) async fn run_tool_call_with_args(
                 // guards evaluated. Validate the schema and re-run the safety
                 // gateway against the final arguments so the replacement does
                 // not execute under decisions made for earlier arguments.
-                let updated_prepared = match ctx.tool_registry.admit_public_tool_call(name, &updated_args) {
-                    Ok(prepared) => prepared,
-                    Err(err) => {
-                        return Ok(finish_with_status(
-                            ToolExecutionStatus::Failure {
-                                error: structured_failure(
-                                    name,
-                                    &anyhow!("PermissionRequest hook produced invalid arguments: {err}"),
-                                ),
-                            },
-                            false,
-                            effective_args.as_ref(),
-                        ));
-                    }
-                };
+                let updated_prepared =
+                    match ctx
+                        .tool_registry
+                        .admit_public_tool_call_with_id(name, &updated_args, Some(tool_call_id))
+                    {
+                        Ok(prepared) => prepared,
+                        Err(err) => {
+                            return Ok(finish_with_status(
+                                ToolExecutionStatus::Failure {
+                                    error: structured_failure(
+                                        name,
+                                        &anyhow!("PermissionRequest hook produced invalid arguments: {err}"),
+                                    ),
+                                },
+                                false,
+                                effective_args.as_ref(),
+                            ));
+                        }
+                    };
                 let rewritten_differ = effective_args.as_ref() != &updated_args;
                 prepared = updated_prepared;
                 effective_args = std::borrow::Cow::Owned(prepared.effective_args().clone());
