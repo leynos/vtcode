@@ -5,12 +5,13 @@
 - [Zed ACP setup and sessions](./guides/zed-acp.md)
 - [Patch safety: file versions and no-op guards](./guides/patch-safety.md)
 - [OpenAI Responses through ACP](./user-guide/acp-responses.md)
-- **Custom Responses function-call IDs.** `responses_allow_function_call_id_remap`
-  is disabled by default in `[[custom_providers]]` and exact-model `profiles`.
-  An explicit profile `false` overrides provider `true`. Enable it only for a
-  custom Responses endpoint known to rewrite function-call IDs: Diapason then
-  matches unique ordinary function calls with complete, semantically equal
-  JSON arguments. Custom and freeform calls remain strict. See
+- **Custom Responses function-call IDs.**
+  `responses_allow_function_call_id_remap` is disabled by default in
+  `[[custom_providers]]` and exact-model `profiles`. An explicit profile
+  `false` overrides provider `true`. Enable it only for a custom Responses
+  endpoint known to rewrite function-call IDs: Diapason then matches unique
+  ordinary function calls with complete, semantically equal JSON arguments.
+  Custom and freeform calls remain strict. See
   [Responses through ACP](./user-guide/acp-responses.md#function-call-id-compatibility).
 - [Permissions](./guides/permissions.md)
 - [MCP integration](./mcp/MCP_INTEGRATION_GUIDE.md)
