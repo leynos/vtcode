@@ -176,6 +176,7 @@ default-members = [
     "crates/codegen/diapason-ui",
 ]
 exclude = [
+    "patches/tree-sitter-bash",
     "extensions/zed-extension",
     "fuzz",
 ]
@@ -200,6 +201,7 @@ diapason-eval = { path = "crates/codegen/diapason-eval" }
 diapason-agent-plugins = { path = "crates/common/diapason-agent-plugins" }
 diapason-webmcp = { path = "crates/codegen/diapason-webmcp" }
 simdutf = { path = "patches/simdutf" }
+tree-sitter-bash = { path = "patches/tree-sitter-bash" }
 
 [workspace.lints]
 # Rust compiler lints

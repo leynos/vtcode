@@ -58,7 +58,7 @@ cargo check
 cargo nextest run
 
 # Fallback if nextest is unavailable
-cargo test --workspace
+cargo nextest run --locked --workspace
 ```
 
 ## Full Quality Gate
