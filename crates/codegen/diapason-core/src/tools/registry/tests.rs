@@ -2195,14 +2195,16 @@ async fn timeout_errors_are_structured_and_track_failures() -> Result<()> {
     let outcome = registry.execute_public_tool_request(request).await;
 
     assert!(!outcome.is_success());
-    assert_eq!(outcome.attempts, 5);
+    // Dispatch started, so a timeout cannot rule out side effects.
+    assert_eq!(outcome.attempts, 1);
 
     let error = outcome.result.expect_err("timeout outcome should include error");
     assert_eq!(error.tool_name, SLOW_TIMEOUT_TOOL_NAME);
+    assert_eq!(error.dispatch_effect, error::DispatchEffect::UnknownAfterDispatch);
     assert!(matches!(error.error_type, ToolErrorType::Timeout));
     assert_eq!(error.category, ErrorCategory::Timeout);
     assert!(error.is_recoverable);
-    assert!(error.retry_after_ms.is_some());
+    assert_eq!(error.retry_after_ms, None);
     assert!(error.message.contains("exceeded the standard timeout ceiling"));
     assert_eq!(error.debug_context.as_ref().and_then(|ctx| ctx.surface.as_deref()), Some("tool_registry"));
 
@@ -2218,7 +2220,7 @@ async fn timeout_errors_are_structured_and_track_failures() -> Result<()> {
         .get(&ToolTimeoutCategory::Default)
         .map(|tracker| tracker.consecutive_failures)
         .unwrap_or(0);
-    assert_eq!(consecutive_failures, 5);
+    assert_eq!(consecutive_failures, 1);
 
     Ok(())
 }
