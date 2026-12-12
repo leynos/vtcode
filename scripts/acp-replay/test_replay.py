@@ -79,6 +79,11 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
             response["result"]["outcome"],
             {"outcome": "selected", "optionId": "only-this-time"},
         )
+        params["options"].append({"kind": "reject_once", "optionId": "only-this-time"})
+        self.emit(id="ambiguous", method="session/request_permission", params=params)
+        with self.assertRaisesRegex(RuntimeError, "capability"):
+            await self.client.call("session/prompt", {"sessionId": "test"})
+        params["options"].pop()
         params["toolCall"]["rawInput"] = {"path": ".."}
         self.emit(id="another", method="session/request_permission", params=params)
         with self.assertRaisesRegex(RuntimeError, "capability"):
@@ -127,3 +132,46 @@ class TranscriptTests(unittest.TestCase):
             validate_turn(frames[:1], first=False)
         with self.assertRaisesRegex(RuntimeError, "tool count"):
             validate_turn(frames, first=True)
+
+    def test_denied_listing_requires_one_correlated_failure(self):
+        """Reject execution, unapproved listings and unrelated errors."""
+        call = {
+            "sessionUpdate": "tool_call",
+            "title": "List files",
+            "rawInput": {},
+            "toolCallId": "a",
+        }
+        failure = {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "a",
+            "status": "failed",
+            "rawOutput": {
+                "status": "error",
+                "tool": "list_files",
+                "message": "Tool execution cancelled: permission denied by the user",
+            },
+        }
+        answer = {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"text": "Based on the tool results, here is the answer. "},
+        }
+        frames = [call, failure, answer]
+        validate_turn(frames, first=True, permission="a", deny=True)
+        for result in (
+            {"status": "completed"},
+            {"toolCallId": "other"},
+            {"sessionUpdate": "tool_call"},
+            {"locations": [{"path": "fixture.txt"}]},
+            {"rawOutput": {"status": "error"}},
+        ):
+            with self.subTest(result=result), self.assertRaises(RuntimeError):
+                validate_turn(
+                    [call, failure | result, answer],
+                    first=True,
+                    permission="a",
+                    deny=True,
+                )
+        with self.assertRaises(RuntimeError):
+            validate_turn(frames, first=True, deny=True)
+        with self.assertRaises(RuntimeError):
+            validate_turn(frames, first=True, permission="a")

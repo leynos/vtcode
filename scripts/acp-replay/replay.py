@@ -39,7 +39,13 @@ def process_sample(pid: int) -> dict:
     return result
 
 
-def validate_turn(updates: list[dict], first: bool) -> None:
+def validate_turn(
+    updates: list[dict],
+    first: bool,
+    *,
+    permission: str | None = None,
+    deny: bool = False,
+) -> None:
     """Require the exact fixture transcript regardless of text chunk boundaries."""
     text = []
     tools = []
@@ -53,17 +59,39 @@ def validate_turn(updates: list[dict], first: bool) -> None:
             tools.append(update)
     if "".join(text) != "Based on the tool results, here is the answer. ":
         raise RuntimeError("missing or corrupted fixture answer")
-    if not first and not tools:
+    if not first and not tools and permission is None:
         return
-    if not first or len(tools) != 3:
-        raise RuntimeError("unexpected fixture tool count")
-    call, progress, done = tools
+    if any(frame["sessionUpdate"] != "tool_call_update" for frame in tools[1:]):
+        raise RuntimeError("duplicate fixture tool call")
+    if not first or not permission or not tools:
+        raise RuntimeError("unexpected fixture tool count or missing permission")
+    call = tools[0]
     if not (
         call["sessionUpdate"] == "tool_call"
         and call["title"] == "List files"
         and call["rawInput"] == {}
-        and call["toolCallId"] == progress["toolCallId"] == done["toolCallId"]
-        and progress["status"] == "in_progress"
+        and all(frame["toolCallId"] == permission for frame in tools)
+    ):
+        raise RuntimeError("fixture permission does not match the listing")
+    if deny:
+        if (
+            len(tools) != 2
+            or tools[-1].get("status") != "failed"
+            or tools[-1].get("locations")
+            or tools[-1].get("rawOutput")
+            != {
+                "status": "error",
+                "tool": "list_files",
+                "message": "Tool execution cancelled: permission denied by the user",
+            }
+        ):
+            raise RuntimeError("invalid fixture denial")
+        return
+    if len(tools) != 3:
+        raise RuntimeError("unexpected fixture tool count")
+    _, progress, done = tools
+    if not (
+        progress["status"] == "in_progress"
         and done["status"] == "completed"
         and done["rawOutput"]["status"] == "success"
         and done["locations"] == [{"path": "fixture.txt"}]
@@ -74,12 +102,21 @@ def validate_turn(updates: list[dict], first: bool) -> None:
 class Client:
     """One outstanding request and a bounded stream of ordered notifications."""
 
-    def __init__(self, process: asyncio.subprocess.Process, output, start: int):
+    def __init__(
+        self,
+        process: asyncio.subprocess.Process,
+        output,
+        start: int,
+        *,
+        deny: bool = False,
+    ):
         """Track one process, its evidence stream and its request sequence."""
         self.process = process
         self.output = output
         self.start = start
         self.sequence = 0
+        self.deny = deny
+        self.permission = None
         self.updates = []
 
     def record(self, kind: str, **values) -> None:
@@ -95,13 +132,14 @@ class Client:
         await self.process.stdin.drain()
 
     async def fixture_permission(self, message: dict, session: str | None) -> None:
-        """Approve only the expected fixture listing for the active session."""
+        """Select a one-time response only for the expected fixture listing for the active session."""
         params = message.get("params", {})
         tool = params.get("toolCall", {})
+        decision = "reject_once" if self.deny else "allow_once"
         options = [
             option["optionId"]
             for option in params.get("options", [])
-            if option.get("kind") == "allow_once"
+            if option.get("kind") == decision
         ]
         if not (
             session
@@ -111,10 +149,18 @@ class Client:
             and tool.get("kind") == "search"
             and tool.get("status") == "pending"
             and tool.get("rawInput") == {}
+            and self.permission is None
+            and isinstance(tool.get("toolCallId"), str)
+            and tool["toolCallId"]
             and len(options) == 1
+            and isinstance(options[0], str)
+            and options[0]
+            and sum(item.get("optionId") == options[0] for item in params["options"])
+            == 1
         ):
             raise RuntimeError("unexpected client capability request")
-        self.record("fixture_listing", call=tool["toolCallId"])
+        self.permission = tool["toolCallId"]
+        self.record("fixture_listing", call=self.permission, decision=decision)
         await self.send(
             {
                 "id": message["id"],
@@ -127,6 +173,7 @@ class Client:
     ) -> dict:
         """Collect notifications until the matching reply or the event limit."""
         self.updates.clear()
+        self.permission = None
         self.sequence += 1
         request = self.sequence
         self.record("request", method=method, request=request)
@@ -196,7 +243,12 @@ class Client:
             if result.get("stopReason") != expected:
                 raise RuntimeError("ACP turn did not complete")
             if expected == "end_turn":
-                validate_turn(self.updates, first=turn == 0 or cancel)
+                validate_turn(
+                    self.updates,
+                    first=turn == 0 or cancel,
+                    permission=self.permission,
+                    deny=self.deny,
+                )
             for delay in (0, 1, 5, 30, 60) if idle and not turn else (0,):
                 await asyncio.sleep(max(0, completed + delay - time.monotonic()))
                 self.record(
@@ -244,7 +296,7 @@ async def run_agent(binary: Path, provider: Provider, output: Path, args):
             limit=1024 * 1024,
             start_new_session=True,
         )
-        client = Client(process, evidence, start)
+        client = Client(process, evidence, start, deny=args.deny)
         try:
             await client.exercise(workspace, args.idle, args.pause, args.cancel)
             process.stdin.close()
@@ -269,7 +321,11 @@ async def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--agents", type=int, choices=[1, 10, 50], default=1)
     parser.add_argument("--workers", type=int, choices=[1, 2])
-    parser.add_argument("--cancel", action="store_true")
+    scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument("--cancel", action="store_true")
+    scenario.add_argument(
+        "--deny", action="store_true", help="deny the fixture listing once"
+    )
     parser.add_argument("--idle", action="store_true")
     parser.add_argument("--pause", type=float, default=0)
     parser.add_argument(
