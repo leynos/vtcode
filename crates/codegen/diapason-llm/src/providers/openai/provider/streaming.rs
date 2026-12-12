@@ -107,7 +107,7 @@ impl OpenAIProvider {
 
         let status = response.status();
         let headers = response.headers().clone();
-        let error_text = crate::providers::common::read_provider_error_body(response).await;
+        let error_text = crate::providers::shared::usage::compatible_error_body(response).await;
 
         if let Some(fallback_model) = responses_model_fallback(context.model, status, &error_text) {
             return Ok(ResponsesStreamAttempt::RetryWithModel(fallback_model));
@@ -293,7 +293,7 @@ impl OpenAIProvider {
         if !response.status().is_success() {
             let status = response.status();
             let headers = response.headers().clone();
-            let error_text = crate::providers::common::read_provider_error_body(response).await;
+            let error_text = crate::providers::shared::usage::compatible_error_body(response).await;
 
             if is_rate_limit_error(status.as_u16(), &error_text) {
                 return Err(parse_api_error("OpenAI", status, &error_text));

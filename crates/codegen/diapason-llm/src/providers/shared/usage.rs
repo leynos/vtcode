@@ -32,20 +32,52 @@ fn openai_counts(value: &Value, cache: bool) -> Option<Tokens> {
         counts.cache_read = number(
             input_details
                 .and_then(|details| details.get("cached_tokens"))
+                .or_else(|| value.get("prompt_cache_read_tokens"))
                 .or_else(|| value.get("prompt_cache_hit_tokens"))
                 .or_else(|| value.get("cached_tokens")),
         )?;
-        counts.cache_write = number(input_details.and_then(|details| details.get("cache_write_tokens")))?;
+        counts.cache_write = number(
+            input_details
+                .and_then(|details| details.get("cache_write_tokens"))
+                .or_else(|| value.get("prompt_cache_write_tokens")),
+        )?;
     }
     Some(counts)
 }
 
 pub(crate) fn openai(value: &Value, cache: bool) {
-    if let Some(recorder) = usage_recorder()
-        && !value.is_null()
-    {
+    if let Some(recorder) = usage_recorder() {
+        record_openai(&recorder, value, cache);
+    }
+}
+
+pub(crate) fn record_openai(recorder: &UsageRecorder, value: &Value, cache: bool) {
+    if !value.is_null() {
         recorder.record(openai_counts(value, cache).map_or(UsageFrame::Invalid, UsageFrame::Snapshot));
     }
+}
+
+fn failed_counts(payload: &Value) -> Option<&Value> {
+    payload.get("usage").or_else(|| payload.get("response")?.get("usage"))
+}
+
+pub(crate) fn failed_response(payload: &Value) {
+    if let Some(value) = failed_counts(payload) {
+        openai(value, false);
+    }
+}
+
+/// Preserve the existing bounded error path. Error text never leaves this
+/// adapter and no additional response bytes are requested.
+pub(crate) async fn compatible_error_body(response: reqwest::Response) -> String {
+    let body = crate::providers::common::read_provider_error_body(response).await;
+    if let Some(recorder) = usage_recorder()
+        && let Ok(payload) = serde_json::from_str::<Value>(&body)
+        && let Some(value) = failed_counts(&payload)
+    {
+        record_openai(&recorder, value, false);
+    }
+    body
 }
 
 pub(crate) fn anthropic(value: &Value) {
@@ -100,6 +132,27 @@ mod tests {
     use super::*;
     use rstest::rstest;
     use serde_json::json;
+
+    #[rstest]
+    fn error_envelope_excludes_embedded_diagnostic_fields() {
+        let error = json!({"error":{"message":"untrusted","usage":{"input_tokens":999}}});
+        assert!(failed_counts(&error).is_none());
+        let event = json!({"type":"response.incomplete","response":{"usage":{"input_tokens":17}}});
+        let usage = failed_counts(&event).and_then(|u| openai_counts(u, false)).unwrap();
+        assert_eq!(usage.input, Some(17));
+        assert_eq!(usage.output, None);
+    }
+
+    #[rstest]
+    fn chat_cache_miss_is_not_a_write() {
+        let counts = openai_counts(
+            &json!({"prompt_tokens":30,"prompt_cache_read_tokens":10,"prompt_cache_miss_tokens":20}),
+            true,
+        )
+        .unwrap();
+        assert_eq!(counts.cache_read, Some(10));
+        assert_eq!(counts.cache_write, None);
+    }
 
     #[rstest]
     #[case(true, Some(3))]
