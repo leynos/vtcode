@@ -196,6 +196,8 @@ does not yet grant workspace files authority. See design §7; RFC 0001 §§4–5
     hash the retained bytes in relative path order.
   - [x] Resolve exact pins in bounded sets of retained snapshots, rejecting
     duplicate IDs, namespaces, cycles and competing replacement requests.
+  - [x] Discover Linux units beneath host-selected policy roots with explicit
+    workspace opt-in, owner binding and exact managed inventories.
   - Validate schema, declared files, path containment, symlinks, digests,
     duplicate IDs, namespace, parameters, and dependencies.
   - Success: unsafe paths, duplicate units, undeclared files, and unknown
