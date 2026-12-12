@@ -39,7 +39,7 @@ Do not edit by hand — regenerate after dependency changes.
 --------------------------------------------------------------------------------
 License Overview
 --------------------------------------------------------------------------------
-  Apache License 2.0 (570 crates) — SPDX: Apache-2.0
+  Apache License 2.0 (578 crates) — SPDX: Apache-2.0
   MIT License (231 crates) — SPDX: MIT
   ISC License (26 crates) — SPDX: ISC
   Unicode License v3 (19 crates) — SPDX: Unicode-3.0
@@ -383,6 +383,9 @@ Apache License 2.0 — SPDX: Apache-2.0
 --------------------------------------------------------------------------------
 Apache License 2.0 — SPDX: Apache-2.0
 --------------------------------------------------------------------------------
+  bytebudget 0.0.1-rc.1
+    Source: https://github.com/zsumz/bytebudget
+    License: Apache-2.0
   ciborium-io 0.2.2
     Source: https://github.com/enarx/ciborium
     License: Apache-2.0
@@ -395,6 +398,9 @@ Apache License 2.0 — SPDX: Apache-2.0
   imgref 1.12.2
     Source: https://github.com/kornelski/imgref
     License: CC0-1.0 OR Apache-2.0
+  opentelemetry-proto 0.32.0
+    Source: https://github.com/open-telemetry/opentelemetry-rust/tree/main/opentelemetry-proto
+    License: Apache-2.0
   rustls-platform-verifier 0.7.0
     Source: https://github.com/rustls/rustls-platform-verifier
     License: MIT OR Apache-2.0
@@ -1127,6 +1133,12 @@ Apache License 2.0 — SPDX: Apache-2.0
   proptest 1.11.0
     Source: https://github.com/proptest-rs/proptest
     License: MIT OR Apache-2.0
+  prost-derive 0.14.6
+    Source: https://github.com/tokio-rs/prost
+    License: Apache-2.0
+  prost 0.14.6
+    Source: https://github.com/tokio-rs/prost
+    License: Apache-2.0
   rayon-core 1.13.0
     Source: https://github.com/rayon-rs/rayon
     License: MIT OR Apache-2.0
@@ -1574,6 +1586,8 @@ Apache License 2.0 — SPDX: Apache-2.0
   diapason-macros 0.156.1
     Source: https://github.com/leynos/vtcode
     License: MIT OR Apache-2.0
+  diapason-telemetry 0.156.1
+    License: MIT OR Apache-2.0
   diapason-utility-tool-specs 0.156.1
     Source: https://github.com/leynos/vtcode
     License: MIT OR Apache-2.0
@@ -1724,6 +1738,12 @@ Apache License 2.0 — SPDX: Apache-2.0
   objc2-io-kit 0.3.2
     Source: https://github.com/madsmtm/objc2
     License: Zlib OR Apache-2.0 OR MIT
+  opentelemetry 0.32.0
+    Source: https://github.com/open-telemetry/opentelemetry-rust/tree/main/opentelemetry
+    License: Apache-2.0
+  opentelemetry_sdk 0.32.1
+    Source: https://github.com/open-telemetry/opentelemetry-rust/tree/main/opentelemetry-sdk
+    License: Apache-2.0
   paste 1.0.15
     Source: https://github.com/dtolnay/paste
     License: MIT OR Apache-2.0
@@ -1750,6 +1770,9 @@ Apache License 2.0 — SPDX: Apache-2.0
     License: Apache-2.0 OR MIT
   pin-project 1.1.13
     Source: https://github.com/taiki-e/pin-project
+    License: Apache-2.0 OR MIT
+  portable-atomic 1.14.0
+    Source: https://github.com/taiki-e/portable-atomic
     License: Apache-2.0 OR MIT
   prettyplease 0.2.37
     Source: https://github.com/dtolnay/prettyplease
