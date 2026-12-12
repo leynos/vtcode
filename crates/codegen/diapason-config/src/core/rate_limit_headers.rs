@@ -1,5 +1,6 @@
 //! Provider-specific mappings from response headers to rate-limit metadata.
 
+use diapason_commons::llm::RateLimitResetDimension;
 use serde::{Deserialize, Serialize};
 
 macro_rules! rate_limit_header_fields {
@@ -39,23 +40,33 @@ macro_rules! define_rate_limit_header_config {
                 #[serde(default, skip_serializing_if = "Option::is_none")]
                 pub $field: Option<String>,
             )+
+            /// Quota window identified by `reset_after_seconds`; omit for a general retry interval.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub reset_dimension: Option<RateLimitResetDimension>,
         }
 
         impl Default for RateLimitHeaderConfig {
             fn default() -> Self {
                 Self {
                     $($field: $default,)+
+                    reset_dimension: None,
                 }
             }
         }
 
         impl RateLimitHeaderConfig {
             pub(super) fn fill_missing_from(&mut self, defaults: &Self) {
+                let reset_header_matches_default = self.reset_after_seconds.as_deref().is_none_or(|header| {
+                    defaults.reset_after_seconds.as_deref().is_some_and(|default| header.eq_ignore_ascii_case(default))
+                });
                 $(
                     if self.$field.is_none() {
                         self.$field.clone_from(&defaults.$field);
                     }
                 )+
+                if self.reset_dimension.is_none() && reset_header_matches_default {
+                    self.reset_dimension = defaults.reset_dimension;
+                }
             }
 
             pub(super) fn validate(&self, provider_name: &str) -> Result<(), String> {
@@ -99,6 +110,7 @@ impl RateLimitHeaderConfig {
             tokens_limit_per_second: Some("x-tokenlimit-limit".to_string()),
             tokens_remaining_per_second: Some("x-tokenlimit-remaining".to_string()),
             reset_after_seconds: Some("x-ratelimit-reset".to_string()),
+            reset_dimension: Some(RateLimitResetDimension::RequestsPerSecond),
             ..Self::default()
         }
     }

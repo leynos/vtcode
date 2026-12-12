@@ -158,7 +158,7 @@ async fn generate_buffered_response(
     retry_observed_at: &RetryObservationClock<'_>,
 ) -> Result<BufferedGenerationOutcome, SdkError> {
     let request = prepare_buffered_request(turn).await?;
-    let notice_sink = RateLimitNoticeSink::new(&turn.agent, &turn.args.session_id);
+    let notice_sink = RateLimitNoticeSink::new(&turn.agent, &turn.args.session_id, &turn.session_model);
     let retry_request =
         RetryRequest::new(turn.provider.as_ref(), request, &turn.provider_runtime, &turn.session.cancellation)
             .with_failure_sink(&notice_sink);

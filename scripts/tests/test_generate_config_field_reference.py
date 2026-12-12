@@ -396,3 +396,10 @@ if __name__ == "__main__":
         if name.startswith("test_") and callable(test):
             test()
     print("all tests passed")
+
+
+def test_relative_home_preserves_ordinary_defaults() -> None:
+    """Only absolute paths below the supplied home are normalized."""
+    assert json.loads(generator.format_default("inline", home_dir=".")) == "inline"
+    absolute = str(Path.cwd() / ".state")
+    assert json.loads(generator.format_default(absolute, home_dir=".")) == "$HOME/.state"

@@ -311,3 +311,15 @@ fn exhausted_budget_never_schedules_a_delay() {
     assert_eq!(exhausted.delay, None);
     assert_eq!(exhausted.retry_after, Some(Duration::from_secs(120)));
 }
+
+#[test]
+fn overflowing_provider_deadline_stops_automatic_retry() {
+    let decision = RetryPolicy::default().decision_for_category(
+        ErrorCategory::RateLimit,
+        AttemptIndex::INITIAL,
+        Some(Duration::MAX),
+    );
+    assert!(!decision.retryable);
+    assert_eq!(decision.delay, None);
+    assert_eq!(decision.retry_after, Some(Duration::MAX));
+}

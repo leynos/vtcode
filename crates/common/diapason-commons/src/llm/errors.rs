@@ -5,6 +5,17 @@ use std::fmt;
 
 use crate::sanitizer::sanitize_provider_diagnostic;
 
+/// Quota window to which a provider reset interval applies.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RateLimitResetDimension {
+    RequestsPerMinute,
+    TokensPerMinute,
+    RequestsPerSecond,
+    TokensPerSecond,
+}
+
 /// Typed, provider-neutral quota metadata captured from response headers.
 ///
 /// Field names include their units so callers cannot accidentally treat a
@@ -29,6 +40,8 @@ pub struct RateLimitMetadata {
     pub cached_prompt_tokens: Option<u64>,
     /// Provider-suggested reset interval, rounded up to whole milliseconds.
     pub reset_after_millis: Option<u64>,
+    /// Quota window established for the reset interval; absent for retry hints.
+    pub reset_dimension: Option<RateLimitResetDimension>,
 }
 
 impl RateLimitMetadata {

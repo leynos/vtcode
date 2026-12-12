@@ -418,6 +418,23 @@ impl OpenAIProvider {
                                 let response = self.parse_openai_responses_response(openai_response, model.clone())?;
                                 return Ok(response);
                             }
+                            let status = retry_response.status();
+                            let headers = retry_response.headers().clone();
+                            let body = crate::providers::common::read_provider_error_body(retry_response).await;
+                            let terminal = ProviderFailure::new(status, &body, &headers);
+                            if is_rate_limit_error(status.as_u16(), &body) {
+                                return Err(self.rate_limit_error(terminal));
+                            }
+                            let message = format_openai_error(
+                                status,
+                                &body,
+                                &headers,
+                                "Responses API error",
+                                Some(&retry_client_request_id),
+                            );
+                            return Err(
+                                self.provider_error(error_display::format_llm_error("OpenAI", &message), terminal)
+                            );
                         }
                     }
                     let formatted_error = error_display::format_llm_error(

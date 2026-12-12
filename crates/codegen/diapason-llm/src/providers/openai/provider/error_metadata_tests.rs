@@ -324,3 +324,33 @@ async fn chat_rate_limit_errors_keep_mapped_quota_metadata() {
     };
     assert_rate_limit_metadata(&stream_error, "req_chat_rate_limited");
 }
+
+#[tokio::test]
+async fn model_fallback_reports_terminal_rate_limit() {
+    let server = MockServer::start().await;
+    let model = models::openai::GPT_5_MINI;
+    let provider = test_provider(&server.uri(), model);
+    Mock::given(method("POST"))
+        .and(path("/responses"))
+        .and(wiremock::matchers::body_partial_json(serde_json::json!({"model":model})))
+        .respond_with(ResponseTemplate::new(404).set_body_string("model_not_found"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/responses"))
+        .and(wiremock::matchers::body_partial_json(serde_json::json!({"model":models::openai::GPT_5})))
+        .respond_with(rate_limited_template().insert_header("x-request-id", "req_model_fallback"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let error = provider
+        .generate(provider::LLMRequest {
+            messages: vec![provider::Message::user("Hello".to_string())].into(),
+            model: model.to_string(),
+            ..Default::default()
+        })
+        .await
+        .expect_err("model fallback must report its own quota failure");
+    assert_rate_limit_metadata(&error, "req_model_fallback");
+}

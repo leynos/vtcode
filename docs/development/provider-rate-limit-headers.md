@@ -47,6 +47,7 @@ requests_remaining_per_second = "x-ratelimit-remaining"
 tokens_limit_per_second = "x-tokenlimit-limit"
 tokens_remaining_per_second = "x-tokenlimit-remaining"
 reset_after_seconds = "x-ratelimit-reset"
+reset_dimension = "requests_per_second"
 ```
 
 Together's reset header is a suggested interval in seconds, not a Unix

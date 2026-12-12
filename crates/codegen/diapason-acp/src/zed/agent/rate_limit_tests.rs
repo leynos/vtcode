@@ -257,6 +257,7 @@ async fn run_fixed_epoch_client(client_channel: Channel, client: FixedEpochClien
                 .publish_rate_limit_notice_at(ObservedRateLimitNotice {
                     session_id: &session.session_id,
                     provider: PROVIDER,
+                    model: "captured-model",
                     error: &error,
                     retry_delay: None,
                     observed_at: UNIX_EPOCH + StdDuration::from_secs(FIXED_OBSERVED_EPOCH_SECONDS),
@@ -331,4 +332,6 @@ async fn fixed_epoch_rate_limit_snapshot_uses_transport_observation() {
     let snapshots = rate_limit_snapshots(&notifications);
     assert_eq!(snapshots.len(), 1, "the fixed-epoch error should publish one Lody snapshot");
     assert_eq!(snapshots[0]["fetchedAtEpochSeconds"], FIXED_OBSERVED_EPOCH_SECONDS);
+    assert_eq!(snapshots[0]["rateLimits"][0]["scope"]["modelId"], "captured-model");
+    assert_eq!(snapshots[0]["rateLimits"][0]["limitId"], "wire-test:captured-model:requests-minute");
 }

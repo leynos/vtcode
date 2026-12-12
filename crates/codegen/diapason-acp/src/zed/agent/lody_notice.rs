@@ -20,6 +20,7 @@ const NOTICE_OPERATION: &str = "rate_limit_notice";
 pub(super) struct RateLimitNotice<'a> {
     pub(super) session_id: &'a acp::SessionId,
     pub(super) provider: &'a str,
+    pub(super) model: &'a str,
     pub(super) error: &'a LLMError,
     pub(super) retry_delay: Option<Duration>,
     pub(super) observed_at: SystemTime,
@@ -31,6 +32,7 @@ pub(super) struct RateLimitNotice<'a> {
 pub(super) struct ObservedRateLimitNotice<'a> {
     pub(super) session_id: &'a acp::SessionId,
     pub(super) provider: &'a str,
+    pub(super) model: &'a str,
     pub(super) error: &'a LLMError,
     pub(super) retry_delay: Option<Duration>,
     pub(super) observed_at: SystemTime,
@@ -47,6 +49,7 @@ impl ZedAgent {
         &self,
         session_id: &acp::SessionId,
         provider: &str,
+        model: &str,
         error: &LLMError,
         retry_delay: Option<Duration>,
     ) {
@@ -55,6 +58,7 @@ impl ZedAgent {
         self.publish_rate_limit_notice_at(ObservedRateLimitNotice {
             session_id,
             provider,
+            model,
             error,
             retry_delay,
             observed_at: SystemTime::now(),
@@ -66,6 +70,7 @@ impl ZedAgent {
         let ObservedRateLimitNotice {
             session_id,
             provider,
+            model,
             error,
             retry_delay,
             observed_at,
@@ -73,6 +78,7 @@ impl ZedAgent {
         self.publish_rate_limit_notice_with_context(RateLimitNotice {
             session_id,
             provider,
+            model,
             error,
             retry_delay,
             observed_at,
@@ -86,6 +92,7 @@ impl ZedAgent {
         let RateLimitNotice {
             session_id,
             provider,
+            model,
             error,
             retry_delay,
             observed_at,
@@ -100,6 +107,7 @@ impl ZedAgent {
             self.publish_lody_rate_limits_at(super::lody_rate_limits::LodyRateLimitObservation {
                 session_id,
                 provider,
+                model,
                 limits,
                 observed_epoch_seconds,
                 metric_sink,

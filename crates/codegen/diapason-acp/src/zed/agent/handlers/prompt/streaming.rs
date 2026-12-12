@@ -182,6 +182,7 @@ async fn handle_streaming_attempt(request: StreamHandleRequest<'_>) -> Result<St
                 .publish_rate_limit_notice_with_context(RateLimitNotice {
                     session_id: &turn.args.session_id,
                     provider: &turn.provider_key,
+                    model: &turn.session_model,
                     error: &error,
                     retry_delay: Some(delay),
                     observed_at,
@@ -196,6 +197,7 @@ async fn handle_streaming_attempt(request: StreamHandleRequest<'_>) -> Result<St
                 .publish_rate_limit_notice_with_context(RateLimitNotice {
                     session_id: &turn.args.session_id,
                     provider: &turn.provider_key,
+                    model: &turn.session_model,
                     error: &error,
                     retry_delay: None,
                     observed_at,

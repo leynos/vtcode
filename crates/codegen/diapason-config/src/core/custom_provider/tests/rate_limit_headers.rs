@@ -1,5 +1,6 @@
 //! Defaults, overrides, and validation for provider quota headers.
 use crate::core::custom_provider::{CustomProviderConfig, RateLimitHeaderConfig};
+use diapason_commons::llm::RateLimitResetDimension;
 
 #[test]
 fn explicit_header_mapping_wins_over_provider_defaults() {
@@ -15,6 +16,23 @@ fn explicit_header_mapping_wins_over_provider_defaults() {
     let headers = config.effective_rate_limit_headers();
     assert_eq!(headers.tokens_limit_per_second.as_deref(), Some("x-proxy-token-limit"));
     assert_eq!(headers.reset_after_seconds.as_deref(), Some("x-ratelimit-reset"));
+    assert_eq!(headers.reset_dimension, Some(RateLimitResetDimension::RequestsPerSecond));
+}
+
+#[test]
+fn overriding_together_reset_header_does_not_inherit_request_provenance() {
+    let config = CustomProviderConfig {
+        name: "together-proxy".to_string(),
+        rate_limit_headers: Some(RateLimitHeaderConfig {
+            reset_after_seconds: Some("x-proxy-token-reset".to_string()),
+            ..RateLimitHeaderConfig::default()
+        }),
+        ..CustomProviderConfig::default()
+    };
+
+    let headers = config.effective_rate_limit_headers();
+    assert_eq!(headers.reset_after_seconds.as_deref(), Some("x-proxy-token-reset"));
+    assert_eq!(headers.reset_dimension, None);
 }
 
 /// Assert an omitted mapping reads the provider's own documented headers.

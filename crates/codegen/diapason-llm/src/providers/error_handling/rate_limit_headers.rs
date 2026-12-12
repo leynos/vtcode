@@ -28,6 +28,7 @@ fn extract_rate_limit_metadata(
     headers: &HeaderMap,
     header_config: &RateLimitHeaderConfig,
 ) -> Option<RateLimitMetadata> {
+    let reset_after_millis = extract_reset_after_millis(headers, &header_config.reset_after_seconds);
     let metadata = RateLimitMetadata {
         requests_limit_per_minute: extract_u64_header(headers, &header_config.requests_limit_per_minute),
         requests_remaining_per_minute: extract_u64_header(headers, &header_config.requests_remaining_per_minute),
@@ -48,7 +49,8 @@ fn extract_rate_limit_metadata(
         ),
         prompt_tokens: extract_u64_header(headers, &header_config.prompt_tokens),
         cached_prompt_tokens: extract_u64_header(headers, &header_config.cached_prompt_tokens),
-        reset_after_millis: extract_reset_after_millis(headers, &header_config.reset_after_seconds),
+        reset_after_millis,
+        reset_dimension: reset_after_millis.and(header_config.reset_dimension),
     };
 
     (!metadata.is_empty()).then_some(metadata)
@@ -105,6 +107,7 @@ fn parse_fractional_millis(fraction: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use diapason_commons::llm::RateLimitResetDimension;
     use proptest::prelude::*;
 
     #[test]
@@ -154,6 +157,21 @@ mod tests {
         let rate_limit = metadata.rate_limit.expect("Together metadata");
         assert_eq!(rate_limit.tokens_limit_per_second, Some(2_000));
         assert_eq!(rate_limit.reset_after_millis, Some(1));
+        assert_eq!(rate_limit.reset_dimension, Some(RateLimitResetDimension::RequestsPerSecond));
+    }
+
+    #[test]
+    fn custom_reset_interval_has_no_quota_dimension_without_mapping() {
+        let config = RateLimitHeaderConfig {
+            reset_after_seconds: Some("x-corp-reset".to_string()),
+            ..RateLimitHeaderConfig::default()
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert("x-corp-reset", "2".parse().expect("numeric reset"));
+
+        let metadata = extract_rate_limit_metadata(&headers, &config).expect("retry interval metadata");
+        assert_eq!(metadata.reset_after_millis, Some(2_000));
+        assert_eq!(metadata.reset_dimension, None);
     }
 
     proptest! {
