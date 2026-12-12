@@ -33,6 +33,19 @@ inert presentation settings. Reject explicit renderer activation and keep
 unknown-key validation. Preserve ordinary MCP and provider WebSockets in both
 WebMCP feature states.
 
+## Reading failed exec attempts
+
+For a provider failure during a single-agent `exec --json` attempt, expect
+`turn.failed` followed by `thread.completed` with `outcome_code` set to
+`error`. The process returns a failure status when retries are exhausted. Read
+diagnostics from stderr. The event carries a fixed failure message because the
+provider can return arbitrary response text.
+
+The [pipe check](../../scripts/acp-replay/README.md#one-shot-telemetry-check)
+compares stdout with the explicit `--events` file and the persisted session. A
+manifest status of `completed` means the session closed. Use the outcome code
+to determine success.
+
 ## Ownership before deletion
 
 - The binary owns startup, panic reporting, logging and progress. Move
