@@ -114,6 +114,41 @@ mod tests {
     use rstest::rstest;
     use serde_json::json;
 
+    proptest::proptest! {
+        #[test]
+        fn read_reduction_preserves_content_and_continuation(
+            lines in proptest::prop_oneof![0usize..=4096, 1999usize..=2001],
+            offset in 0u32..=u32::MAX,
+            limit in 1u16..=u16::MAX,
+            has_more in proptest::bool::ANY,
+            capped in proptest::bool::ANY,
+            truncated in proptest::bool::ANY,
+            line in "[a-z]{0,40}",
+            line_truncated in proptest::bool::ANY,
+            reason in "[a-z_]{1,24}",
+            kind in "[a-z]{1,16}",
+            encoding in "[a-z0-9-]{1,16}",
+            hash in "[0-9a-f]{64}",
+        ) {
+            let mut result = json!({
+                "success": true, "path": "read.txt", "content": format!("{line}\n").repeat(lines),
+                "is_truncated": truncated, "line_truncated": line_truncated, "truncation_reason": reason,
+                "offset": offset, "limit": limit, "has_more": has_more,
+                "capped_by_limit": capped, "truncated": truncated,
+                "content_kind": kind, "encoding": encoding, "content_hash": hash,
+            });
+            if has_more {
+                result["next_read_args"] = json!({
+                    "path": "read.txt", "offset": u64::from(offset) + lines as u64, "limit": limit,
+                });
+            }
+            let reduced = reduce_tool_result(tools::READ_FILE, result.clone());
+            proptest::prop_assert_eq!(reduced.get("content_hash"), result.get("content_hash"));
+            proptest::prop_assert_eq!(reduced.get("next_read_args"), result.get("next_read_args"));
+            proptest::prop_assert_eq!(reduced, result);
+        }
+    }
+
     #[rstest]
     #[case::already_partial(json!({
         "has_more": true,

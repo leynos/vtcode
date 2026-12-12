@@ -27,27 +27,7 @@ async fn read_result_contract_reaches_runner_history(
     } else {
         "alpha\nbeta\ngamma\n".to_string()
     };
-    fs::write(temp.path().join("note.txt"), &content).expect("workspace file");
-    let mut runner = Box::pin(make_runner(&temp, DiapasonConfig::default(), "thread-read-contract")).await;
-    runner.enable_full_auto(&[tools::READ_FILE.to_string()]).await;
-
-    let original = runner
-        .execute_tool_internal(tools::READ_FILE, &args)
-        .await
-        .expect("read result before reduction");
-    let expected_hash = format!("sha256:{}", diapason_commons::utils::calculate_sha256(content.as_bytes()));
-    assert_eq!(original["content_hash"], expected_hash);
-
-    let mut runtime =
-        AgentRuntime::new(AgentSessionState::new("session-read-contract".to_string(), 16, 4, 128_000), None, None);
-    super::super::tool_exec::record_internal_read(&runner, &mut runtime, &args, original.clone());
-    let history = runtime.state.messages.last().expect("tool result in history").content.as_text();
-    let retained: serde_json::Value = serde_json::from_str(&history).expect("structured read result");
-
-    assert_eq!(retained, original, "reduction must preserve the complete read contract");
-    assert_eq!(retained["content_hash"], expected_hash);
-    assert_eq!(retained["content_kind"], "text");
-    assert_eq!(retained["encoding"], "utf8");
+    let retained = assert_read_window(&temp, &args, &content).await;
     if args.get("offset_lines").is_some() {
         assert_eq!(retained["truncated"], true);
         assert_eq!(retained["is_truncated"], true);
@@ -60,6 +40,61 @@ async fn read_result_contract_reaches_runner_history(
     if large_file {
         assert_eq!(retained["capped_by_limit"], args.get("limit").is_some());
         assert!(!retained["content"].as_str().expect("read content").is_empty());
+    }
+}
+
+async fn assert_read_window(temp: &TempDir, args: &serde_json::Value, content: &str) -> serde_json::Value {
+    fs::write(temp.path().join("note.txt"), content).expect("workspace file");
+    let mut runner = Box::pin(make_runner(temp, DiapasonConfig::default(), "thread-read-contract")).await;
+    runner.enable_full_auto(&[tools::READ_FILE.to_string()]).await;
+
+    let original = runner
+        .execute_tool_internal(tools::READ_FILE, args)
+        .await
+        .expect("read result before reduction");
+    let expected_hash = format!("sha256:{}", diapason_commons::utils::calculate_sha256(content.as_bytes()));
+    assert_eq!(original["content_hash"], expected_hash);
+
+    let mut runtime =
+        AgentRuntime::new(AgentSessionState::new("session-read-contract".to_string(), 16, 4, 128_000), None, None);
+    super::super::tool_exec::record_internal_read(&runner, &mut runtime, args, original.clone());
+    let history = runtime.state.messages.last().expect("tool result in history").content.as_text();
+    let retained: serde_json::Value = serde_json::from_str(&history).expect("structured read result");
+
+    assert_eq!(retained, original, "reduction must preserve the complete read contract");
+    assert_eq!(retained["content_hash"], expected_hash);
+    assert_eq!(retained["content_kind"], "text");
+    assert_eq!(retained["encoding"], "utf8");
+    if retained["has_more"] == true {
+        assert!(retained["next_read_args"].is_object());
+    }
+    retained
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(12))]
+    #[test]
+    fn read_result_preserves_generated_windows(
+        lines in 2usize..=5_000,
+        start in 0usize..5_000,
+        size in 1usize..=2_100,
+        by_line in proptest::bool::ANY,
+    ) {
+        let offset = start % lines;
+        let args = if by_line {
+            json!({"path": "note.txt", "offset_lines": offset, "page_size_lines": size})
+        } else {
+            json!({"path": "note.txt", "offset": offset + 1, "limit": size})
+        };
+        let temp = TempDir::new().expect("tempdir");
+        let content = "sample line\n".repeat(lines);
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("test runtime");
+        let retained = runtime.block_on(Box::pin(assert_read_window(&temp, &args, &content)));
+        // The reader emits continuation hints at the absolute cap.
+        let cap = crate::tools::read_limits::absolute_line_cap();
+        if !by_line && size >= cap && offset + cap < lines {
+            proptest::prop_assert_eq!(&retained["has_more"], &json!(true));
+        }
     }
 }
 
