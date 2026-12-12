@@ -246,10 +246,16 @@ in-memory and keyed by tool identity (shell keys include command/scope); it can
 retain session grants and denials. The separate `ApprovalRecorder` stores
 approval-pattern history and supplies counts to risk context. Its
 `should_auto_approve` method has no production caller in the inspected source
-search, so it is not listed as an active grant authority. Sources:
-[tool_policy.rs](../../crates/codegen/diapason-core/src/tool_policy.rs#L447), [permission_cache.rs](../../crates/codegen/diapason-core/src/acp/permission_cache.rs#L120), [approval_recorder.rs](../../crates/codegen/diapason-core/src/tools/registry/approval_recorder.rs#L113),
-and
-[tool_routing/mod.rs](../../src/agent/runloop/unified/tool_routing/mod.rs#L1193).
+search, so it is not listed as an active grant authority.
+
+The relevant sources are the [tool policy][policy-cache],
+[permission cache][permission-cache], [approval history][approval-history] and
+[tool routing][tool-routing].
+
+[policy-cache]: ../../crates/codegen/diapason-core/src/tool_policy.rs#L447
+[permission-cache]: ../../crates/codegen/diapason-core/src/acp/permission_cache.rs#L120
+[approval-history]: ../../crates/codegen/diapason-core/src/tools/registry/approval_recorder.rs#L113
+[tool-routing]: ../../src/agent/runloop/unified/tool_routing/mod.rs#L1193
 
 `CommandTool::prepare_invocation` and its `UnifiedCommandEvaluator` are
 compatibility/test helpers explicitly marked dead outside tests; the old
