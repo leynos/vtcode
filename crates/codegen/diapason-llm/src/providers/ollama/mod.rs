@@ -30,7 +30,7 @@ pub(crate) mod url;
 
 pub(crate) use client::OllamaClient;
 pub(crate) use parser::pull_events_from_value;
-pub(crate) use pull::{CliPullProgressReporter, OllamaPullEvent, OllamaPullProgressReporter, TuiPullProgressReporter};
+pub(crate) use pull::{CliPullProgressReporter, OllamaPullEvent, OllamaPullProgressReporter};
 pub(crate) use url::{base_url_to_host_root, is_openai_compatible_base_url};
 
 use super::common::{

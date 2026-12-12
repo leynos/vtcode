@@ -2364,7 +2364,6 @@ dependencies = [
  "parking_lot",
  "portable-pty",
  "proptest",
- "ratatui",
  "regex",
  "reqwest 0.12.28",
  "rig-core",
