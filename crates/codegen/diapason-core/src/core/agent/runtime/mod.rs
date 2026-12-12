@@ -943,9 +943,8 @@ impl AgentRuntime {
         let mut turn_recorded = false;
         self.state.record_turn(&start_time, &mut turn_recorded);
 
-        if final_usage.prompt_tokens > 0 || final_usage.completion_tokens > 0 {
-            self.state.stats.merge_usage(&final_usage);
-        }
+        // A cache hit can account for the entire input on exclusive-input backends.
+        self.state.stats.merge_usage(&final_usage);
 
         aggregated_tool_calls = aggregated_tool_calls.filter(|calls| !calls.is_empty());
 

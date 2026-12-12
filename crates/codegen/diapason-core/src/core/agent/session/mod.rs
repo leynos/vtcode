@@ -121,11 +121,17 @@ pub struct SessionStats {
     /// empty string is treated as a non-exclusive-input provider, which
     /// preserves existing behaviour for callers that never set it.
     pub provider_name: String,
+    /// Resolved wire semantics for a configured provider and model, including custom aliases.
+    pub exclusive_input: Option<bool>,
 }
 
 impl SessionStats {
     pub fn merge_usage(&mut self, usage: &crate::llm::provider::Usage) {
-        self.total_usage.add(&crate::normalized_turn_usage(&self.provider_name, usage));
+        let normalized = match self.exclusive_input {
+            Some(exclusive) => crate::llm::usage_cost::normalized_turn_usage_with_input_semantics(exclusive, usage),
+            None => crate::normalized_turn_usage(&self.provider_name, usage),
+        };
+        self.total_usage.add(&normalized);
     }
 }
 
@@ -615,6 +621,30 @@ const WARNINGS_ELIDED_MARKER: &str = "[Additional unique warnings elided — ses
 
 #[cfg(test)]
 mod tests {
+    #[rstest::rstest]
+    #[case("acme", Some(true), 12)]
+    #[case("anthropic", Some(false), 0)]
+    #[case("anthropic", None, 12)]
+    fn merge_usage_respects_resolved_cache_semantics(
+        #[case] provider: &str,
+        #[case] exclusive_input: Option<bool>,
+        #[case] expected_input: u64,
+    ) {
+        let mut stats = super::SessionStats {
+            provider_name: provider.to_owned(),
+            exclusive_input,
+            ..Default::default()
+        };
+        stats.merge_usage(&crate::llm::provider::Usage {
+            cache_read_tokens: Some(10),
+            cache_creation_tokens: Some(2),
+            ..Default::default()
+        });
+        assert_eq!(stats.total_usage.input_tokens, expected_input);
+        assert_eq!(stats.total_usage.cached_input_tokens, 10);
+        assert_eq!(stats.total_usage.cache_creation_tokens, 2);
+    }
+
     use super::AgentSessionState;
     use crate::config::types::ReasoningEffortLevel;
     use crate::llm::provider::Message;
