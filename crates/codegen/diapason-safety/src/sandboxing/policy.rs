@@ -282,7 +282,7 @@ fn diapason_sensitive_paths(environment: &[(&str, &str)]) -> anyhow::Result<Vec<
     Ok(paths)
 }
 
-const PROTECTED_WRITABLE_ROOT_DIR_NAMES: &[&str] = &[".git", ".diapason", ".codex", ".agents"];
+pub(crate) const PROTECTED_WRITABLE_ROOT_DIR_NAMES: &[&str] = &[".git", ".diapason", ".codex", ".agents"];
 
 fn protected_writable_root_sensitive_paths(writable_roots: &[WritableRoot]) -> Vec<SensitivePath> {
     protected_writable_root_sensitive_paths_with_workspace_dir(writable_roots, &workspace_dir_name())
