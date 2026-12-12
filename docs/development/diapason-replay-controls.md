@@ -6,13 +6,13 @@ This is the preregistration for deciding trials. Earlier debug runs exercise
 correctness only. Release evidence remains outstanding. Do not mix runs from
 before and after changes to the feature graph or runtime.
 
-Use the shared build queue and cache. Start from `301628210` on
+Use the shared build queue and cache. Start from `f22c10ede` on
 `x86_64-unknown-linux-gnu` with Rust 1.93.0. Pin the following SHA-256 digests.
 
 - The lockfile at that revision has digest
   `a6134eb9c1337040024bf6212c7f7c3ccdb2a4f3d9b8cd44c397bb2148fa875a`.
-- The fixture archive from `git archive 301628210 scripts/acp-replay` has digest
-  `c6bc13e8a12929a082bd6de857a19ba688bf07c9d7819e5e5c945656b5849b18`.
+- The fixture archive from `git archive f22c10ede scripts/acp-replay` has digest
+  `d2ed66889ffd3cca79c5115889bdf0748a7143456817d5f1a3321b5753ad7ab6`.
 
 Use the GNU release job's
 `--locked --profile release-fast --target
@@ -37,8 +37,8 @@ investigation and implementation, whichever binds first.
 
 Start at one process, then ten, then fifty. Use five fresh pairs per density in
 alternating order, starting with the control. Compare default Tokio workers
-with one and two
-workers independently using the same allocator. Fix the deployed worker budget
+with one and two workers independently using the same allocator.
+Fix the deployed worker budget
 for allocator runs. Report paired medians and p95 values, absolute differences
 and uncertainty at the run level. Require identical semantic traces, approvals,
 durable records, cancellation and recovery. A scheduler change needs a
