@@ -95,6 +95,12 @@ pub trait ToolAdmission: Send + Sync {
 
     /// Validate and prepare one invocation; no tool runs at this step.
     fn admit_public(&self, name: &str, args: &Value) -> Result<Self::Admitted>;
+
+    /// Bind a call to its protocol identity. Stateless fakes can use the
+    /// ordinary path when their admitted value carries no identity.
+    fn admit_public_with_id(&self, name: &str, args: &Value, _id: &str) -> Result<Self::Admitted> {
+        self.admit_public(name, args)
+    }
 }
 
 /// Execute an already admitted invocation and return its transport outcome.
@@ -130,6 +136,10 @@ impl ToolAdmission for ToolRegistry {
 
     fn admit_public(&self, name: &str, args: &Value) -> Result<Self::Admitted> {
         self.admit_public_tool_call(name, args)
+    }
+
+    fn admit_public_with_id(&self, name: &str, args: &Value, id: &str) -> Result<Self::Admitted> {
+        self.admit_public_tool_call_with_id(name, args, Some(id))
     }
 }
 

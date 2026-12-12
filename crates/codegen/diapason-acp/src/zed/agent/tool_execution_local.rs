@@ -61,7 +61,7 @@ pub(super) trait LocalExecutor: Send + Sync {
 #[async_trait::async_trait]
 impl<T: ToolExecutor> LocalExecutor for T {
     async fn execute_local(&self, invocation: LocalToolInvocation<'_>) -> Result<ToolExecutionOutcome> {
-        let prepared = self.admit_public(invocation.tool_name, invocation.args)?;
+        let prepared = self.admit_public_with_id(invocation.tool_name, invocation.args, invocation.call_id)?;
         let policy = ExecutionPolicySnapshot::default().with_invocation_id(Some(invocation.call_id.to_string()));
         Ok(self.execute_admitted(&prepared, policy).await)
     }
