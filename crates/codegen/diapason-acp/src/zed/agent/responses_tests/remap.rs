@@ -184,6 +184,11 @@ async fn friendli_function_id_mismatch_is_strict_by_default_and_never_executes()
         "strict mismatch must not execute or persist a tool result"
     );
     assert_private_failure(&run, "completed response omitted a streamed tool call");
+    let visible = visible_text(&run.notifications);
+    assert!(visible.contains("A streamed Responses tool call did not match a completed call."));
+    assert!(visible.contains("responses_allow_function_call_id_remap"));
+    assert!(!visible.contains("call_8b72964ed25d90d0"));
+    assert!(!visible.contains("chatcmpl-tool-aec11d97912311ee"));
 }
 
 fn assert_private_failure(run: &AcpRun, diagnostic: &str) {
@@ -194,10 +199,9 @@ fn assert_private_failure(run: &AcpRun, diagnostic: &str) {
     assert!(visible.contains(category));
     assert!(!visible.contains(diagnostic));
     assert!(run.messages.iter().any(|message| {
-        message
-            .metadata
-            .as_ref()
-            .is_some_and(|metadata| metadata.is_incomplete() && metadata.incomplete_reason() == Some(category))
+        message.metadata.as_ref().is_some_and(|metadata| {
+            metadata.is_incomplete() && metadata.incomplete_reason().is_some_and(|reason| reason.starts_with(category))
+        })
     }));
 }
 

@@ -565,10 +565,7 @@ fn reconcile_streamed_tool_calls(
     };
     let Some(response_calls) = response.tool_calls.as_mut() else {
         if !final_output_empty {
-            return Err(StreamAssemblyError::InvalidPayload(
-                "completed response omitted a streamed tool call".to_string(),
-            )
-            .into_llm_error("OpenAI"));
+            return Err(crate::providers::shared::tool_call_identity_mismatch_error("OpenAI"));
         }
         response.tool_calls = Some(streamed_calls.to_vec());
         return Ok(());
@@ -583,7 +580,13 @@ fn reconcile_streamed_tool_calls(
         final_response,
         allow_function_call_id_remap,
     )
-    .map_err(|message| StreamAssemblyError::InvalidPayload(message.to_string()).into_llm_error("OpenAI"))?;
+    .map_err(|message| {
+        if message == "completed response omitted a streamed tool call" {
+            crate::providers::shared::tool_call_identity_mismatch_error("OpenAI")
+        } else {
+            StreamAssemblyError::InvalidPayload(message.to_string()).into_llm_error("OpenAI")
+        }
+    })?;
     for correlation in correlations {
         let streamed_call = &streamed_calls[correlation.streamed_index];
         let final_call = &mut response_calls[correlation.final_index];

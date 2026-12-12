@@ -779,7 +779,7 @@ pub(crate) fn ensure_streamed_custom_calls_are_accounted(
         .iter()
         .any(|call| !accounted.contains(call.call_id.as_str()));
     if omitted {
-        return Err(provider_error(provider_name, "completed response omitted a streamed tool call"));
+        return Err(super::tool_call_identity_mismatch_error(provider_name));
     }
     Ok(())
 }
@@ -809,7 +809,7 @@ fn reconcile_streamed_tool_calls(
     };
     let Some(response_calls) = response.tool_calls.as_mut() else {
         if !final_output_empty {
-            return Err(provider_error(provider_name, "completed response omitted a streamed tool call"));
+            return Err(super::tool_call_identity_mismatch_error(provider_name));
         }
         response.tool_calls = Some(streamed_calls.to_vec());
         return Ok(());
@@ -824,7 +824,13 @@ fn reconcile_streamed_tool_calls(
         final_response,
         allow_function_call_id_remap,
     )
-    .map_err(|message| provider_error(provider_name, message))?;
+    .map_err(|message| {
+        if message == "completed response omitted a streamed tool call" {
+            super::tool_call_identity_mismatch_error(provider_name)
+        } else {
+            provider_error(provider_name, message)
+        }
+    })?;
     for correlation in correlations {
         let streamed_call = &streamed_calls[correlation.streamed_index];
         let final_call = &mut response_calls[correlation.final_index];
@@ -1856,6 +1862,57 @@ mod tests {
 
         let finished = processor.finish().expect("finish should succeed");
         assert!(matches!(finished.as_slice(), [NormalizedStreamEvent::Done { .. }]));
+    }
+
+    /// Replay the captured ID rewrite through the normalized decoder and real
+    /// OpenAI final-response parser. Only the opt-in path may emit a terminal call.
+    #[test]
+    fn issue35_normalized_decoder_remaps_only_with_explicit_opt_in() {
+        const STREAMED_ID: &str = "call_8b72964ed25d90d0";
+        const TERMINAL_ID: &str = "chatcmpl-tool-aec11d97912311ee";
+        let fixture = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../tests/fixtures/friendli/issue35/function-response.sse"),
+        )
+        .expect("read sanitized Friendli capture");
+
+        for allow_remap in [false, true] {
+            let mut settings = options();
+            settings.allow_function_call_id_remap = allow_remap;
+            let mut processor = ResponsesNormalizedStreamProcessor::new(settings, |value| {
+                crate::providers::openai::responses_api::parse_responses_payload(value, "fixture-model".into(), false)
+            });
+            let mut observed_streamed_id = false;
+            for payload in fixture.lines().filter_map(|line| line.strip_prefix("data: ")) {
+                let frame: Value = serde_json::from_str(payload).expect("captured SSE frame");
+                for event in processor.handle_payload(frame).expect("captured frame decodes") {
+                    if let NormalizedStreamEvent::ToolCallStart { call_id, .. } = &event {
+                        observed_streamed_id |= call_id == STREAMED_ID;
+                    }
+                    assert!(!matches!(event, NormalizedStreamEvent::Done { .. }), "partial input is not executable");
+                }
+            }
+            assert!(observed_streamed_id, "the normalized path must observe the streamed call");
+            if !allow_remap {
+                let error = processor.finish().expect_err("strict mode rejects the rewritten ID");
+                assert!(error.to_string().contains("completed response omitted a streamed tool call"));
+                continue;
+            }
+            let finished = processor.finish().expect("opt-in remap accepts the completed call");
+            let calls = match finished.as_slice() {
+                [.., NormalizedStreamEvent::Done { response }] => {
+                    response.tool_calls.as_deref().expect("terminal tool call")
+                }
+                other => panic!("expected terminal response, got {other:?}"),
+            };
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0].id, TERMINAL_ID);
+            assert_eq!(calls[0].tool_name(), Some("fixture_echo"));
+            assert_eq!(
+                serde_json::from_str::<Value>(calls[0].raw_input().expect("arguments")).unwrap(),
+                json!({"text":"OK"})
+            );
+        }
     }
 
     #[test]

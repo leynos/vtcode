@@ -250,6 +250,7 @@ impl ProviderMetricSink {
 pub(super) struct SafeProviderProjection {
     category: &'static str,
     status: Option<u16>,
+    tool_call_identity_mismatch: bool,
 }
 
 impl SafeProviderProjection {
@@ -257,6 +258,8 @@ impl SafeProviderProjection {
         Self {
             category: ErrorCategory::from(error).as_str(),
             status: error_metadata(error).and_then(|metadata| metadata.status),
+            tool_call_identity_mismatch: error_metadata(error).and_then(|metadata| metadata.code.as_deref())
+                == Some("responses_tool_call_identity_mismatch"),
         }
     }
 
@@ -264,6 +267,7 @@ impl SafeProviderProjection {
         Self {
             category: ErrorCategory::ExecutionError.as_str(),
             status: None,
+            tool_call_identity_mismatch: false,
         }
     }
 
@@ -276,6 +280,9 @@ impl SafeProviderProjection {
     }
 
     pub(super) fn client_message(self) -> String {
+        if self.tool_call_identity_mismatch {
+            return "Provider failure category: Execution failed. A streamed Responses tool call did not match a completed call. Check the provider's Responses compatibility; enable responses_allow_function_call_id_remap only when function names and complete JSON arguments match. No partial tool input was executed.".to_string();
+        }
         match self.status {
             Some(status) => format!("Provider failure category: {} (HTTP status {status}).", self.category),
             None => format!("Provider failure category: {}.", self.category),
