@@ -270,6 +270,11 @@ inconclusive allocator results.
       the shared attempt sequence. All 117 telemetry, WebSocket and
       single-response tests passed. Warmups and handshakes remain outside
       inference counts.
+- [x] (2026-12-12 14:00Z) M2 attempt timing. Share the inference clock across
+      its
+  transports and verify exported durations with concurrent calls. The manual
+  clock advanced 17 ms for WebSocket sends and stayed still during HTTP
+  fallback. All 94 telemetry tests passed.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
