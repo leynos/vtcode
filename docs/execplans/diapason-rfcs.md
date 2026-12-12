@@ -97,6 +97,11 @@ inconclusive allocator results.
   distinguish snapshot and event directories. The four ID and recency flows
   preserved history and event order. Verified rejection with disabled history,
   2606 binary and CLI tests and Clippy.
+- [x] (2026-12-12 08:38Z) M3 enforce the headless product boundary. All
+  five locked normal dependency graphs passed across targets. Seeded
+  regressions caught renderer imports and dependencies, native notification
+  selection and a default browser bridge. The policy gate and 13 workflow
+  validation tests passed. Graph checks do not imply target compilation.
 - [x] (2026-12-12 08:28Z) M3 remove the UI crate and tui feature. Keep
   PTY tools and plain diffs. ACP lists traditional skills and templates.
   Desktop notifications require explicit feature selection. Locked Rust 1.93.0
