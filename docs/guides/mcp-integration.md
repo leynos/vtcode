@@ -150,6 +150,12 @@ the MCP
 The `max_concurrent_requests` guard prevents a single provider from starving
 the global pool configured in `[mcp]`.
 
+Before `tools/call`, Diapason validates arguments against that provider's
+discovered input schema. An omitted `$schema` uses the MCP default; explicit
+JSON Schema 2020-12, 2019-09 and draft-07 dialects are accepted. Unknown
+dialects and invalid schemas fail before dispatch. Schema-permitted extension
+fields pass through unchanged.
+
 > **Note:** Streamable HTTP support is still evolving. The client negotiates
 > the declared
 > `protocol_version`, but servers must expose Server-Sent Events per the

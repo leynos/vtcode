@@ -48,14 +48,14 @@ async fn identical_no_op_patch_escalates_across_registry_clones_without_writing(
     } else {
         (right, left)
     };
-    let second = second.output.expect("second no-op response");
+    let second = second.result.expect("second no-op response");
     assert_eq!(second["success"], true);
     assert_eq!(second["no_op"], true);
     assert_eq!(second["occurrence"], 2);
     assert_eq!(second["retry_prohibited"], true);
     assert!(second.get("modified_files").is_none());
 
-    let error = third.error.expect("third identical no-op must be blocked");
+    let error = third.result.expect_err("third identical no-op must be blocked");
     assert_eq!(error.error_type, ToolErrorType::PolicyViolation);
     assert!(!error.retryable);
     assert!(!error.circuit_breaker_impact);
@@ -159,8 +159,8 @@ async fn reordered_independent_no_op_updates_escalate_the_ladder() -> Result<()>
     let error = registry
         .execute_public_tool_request(ToolExecutionRequest::new(tools::APPLY_PATCH, json!({ "input": forward })))
         .await
-        .error
-        .expect("third reordered no-op must be blocked");
+        .result
+        .expect_err("third reordered no-op must be blocked");
     assert_eq!(error.error_type, ToolErrorType::PolicyViolation);
     assert!(!error.retryable);
     assert_eq!(
@@ -206,7 +206,7 @@ async fn apply_patch_hash_rejects_malformed_and_invalid_scopes() -> Result<()> {
                 json!({ "input": patch, "expected_content_hash": hash }),
             ))
             .await;
-        let error = outcome.error.expect("invalid precondition error");
+        let error = outcome.result.expect_err("invalid precondition error");
         assert_eq!(error.error_type, ToolErrorType::InvalidParameters);
         assert_eq!(error.details.as_ref().and_then(|details| details["reason"].as_str()), Some(reason));
     }

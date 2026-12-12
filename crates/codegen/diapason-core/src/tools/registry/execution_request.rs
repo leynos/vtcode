@@ -91,11 +91,15 @@ impl ExecutionPolicySnapshot {
     }
 }
 
-/// Canonical tool execution request routed through ToolRegistry kernel.
+/// Public compatibility request. Built-ins are decoded into application-owned
+/// operations at the registry entrypoint before safety checks or dispatch.
 #[derive(Debug, Clone)]
 pub struct ToolExecutionRequest {
     pub tool_name: String,
     pub args: Value,
+    /// Retained application operation after admission. Raw callers decode once
+    /// at the registry entrypoint; prepared callers supply this value.
+    pub(super) canonical_builtin: Option<diapason_application::BuiltinInvocation>,
     pub policy: ExecutionPolicySnapshot,
 }
 
@@ -105,6 +109,7 @@ impl ToolExecutionRequest {
         Self {
             tool_name: tool_name.into(),
             args,
+            canonical_builtin: None,
             policy: ExecutionPolicySnapshot::default(),
         }
     }
@@ -114,6 +119,12 @@ impl ToolExecutionRequest {
         self.policy = policy;
         self
     }
+
+    #[must_use]
+    pub(super) fn with_canonical_builtin(mut self, builtin: Option<diapason_application::BuiltinInvocation>) -> Self {
+        self.canonical_builtin = builtin;
+        self
+    }
 }
 
 /// Canonical execution result for shared runtime adapters.
@@ -121,8 +132,9 @@ impl ToolExecutionRequest {
 pub struct ToolExecutionOutcome {
     pub tool_name: String,
     pub attempts: u32,
-    pub output: Option<Value>,
-    pub error: Option<ToolExecutionError>,
+    /// Transport outcome. Process exit and child completion live inside the
+    /// successful tool payload and must not be inferred from this variant.
+    pub result: Result<Value, ToolExecutionError>,
 }
 
 impl ToolExecutionOutcome {
@@ -131,8 +143,7 @@ impl ToolExecutionOutcome {
         Self {
             tool_name: tool_name.into(),
             attempts,
-            output: Some(output),
-            error: None,
+            result: Ok(output),
         }
     }
 
@@ -141,13 +152,34 @@ impl ToolExecutionOutcome {
         Self {
             tool_name: tool_name.into(),
             attempts,
-            output: None,
-            error: Some(error),
+            result: Err(error),
         }
     }
 
     #[must_use]
     pub fn is_success(&self) -> bool {
-        self.error.is_none()
+        self.result.is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ToolExecutionError, ToolExecutionOutcome};
+    use crate::tools::registry::ToolErrorType;
+    use serde_json::json;
+
+    #[test]
+    fn transport_result_does_not_infer_process_success() {
+        let exited = ToolExecutionOutcome::success("exec_command", 1, json!({"exit_code": 1}));
+        assert!(exited.is_success());
+        assert_eq!(exited.result.unwrap()["exit_code"], 1);
+
+        let failed = ToolExecutionOutcome::failure(
+            "exec_command",
+            1,
+            ToolExecutionError::new("exec_command", ToolErrorType::ExecutionError, "transport failed"),
+        );
+        assert!(!failed.is_success());
+        assert!(failed.result.is_err());
     }
 }
