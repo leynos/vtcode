@@ -339,6 +339,7 @@ def test_reference_supplement_replaces_a_collected_row() -> None:
 
 
 def test_snapshot_host_home_normalises_absolute_defaults() -> None:
+    """Render the same home-relative default on a different host."""
     schema = {
         "type": "object",
         "properties": {
@@ -355,12 +356,14 @@ def test_snapshot_host_home_normalises_absolute_defaults() -> None:
 
 
 def test_home_prefix_requires_a_path_component_boundary() -> None:
+    """Keep sibling directories whose names merely share a home prefix."""
     rendered = generator.format_default("/build/agent-other/state", home_dir="/build/agent")
 
     assert json.loads(rendered) == "/build/agent-other/state"
 
 
 def test_home_prefix_matches_the_home_directory_itself() -> None:
+    """Render the home directory itself without a trailing separator."""
     rendered = generator.format_default("/build/agent", home_dir="/build/agent")
 
     assert json.loads(rendered) == "$HOME"

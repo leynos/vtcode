@@ -288,6 +288,7 @@ def normalize_schema_node(
 
 
 def _normalise_home_prefix(value: Any, home_dir: str) -> Any:
+    """Replace complete home path prefixes recursively in structured defaults."""
     home_root = Path(home_dir).absolute()
     if isinstance(value, str):
         try:
@@ -309,6 +310,7 @@ def _normalise_home_prefix(value: Any, home_dir: str) -> Any:
 def format_default(
     value: Any, float_format: str | None = None, home_dir: str | None = None
 ) -> str:
+    """Render a default using the snapshot host's home directory."""
     value = _normalise_home_prefix(value, home_dir or os.path.expanduser("~"))
     return _format_default_value(value, float_format)
 
@@ -398,42 +400,51 @@ def normalize_description(text: str | None) -> str:
 
 
 def _is_union_schema(node: dict[str, Any]) -> bool:
+    """Recognize either supported set of alternative schemas."""
     return "oneOf" in node or "anyOf" in node
 
 
 def _is_object_schema(node: dict[str, Any]) -> bool:
+    """Recognize objects even when the schema omits the type keyword."""
     return node.get("type") == "object" or "properties" in node
 
 
 def _is_array_schema(node: dict[str, Any]) -> bool:
+    """Recognize arrays by their type or item declaration."""
     return node.get("type") == "array" or "items" in node
 
 
 def _prefer_non_empty(primary: str, fallback: str) -> str:
+    """Use the fallback for missing field text."""
     if not primary and fallback:
         return fallback
     return primary
 
 
 def _prefer_known_type_name(primary: str, fallback: str) -> str:
+    """Keep a known type when another branch lacks type information."""
     if primary == "unknown" and fallback != "unknown":
         return fallback
     return primary
 
 
 class _FieldCollector:
+    """Collect one field per path across nested and alternative schemas."""
     def __init__(self, root_schema: dict[str, Any], home_dir: str | None = None) -> None:
+        """Retain the definition root and optional snapshot home for this traversal."""
         self.root_schema = root_schema
         self.home_dir = home_dir
         self.field_map: dict[str, FieldEntry] = {}
 
     def collect(self) -> list[FieldEntry]:
+        """Walk the root and return named entries in reference order."""
         self._walk_field(self.root_schema, "", required=False, depth=0)
         entries = [entry for entry in self.field_map.values() if entry.path]
         entries.sort(key=lambda item: item.path)
         return entries
 
     def _upsert_field(self, entry: FieldEntry) -> None:
+        """Combine repeated paths without discarding known field metadata."""
         existing = self.field_map.get(entry.path)
         if existing is None:
             self.field_map[entry.path] = entry
@@ -450,6 +461,7 @@ class _FieldCollector:
     def _build_field_entry(
         self, node: dict[str, Any], path: str, required: bool
     ) -> tuple[dict[str, Any], FieldEntry]:
+        """Resolve a node and render its reference entry together."""
         normalized = normalize_schema_node(node, self.root_schema)
         description = normalize_description(normalized.get("description"))
         default = (
@@ -471,6 +483,7 @@ class _FieldCollector:
     def _walk_properties(
         self, node: dict[str, Any], entry: FieldEntry, depth: int
     ) -> None:
+        """Visit each named property with its required status."""
         path = entry.path
         parent_required = entry.required or not path
         properties = node.get("properties", {})
@@ -485,6 +498,7 @@ class _FieldCollector:
             )
 
     def _union_object_branches(self, node: dict[str, Any]) -> list[dict[str, Any]]:
+        """Resolve object alternatives that may contribute nested fields."""
         branches = [node] if "properties" in node else []
         for key in ("oneOf", "anyOf"):
             for option in node.get(key, []):
@@ -494,6 +508,7 @@ class _FieldCollector:
         return branches
 
     def _walk_union(self, node: dict[str, Any], entry: FieldEntry, depth: int) -> None:
+        """Record the union and collect the fields of each object branch."""
         self._upsert_field(entry)
         # Optional/enum-wrapped objects (`Option<T>`, untagged variants) still
         # define concrete child fields; walk their object branches.
@@ -503,6 +518,7 @@ class _FieldCollector:
     def _walk_additional_properties(
         self, node: dict[str, Any], entry: FieldEntry, depth: int
     ) -> None:
+        """Describe map values beneath the wildcard key path."""
         additional = node.get("additionalProperties")
         if isinstance(additional, dict):
             map_path = f"{entry.path}.*" if entry.path else "*"
@@ -519,6 +535,7 @@ class _FieldCollector:
             )
 
     def _walk_object(self, node: dict[str, Any], entry: FieldEntry, depth: int) -> None:
+        """Collect fixed properties and any additional map values."""
         properties = node.get("properties", {})
         if not properties:
             self._upsert_field(entry)
@@ -526,6 +543,7 @@ class _FieldCollector:
         self._walk_additional_properties(node, entry, depth)
 
     def _walk_array(self, node: dict[str, Any], entry: FieldEntry, depth: int) -> None:
+        """Record the array and visit its item schema under the array path."""
         self._upsert_field(entry)
         items = node.get("items")
         if isinstance(items, dict):
@@ -536,6 +554,7 @@ class _FieldCollector:
     ) -> None:
         # Real config nesting stays under ~10 levels; the cap only guards against
         # pathological self-referential `$ref` schemas.
+        """Dispatch a resolved field to its schema-specific traversal."""
         if depth > _MAX_WALK_DEPTH:
             return
         normalized, entry = self._build_field_entry(node, path, required)

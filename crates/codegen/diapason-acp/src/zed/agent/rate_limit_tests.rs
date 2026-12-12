@@ -207,7 +207,8 @@ async fn malformed_and_headerless_rate_limits_fall_back_to_the_capped_local_poli
     assert_request_floor(&run.request_times, 1, StdDuration::from_millis(40));
     let messages = notice_messages(&run.notifications);
     assert_eq!(messages.len(), 2);
-    assert!(messages[0].contains("provider Retry-After: soon"));
+    assert!(!messages[0].contains("provider Retry-After"));
+    assert!(!messages[0].contains("soon"));
     assert!(messages[0].contains("Diapason will retry in 0.1s"));
 
     let second_retry_notice = messages[1].as_str();
