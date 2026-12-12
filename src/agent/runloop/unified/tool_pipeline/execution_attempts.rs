@@ -1,3 +1,8 @@
+//! Runs admitted tool invocations with cancellation, timeouts and typed retry effects.
+//!
+//! The runloop passes prepared requests to the registry and preserves its
+//! structured outcome for turn handling and progress reporting.
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -629,11 +634,19 @@ mod tests {
     async fn admitted_invocation_mismatch_fails_before_dispatch() {
         let temp_dir = TempDir::new().expect("temp dir");
         let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
-        let prepared = PreparedToolCall::new("read_file".to_string(), true, true, json!({"path": "admitted.txt"}));
+        registry.allow_all_tools().await.expect("allow fixture tools");
+        let admitted_path = temp_dir.path().join("admitted.txt");
+        let different_path = temp_dir.path().join("different.txt");
+        let prepared = PreparedToolCall::new(
+            "write_file".to_string(),
+            true,
+            true,
+            json!({"path": admitted_path, "content": "admitted content"}),
+        );
         let status = execute_tool_with_timeout_ref_prevalidated(
             &registry,
-            "read_file",
-            &json!({"path": "different.txt"}),
+            "write_file",
+            &json!({"path": different_path, "content": "different content"}),
             &Arc::new(CtrlCState::new()),
             &Arc::new(Notify::new()),
             None,
@@ -645,7 +658,32 @@ mod tests {
             },
         )
         .await;
-        assert!(matches!(status, ToolExecutionStatus::Failure { .. }));
+        let error = status.error().expect("mismatched admission must fail");
+        assert_eq!(error.error_type, ToolErrorType::InvalidParameters);
+        assert_eq!(error.message, "admitted invocation differs from execution arguments");
+        assert_eq!(error.dispatch_effect, DispatchEffect::PreDispatch);
+        assert!(!different_path.exists(), "mismatched invocation must not dispatch a write");
+
+        let matching = execute_tool_with_timeout_ref_prevalidated(
+            &registry,
+            "write_file",
+            &json!({"path": admitted_path, "content": "admitted content"}),
+            &Arc::new(CtrlCState::new()),
+            &Arc::new(Notify::new()),
+            None,
+            0,
+            ExecSettlementMode::Manual,
+            InvocationAdmission {
+                safety_prevalidated: true,
+                admitted: Some(&prepared),
+            },
+        )
+        .await;
+        assert!(
+            matches!(matching, ToolExecutionStatus::Success { .. }),
+            "matching admission should dispatch: {matching:?}"
+        );
+        assert_eq!(std::fs::read_to_string(admitted_path).expect("matching write output"), "admitted content");
     }
     #[test]
     fn first_retry_backoff_is_non_zero_and_meaningful() {

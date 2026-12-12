@@ -116,3 +116,30 @@ exit status remains distinct from a transport failure.
 The focused locked run passed all 634 selected cases after restoring the
 existing diagnostic for a non-string public input field. Formatting, Clippy,
 the dependency boundary and the unwrap check passed.
+
+## Exact-head pre-merge follow-up
+
+The #328 review identified a vacuous admitted-invocation mismatch test. The
+test now allows fixture tools, checks the typed error and pre-dispatch effect,
+proves the rejected write left its target untouched, and proves matching
+arguments execute. Module headers now describe the request and runloop outcome
+modules changed by this contract. These edits have format and diff checks only;
+the combined Cargo gates remain with the integration owner.
+
+The assessment's appended-argument case now also reaches the retry classifier
+through the application decoder; invalid command aliases fail closed as
+mutating. A registry regression checks that adding `sed -i` changes a
+read-only source into a retry-unsafe invocation. Successful tool payloads may
+carry an ordinary `error` string without a `success` flag; normalization now
+defaults those payloads to success, while an explicit failure flag or typed
+legacy envelope remains an in-band failure. Registry and runloop regressions
+cover those paths.
+
+The suggested MCP call-site test needs a provider test seam or local protocol
+fixture because `McpClient` owns concrete `McpProvider` instances. A new seam
+would change that client boundary, so the helper tests remain the current
+evidence. A rate-limited mutating write now covers retry after a pre-dispatch
+rejection; the existing timeout test covers unknown effects after dispatch.
+Replacing `DISPATCH_RECEIPT` with explicit propagation would touch the registry
+dispatch API and its wrappers across this branch; it is deferred pending a
+targeted design rather than changing #44's admission surface here.

@@ -1,3 +1,8 @@
+//! Translates registry outcomes into runloop status without inferring tool success.
+//!
+//! These compatibility helpers retain typed failures and keep process status
+//! separate from transport completion for turn accounting.
+
 use anyhow::anyhow;
 use diapason_core::config::constants::tools;
 use diapason_core::tools::registry::{ToolErrorType, ToolExecutionError};
@@ -207,7 +212,7 @@ mod tests {
 
     #[test]
     fn typed_transport_success_keeps_diagnostic_error_field() {
-        let status = process_typed_tool_success(json!({"success": true, "error": "diagnostic", "value": 1}));
+        let status = process_typed_tool_success(json!({"error": "diagnostic", "value": 1}));
         assert!(matches!(status, ToolExecutionStatus::Success { command_success: true, .. }));
     }
 

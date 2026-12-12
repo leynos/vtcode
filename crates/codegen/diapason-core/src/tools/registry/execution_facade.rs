@@ -106,7 +106,11 @@ pub(super) fn structured_tool_output_error(value: &Value) -> Option<String> {
             .or_else(|| Some("tool reported success=false".to_string()));
     }
 
-    obj.get("error").map(tool_error_value_to_string)
+    // A successful tool may have an ordinary diagnostic field named `error`.
+    // Without an explicit failure flag, accept only a typed legacy envelope.
+    obj.get("error")
+        .filter(|error| super::utils::has_typed_error_fields(error))
+        .map(tool_error_value_to_string)
 }
 
 /// Prefer a string or non-null details value, falling back to the message.

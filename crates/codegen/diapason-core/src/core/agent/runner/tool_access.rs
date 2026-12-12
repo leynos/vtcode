@@ -8,7 +8,7 @@ use crate::permissions::{
 };
 use crate::primary_agent::primary_agent_allows_tool;
 use crate::tools::file_ops::restore_exact_text_content;
-use crate::tools::registry::{ExecutionPolicySnapshot, ToolErrorType, ToolExecutionError};
+use crate::tools::registry::{DispatchEffect, ExecutionPolicySnapshot, ToolErrorType, ToolExecutionError};
 use crate::tools::{command_args, tool_intent};
 use anyhow::{Result, bail};
 use diapason_application::{BuiltinInvocation, CommandSource};
@@ -63,6 +63,21 @@ fn shell_command_for_prepared(prepared: &PreparedToolCall) -> Option<String> {
     } else {
         None
     }
+}
+
+fn wall_clock_timeout_error(tool_name: &str, wall_clock_secs: u64) -> ToolExecutionError {
+    let mut error = ToolExecutionError::new(
+        tool_name.to_string(),
+        ToolErrorType::Timeout,
+        format!("tool execution exceeded the harness wall-clock budget of {wall_clock_secs}s"),
+    )
+    .with_surface("agent_runner");
+    // The deadline wraps dispatch. A mutating executor may already have
+    // changed external state, so outer recovery must not replay the call.
+    error.dispatch_effect = DispatchEffect::UnknownAfterDispatch;
+    error.partial_state_possible = true;
+    error.retryable = false;
+    error
 }
 
 impl AgentRunner {
@@ -251,8 +266,8 @@ impl AgentRunner {
 
         // Enforce the harness tool wall-clock budget per call. This is the
         // single chokepoint for both parallel and sequential batch paths. On
-        // elapsed, surface a `Timeout` error so the call flows through the
-        // existing retry/fallback handling — no new state type is introduced.
+        // elapsed, preserve uncertain dispatch effects so recovery cannot
+        // replay a potentially mutating call.
         // `0` disables the bound and preserves the previous unbounded behaviour.
         let wall_clock_secs = self.config().agent.harness.max_tool_wall_clock_secs;
         let outcome = if wall_clock_secs > 0 {
@@ -271,12 +286,7 @@ impl AgentRunner {
                         budget_secs = wall_clock_secs,
                         "tool execution exceeded the harness wall-clock budget; aborting"
                     );
-                    return Err(ToolExecutionError::new(
-                        resolved_tool_name.to_string(),
-                        ToolErrorType::Timeout,
-                        format!("tool execution exceeded the harness wall-clock budget of {wall_clock_secs}s"),
-                    )
-                    .with_surface("agent_runner"));
+                    return Err(wall_clock_timeout_error(resolved_tool_name, wall_clock_secs));
                 }
             }
         } else {
@@ -315,12 +325,22 @@ impl AgentRunner {
 
 #[cfg(test)]
 mod tests {
-    use super::shell_command_for_prepared;
+    use super::{shell_command_for_prepared, wall_clock_timeout_error};
     use crate::core::agent::harness_kernel::PreparedToolCall;
     use crate::retry::{RetryPolicy, RetryPolicyCoreExt};
+    use crate::tools::registry::{DispatchEffect, ToolErrorType};
     use diapason_application::{BuiltinInvocation, CommandSource};
     use diapason_commons::ErrorCategory;
     use std::time::Duration;
+
+    #[test]
+    fn mutating_runner_timeout_keeps_uncertain_effects_without_replay() {
+        let error = wall_clock_timeout_error("apply_patch", 1);
+        assert_eq!(error.error_type, ToolErrorType::Timeout);
+        assert_eq!(error.dispatch_effect, DispatchEffect::UnknownAfterDispatch);
+        assert!(error.partial_state_possible);
+        assert!(!error.retryable, "an uncertain mutation must not be replayed automatically");
+    }
 
     #[test]
     fn prepared_shell_policy_sees_exact_multiline_source() {

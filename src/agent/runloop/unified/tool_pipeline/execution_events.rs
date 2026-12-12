@@ -9,6 +9,16 @@ use serde_json::Value;
 
 use super::status::ToolExecutionStatus;
 
+fn completion_event_status(status: &ToolExecutionStatus) -> Option<ToolCallStatus> {
+    status.completion_verdict().map(|success| {
+        if success {
+            ToolCallStatus::Completed
+        } else {
+            ToolCallStatus::Failed
+        }
+    })
+}
+
 fn tool_error_output_payload(error: &ToolExecutionError) -> ToolOutputPayload {
     let mut payload = tool_output_payload_from_value(&error.to_json_value());
     let user_message = error.user_message();
@@ -77,13 +87,14 @@ pub(super) fn emit_tool_completion_for_status(
     args: &Value,
     tool_status: &ToolExecutionStatus,
 ) {
+    // A running command or one with an unknown exit must not emit a terminal
+    // completion. Its started event remains the latest known state.
+    let Some(event_status) = completion_event_status(tool_status) else {
+        return;
+    };
     let (status, exit_code, output_payload) = match tool_status {
-        ToolExecutionStatus::Success { output, command_success, .. } => (
-            if *command_success {
-                ToolCallStatus::Completed
-            } else {
-                ToolCallStatus::Failed
-            },
+        ToolExecutionStatus::Success { output, .. } => (
+            event_status,
             output
                 .get("exit_code")
                 .and_then(Value::as_i64)
@@ -207,6 +218,26 @@ mod tests {
         assert_eq!(exit_code, Some(1));
         assert_eq!(output_payload.aggregated_output, "boom");
         assert_eq!(output_payload.spool_path, None);
+    }
+
+    #[test]
+    fn running_and_unknown_exit_have_no_terminal_event() {
+        for output in [json!({"is_exited":false, "process_id":"p"}), json!({"is_exited":true})] {
+            let status = ToolExecutionStatus::Success {
+                output,
+                stdout: None,
+                modified_files: vec![],
+                command_success: false,
+            };
+            assert_eq!(completion_event_status(&status), None);
+        }
+        let failed = ToolExecutionStatus::Success {
+            output: json!({"is_exited":true, "exit_code":1}),
+            stdout: None,
+            modified_files: vec![],
+            command_success: false,
+        };
+        assert_eq!(completion_event_status(&failed), Some(ToolCallStatus::Failed));
     }
 
     #[test]

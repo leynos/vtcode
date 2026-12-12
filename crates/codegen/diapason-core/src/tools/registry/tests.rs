@@ -129,7 +129,7 @@ struct SuccessfulErrorFieldTool;
 #[async_trait]
 impl Tool for SuccessfulErrorFieldTool {
     async fn execute(&self, _args: Value) -> Result<Value> {
-        Ok(json!({"success": true, "error": "diagnostic field", "status": "running"}))
+        Ok(json!({"error": "diagnostic field", "status": "running"}))
     }
 
     fn name(&self) -> &str {
@@ -2201,10 +2201,24 @@ async fn successful_payload_error_field_is_not_a_transport_failure() -> Result<(
     assert!(outcome.is_success());
     let payload = outcome.result.expect("the handler returned a successful payload");
     assert_eq!(payload["error"], "diagnostic field");
-    assert_eq!(payload["success"], true);
+    assert_eq!(payload["success"], true, "a diagnostic error field must not force failure normalization");
     assert_eq!(payload["status"], "running");
     assert!(payload.get("exit_code").is_none(), "running has no successful exit status");
     Ok(())
+}
+
+#[test]
+fn in_band_failure_requires_an_explicit_or_typed_envelope() {
+    use super::execution_facade::structured_tool_output_error;
+
+    assert!(structured_tool_output_error(&json!({"error": "diagnostic field"})).is_none());
+    assert_eq!(
+        structured_tool_output_error(&json!({"success": false, "error": "failed"})),
+        Some("failed".to_string())
+    );
+    let typed = ToolExecutionError::new("fixture", ToolErrorType::ExecutionError, "typed failure");
+    assert!(structured_tool_output_error(&typed.to_json_value()).is_some());
+    assert!(structured_tool_output_error(&json!({"error": typed.to_json_value()})).is_some());
 }
 
 #[tokio::test]
@@ -2224,6 +2238,32 @@ async fn planning_rejection_keeps_pre_dispatch_effect() -> Result<()> {
     let error = outcome.result.expect_err("planning must reject the write before dispatch");
     assert_eq!(error.dispatch_effect, DispatchEffect::PreDispatch);
     assert!(!path.exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn mutating_call_retries_only_after_pre_dispatch_rate_limit() -> Result<()> {
+    let temp_dir = TempDir::new()?;
+    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    registry.allow_all_tools().await?;
+    let gateway = registry.safety_gateway();
+    gateway.set_rate_limits(1, None);
+    gateway.record_execution();
+
+    let path = temp_dir.path().join("after-retry.txt");
+    let mut policy = ExecutionPolicySnapshot::default().with_max_retries(1);
+    policy.retry_base_delay = Duration::from_millis(1);
+    policy.retry_max_delay = Duration::from_millis(1);
+    let outcome = registry
+        .execute_public_tool_request(
+            ToolExecutionRequest::new(tools::WRITE_FILE, json!({"path": path, "content": "written once"}))
+                .with_policy(policy),
+        )
+        .await;
+
+    assert_eq!(outcome.attempts, 2, "the pre-dispatch rejection should use one retry");
+    outcome.result.expect("mutating write should run after the rate limit expires");
+    assert_eq!(fs::read_to_string(path)?, "written once");
     Ok(())
 }
 

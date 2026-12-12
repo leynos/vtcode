@@ -207,18 +207,29 @@ pub fn decode_builtin(tool_name: &str, args: &Value) -> Result<Option<BuiltinInv
             Ok(Some(BuiltinInvocation::WriteStdin { session_id, operation }))
         }
         "apply_patch" => {
-            if args.get("patch").is_some() && args.get("input").is_some() {
-                return Err("apply_patch accepts one patch payload");
+            let input = args.get("input").and_then(Value::as_str);
+            let alias = args.get("patch").and_then(Value::as_str);
+            // Preserve the public two-field compatibility rule, then carry
+            // only the selected payload across admission and dispatch.
+            let patch = match (input, alias) {
+                (Some(i), Some(p)) if looks_like_patch(p) && !looks_like_patch(i) => Some(p),
+                (Some(i), _) => Some(i),
+                (None, Some(p)) => Some(p),
+                (None, None) => args.as_str(),
             }
-            let patch = args
-                .as_str()
-                .or_else(|| args.get("patch").and_then(Value::as_str))
-                .or_else(|| args.get("input").and_then(Value::as_str))
-                .ok_or("apply_patch requires a string patch")?;
+            .ok_or("apply_patch requires a string patch")?;
             Ok(Some(BuiltinInvocation::ApplyPatch(patch.to_owned())))
         }
         _ => Ok(None),
     }
+}
+
+fn looks_like_patch(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    trimmed.starts_with("*** Begin Patch")
+        || trimmed.starts_with("*** Update File:")
+        || trimmed.starts_with("*** Add File:")
+        || trimmed.starts_with("*** Delete File:")
 }
 
 /// Operation selected by a `write_stdin` request.
@@ -439,5 +450,22 @@ mod tests {
         assert!(projected.get("patch").is_none());
         assert_eq!(projected["input"], args["patch"]);
         assert_eq!(invocation.executor_args(&projected), projected);
+    }
+
+    #[test]
+    fn patch_aliases_select_compatible_payload_once() {
+        let patch = "*** Begin Patch\n*** End Patch";
+        for args in [
+            json!({"input":"raw contents", "patch":patch}),
+            json!({"input":patch, "patch":"raw contents"}),
+            json!({"input":"fallback", "patch":"also raw"}),
+        ] {
+            let invocation = decode_builtin("apply_patch", &args).unwrap().unwrap();
+            let projected = invocation.executor_args(&args);
+            let expected = if args["input"] == "fallback" { "fallback" } else { patch };
+            assert_eq!(projected["input"], expected);
+            assert!(projected.get("patch").is_none());
+            assert_eq!(decode_builtin("apply_patch", &projected).unwrap().unwrap(), invocation);
+        }
     }
 }

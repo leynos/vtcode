@@ -1,3 +1,9 @@
+//! Carries canonical built-in invocations from preparation through registry policy and dispatch.
+//!
+//! The request binds compatibility arguments to one typed operation; the
+//! exclusive `ToolExecutionOutcome` reports transport success or failure while
+//! keeping process, child-task and dispatch-effect status distinct.
+
 use serde_json::Value;
 use std::time::Duration;
 

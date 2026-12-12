@@ -171,6 +171,24 @@ fn failed_verification_does_not_clear_mutations_waiting_for_verification() {
 }
 
 #[test]
+fn unfinished_verification_neither_completes_nor_opens_fix_window() {
+    for output in [json!({"is_exited":false, "process_id":"p"}), json!({"is_exited":true})] {
+        let mut tracker = LoopTracker::with_verification_snapshot((true, 0));
+        tracker.consecutive_mutations = BLIND_EDITING_THRESHOLD;
+        let check = ToolPipelineOutcome::from_status(ToolExecutionStatus::Success {
+            output,
+            stdout: None,
+            modified_files: vec![],
+            command_success: false,
+        });
+        update_repetition_tracker(&mut tracker, &check, tools::EXEC_COMMAND, &json!({"cmd":"cargo check"}));
+        assert!(tracker.verification_is_pending());
+        assert_eq!(tracker.consecutive_mutations, BLIND_EDITING_THRESHOLD);
+        assert_eq!(tracker.fix_edits_remaining, 0);
+    }
+}
+
+#[test]
 fn failed_verification_fix_window_is_consumed_by_repair_edits() {
     let mut tracker = LoopTracker::with_verification_snapshot((true, 0));
     tracker.consecutive_mutations = BLIND_EDITING_THRESHOLD;

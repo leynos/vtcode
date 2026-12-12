@@ -1,3 +1,8 @@
+//! Normalizes compatibility tool payloads while preserving typed transport outcomes.
+//!
+//! Registry dispatch uses these helpers to retain explicit failure envelopes
+//! and ordinary diagnostic fields without deriving policy from message text.
+
 use serde_json::{Value, json};
 
 pub(super) fn normalize_tool_output(mut val: Value) -> Value {
@@ -11,9 +16,9 @@ pub(super) fn normalize_tool_output(mut val: Value) -> Value {
         .get("spool_path")
         .and_then(Value::as_str)
         .is_some_and(|path| !path.is_empty());
-    // Preserve explicit success with diagnostic data, but never turn a
-    // legacy error envelope into a cacheable success.
-    let default_success = !obj.contains_key("error");
+    // An ordinary `error` field can be diagnostic data in a successful
+    // payload. Only a typed error envelope can supply a failure default.
+    let default_success = !obj.get("error").is_some_and(has_typed_error_fields);
     obj.entry("success").or_insert(Value::Bool(default_success));
     let should_remove_stdout = {
         let out_trim = obj.get("output").and_then(|v| v.as_str()).map(str::trim_end);
@@ -77,6 +82,12 @@ pub(super) fn normalize_tool_output(mut val: Value) -> Value {
     val
 }
 
+pub(super) fn has_typed_error_fields(error: &Value) -> bool {
+    error.get("error_type").is_some()
+        || error.get("category").is_some()
+        || error.get("error").is_some_and(has_typed_error_fields)
+}
+
 pub(super) fn lines_match(content_lines: &[&str], expected_lines: &[&str]) -> bool {
     if content_lines.len() != expected_lines.len() {
         return false;
@@ -95,8 +106,9 @@ mod tests {
     use super::normalize_tool_output;
 
     #[rstest::rstest]
-    #[case(json!({"error": "failed"}), false)]
-    #[case(json!({"error": {"message": "stale"}}), false)]
+    #[case(json!({"error": "diagnostic"}), true)]
+    #[case(json!({"error": {"message": "diagnostic"}}), true)]
+    #[case(json!({"error": {"error_type": "ExecutionError", "message": "failed"}}), false)]
     #[case(json!({"success": true, "error": "diagnostic"}), true)]
     #[case(json!({"output": "ok"}), true)]
     fn preserves_result_status(#[case] input: serde_json::Value, #[case] success: bool) {
