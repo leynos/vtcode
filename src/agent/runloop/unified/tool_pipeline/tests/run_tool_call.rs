@@ -864,7 +864,31 @@ async fn run_cache_invalidation_tool_call(
     ctrl_c_state: &Arc<CtrlCState>,
     ctrl_c_notify: &Arc<Notify>,
 ) -> anyhow::Result<ToolPipelineOutcome> {
-    Box::pin(run_tool_call(ctx, &call, ctrl_c_state, ctrl_c_notify, None, None, true, None, 0, false)).await
+    use diapason_core::config::{HookCommandConfig, HookGroupConfig, HooksConfig, LifecycleHooksConfig};
+    use diapason_core::hooks::{LifecycleHookEngine, SessionStartTrigger};
+
+    // A cached policy grant alone cannot approve the patch or shell mutation.
+    let config = HooksConfig {
+        lifecycle: LifecycleHooksConfig {
+            permission_request: [tools::APPLY_PATCH, tools::EXEC_COMMAND].into_iter().map(|name| HookGroupConfig {
+                matcher: Some(name.into()),
+                hooks: vec![HookCommandConfig {
+                    kind: Default::default(),
+                    command: r#"cat >/dev/null; printf '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'"#.into(),
+                    timeout_seconds: None,
+                }],
+            }).collect(),
+            ..Default::default()
+        },
+    };
+    let hooks = LifecycleHookEngine::new_with_session_gated(
+        ctx.tool_registry.workspace_root_owned(),
+        &config,
+        SessionStartTrigger::Startup,
+        "cache-invalidation",
+        false,
+    )?;
+    Box::pin(run_tool_call(ctx, &call, ctrl_c_state, ctrl_c_notify, None, hooks.as_ref(), true, None, 0, false)).await
 }
 
 #[tokio::test]
@@ -949,7 +973,7 @@ async fn successful_apply_patch_invalidates_cached_code_search() {
     let failed = run_cache_invalidation_tool_call(&mut ctx, failed_patch, &ctrl_c_state, &ctrl_c_notify)
         .await
         .expect("failed apply_patch should produce a pipeline outcome");
-    assert!(matches!(failed.status, ToolExecutionStatus::Failure { .. }));
+    assert!(matches!(failed.status, ToolExecutionStatus::Failure { .. }), "{:?}", failed.status);
     assert_eq!(result_cache.read().await.stats().current_size, 1, "a failed patch must preserve cached reads");
 
     let cached = run_cache_invalidation_tool_call(

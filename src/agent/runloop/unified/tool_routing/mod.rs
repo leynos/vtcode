@@ -1237,8 +1237,14 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
             permission_decision
         };
     let requires_protected_write_prompt = permission_request.requires_protected_write_prompt();
-    // A policy Allow does not decide a named safety-review obligation.
-    let safety_requires_prompt = safety_approval_justification.is_some();
+    // The ticket captures review for the effective invocation after pre-tool hooks.
+    // A policy Allow cannot discharge either safety-review signal.
+    let pending_safety_review = pending
+        .as_ref()
+        .map(|ticket| ticket.requires_safety_review())
+        .transpose()?
+        .unwrap_or(false);
+    let safety_requires_prompt = safety_approval_justification.is_some() || pending_safety_review;
     let raw_requires_rule_prompt = hook_requires_prompt
         || permission_decision == ResolvedPermissionDecision::Ask
         || requires_protected_write_prompt

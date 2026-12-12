@@ -2120,10 +2120,14 @@ async fn auto_permission_interactive_fallback_notice_is_emitted_once() {
 }
 
 #[rstest::rstest]
-#[case::prompt(ToolPolicy::Prompt)]
-#[case::allow(ToolPolicy::Allow)]
+#[case::prompt(ToolPolicy::Prompt, true)]
+#[case::allow(ToolPolicy::Allow, true)]
+#[case::ticket_only(ToolPolicy::Allow, false)]
 #[tokio::test]
-async fn skip_confirmations_does_not_bypass_safety_gateway_needs_approval(#[case] policy: ToolPolicy) {
+async fn skip_confirmations_does_not_bypass_safety_gateway_needs_approval(
+    #[case] policy: ToolPolicy,
+    #[case] prior_review: bool,
+) {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
     isolate_workspace_config(temp_dir.path());
     let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
@@ -2137,9 +2141,7 @@ async fn skip_confirmations_does_not_bypass_safety_gateway_needs_approval(#[case
 
     registry.set_tool_policy(tools::UNIFIED_EXEC, policy).await.expect("set policy");
 
-    // When safety_approval_justification is Some, it means the safety gateway
-    // flagged this tool call as requiring approval. Even with skip_confirmations
-    // set to true, the tool should NOT be auto-approved.
+    // The ticket can require review even without an earlier gateway signal.
     let flow = ensure_tool_permission(
         ToolPermissionsContext {
             tool_registry: &registry,
@@ -2163,7 +2165,7 @@ async fn skip_confirmations_does_not_bypass_safety_gateway_needs_approval(#[case
             auto_permission_runtime: None,
             active_thread_label: None,
             session_stats: None,
-            safety_approval_justification: Some("Destructive operation: rm -rf".to_string()),
+            safety_approval_justification: prior_review.then(|| "Destructive operation: rm -rf".to_string()),
             harness_emitter: None,
         },
         tools::UNIFIED_EXEC,
