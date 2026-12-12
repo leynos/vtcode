@@ -343,3 +343,6 @@ async fn vidaimock_function_id_remap_executes_only_after_terminal_completion() {
     assert!(durable_history.contains(FINAL_CALL_ID));
     assert!(!durable_history.contains("call_8b72964ed25d90d0"));
 }
+
+#[path = "probes.rs"]
+mod probes;
