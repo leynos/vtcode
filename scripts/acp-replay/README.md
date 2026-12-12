@@ -53,7 +53,7 @@ credential canaries. It does not measure ACP throughput.
 
 Build Diapason with the WebMCP feature and install VidaiMock 0.4.0. Run
 `uv run --script scripts/acp-replay/verify_webmcp.py target/debug/diapason`.
-The probe first requires rejection without prior workspace trust. It then
-pairs a loopback client and compares every event with exec JSON. The isolated
+The probe first requires rejection without prior workspace trust. It then pairs
+a loopback client and compares every event with exec JSON. The isolated
 Responses fixture uses single-agent mode with continuation off so a greeting
 can finish without a separate planning or verification conversation.
