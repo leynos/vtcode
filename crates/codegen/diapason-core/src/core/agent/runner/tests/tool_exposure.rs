@@ -70,7 +70,8 @@ async fn runner_uses_public_tool_resolution_for_validation() {
         .admit_tool_call(tools::EXEC_COMMAND, json!({ "cmd": "echo hi" }), &mut session_state)
         .expect("exec_command should be admitted by public name");
     assert_eq!(exec_call.canonical_name, tools::EXEC_COMMAND);
-    assert_eq!(exec_call.effective_args["cmd"], "echo hi");
+    assert_eq!(exec_call.effective_args["command"], "echo hi");
+    assert!(exec_call.effective_args.get("cmd").is_none());
 
     let stdin_call = runner
         .admit_tool_call(tools::WRITE_STDIN, json!({ "session_id": "exec-1", "chars": "q" }), &mut session_state)
