@@ -84,6 +84,17 @@ _MAX_WALK_DEPTH = 32
 # comment on the field itself.
 REFERENCE_SUPPLEMENT_ROWS = [
     FieldEntry(
+        path="custom_providers[].rate_limit_headers",
+        type_name="object",
+        required=False,
+        default="By provider name",
+        description=(
+            "Names containing anthropic, fireworks or together select their provider mappings. "
+            "Other names use four Baseten per-minute headers. "
+            "See [mappings and units](../development/provider-rate-limit-headers.md)."
+        ),
+    ),
+    FieldEntry(
         path="custom_providers[].pricing",
         type_name="CustomProviderPricingConfig",
         required=False,
@@ -277,7 +288,7 @@ def normalize_schema_node(
 
 
 def _normalise_home_prefix(value: Any, home_dir: str) -> Any:
-    home_root = Path(home_dir)
+    home_root = Path(home_dir).absolute()
     if isinstance(value, str):
         try:
             relative = Path(value).relative_to(home_root)
@@ -729,7 +740,7 @@ def main() -> int:
             if not schema_path.is_absolute():
                 schema_path = REPO_ROOT / schema_path
             schema = load_schema_from_snapshot(schema_path)
-        home_dir = str(args.home_dir.expanduser()) if args.home_dir else None
+        home_dir = str(args.home_dir.expanduser().absolute()) if args.home_dir else None
         entries = collect_fields(schema, home_dir=home_dir)
         apply_reference_overrides(entries)
         entries = apply_reference_supplements(entries)

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use diapason_commons::llm::RateLimitMetadata;
+use diapason_commons::llm::{RateLimitMetadata, RateLimitResetDimension};
 use serde::Serialize;
 
 use super::{
@@ -88,7 +88,11 @@ fn quota_dimensions(limits: &RateLimitMetadata, reset_epoch_seconds: Option<u64>
             limit: limits.requests_limit_per_minute,
             remaining: limits.requests_remaining_per_minute,
             window_seconds: 60,
-            reset_epoch_seconds: None,
+            reset_epoch_seconds: reset_for_dimension(
+                limits,
+                reset_epoch_seconds,
+                RateLimitResetDimension::RequestsPerMinute,
+            ),
         },
         QuotaDimension {
             id: "tokens-minute",
@@ -96,7 +100,11 @@ fn quota_dimensions(limits: &RateLimitMetadata, reset_epoch_seconds: Option<u64>
             limit: limits.tokens_limit_per_minute,
             remaining: limits.tokens_remaining_per_minute,
             window_seconds: 60,
-            reset_epoch_seconds: None,
+            reset_epoch_seconds: reset_for_dimension(
+                limits,
+                reset_epoch_seconds,
+                RateLimitResetDimension::TokensPerMinute,
+            ),
         },
         QuotaDimension {
             id: "requests-second",
@@ -104,7 +112,11 @@ fn quota_dimensions(limits: &RateLimitMetadata, reset_epoch_seconds: Option<u64>
             limit: limits.requests_limit_per_second,
             remaining: limits.requests_remaining_per_second,
             window_seconds: 1,
-            reset_epoch_seconds,
+            reset_epoch_seconds: reset_for_dimension(
+                limits,
+                reset_epoch_seconds,
+                RateLimitResetDimension::RequestsPerSecond,
+            ),
         },
         QuotaDimension {
             id: "tokens-second",
@@ -112,7 +124,11 @@ fn quota_dimensions(limits: &RateLimitMetadata, reset_epoch_seconds: Option<u64>
             limit: limits.tokens_limit_per_second,
             remaining: limits.tokens_remaining_per_second,
             window_seconds: 1,
-            reset_epoch_seconds: None,
+            reset_epoch_seconds: reset_for_dimension(
+                limits,
+                reset_epoch_seconds,
+                RateLimitResetDimension::TokensPerSecond,
+            ),
         },
         QuotaDimension {
             id: "prompt-second",
@@ -139,6 +155,14 @@ fn quota_dimensions(limits: &RateLimitMetadata, reset_epoch_seconds: Option<u64>
             reset_epoch_seconds: None,
         },
     ]
+}
+
+fn reset_for_dimension(
+    limits: &RateLimitMetadata,
+    reset_epoch_seconds: Option<u64>,
+    dimension: RateLimitResetDimension,
+) -> Option<u64> {
+    reset_epoch_seconds.filter(|_| limits.reset_dimension == Some(dimension))
 }
 
 fn rate_limit_from_dimension<'a>(
@@ -178,6 +202,7 @@ fn percentage_used(limit: u64, remaining: u64) -> f64 {
 pub(super) struct LodyRateLimitObservation<'a> {
     pub(super) session_id: &'a acp::SessionId,
     pub(super) provider: &'a str,
+    pub(super) model: &'a str,
     pub(super) limits: &'a RateLimitMetadata,
     pub(super) observed_epoch_seconds: u64,
     pub(super) metric_sink: &'a ProviderMetricSink,
@@ -197,6 +222,7 @@ impl ZedAgent {
         let LodyRateLimitObservation {
             session_id,
             provider,
+            model,
             limits,
             observed_epoch_seconds,
             metric_sink,
@@ -213,11 +239,7 @@ impl ZedAgent {
                 return;
             }
         };
-        let model = match session.data.lock() {
-            Ok(data) => data.model.clone(),
-            Err(_) => return,
-        };
-        let Some(snapshot) = rate_limit_snapshot(provider, &model, limits, observed_epoch_seconds) else {
+        let Some(snapshot) = rate_limit_snapshot(provider, model, limits, observed_epoch_seconds) else {
             return;
         };
         let params = match serde_json::value::to_raw_value(&snapshot) {
@@ -292,6 +314,7 @@ mod tests {
             tokens_limit_per_second: Some(100),
             tokens_remaining_per_second: Some(10),
             reset_after_millis: Some(1_250),
+            reset_dimension: Some(RateLimitResetDimension::RequestsPerSecond),
             ..Default::default()
         };
         let snapshot = rate_limit_snapshot("together", "model", &limits, 100)
@@ -299,6 +322,30 @@ mod tests {
         assert_eq!(snapshot.fetched_at_epoch_seconds, 100);
         assert_eq!(snapshot.rate_limits[0].windows[0].resets_at_epoch_seconds, Some(102));
         assert_eq!(snapshot.rate_limits[1].windows[0].resets_at_epoch_seconds, None);
+    }
+
+    #[test]
+    fn reset_interval_only_marks_its_declared_quota_dimension() {
+        let mut limits = RateLimitMetadata {
+            requests_limit_per_second: Some(10),
+            requests_remaining_per_second: Some(0),
+            tokens_limit_per_second: Some(100),
+            tokens_remaining_per_second: Some(10),
+            reset_after_millis: Some(1_250),
+            ..Default::default()
+        };
+        let snapshot = rate_limit_snapshot("custom", "model", &limits, 100).expect("quota snapshot");
+        assert!(
+            snapshot
+                .rate_limits
+                .iter()
+                .all(|limit| limit.windows[0].resets_at_epoch_seconds.is_none())
+        );
+
+        limits.reset_dimension = Some(RateLimitResetDimension::TokensPerSecond);
+        let snapshot = rate_limit_snapshot("custom", "model", &limits, 100).expect("token reset snapshot");
+        assert_eq!(snapshot.rate_limits[0].windows[0].resets_at_epoch_seconds, None);
+        assert_eq!(snapshot.rate_limits[1].windows[0].resets_at_epoch_seconds, Some(102));
     }
 
     #[test]

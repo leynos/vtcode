@@ -209,7 +209,9 @@ fn disconnected_client_counts_a_failed_notice_publication() {
 
         {
             let _guard = tracing::subscriber::set_default(Registry::default().with(trace.clone()));
-            agent.publish_rate_limit_notice(&session_id, "baseten", &error, None).await;
+            agent
+                .publish_rate_limit_notice(&session_id, "baseten", "test-model", &error, None)
+                .await;
         }
 
         let after = notice_counts.metrics();

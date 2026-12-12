@@ -11,12 +11,17 @@ use super::*;
 pub(in crate::zed::agent::handlers) struct RateLimitNoticeSink<'a> {
     agent: &'a ZedAgent,
     session_id: &'a acp::SessionId,
+    model: &'a str,
 }
 
 impl<'a> RateLimitNoticeSink<'a> {
     /// Bind the sink to one session's ACP client surface.
-    pub(in crate::zed::agent::handlers) fn new(agent: &'a ZedAgent, session_id: &'a acp::SessionId) -> Self {
-        Self { agent, session_id }
+    pub(in crate::zed::agent::handlers) fn new(
+        agent: &'a ZedAgent,
+        session_id: &'a acp::SessionId,
+        model: &'a str,
+    ) -> Self {
+        Self { agent, session_id, model }
     }
 }
 
@@ -28,6 +33,7 @@ impl AttemptFailureSink for RateLimitNoticeSink<'_> {
                 .publish_rate_limit_notice_with_context(RateLimitNotice {
                     session_id: self.session_id,
                     provider: failure.provider,
+                    model: self.model,
                     error: failure.error,
                     retry_delay: failure.retry_delay,
                     observed_at: failure.observed_at,

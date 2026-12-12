@@ -35,8 +35,7 @@ fn rate_limit_notice_preserves_retry_after_without_fabricating_a_window() {
             None,
         )),
     };
-    let update =
-        rate_limit_notice_update("baseten", &error, Some(Duration::from_secs(20))).expect("rate-limit notice");
+    let update = rate_limit_notice_update("baseten", &error, Some(Duration::from_secs(20))).expect("rate-limit notice");
     let value = serde_json::to_value(update).expect("notice JSON");
 
     assert_notice_envelope(&value, "warning", "provider_rate_limit");

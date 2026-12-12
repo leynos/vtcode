@@ -173,11 +173,11 @@ malformed-value handling are in the
 user-facing configuration is in the
 [rate-limit guide](../user-guide/provider-rate-limits.md).
 
-`Retry-After` and a configured reset interval produce a retry floor: the
-decision delay is the larger of the ordinary exponential backoff and a second
-exponential curve whose base is the larger of the provider minimum and the
-policy's initial delay. The provider curve grows with the same multiplier and
-is not reduced by the local maximum backoff, so it is a floor that keeps
+Numeric `Retry-After` values and configured reset intervals produce a retry
+floor. The decision delay is the larger of the ordinary exponential backoff and
+a second exponential curve whose base is the larger of the provider minimum and
+the policy's initial delay. The provider curve grows with the same multiplier
+and is not reduced by the local maximum backoff, so it is a floor that keeps
 climbing rather than a fixed wait. With a one-second initial delay, a
 ten-second local cap, and a fifteen-second provider minimum, the first retry
 waits fifteen seconds and the second waits thirty. `RetryBackoff` owns that
@@ -187,8 +187,10 @@ of the next generation, including the next tool-loop segment. Jitter can
 lengthen a wait but never shorten the floor, and the local maximum backoff
 cannot undercut it.
 
-Absolute `Retry-After` HTTP dates are meaningful only relative to the instant
-the failure was observed, so retry decisions take an explicit observation time.
+An absolute HTTP date raises the current wait only. Later attempts do not
+retain it as an exponential floor. Absolute `Retry-After` HTTP dates are
+meaningful only relative to the instant the failure was observed, so retry
+decisions take an explicit observation time.
 `RetryPolicyCoreExt::decision_for_llm_error_at` and
 `decision_for_llm_error_with_backoff_at` accept a `SystemTime` or
 `LlmRetryAttempt`, and `DiapasonError::from_llm_error_at` converts with the

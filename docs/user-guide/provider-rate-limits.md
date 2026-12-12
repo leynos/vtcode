@@ -33,8 +33,10 @@ recognizes that header independently as a retry instruction.
 Omitting `rate_limit_headers` entirely selects the defaults for that provider:
 four standard per-minute request and token mappings, replaced by the
 provider-specific `anthropic-ratelimit-*`, Fireworks, or Together header names
-when the provider name identifies one of them. That is why an
-Anthropic-compatible proxy needs no header table at all.
+when the provider name identifies one of them. A name containing `anthropic`
+selects Anthropic headers. Setting `api_format` alone leaves the mapping
+unchanged. For a proxy named `proxy-gateway`, configure the Anthropic header
+names explicitly.
 
 A table you do write stays authoritative. Values set in `rate_limit_headers`
 take precedence for those fields, while fields it leaves unset continue to use
