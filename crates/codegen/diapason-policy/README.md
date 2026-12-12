@@ -90,9 +90,10 @@ entire inventory first. It sends each retained snapshot to a fresh worker in a
 sealed memory file, without reopening the source paths. Each worker has 500 ms
 to compile its unit and replay its fixtures. The probe reports
 `root_fixtures_valid` and exits with status 2 only when every unit passes. A
-bad root, dependency or fixture produces a fault and status 1. This command
-checks fixtures only. It cannot grant replacement authority or install the
-candidate set.
+bad root, dependency or fixture produces a fault and status 1. This offline
+check stages the complete root in a temporary generation with a 60-second
+deadline. It rejects replacements because the probe holds no delegations. The
+generation disappears when the check returns.
 
 Pass up to 64 snapshots to `catalogue::Catalogue::resolve`. Each dependency and
 replacement must name a supplied unit and its exact digest. Duplicate IDs,
@@ -110,6 +111,20 @@ selection. Keep the catalogue for provenance. Selection neither installs units
 nor delegates any execution grant.
 
 ## Publish a checked snapshot
+
+On Linux, `generation::Barrier<Installed, _>::install` takes the complete set
+of host-selected roots and a trust snapshot. The host must include every
+required root, exclude untrusted workspaces and supply only verified
+permissions. Pass a verifier that compiles and checks the retained bytes of
+each unit, including replacement targets. The barrier retains the entire
+inventory for audit and exposes surviving sources in catalogue order.
+
+Use `Update::Required` at startup and after revocation. An increased trust
+epoch freezes the old generation and requires a fresh submission. A failed
+required check keeps the barrier frozen. An optional update needs a live
+baseline and cannot revive frozen authority. Sample the barrier clock before
+reading Unix time with subsecond precision. Each replacement permission can
+shorten the supplied deadline, including time spent checking the candidate.
 
 Use `generation::Barrier` for one installation. Capture a baseline before
 validating a candidate. Publish only after every required check succeeds, using

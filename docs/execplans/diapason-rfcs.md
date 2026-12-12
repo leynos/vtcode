@@ -131,6 +131,11 @@ inconclusive allocator results.
   account and opted-in checkout policy directories relative to parent
   descriptors. All 189 policy tests passed, including directory substitution.
   Runtime trust selection and activation remain open.
+- [x] (2026-12-12 23:12Z) M1 inventory publication. Stage a complete
+  inventory under host authority, cap its lifetime at the earliest verified
+  replacement expiry and exercise the barrier in the offline root checker. All
+  194 policy tests passed. Live trust-store wiring, execution grants and
+  dispatch remain open.
 - [ ] M5. Run the paired allocator experiment and record the decision.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
