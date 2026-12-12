@@ -9,7 +9,7 @@ use proptest::prelude::*;
 use serde_json::Value;
 use support::friendli_probe::{
     CapturedResponse, MAX_CAPTURE_BYTES, OUTPUT_CAP, ProbeCase, ProbeOutcome, build_probe_client, capture_case_to,
-    classify, parse_selected_cases, reported_usage,
+    classify, compatibility_failure, parse_selected_cases, reported_usage,
 };
 
 const FIXTURES: &str = "../../../tests/fixtures/friendli/issue36";
@@ -96,7 +96,7 @@ fn text_probe_requires_exact_trimmed_ok() {
     let rejected =
         completed_response(serde_json::json!([{"type":"message","content":[{"type":"output_text","text":"NOT OK"}]}]));
 
-    assert!(classify(ProbeCase::StreamedText, &accepted).is_success());
+    assert!(compatibility_failure(ProbeCase::StreamedText, &classify(ProbeCase::StreamedText, &accepted)).is_none());
     assert!(matches!(classify(ProbeCase::StreamedText, &rejected), ProbeOutcome::DecodeFailure { .. }));
 }
 
