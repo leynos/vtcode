@@ -1,5 +1,6 @@
 //! Covers approved patch execution and native ACP diff output.
 use super::*;
+use agent_client_protocol::on_receive_request;
 use agent_client_protocol::schema::v1::{InitializeRequest, NewSessionRequest};
 
 /// Drive one approved `apply_patch` prompt over the ACP wire and collect the
@@ -27,6 +28,7 @@ async fn run_approved_patch_flow(
         }),
     );
     let agent = Arc::new(build_wire_test_agent(workspace_path).await);
+    let review_count = Arc::new(AtomicUsize::new(0));
     let (agent_channel, client_channel) = Channel::duplex();
     let (updates_tx, mut updates_rx) = mpsc::unbounded_channel();
 
@@ -41,8 +43,16 @@ async fn run_approved_patch_flow(
     let agent_task = tokio::spawn(agent_connection);
 
     let session_path = workspace_path.to_path_buf();
+    let recorded_reviews = Arc::clone(&review_count);
     let client_connection = Client
         .builder()
+        .on_receive_request(
+            async move |request: acp::RequestPermissionRequest, responder, _cx| {
+                recorded_reviews.fetch_add(1, Ordering::SeqCst);
+                responder.respond(super::allow_once_review(request))
+            },
+            on_receive_request!(),
+        )
         .on_receive_notification(
             async move |notification: acp::SessionNotification, _cx| {
                 drop(updates_tx.send(notification));
@@ -74,6 +84,7 @@ async fn run_approved_patch_flow(
         .expect("apply_patch protocol flow should succeed");
     agent_task.abort();
     drop(agent_task.await);
+    assert_eq!(review_count.load(Ordering::SeqCst), 1, "the patch needs one explicit named review");
     std::iter::from_fn(|| updates_rx.try_recv().ok()).collect()
 }
 
@@ -199,6 +210,7 @@ async fn approved_delete_and_rename_patches_deliver_hashed_diffs_over_acp() {
     );
     let workspace_path = workspace.path().to_path_buf();
     let agent = Arc::new(build_wire_test_agent(workspace.path()).await);
+    let review_count = Arc::new(AtomicUsize::new(0));
     let (agent_channel, client_channel) = Channel::duplex();
     let (updates_tx, mut updates_rx) = mpsc::unbounded_channel();
 
@@ -212,8 +224,16 @@ async fn approved_delete_and_rename_patches_deliver_hashed_diffs_over_acp() {
         });
     let agent_task = tokio::spawn(agent_connection);
 
+    let recorded_reviews = Arc::clone(&review_count);
     let client_connection = Client
         .builder()
+        .on_receive_request(
+            async move |request: acp::RequestPermissionRequest, responder, _cx| {
+                recorded_reviews.fetch_add(1, Ordering::SeqCst);
+                responder.respond(super::allow_once_review(request))
+            },
+            on_receive_request!(),
+        )
         .on_receive_notification(
             async move |notification: acp::SessionNotification, _cx| {
                 drop(updates_tx.send(notification));
@@ -247,6 +267,7 @@ async fn approved_delete_and_rename_patches_deliver_hashed_diffs_over_acp() {
         .expect("delete and rename protocol flow should succeed");
     agent_task.abort();
     drop(agent_task.await);
+    assert_eq!(review_count.load(Ordering::SeqCst), 2, "each patch needs its own named review");
 
     assert!(!workspace.path().join("obsolete.txt").exists(), "the delete must be applied");
     assert!(!workspace.path().join("before.txt").exists(), "the rename must remove its source");

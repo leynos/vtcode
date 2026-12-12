@@ -15,7 +15,9 @@ use super::lody_support::{
     background_record_state, close_session, expected_epoch_seconds, lody_cancel_with_reason, lody_list,
     open_build_session, spawn_agent_connection, write_lody_background_fixture,
 };
+use super::tools::allow_once_review;
 use super::*;
+use agent_client_protocol::on_receive_request;
 use agent_client_protocol::schema::v1::NewSessionRequest;
 use diapason_core::subagents::TaskOwner;
 use rstest::rstest;
@@ -51,13 +53,22 @@ async fn prompt_driven_agent_tool_spawns_an_owned_background_task(
     .await;
     assert_eq!(setup_outcome, crate::zed::agent::OptionalSetupOutcome::Attached);
     let agent = Arc::new(agent);
+    let review_count = Arc::new(AtomicUsize::new(0));
     assert!(agent.local_tool_registry.has_subagent_controller());
     let (updates_tx, mut updates_rx) = mpsc::unbounded_channel();
     let (client_channel, agent_task) = spawn_agent_connection(&agent, "diapason-lody-prompt-delegation-test");
     let inspected_agent = Arc::clone(&agent);
     let workspace_path = workspace.path().to_path_buf();
+    let recorded_reviews = Arc::clone(&review_count);
     let client_connection = Client
         .builder()
+        .on_receive_request(
+            async move |request: acp::RequestPermissionRequest, responder, _cx| {
+                recorded_reviews.fetch_add(1, Ordering::SeqCst);
+                responder.respond(allow_once_review(request))
+            },
+            on_receive_request!(),
+        )
         .on_receive_notification(
             async move |notification: acp::SessionNotification, _cx| {
                 drop(updates_tx.send(notification));
@@ -202,6 +213,7 @@ async fn prompt_driven_agent_tool_spawns_an_owned_background_task(
         .expect("Lody prompt delegation protocol flow should succeed");
     agent_task.abort();
     drop(agent_task.await);
+    assert_eq!(review_count.load(Ordering::SeqCst), 1, "the agent spawn needs one explicit named review");
 }
 
 #[rstest]

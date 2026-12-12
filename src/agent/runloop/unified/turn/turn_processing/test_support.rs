@@ -168,7 +168,10 @@ impl TestTurnProcessingBacking {
         let renderer = diapason_core::utils::ansi::AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
         let ctrl_c_state = Arc::new(CtrlCState::new());
         let ctrl_c_notify = Arc::new(Notify::new());
-        let safety_validator = Arc::new(ToolCallSafetyValidator::new());
+        // Match session setup: the validator and registry must see the same
+        // explicit safety grants and invocation receipts.
+        let safety_validator =
+            Arc::new(ToolCallSafetyValidator::with_gateway(tool_registry.safety_gateway(), "runloop-safety-validator"));
         safety_validator.start_turn();
         let circuit_breaker = Arc::new(CircuitBreaker::default());
         let tool_health_tracker = Arc::new(ToolHealthTracker::new(3));

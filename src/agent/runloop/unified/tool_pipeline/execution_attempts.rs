@@ -626,7 +626,7 @@ mod tests {
         let status = execute_tool_with_timeout_ref_prevalidated(
             &registry,
             "exec_command",
-            &json!({"cmd": "touch different.txt"}),
+            &json!({"action":"run","command":"touch different.txt"}),
             &Arc::new(CtrlCState::new()),
             &Arc::new(Notify::new()),
             None,
@@ -644,7 +644,7 @@ mod tests {
         let matching = execute_tool_with_timeout_ref_prevalidated(
             &registry,
             "exec_command",
-            &json!({"cmd": "printf admitted"}),
+            prepared.effective_args(),
             &Arc::new(CtrlCState::new()),
             &Arc::new(Notify::new()),
             None,

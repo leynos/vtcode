@@ -1448,6 +1448,11 @@ async fn anti_blind_guard_stops_outer_loop_after_two_pending_stale_plan_pause_re
     let requests = Arc::new(AtomicUsize::new(0));
     let text_responses = Arc::new(AtomicUsize::new(0));
     let mut backing = TestTurnProcessingBacking::new(8).await;
+    backing
+        .turn_loop_context()
+        .tool_registry
+        .safety_gateway()
+        .preapprove(tool_names::APPLY_PATCH);
     backing.set_provider(Box::new(RepeatedTextAfterMutationsProvider {
         requests: requests.clone(),
         text_responses: text_responses.clone(),
@@ -1735,6 +1740,11 @@ async fn context_capacity_blocked_recovery_publishes_one_actionable_handoff() {
 
     let requests = Arc::new(AtomicUsize::new(0));
     let mut backing = TestTurnProcessingBacking::new(8).await;
+    backing
+        .turn_loop_context()
+        .tool_registry
+        .safety_gateway()
+        .preapprove(tool_names::APPLY_PATCH);
     let harness_path = backing.enable_harness_emitter();
     backing.set_provider(Box::new(ContextCapacityProvider { requests: requests.clone() }));
 

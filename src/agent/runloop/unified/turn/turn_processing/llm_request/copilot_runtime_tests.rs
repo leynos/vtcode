@@ -735,6 +735,7 @@ async fn copilot_blocks_mutating_tool_calls_while_verification_is_pending() {
     tool_registry
         .safety_gateway()
         .preapprove(diapason_core::config::constants::tools::APPLY_PATCH);
+    let safety_gateway = tool_registry.safety_gateway();
     let tool_result_cache = Arc::new(RwLock::new(ToolResultCache::new(8)));
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
@@ -749,7 +750,7 @@ async fn copilot_blocks_mutating_tool_calls_while_verification_is_pending() {
     let decision_ledger = Arc::new(RwLock::new(DecisionTracker::new()));
     let tool_permission_cache = Arc::new(RwLock::new(ToolPermissionCache::new()));
     let permissions_state = Arc::new(RwLock::new(diapason_core::config::PermissionsConfig::default()));
-    let safety_validator = Arc::new(ToolCallSafetyValidator::new());
+    let safety_validator = Arc::new(ToolCallSafetyValidator::with_gateway(safety_gateway, "runloop-safety-validator"));
     safety_validator.start_turn();
     let traj = TrajectoryLogger::new(temp.path());
     let mut harness_state =

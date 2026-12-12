@@ -1,5 +1,6 @@
 //! Exercises model-issued `exec_command` calls through the ACP protocol harness.
 use super::*;
+use agent_client_protocol::on_receive_request;
 use agent_client_protocol::schema::v1::{InitializeRequest, NewSessionRequest};
 
 const MULTILINE_HEREDOC_COMMAND: &str = "pwd\ncat <<'EOF'\nACP heredoc output\nEOF";
@@ -36,6 +37,7 @@ async fn run_exec_command_wire_case(arguments: serde_json::Value) -> ExecCommand
     let session_workspace = TempDir::new().expect("wire test requested session workspace");
     let session_workspace_path = session_workspace.path().to_path_buf();
     let agent = Arc::new(build_wire_test_agent(launch_workspace.path()).await);
+    let review_count = Arc::new(AtomicUsize::new(0));
     let (agent_channel, client_channel) = Channel::duplex();
     let (updates_tx, mut updates_rx) = mpsc::unbounded_channel();
     let session_id = Arc::new(Mutex::new(None));
@@ -53,8 +55,16 @@ async fn run_exec_command_wire_case(arguments: serde_json::Value) -> ExecCommand
     });
     let agent_task = tokio::spawn(agent_connection);
 
+    let recorded_reviews = Arc::clone(&review_count);
     let client_connection = Client
         .builder()
+        .on_receive_request(
+            async move |request: acp::RequestPermissionRequest, responder, _cx| {
+                recorded_reviews.fetch_add(1, Ordering::SeqCst);
+                responder.respond(super::allow_once_review(request))
+            },
+            on_receive_request!(),
+        )
         .on_receive_notification(
             async move |notification: acp::SessionNotification, _cx| {
                 drop(updates_tx.send(notification));
@@ -104,6 +114,7 @@ async fn run_exec_command_wire_case(arguments: serde_json::Value) -> ExecCommand
         .expect("exec_command protocol flow should succeed");
     agent_task.abort();
     drop(agent_task.await);
+    assert_eq!(review_count.load(Ordering::SeqCst), 1, "the command needs one explicit named review");
 
     let session_id = session_id
         .lock()
