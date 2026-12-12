@@ -1437,7 +1437,7 @@ mod tests {
 
         let fixed_time = chrono::DateTime::parse_from_rfc3339("2026-12-12T12:34:56Z")
             .expect("fixed timestamp")
-            .with_timezone(&Utc);
+            .with_timezone(&chrono::Utc);
         let prompt = build_summary_prompt(&history, instructions, fixed_time);
 
         assert!(prompt.starts_with("Summary requested at 2026-12-12T12:34:56+00:00.\nSummarize the conversation.\n"));
