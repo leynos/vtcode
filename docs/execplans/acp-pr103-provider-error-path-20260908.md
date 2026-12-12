@@ -36,8 +36,10 @@ OpenRouter 429 paths deliberately retain `parse_api_error_with_headers`, whose
 established rate-error metadata contains a sanitized diagnostic. Their
 regression assertions therefore prove provider, status, request identifier,
 Retry-After, and configured quota metadata without asserting that the body is
-absent. The body-free metadata assertion applies only to the ten non-rate
-OpenAI paths using `error_metadata_from_headers`.
+absent. The ten non-rate OpenAI paths use `error_metadata_from_headers`. OpenAI
+rate-limit errors also omit the message from metadata after classification. The
+buffered and streaming regressions check both the serialized marker and the
+retained retry and quota fields.
 
 ## Conformance basis
 
