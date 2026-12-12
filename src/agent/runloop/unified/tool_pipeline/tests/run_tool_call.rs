@@ -152,7 +152,7 @@ async fn test_run_tool_call_hook_deny_blocks_before_safety() {
                 hooks: vec![HookCommandConfig {
                     kind: Default::default(),
                     // stderr text turns exit 2 into an explicit deny decision.
-                    command: format!("touch \"{}\"; echo denied >&2; exit 2", hook_marker.display()),
+                    command: format!("cat >/dev/null; touch \"{}\"; echo denied >&2; exit 2", hook_marker.display()),
                     timeout_seconds: None,
                 }],
             }],

@@ -12,6 +12,7 @@ struct ExecCommandWireResult {
     notifications: Vec<acp::SessionNotification>,
     requests: Vec<LLMRequest>,
     provider_calls: usize,
+    review_count: usize,
 }
 
 async fn run_exec_command_wire_case(arguments: serde_json::Value) -> ExecCommandWireResult {
@@ -114,7 +115,6 @@ async fn run_exec_command_wire_case(arguments: serde_json::Value) -> ExecCommand
         .expect("exec_command protocol flow should succeed");
     agent_task.abort();
     drop(agent_task.await);
-    assert_eq!(review_count.load(Ordering::SeqCst), 1, "the command needs one explicit named review");
 
     let session_id = session_id
         .lock()
@@ -131,6 +131,7 @@ async fn run_exec_command_wire_case(arguments: serde_json::Value) -> ExecCommand
         notifications,
         requests,
         provider_calls: calls.load(Ordering::SeqCst),
+        review_count: review_count.load(Ordering::SeqCst),
     }
 }
 
@@ -209,6 +210,7 @@ async fn model_exec_command_multiline_heredoc_flows_through_acp_without_justific
     let result = run_exec_command_wire_case(serde_json::json!({ "cmd": MULTILINE_HEREDOC_COMMAND })).await;
 
     assert_session_routing(&result, true);
+    assert_eq!(result.review_count, 1, "a valid command needs one explicit named review");
     let update = tool_update_for(&result.notifications);
     assert_eq!(update.fields.status, Some(acp::ToolCallStatus::Completed));
     let output = tool_update_text(update);
@@ -233,6 +235,7 @@ async fn model_exec_command_multiline_heredoc_flows_through_acp_with_justificati
     .await;
 
     assert_session_routing(&result, true);
+    assert_eq!(result.review_count, 1, "a valid command needs one explicit named review");
     let update = tool_update_for(&result.notifications);
     assert_eq!(update.fields.status, Some(acp::ToolCallStatus::Completed));
     let output = tool_update_text(update);
@@ -257,6 +260,7 @@ async fn model_exec_command_empty_arguments_return_missing_command_failure_over_
 
     // Empty arguments fail while binding approval, before any dispatch.
     assert_session_routing(&result, false);
+    assert_eq!(result.review_count, 0, "reject missing arguments before permission review");
     let update = tool_update_for(&result.notifications);
     assert_eq!(update.fields.status, Some(acp::ToolCallStatus::Failed));
     assert!(tool_update_text(update).contains("Missing required argument: command"));
