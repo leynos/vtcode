@@ -7,14 +7,14 @@ correctness only. Release evidence remains outstanding. Do not mix runs from
 before and after changes to the feature graph or runtime.
 
 Use the shared build queue and cache. Start from
-`b41d5389385bfe08c1449a99de9b66ca56fc7377` on `x86_64-unknown-linux-gnu` with
+`66bf0116d58be29b1cba11aa6526215c835cd8a9` on `x86_64-unknown-linux-gnu` with
 Rust 1.93.0. Pin the following SHA-256 digests.
 
 - The lockfile at that revision has digest
   `a6134eb9c1337040024bf6212c7f7c3ccdb2a4f3d9b8cd44c397bb2148fa875a`.
 - The fixture archive from
-  `git archive b41d5389385bfe08c1449a99de9b66ca56fc7377 scripts/acp-replay` has
-  digest `9dc02412380e777425225e5fdf302d36b3c9c312635e41a9ddd2424e7e0633fe`.
+  `git archive 66bf0116d58be29b1cba11aa6526215c835cd8a9 scripts/acp-replay` has
+  digest `37a55449d90f9c728a073eb9844deb1aab63da29be94960933d24966e0c195f4`.
 
 Use the GNU release job's
 `--locked --profile release-fast --target
