@@ -120,7 +120,7 @@ export OPENAI_API_KEY="sk-..." # or `diapason login` for OAuth providers
 ### 3. Run
 
 ```bash
-diapason                         # interactive TUI
+diapason                         # offline command usage
 diapason ask "explain Rc vs Arc" # one-shot question
 diapason exec "refactor main.rs" # headless task
 diapason review                  # review uncommitted changes

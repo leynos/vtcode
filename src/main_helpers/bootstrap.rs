@@ -68,8 +68,7 @@ pub(crate) fn build_augmented_cli_command() -> clap::Command {
     let version_leak: &'static str = Box::leak(version_info.into_boxed_str());
     cmd = cmd.long_version(version_leak);
 
-    let after_help = "\nSlash commands (type / in chat):\n  /init     - Guided AGENTS.md + workspace setup\n  /config   - Browse settings sections\n  /status   - Show current configuration\n  /checkup  - Diagnose setup & clean the workspace (alias: /doctor)\n  /update   - Check for Diapason updates, or run `diapason update` from the CLI (use --list, --pin, --channel)\n  /plan     - Start or finish the Planning workflow\n  /theme    - Switch UI theme\n  /title    - Configure terminal title items\n  /history  - Open command history picker\n  /help     - Show all slash commands\n\nTips:\n  Mistyped commands show suggestions (e.g., diapason ch -> chat).\n  Use --continue to resume the most recent session.\n  Use --resume to pick a session interactively.";
-    cmd.after_help(after_help)
+    cmd
 }
 
 fn clap_help_styles() -> Styles {
@@ -111,7 +110,7 @@ fn requested_help_colour_choice() -> Option<CliColourChoice> {
 const QUICK_START_HELP: &str = "\
 Quick start:\n\
   1. Set a provider API key (for example OPENAI_API_KEY, ANTHROPIC_API_KEY, or GEMINI_API_KEY)\n\
-  2. Start interactive chat: diapason chat --provider openai --model gpt-5\n\
+  2. Inspect the agent protocol options with diapason acp --help\n\
   3. Run one prompt directly: diapason --print=\"summarize this repository\"\n\n\
 Use `diapason <command> --help` for command-specific details.";
 fn parse_help_colour_choice(value: &str) -> Option<CliColourChoice> {
