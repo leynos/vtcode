@@ -37,11 +37,13 @@ impl AttemptIndex {
     /// Ordinal of the first attempt in a segment.
     pub const INITIAL: Self = Self(0);
 
+    /// Wrap a zero-based attempt number.
     #[must_use]
     pub const fn new(index: u32) -> Self {
         Self(index)
     }
 
+    /// Return the zero-based attempt number.
     #[must_use]
     pub const fn get(self) -> u32 {
         self.0
@@ -80,6 +82,7 @@ pub struct RetryAttempt<'a> {
 }
 
 impl<'a> RetryAttempt<'a> {
+    /// Borrow the backoff state for a single observed failure.
     #[must_use]
     pub const fn new(
         category: ErrorCategory,

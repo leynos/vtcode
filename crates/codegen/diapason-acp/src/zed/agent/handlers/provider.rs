@@ -556,7 +556,7 @@ pub(super) async fn generate_with_retry_with_observer_and_metric_sink(
             }
             GenerateOutcome::Failed(error) => {
                 let delay = FailedAttempt {
-                    provider_name: provider.name(),
+                    provider_name: retry_request.provider.name(),
                     error,
                     runtime,
                     failure_sink,

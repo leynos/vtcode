@@ -213,6 +213,7 @@ mod tests {
                     tokens_limit_per_second: Some("x-tokenlimit-limit".to_string()),
                     tokens_remaining_per_second: Some("x-tokenlimit-remaining".to_string()),
                     reset_after_seconds: Some("x-ratelimit-reset".to_string()),
+                    reset_dimension: Some(super::RateLimitResetDimension::RequestsPerSecond),
                     ..RateLimitHeaderConfig::default()
                 },
             ),

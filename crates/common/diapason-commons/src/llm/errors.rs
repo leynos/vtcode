@@ -10,9 +10,13 @@ use crate::sanitizer::sanitize_provider_diagnostic;
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RateLimitResetDimension {
+    /// Request count in a minute window.
     RequestsPerMinute,
+    /// Token count in a minute window.
     TokensPerMinute,
+    /// Request count in a second window.
     RequestsPerSecond,
+    /// Token count in a second window.
     TokensPerSecond,
 }
 
@@ -23,16 +27,27 @@ pub enum RateLimitResetDimension {
 /// headers remain `None`.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct RateLimitMetadata {
+    /// Maximum number of requests per minute.
     pub requests_limit_per_minute: Option<u64>,
+    /// Requests left in the current minute.
     pub requests_remaining_per_minute: Option<u64>,
+    /// Maximum number of tokens per minute.
     pub tokens_limit_per_minute: Option<u64>,
+    /// Tokens left in the current minute.
     pub tokens_remaining_per_minute: Option<u64>,
+    /// Maximum number of requests per second.
     pub requests_limit_per_second: Option<u64>,
+    /// Requests left in the current second.
     pub requests_remaining_per_second: Option<u64>,
+    /// Maximum number of tokens per second.
     pub tokens_limit_per_second: Option<u64>,
+    /// Tokens left in the current second.
     pub tokens_remaining_per_second: Option<u64>,
+    /// Prompt token throughput ceiling per second.
     pub prompt_tokens_limit_per_second: Option<u64>,
+    /// Prompt token throughput ceiling per second after cache adjustment.
     pub cache_adjusted_prompt_tokens_limit_per_second: Option<u64>,
+    /// Generated token throughput ceiling per second.
     pub generated_tokens_limit_per_second: Option<u64>,
     /// Number of prompt tokens consumed by this request.
     pub prompt_tokens: Option<u64>,
@@ -45,6 +60,7 @@ pub struct RateLimitMetadata {
 }
 
 impl RateLimitMetadata {
+    /// Whether the provider supplied no quota information.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self == &Self::default()
