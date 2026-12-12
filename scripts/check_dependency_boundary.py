@@ -80,17 +80,22 @@ def graph_errors(metadata: dict) -> list[str]:
     ]
     if len(roots) != 1:
         return [f"expected one {APPLICATION} package, found {len(roots)}"]
-    root = roots[0]
-    errors = []
-    for child in _active_children(nodes[root]):
-        name = packages[child]["name"]
-        if name not in ALLOWED_DIRECT:
-            errors.append(f"{APPLICATION} has unapproved direct dependency {name}")
-    for package_id in _reachable_packages(root, nodes):
-        name = packages[package_id]["name"]
-        if package_id != root and name in FORBIDDEN:
-            errors.append(f"{APPLICATION} reaches forbidden package {name}")
-    return sorted(set(errors))
+    return _check_dependencies(roots[0], packages, nodes)
+
+
+def _check_dependencies(root: str, packages: dict, nodes: dict) -> list[str]:
+    """Compare direct and transitive dependencies against separate policies."""
+    direct = {packages[key]["name"] for key in _active_children(nodes[root])}
+    reachable = {packages[key]["name"] for key in _reachable_packages(root, nodes)}
+    errors = [
+        f"{APPLICATION} has unapproved direct dependency {name}"
+        for name in direct - ALLOWED_DIRECT
+    ]
+    errors.extend(
+        f"{APPLICATION} reaches forbidden package {name}"
+        for name in (reachable - {APPLICATION}) & FORBIDDEN
+    )
+    return sorted(errors)
 
 
 def import_errors(source: str, path: Path) -> list[str]:
