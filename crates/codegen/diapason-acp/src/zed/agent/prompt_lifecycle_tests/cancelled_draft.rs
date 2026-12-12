@@ -207,7 +207,7 @@ async fn cancelled_draft_persistence_failure_is_best_effort() {
     }));
     assert!(poisoned.is_err(), "the session data lock must be poisoned for this case");
 
-    commit_cancelled_draft_for_test(&harness.agent, &session, &session_id, "draft", false)
+    let _ = commit_cancelled_draft_for_test(&harness.agent, &session, &session_id, "draft", false)
         .await
         .expect_err("poisoned session must report the failed append");
 }

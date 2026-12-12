@@ -47,7 +47,7 @@ pub(in crate::zed::agent::handlers) async fn commit_cancelled_draft(
     let flushed = publish_cancelled_draft(agent, session_id, output).await;
     if let Some(message) = visible_cancelled_message(output, flushed) {
         push_session_message(agent, session, session_id, message)?;
-        super::checkpoint::checkpoint_outcome(agent, session, "assistant_response_cancelled").await?;
+        checkpoint::checkpoint_outcome(agent, session, "assistant_response_cancelled").await?;
     }
     Ok(())
 }
