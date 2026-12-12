@@ -384,3 +384,11 @@ async fn denies_protected_metadata_when_the_workspace_path_is_symlinked() {
         "a workspace behind a symlinked parent must still protect metadata, got {decision:?}"
     );
 }
+
+#[test]
+fn refuses_different_options_for_identical_deletion_operands() {
+    for other in ["rm -rf scratch", "rm --recursive scratch", "rm -f -- scratch"] {
+        let commands = vec!["rm -f scratch".to_owned(), other.to_owned()];
+        assert!(matches!(classify_deletion_commands(&commands), DeletionCommandSet::Unsupported { .. }));
+    }
+}

@@ -112,3 +112,24 @@ async fn harness_terminal_run_refuses_escaped_deletion_forms() -> Result<()> {
 
     Ok(())
 }
+
+#[tokio::test]
+async fn harness_refuses_different_raw_deletion_options() -> Result<()> {
+    let temp_dir = TempDir::new()?;
+    let scratch = temp_dir.path().join("scratch");
+    fs::create_dir(&scratch)?;
+    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let error = registry
+        .execute_harness_command_session_terminal_run(json!({
+            "action": "run",
+            "cmd": "rm -f scratch",
+            "raw_command": "rm -rf scratch",
+            "confirm": true,
+            "yield_time_ms": 100
+        }))
+        .await
+        .expect_err("different options must fail closed");
+    assert!(error.to_string().contains("deletion"), "unexpected error: {error}");
+    assert!(scratch.is_dir());
+    Ok(())
+}

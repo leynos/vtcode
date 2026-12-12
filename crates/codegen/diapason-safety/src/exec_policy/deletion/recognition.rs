@@ -98,7 +98,7 @@ pub enum DeletionCommandSet {
 /// Returns [`DeletionCommandSet::Unsupported`] when any representation is an
 /// unsupported `rm` shape, or when the representations disagree — a mix of
 /// deletion and non-deletion text, or two supported deletions with different
-/// operands. Only one representation is executed, so the others must not be
+/// options or operands. Only one representation is executed, so the others must not be
 /// able to specify something the recognizer never inspected.
 pub fn classify_deletion_commands(commands: &[String]) -> DeletionCommandSet {
     let mut plan: Option<DeletionPlan> = None;
@@ -111,7 +111,9 @@ pub fn classify_deletion_commands(commands: &[String]) -> DeletionCommandSet {
                 return DeletionCommandSet::Unsupported { reason };
             }
             DeletionRecognition::Supported(candidate) => match &plan {
-                Some(existing) if *existing != candidate => {
+                // Policy checks the command text. Equal operands alone say
+                // nothing about the options passed to the executable.
+                Some(_) if commands.first() != Some(command) => {
                     return DeletionCommandSet::Unsupported {
                         reason: MISMATCHED_REPRESENTATIONS_REASON.to_string(),
                     };

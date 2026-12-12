@@ -391,3 +391,31 @@ async fn exec_command_rejects_deletion_mixed_with_a_different_raw_command() -> R
 
     Ok(())
 }
+
+#[tokio::test]
+async fn exec_command_rejects_different_raw_deletion_options() -> Result<()> {
+    let harness = TestHarness::new()?;
+    let scratch = harness.write_file("scratch/tmp.txt", "scratch")?;
+    let registry = harness.registry().await;
+    registry.allow_all_tools().await?;
+
+    let text = rejection_text(
+        registry
+            .execute_tool(
+                tools::EXEC_COMMAND,
+                json!({
+                    "command": "rm -f scratch",
+                    "raw_command": "rm -rf scratch",
+                    "confirm": true
+                }),
+            )
+            .await,
+    );
+    assert!(
+        text.contains("not supported") || text.contains("Command security check failed"),
+        "mixed command representations must fail closed: {text}"
+    );
+    assert!(scratch.exists(), "a refused mixed call must leave the scratch file in place");
+
+    Ok(())
+}
