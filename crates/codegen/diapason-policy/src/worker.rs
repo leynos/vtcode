@@ -127,7 +127,7 @@ mod tests {
     #[test]
     fn review_contract() {
         let result =
-            evaluate(include_str!("uncertainty.rego"), r#"{"graph":{"schema_version":1},"opaque_ids":[1]}"#).unwrap();
+            evaluate(include_str!("uncertainty.rego"), r#"{"graph":{"schema_version":2},"opaque_ids":[1]}"#).unwrap();
         insta::assert_snapshot!(result.to_string(), @r#"{"findings":[{"kind":"review","node_ids":[1],"reason_code":"incomplete_analysis","rule_id":"opaque"}],"schema_version":1}"#);
     }
 }
@@ -140,7 +140,12 @@ mod graph_tests {
     #[rstest]
     #[case("echo PRIVATE_CANARY | cat && printf x || false; true", 5)]
     #[case("echo $(printf PRIVATE_CANARY)", 1)]
-    #[case("if true; then echo PRIVATE_CANARY; fi", 1)]
+    #[case("if true; then echo PRIVATE_CANARY; fi", 3)]
+    #[case("if a; then b; elif c; then d; else e; fi", 6)]
+    #[case("f() { while a; do (b | c); done; }; f", 7)]
+    #[case("for x in a b; do c; done", 2)]
+    #[case("case x in a) b;; c) d;; esac", 3)]
+    #[case("until a; do b; done", 3)]
     #[case("# PRIVATE_CANARY", 1)]
     fn complete_review_coverage(#[case] source: &str, #[case] count: usize) {
         let mut bytes = vec![];
@@ -170,5 +175,49 @@ mod graph_tests {
         let mut graph: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         graph["nodes"][0][field] = value.into();
         assert_eq!(policy(graph.to_string().as_bytes()), None);
+    }
+
+    #[rstest]
+    fn nested_commands_have_stable_parent_links() {
+        let mut bytes = vec![];
+        assert_eq!(analyse("f() { (a && b) | c; }; d".as_bytes(), &mut bytes), PARSED);
+        let mut graph: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let nodes = graph["nodes"].as_array().unwrap();
+        let links: Vec<_> = nodes
+            .iter()
+            .map(|node| (node["parent"].as_u64(), node["incoming"].as_str()))
+            .collect();
+        pretty_assertions::assert_eq!(
+            links,
+            vec![
+                (None, None),
+                (Some(1), Some("contains")),
+                (Some(2), Some("contains")),
+                (Some(2), Some("and")),
+                (Some(1), Some("pipe")),
+                (None, Some("sequence"))
+            ]
+        );
+        for (index, parent) in [(2, 3), (3, 3), (4, 6), (5, 2)] {
+            let mut bad = graph.clone();
+            bad["nodes"][index]["parent"] = parent.into();
+            assert_eq!(policy(bad.to_string().as_bytes()), None);
+        }
+        graph["nodes"][2]["incoming"] = "pipe".into();
+        assert_eq!(policy(graph.to_string().as_bytes()), None);
+    }
+
+    #[rstest]
+    #[case(16, PARSED)]
+    #[case(17, FAULT)]
+    fn nested_depth_limit(#[case] depth: usize, #[case] expected: u8) {
+        let source = format!("{}true{}", "{ ".repeat(depth), "; }".repeat(depth));
+        let mut bytes = vec![];
+        assert_eq!(analyse(source.as_bytes(), &mut bytes), expected);
+        if expected == FAULT {
+            assert!(bytes.is_empty());
+        } else {
+            assert_eq!(policy(bytes.as_slice()), Some(REVIEW));
+        }
     }
 }

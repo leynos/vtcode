@@ -168,6 +168,10 @@ inconclusive allocator results.
   the runner emits terminal events, recovers steering and drains the session
   writer before returning the error. Verified the same event sequence on
   stdout, in the explicit file and in the saved session.
+- [x] (2026-12-12 05:54Z) M1 nested syntax. The supervised probe
+  required review at 16 levels and faulted at 17. Generated lists matched the
+  expected parent IDs. All 54 policy tests passed. Keep every node opaque
+  pending expansion, control-flow and invocation evidence.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
