@@ -115,12 +115,15 @@ leading environment prefixes cannot hide a denied command from evaluation.
 
 ### GitHub CLI
 
-Every `gh` invocation is allowed by default, including `gh --version`, `gh api`,
-`gh auth`, `gh alias`, `gh extension`, resource subcommands, absolute paths,
-composed commands, and `bash -lc` wrappers. No `gh`-specific allow rule is
-shipped. Add a narrow `[commands]` deny rule to block a specific operation;
-deny rules still take precedence over the default allowance. The curated
-command validator keeps no separate GitHub CLI allow-list.
+The default command policy permits `gh --version`. Its deny rules cover
+credential operations such as `gh auth token`, selected changes such as
+`gh repo delete` and `gh workflow run`, and explicit `gh api` requests with a
+POST, PUT, PATCH or DELETE method. These rules cover selected operations. They
+do not guarantee that every permitted command is read-only.
+
+Add a narrow `[commands]` deny rule for any further restrictions. Deny rules
+take precedence. The curated command validator has no separate GitHub CLI
+allow-list.
 
 ## Classifier Review Settings
 
