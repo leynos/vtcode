@@ -202,6 +202,8 @@ does not yet grant workspace files authority. See design §7; RFC 0001 §§4–5
     schemas reject before compilation.
 - [ ] 3.1.2. Compile and evaluate each policy unit in an isolated compartment.
   - See [design §6][design-6].
+  - [x] Replay a single Linux unit's synthetic fixtures in a supervised
+    engine with semantic package checks and private data.
   - Supply only that unit's modules/data and immutable host-built input.
   - Validate Rego v1, builtin profile, required result envelope, and execution
     limits against the pinned Regorus build.

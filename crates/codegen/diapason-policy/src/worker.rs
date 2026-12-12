@@ -13,6 +13,8 @@ pub(super) const FAULT: u8 = 14;
 pub(super) const REPORT: u8 = 15;
 pub(super) const DECLARED: u8 = 16;
 pub(super) const INVALID: u8 = 17;
+#[cfg(target_os = "linux")]
+pub(super) const CHECKED: u8 = 18;
 
 fn check_manifest(reader: impl Read) -> u8 {
     use diapason_policy::manifest::{MAX_MANIFEST_BYTES, Manifest};
@@ -118,6 +120,8 @@ pub(super) fn run(mode: &str) -> u8 {
         return FAULT;
     }
     match mode {
+        #[cfg(target_os = "linux")]
+        "--fixture-worker" => crate::fixtures::run().unwrap_or(FAULT),
         "--manifest-worker" => check_manifest(io::stdin().lock()),
         "--legacy-worker" => crate::legacy::compare(io::stdin().lock(), io::stdout().lock()).map_or(FAULT, |()| REPORT),
         "--parse" => analyse(io::stdin().lock(), io::stdout().lock()),
