@@ -39,7 +39,9 @@ pub(super) use checkpoint::{persist_session_checkpoint, persist_terminal_tool_re
 pub(super) use entry::run_prompt;
 #[cfg(test)]
 pub(super) use entry::run_prompt_with_metric_sink;
-pub(super) use entry::{gate_wait_ms, reserve_prompt_gate, run_prompt_with_admission, run_prompt_with_retry_observer};
+pub(super) use entry::{
+    gate_wait_ms, reserve_gate_and_reset_ready_prompt, run_prompt_with_admission, run_prompt_with_retry_observer,
+};
 pub(super) use finish::{finish_failed_output, finish_failed_provider_turn};
 pub(super) use outcome::prompt_outcome;
 pub(super) use output::ProviderOutput;

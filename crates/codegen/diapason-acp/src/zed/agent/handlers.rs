@@ -136,7 +136,7 @@ async fn handle_prompt(
         .ok_or_else(|| SdkError::invalid_params().data(json!({ "reason": "unknown_session" })))?;
     // Poll the gate once on the dispatch task so its FIFO position is fixed
     // before any later prompt request can be admitted. This does not wait.
-    let admission = prompt::reserve_prompt_gate(session).await;
+    let admission = prompt::reserve_gate_and_reset_ready_prompt(session).await;
     // The prompt handler drives several SACP RPCs (`fs/read_text_file`,
     // `terminal/create`, `session/request_permission`) from inside the
     // prompt loop. Those would deadlock if called directly on the

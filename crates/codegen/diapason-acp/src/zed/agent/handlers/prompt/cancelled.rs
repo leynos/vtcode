@@ -34,22 +34,6 @@ fn visible_cancelled_message(output: &ProviderOutput, flushed: bool) -> Option<M
     Some(message)
 }
 
-/// Appends a visible draft to durable history and checkpoints it.
-///
-/// Cancellation must keep `StopReason::Cancelled` even if persisting fails, so
-/// this is best-effort like other transcript checkpoints.
-async fn persist_cancelled_draft(
-    agent: &ZedAgent,
-    session: &SessionHandle,
-    session_id: &acp::SessionId,
-    message: Message,
-) {
-    match push_session_message(agent, session, session_id, message) {
-        Ok(()) => persist_session_checkpoint(agent, session, "assistant_response_cancelled").await,
-        Err(error) => warn!(%error, "Failed to persist the visible cancelled ACP draft"),
-    }
-}
-
 /// Publishes and persists whatever part of a cancelled turn the client saw.
 ///
 /// Kept separate from [`finish_cancelled_output`] so the delivery and durable
@@ -59,11 +43,13 @@ pub(in crate::zed::agent::handlers) async fn commit_cancelled_draft(
     session: &SessionHandle,
     session_id: &acp::SessionId,
     output: &mut ProviderOutput,
-) {
+) -> Result<(), SdkError> {
     let flushed = publish_cancelled_draft(agent, session_id, output).await;
     if let Some(message) = visible_cancelled_message(output, flushed) {
-        persist_cancelled_draft(agent, session, session_id, message).await;
+        push_session_message(agent, session, session_id, message)?;
+        super::checkpoint::checkpoint_outcome(agent, session, "assistant_response_cancelled").await?;
     }
+    Ok(())
 }
 
 /// Reports cancellation after committing the draft the client saw.
@@ -76,7 +62,12 @@ pub(in crate::zed::agent::handlers) async fn finish_cancelled_output(
     turn: &mut PromptExecution,
     mut output: ProviderOutput,
 ) -> Result<ProviderTurnOutcome, SdkError> {
-    commit_cancelled_draft(&turn.agent, &turn.session, &turn.args.session_id, &mut output).await;
+    if commit_cancelled_draft(&turn.agent, &turn.session, &turn.args.session_id, &mut output)
+        .await
+        .is_err()
+    {
+        warn!("Failed to persist the visible cancelled ACP draft");
+    }
     output.store_in(turn);
     Ok(ProviderTurnOutcome::StopReason(acp::StopReason::Cancelled))
 }
@@ -108,14 +99,14 @@ pub(crate) async fn commit_cancelled_draft_for_test(
     session_id: &acp::SessionId,
     message: &str,
     assistant_emitted: bool,
-) {
+) -> Result<(), SdkError> {
     let mut output = ProviderOutput {
         assistant_message: message.to_string(),
         assistant_reasoning: String::new(),
         emitted_output: !message.is_empty(),
         assistant_emitted,
     };
-    commit_cancelled_draft(agent, session, session_id, &mut output).await;
+    commit_cancelled_draft(agent, session, session_id, &mut output).await
 }
 
 #[cfg(test)]

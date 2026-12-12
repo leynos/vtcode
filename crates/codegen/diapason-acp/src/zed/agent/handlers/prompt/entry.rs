@@ -19,7 +19,7 @@ pub(in super::super) struct PromptGateAdmission {
 }
 
 /// Reserve the gate on the dispatch task without waiting for another turn.
-pub(in super::super) async fn reserve_prompt_gate(session: SessionHandle) -> PromptGateAdmission {
+pub(in super::super) async fn reserve_gate_and_reset_ready_prompt(session: SessionHandle) -> PromptGateAdmission {
     let queued_prompts = session.admitted_prompt_count().saturating_sub(1);
     let started = Instant::now();
     let gate_session = session.clone();

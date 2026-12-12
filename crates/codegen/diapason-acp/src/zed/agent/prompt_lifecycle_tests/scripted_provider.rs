@@ -11,6 +11,19 @@ use tokio::sync::Notify;
 
 pub(super) const MODEL: &str = "lifecycle-model";
 
+fn tool_call_response(call_id: &str) -> LLMResponse {
+    LLMResponse {
+        tool_calls: Some(vec![diapason_core::llm::provider::ToolCall::function(
+            call_id.to_string(),
+            "list_files".to_string(),
+            r#"{"path":""}"#.to_string(),
+        )]),
+        finish_reason: FinishReason::ToolCalls,
+        model: MODEL.to_string(),
+        ..LLMResponse::default()
+    }
+}
+
 /// One scripted provider response.
 #[derive(Clone, Copy)]
 pub(super) enum ScriptedStep {
@@ -25,6 +38,9 @@ pub(super) enum ScriptedStep {
     /// Streams assistant text and then fails, so the client has already seen a
     /// partial draft when the turn fails.
     PartialThenFailure(&'static str),
+    /// A completed generation requests a local tool, allowing the streaming
+    /// tool-round limit to be exercised over the ACP transport.
+    ToolCall(&'static str),
     Failure,
 }
 
@@ -48,11 +64,13 @@ pub(super) struct ScriptedProvider {
     shared: Arc<ScriptedShared>,
     /// When set, turns call `stream` instead of `generate`.
     streaming: bool,
+    supports_tools: bool,
 }
 
 impl ScriptedProvider {
     /// Builds a provider that answers with the scripted steps in order.
     pub(super) fn new(name: &str, steps: Vec<ScriptedStep>, hold_first: bool, streaming: bool) -> Self {
+        let supports_tools = steps.iter().any(|step| matches!(step, ScriptedStep::ToolCall(_)));
         Self {
             name: name.to_string(),
             shared: Arc::new(ScriptedShared {
@@ -64,6 +82,7 @@ impl ScriptedProvider {
                 calls: AtomicUsize::new(0),
             }),
             streaming,
+            supports_tools,
         }
     }
 
@@ -134,7 +153,7 @@ impl LLMProvider for ScriptedProvider {
     }
 
     fn supports_tools(&self, _model: &str) -> bool {
-        false
+        self.supports_tools
     }
 
     fn validate_request(&self, _request: &LLMRequest) -> Result<(), LLMError> {
@@ -158,6 +177,7 @@ impl LLMProvider for ScriptedProvider {
                 model: MODEL.to_string(),
                 ..LLMResponse::default()
             }),
+            ScriptedStep::ToolCall(call_id) => Ok(tool_call_response(call_id)),
             ScriptedStep::Empty | ScriptedStep::EmptyCompletion => Ok(LLMResponse {
                 content: None,
                 finish_reason: FinishReason::Stop,
@@ -200,6 +220,9 @@ impl LLMProvider for ScriptedProvider {
                 };
                 Ok(Box::pin(futures::stream::iter([Ok(LLMStreamEvent::Completed { response: Box::new(response) })])))
             }
+            ScriptedStep::ToolCall(call_id) => Ok(Box::pin(futures::stream::iter([Ok(LLMStreamEvent::Completed {
+                response: Box::new(tool_call_response(call_id)),
+            })]))),
             ScriptedStep::EmptyCompletion => {
                 let response = LLMResponse {
                     content: None,

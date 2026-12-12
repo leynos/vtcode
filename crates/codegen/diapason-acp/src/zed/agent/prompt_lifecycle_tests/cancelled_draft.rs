@@ -115,7 +115,9 @@ async fn cancelled_draft_reaches_the_client_once_and_is_persisted() {
             .session_handle(&session_id)
             .expect("look up ACP session")
             .expect("ACP session exists");
-        commit_cancelled_draft_for_test(&agent, &session, &session_id, "partial draft", false).await;
+        commit_cancelled_draft_for_test(&agent, &session, &session_id, "partial draft", false)
+            .await
+            .expect("checkpoint the draft");
         assert_eq!(
             assistant_history(&agent, &session_id),
             vec!["partial draft".to_string()],
@@ -145,7 +147,9 @@ async fn already_streamed_cancelled_draft_is_only_persisted() {
             .session_handle(&session_id)
             .expect("look up ACP session")
             .expect("ACP session exists");
-        commit_cancelled_draft_for_test(&agent, &session, &session_id, "streamed draft", true).await;
+        commit_cancelled_draft_for_test(&agent, &session, &session_id, "streamed draft", true)
+            .await
+            .expect("checkpoint the draft");
         assert_eq!(
             assistant_history(&agent, &session_id),
             vec!["streamed draft".to_string()],
@@ -173,7 +177,9 @@ async fn cancelled_draft_persists_when_publication_fails() {
         .expect("look up ACP session")
         .expect("ACP session exists");
 
-    commit_cancelled_draft_for_test(&harness.agent, &session, &session_id, "draft", false).await;
+    commit_cancelled_draft_for_test(&harness.agent, &session, &session_id, "draft", false)
+        .await
+        .expect("checkpoint the draft");
 
     assert_eq!(
         assistant_history(&harness.agent, &session_id),
@@ -201,5 +207,7 @@ async fn cancelled_draft_persistence_failure_is_best_effort() {
     }));
     assert!(poisoned.is_err(), "the session data lock must be poisoned for this case");
 
-    commit_cancelled_draft_for_test(&harness.agent, &session, &session_id, "draft", false).await;
+    commit_cancelled_draft_for_test(&harness.agent, &session, &session_id, "draft", false)
+        .await
+        .expect_err("poisoned session must report the failed append");
 }

@@ -31,6 +31,40 @@ fn conversation(request: &LLMRequest) -> Vec<(MessageRole, String)> {
         .collect()
 }
 
+/// A streamed tool request that exceeds the round limit must publish its
+/// terminal notice once instead of ending with an empty response.
+#[tokio::test]
+async fn streamed_tool_round_limit_publishes_one_notice() {
+    let mut harness = streaming_lifecycle_harness(
+        vec![
+            ScriptedStep::ToolCall("first-call"),
+            ScriptedStep::ToolCall("second-call"),
+        ],
+        false,
+    )
+    .await;
+    std::sync::Arc::get_mut(&mut harness.agent)
+        .expect("unshared lifecycle agent")
+        .tool_loop_limit = 1;
+    let notifications = run_client(&harness, async |cx, workspace, _provider| {
+        let session_id = initialize_and_create_session(&cx, workspace).await?;
+        let response = cx
+            .send_request(prompt_request(&session_id, "Inspect the workspace"))
+            .block_task()
+            .await?;
+        assert_eq!(response.stop_reason, StopReason::EndTurn);
+        Ok(())
+    })
+    .await;
+
+    assert_eq!(harness.provider.call_count(), 2);
+    let notices = assistant_messages(&notifications)
+        .into_iter()
+        .filter(|message| message.contains("Reached maximum tool loops (1)"))
+        .count();
+    assert_eq!(notices, 1, "the streaming limit notice must reach the client once");
+}
+
 /// Two prompts sent while the first turn is active must both receive their own
 /// response. The first turn must finish before the second starts, so no
 /// assistant update may interleave.
