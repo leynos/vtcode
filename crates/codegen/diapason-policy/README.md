@@ -38,6 +38,26 @@ supply the target unit ID and a `sha256:` digest with 64 lowercase hex digits.
 The checker validates the spelling of these pins. It opens no declared files,
 checks no installed digests and grants no replacement authority.
 
+## Load declared files on Linux
+
+The library entry point `source::Source::load` accepts an open directory
+descriptor from the host. The host must first select a trusted, stable
+installation directory. Loading uses Linux `openat2` beneath that descriptor
+and rejects symlinks, mount crossings, multiply linked files, unexpected
+entries and non-regular files. The loader fails if the kernel cannot enforce
+these constraints. It reads up to 256 KiB per declared file and 1 MiB in total,
+including the manifest. Directory nesting is limited to 32 levels. Modules must
+be UTF-8. Each data file and fixture must contain a JSON object with unique
+keys at every level.
+
+The snapshot retains the exact bytes for later evaluation. Its SHA-256 input
+starts with the ASCII string `diapason-policy-source-v1` and a zero byte. For
+each relative path in byte order, including `manifest.json`, append the path
+length, path, content length and content. Lengths are unsigned 64-bit
+big-endian byte counts. Formatting changes affect the digest. The host still
+has to verify pins, check authority and validate the complete set of units.
+Concurrent changes to a live installation do not constitute an atomic update.
+
 ## Experimental boundary
 
 Brush parser 0.5.0 (MIT, Rust 1.88, default PEG parser) parses up to 256 KiB of

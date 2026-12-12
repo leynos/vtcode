@@ -192,6 +192,8 @@ does not yet grant workspace files authority. See design §7; RFC 0001 §§4–5
   - Requires 1.2.3 and 2.2.1.
   - [x] Check versioned manifest declarations offline, including file names,
     dependency pins and replacement targets.
+  - [x] Load declared Linux files beneath a trusted directory descriptor and
+    hash the retained bytes in relative path order.
   - Validate schema, declared files, path containment, symlinks, digests,
     duplicate IDs, namespace, parameters, and dependencies.
   - Success: unsafe paths, duplicate units, undeclared files, and unknown
