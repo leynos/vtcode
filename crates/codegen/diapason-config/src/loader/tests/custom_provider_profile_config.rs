@@ -31,6 +31,7 @@ fn custom_provider_round_trip_config() -> CustomProviderConfig {
         supports_context_caching: Some(true),
         supports_responses_compaction: Some(false),
         supports_stream_usage: Some(true),
+        responses_allow_function_call_id_remap: Some(true),
         supports_context_edits: Some(true),
         api_key_env: "MYCORP_API_KEY".to_string(),
         auth: None,
@@ -53,6 +54,7 @@ fn custom_provider_round_trip_config() -> CustomProviderConfig {
                 reasoning_effort: Some(ReasoningEffortLevel::Low),
                 supports_tools: Some(false),
                 supports_stream_usage: Some(false),
+                responses_allow_function_call_id_remap: Some(false),
                 ..Default::default()
             },
         )]),
@@ -89,6 +91,7 @@ fn assert_custom_provider_round_trip(provider: &CustomProviderConfig) {
     assert_eq!(provider.supports_context_caching, Some(true));
     assert_eq!(provider.supports_responses_compaction, Some(false));
     assert_eq!(provider.supports_stream_usage, Some(true));
+    assert_eq!(provider.responses_allow_function_call_id_remap, Some(true));
     assert_eq!(provider.supports_context_edits, Some(true));
     let rate_limit_headers = provider.rate_limit_headers.as_ref().expect("explicit rate-limit headers");
     assert_eq!(rate_limit_headers.requests_limit_per_minute.as_deref(), Some("x-corp-request-limit"));
@@ -121,6 +124,7 @@ fn assert_custom_provider_round_trip(provider: &CustomProviderConfig) {
             supports_context_caching: None,
             supports_responses_compaction: None,
             supports_stream_usage: Some(false),
+            responses_allow_function_call_id_remap: Some(false),
             supports_context_edits: None,
         }
     );
@@ -200,6 +204,7 @@ supports_stream_usage = false
             supports_context_caching: None,
             supports_responses_compaction: None,
             supports_stream_usage: Some(false),
+            responses_allow_function_call_id_remap: None,
             supports_context_edits: None,
         }
     );

@@ -81,6 +81,8 @@ pub struct CustomProviderProfileConfig {
     /// so an omitted value inherits it. Native OpenAI streams are unaffected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports_stream_usage: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub responses_allow_function_call_id_remap: Option<bool>,
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports_context_edits: Option<bool>,
@@ -173,6 +175,7 @@ pub struct ResolvedCustomProviderProfile {
     pub supports_context_caching: Option<bool>,
     pub supports_responses_compaction: Option<bool>,
     pub supports_stream_usage: Option<bool>,
+    pub responses_allow_function_call_id_remap: Option<bool>,
     pub supports_context_edits: Option<bool>,
 }
 
@@ -215,6 +218,9 @@ impl ResolvedCustomProviderProfile {
                 .supports_responses_compaction
                 .or(defaults.supports_responses_compaction),
             supports_stream_usage: profile.supports_stream_usage.or(defaults.supports_stream_usage),
+            responses_allow_function_call_id_remap: profile
+                .responses_allow_function_call_id_remap
+                .or(defaults.responses_allow_function_call_id_remap),
             supports_context_edits: profile.supports_context_edits.or(defaults.supports_context_edits),
         }
     }

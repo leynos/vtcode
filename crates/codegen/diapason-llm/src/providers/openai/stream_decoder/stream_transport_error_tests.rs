@@ -141,6 +141,7 @@ async fn responses_stream_classifies_post_header_disconnect_for_custom_provider(
         "custom-model".to_owned(),
         false,
         false,
+        false,
         Arc::new(TestSink::default()),
     );
 
@@ -159,6 +160,7 @@ async fn responses_stream_records_transport_outcome_for_truncated_body() {
         response,
         CUSTOM_PROVIDER.to_owned(),
         "custom-model".to_owned(),
+        false,
         false,
         false,
         sink.clone(),
@@ -188,6 +190,7 @@ async fn responses_stream_records_provider_failure_outcome_for_response_failed()
         "custom-model".to_owned(),
         false,
         false,
+        false,
         sink.clone(),
     );
 
@@ -213,6 +216,7 @@ async fn responses_stream_records_malformed_outcome_for_unknown_event() {
         response,
         CUSTOM_PROVIDER.to_owned(),
         "custom-model".to_owned(),
+        false,
         false,
         false,
         sink.clone(),
@@ -243,6 +247,7 @@ async fn responses_stream_records_reconciliation_outcome_for_divergent_reasoning
         "custom-model".to_owned(),
         false,
         true,
+        false,
         sink.clone(),
     );
 
@@ -271,6 +276,7 @@ async fn responses_stream_keeps_malformed_reasoning_frames_distinct() {
         "custom-model".to_owned(),
         false,
         true,
+        false,
         sink.clone(),
     );
 
@@ -297,6 +303,7 @@ async fn responses_stream_rejects_bridging_custom_call_aliases_before_assignment
         response,
         CUSTOM_PROVIDER.to_owned(),
         "custom-model".to_owned(),
+        false,
         false,
         false,
         sink.clone(),
@@ -330,6 +337,7 @@ async fn responses_stream_rejects_message_only_completion_that_omits_partial_cus
         response,
         CUSTOM_PROVIDER.to_owned(),
         "custom-model".to_owned(),
+        false,
         false,
         false,
         sink.clone(),

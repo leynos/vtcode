@@ -3,6 +3,7 @@
 use hashbrown::HashSet;
 use serde_json::Value;
 
+use super::responses_tool_call_remap::{ToolCallCorrelation, correlate_streamed_function_calls};
 use crate::provider::ToolCall;
 
 /// Locate the completed-output call that corresponds to one streamed call.
@@ -52,6 +53,49 @@ pub(crate) fn correlated_response_call(
     })
 }
 
+/// Correlate a complete call list before either decoder mutates terminal calls.
+pub(crate) fn correlate_response_calls(
+    response_calls: &[ToolCall],
+    streamed_calls: &[ToolCall],
+    fabricated_tool_call_ids: &HashSet<String>,
+    fabricated_output_indexes: &hashbrown::HashMap<String, usize>,
+    received_arguments: &HashSet<String>,
+    final_response: &Value,
+    allow_function_call_id_remap: bool,
+) -> Result<Vec<ToolCallCorrelation>, &'static str> {
+    let mut adjusted = streamed_calls.to_vec();
+    let mut claimed = vec![false; response_calls.len()];
+    let mut strict_matches = Vec::with_capacity(streamed_calls.len());
+    for (streamed_index, streamed_call) in streamed_calls.iter().enumerate() {
+        let fabricated = fabricated_tool_call_ids.contains(streamed_call.id.as_str());
+        let matched = correlated_response_call(
+            response_calls,
+            &claimed,
+            streamed_call,
+            fabricated_tool_call_ids,
+            fabricated_output_indexes.get(streamed_call.id.as_str()).copied(),
+            final_response,
+        );
+        if fabricated {
+            let final_index = matched.ok_or("completed response omitted a streamed tool call")?;
+            claimed[final_index] = true;
+            adjusted[streamed_index].id = response_calls[final_index].id.clone();
+            strict_matches.push(ToolCallCorrelation { streamed_index, final_index });
+        } else if let Some(final_index) = matched {
+            claimed[final_index] = true;
+            strict_matches.push(ToolCallCorrelation { streamed_index, final_index });
+        } else if !allow_function_call_id_remap {
+            return Err("completed response omitted a streamed tool call");
+        } else if !received_arguments.contains(streamed_call.id.as_str()) {
+            return Err("function call arguments are missing");
+        }
+    }
+    if !allow_function_call_id_remap {
+        return Ok(strict_matches);
+    }
+    correlate_streamed_function_calls(response_calls, &adjusted, true)
+}
+
 /// An empty final output cannot authorize a function named without arguments.
 pub(crate) fn missing_streamed_function_arguments(
     streamed_calls: Option<&[ToolCall]>,
@@ -71,11 +115,64 @@ mod tests {
     //! one completed response call matches its identifiers, so fabricated or
     //! ambiguous identifiers never select a tool-call slot.
 
-    use super::{correlated_response_call, missing_streamed_function_arguments};
+    use super::{correlate_response_calls, correlated_response_call, missing_streamed_function_arguments};
     use crate::provider::ToolCall;
     use hashbrown::HashSet;
     use proptest::prelude::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn remap_requires_opt_in_and_streamed_argument_evidence() {
+        let completed = [ToolCall::function(
+            "final".into(),
+            "search".into(),
+            r#"{"q":"x"}"#.into(),
+        )];
+        let streamed = [ToolCall::function(
+            "stream".into(),
+            "search".into(),
+            r#"{"q":"x"}"#.into(),
+        )];
+        let output = json!({"output": [{"type": "function_call", "call_id": "final", "name": "search"}]});
+        let empty = HashSet::new();
+        let indexes = hashbrown::HashMap::new();
+
+        assert_eq!(
+            correlate_response_calls(&completed, &streamed, &empty, &indexes, &empty, &output, false),
+            Err("completed response omitted a streamed tool call")
+        );
+        assert_eq!(
+            correlate_response_calls(&completed, &streamed, &empty, &indexes, &empty, &output, true),
+            Err("function call arguments are missing")
+        );
+        let received = HashSet::from(["stream".to_string()]);
+        let pairs = correlate_response_calls(&completed, &streamed, &empty, &indexes, &received, &output, true)
+            .expect("unique remap with streamed arguments");
+        assert_eq!((pairs[0].streamed_index, pairs[0].final_index), (0, 0));
+    }
+
+    #[test]
+    fn remap_preserves_fabricated_output_index_pairing() {
+        let completed = [
+            ToolCall::function("first".into(), "search".into(), r#"{"q":"wrong"}"#.into()),
+            ToolCall::function("second".into(), "search".into(), r#"{"q":"right"}"#.into()),
+        ];
+        let streamed = [ToolCall::function(
+            "generated".into(),
+            "search".into(),
+            r#"{"q":"right"}"#.into(),
+        )];
+        let output = json!({"output": [
+            {"type": "function_call", "call_id": "first", "name": "search"},
+            {"type": "function_call", "call_id": "second", "name": "search"}
+        ]});
+        let fabricated = HashSet::from(["generated".to_string()]);
+        let indexes = hashbrown::HashMap::from([("generated".to_string(), 1)]);
+        let received = HashSet::from(["generated".to_string()]);
+        let pairs = correlate_response_calls(&completed, &streamed, &fabricated, &indexes, &received, &output, true)
+            .expect("fabricated output index remains authoritative");
+        assert_eq!((pairs[0].streamed_index, pairs[0].final_index), (0, 1));
+    }
 
     /// Collect fabricated call ids for the correlation predicate.
     fn fabricated_ids(ids: &[&str]) -> HashSet<String> {

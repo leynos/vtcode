@@ -202,6 +202,8 @@ impl GenerationTelemetry {
             retry_delay,
             error,
         } = failure;
+        #[cfg(test)]
+        crate::zed::agent::handlers::responses_tests::record_provider_failure(error, runtime);
         let elapsed_ms = duration_millis(self.started_at.elapsed());
         let first_output_ms = self
             .first_output_at

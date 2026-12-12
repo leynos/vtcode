@@ -70,6 +70,7 @@ impl Respond for ScriptedResponder {
 }
 
 pub(super) struct AcpRun {
+    pub(super) provider_failures: Vec<String>,
     pub(super) notifications: Vec<acp::AgentNotification>,
     pub(super) output_times: Vec<StdInstant>,
     pub(super) stop_reasons: Vec<acp::StopReason>,
@@ -129,6 +130,11 @@ pub(super) async fn run_acp_prompts(config: CustomProviderConfig, prompts: &[&st
     let workspace = TempDir::new().expect("Responses ACP workspace");
     let workspace_path = workspace.path().to_path_buf();
     let agent = Arc::new(build_wire_test_agent_with_providers(workspace.path(), &[config]).await);
+    let failures = Arc::new(Mutex::new(Vec::new()));
+    let _guard = super::provider_failure_capture_tests::ProviderFailureCaptureGuard::install(
+        agent.provider_runtime.for_provider(PROVIDER),
+        Arc::clone(&failures),
+    );
     let (agent_channel, client_channel) = Channel::duplex();
     let (notifications_tx, mut notifications_rx) = mpsc::unbounded_channel();
     let output_times = Arc::new(Mutex::new(Vec::new()));
@@ -208,7 +214,7 @@ pub(super) async fn run_acp_prompts(config: CustomProviderConfig, prompts: &[&st
         let data = session.data.lock().expect("Responses session data");
         (data.thread.messages(), data.archive.as_ref().map(|archive| archive.path().to_path_buf()))
     };
-    let checkpoint_json = checkpoint_path.and_then(|path| std::fs::read_to_string(path).ok());
+    let checkpoint_json = checkpoint_path.map(|path| std::fs::read_to_string(path).expect("read Responses checkpoint"));
     let active_acp_requests = agent
         .provider_runtime
         .for_provider(PROVIDER)
@@ -218,6 +224,7 @@ pub(super) async fn run_acp_prompts(config: CustomProviderConfig, prompts: &[&st
     let output_times = output_times.lock().expect("Responses output times").clone();
 
     AcpRun {
+        provider_failures: failures.lock().expect("provider failures").clone(),
         notifications,
         output_times,
         stop_reasons,
