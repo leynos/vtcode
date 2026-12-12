@@ -561,6 +561,7 @@ fn extract_command_from_node(node: tree_sitter::Node, source: &str) -> Option<Ve
         if matches!(
             child.kind(),
             "word"
+                | "number"
                 | "string"
                 | "raw_string"
                 | "ansi_c_string"
@@ -674,6 +675,12 @@ pub fn parse_bash_lc_commands(command: &[String]) -> Option<Vec<Vec<String>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numeric_arguments_keep_their_position_in_wrapper_commands() {
+        let parsed = parse_shell_commands_tree_sitter("nice -n 5 example 42").expect("static command");
+        assert_eq!(parsed, [vec!["nice", "-n", "5", "example", "42"]]);
+    }
     use proptest::prelude::*;
 
     #[test]

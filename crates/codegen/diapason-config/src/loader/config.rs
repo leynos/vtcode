@@ -828,9 +828,12 @@ exec_command = "prompt"           # Run commands; pipe-first by default, set tty
 write_stdin = "prompt"            # Send input to active command sessions
 code_search = "allow"             # Advanced bounded literal search with query-led filters
 
-# Command security - Define safe and dangerous command patterns
+# Command security - Define safe and dangerous command patterns.
+# The policy is a deny-list safety net: commands are allowed by default and
+# blocked only when they match a deny rule. Allow rules record commands the
+# policy recognizes as safe; they do not gate execution.
 [commands]
-# Commands that are always allowed without confirmation
+# Commands recognized as safe
 allow_list = [
     "ls",           # List directory contents
     "pwd",          # Print working directory
@@ -840,7 +843,7 @@ allow_list = [
     "echo",         # Print text
 ]
 
-# Commands that are never allowed
+# Commands that are blocked
 deny_list = [
     "rm -rf /",        # Delete root directory (dangerous)
     "rm -rf ~",        # Delete home directory (dangerous)
@@ -850,7 +853,7 @@ deny_list = [
     ":(){ :|:& };:",   # Fork bomb (dangerous)
 ]
 
-# Command patterns that are allowed (supports glob patterns)
+# Command patterns recognized as safe (supports glob patterns)
 allow_glob = [
     "git *",        # All git commands
     "cargo *",      # All cargo commands
@@ -872,6 +875,10 @@ allow_regex = []
 # Regular expression patterns for denied commands (if needed)
 deny_regex = [
     '\brm\s+(\S+\s+)*(-[A-Za-z]*[rR][A-Za-z]*|--recursive|--force)(\s|$)',   # Recursive spellings and long --force
+    '\bgh\b.*\bauth\b.*\b(token|refresh|setup-git)\b',             # Credential disclosure
+    '\bgh\b.*\b(repo|release|workflow|secret|variable|ssh-key|gpg-key)\b.*\b(delete|remove|run|create|set|edit|upload)\b', # Mutating operations
+    '(?i)\bgh\b.*\bapi\b.*(-X|--method)[ =]*(DELETE|PUT|PATCH|POST)\b', # Mutating API methods
+    '\bdd\b.*\bof=/dev/',                                           # Direct device writes
 ]
 
 # Security configuration - Safety settings for automated operations
@@ -1319,6 +1326,20 @@ mod tests {
             template.contains(command_constants::DEFAULT_RM_DENY_REGEX),
             "bootstrap template must ship the default recursive-rm deny regex"
         );
+    }
+
+    #[cfg(feature = "bootstrap")]
+    #[test]
+    fn sample_config_template_keeps_sensitive_command_denials() {
+        let template = DiapasonConfig::default_config_toml_template();
+        let defaults = crate::core::commands::CommandsConfig::default();
+        for pattern in defaults
+            .deny_regex
+            .iter()
+            .filter(|pattern| pattern.contains(r"\bgh\b") || pattern.starts_with(r"\bdd"))
+        {
+            assert!(template.contains(pattern), "bootstrap template is missing {pattern}");
+        }
     }
 
     #[cfg(feature = "bootstrap")]
