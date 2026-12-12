@@ -3,6 +3,7 @@ use super::*;
 use assert_fs::TempDir;
 use diapason_config::{HookCommandConfig, HookGroupConfig, WorkspaceHookCommand, WorkspaceLifecycleHooks};
 use diapason_core::config::DiapasonConfig;
+use diapason_core::utils::dot_config::{DotManager, get_dot_manager};
 use std::ffi::OsString;
 
 /// Points the user data roots at `root` for the life of the guard.
@@ -45,22 +46,24 @@ impl Drop for IsolatedUserDataDirs {
     }
 }
 
-/// Fail closed unless a dot-config write target lives under `expected_root`.
-fn assert_config_path_under(config_path: &Path, expected_root: &Path) {
-    assert!(
-        config_path.starts_with(expected_root),
-        "the cached dot-config manager must write under the temporary user data root, got {}",
-        config_path.display()
-    );
+/// Check each root used by DotManager::initialize before it creates any files.
+fn manager_is_isolated(manager: &DotManager, root: &Path) -> bool {
+    manager.config_path().starts_with(root)
+        && manager.cache_dir("").starts_with(root)
+        && manager.logs_dir().starts_with(root)
 }
 
 #[test]
-#[should_panic(expected = "the cached dot-config manager must write under the temporary user data root")]
 fn already_initialized_manager_outside_the_temporary_root_is_rejected() {
-    // A manager first used before the roots were redirected keeps its original
-    // configuration file; the guard must reject that path rather than let the
-    // approval be written elsewhere.
-    assert_config_path_under(Path::new("/var/lib/diapason/config.toml"), Path::new("/tmp/diapason-temporary-root"));
+    let previous = TempDir::new().expect("previous user data directory");
+    let redirected = TempDir::new().expect("redirected user data directory");
+    let stale = {
+        let _guard = IsolatedUserDataDirs::set(previous.path());
+        DotManager::new().expect("resolve original roots")
+    };
+    let _guard = IsolatedUserDataDirs::set(redirected.path());
+    assert!(!manager_is_isolated(&stale, redirected.path()));
+    assert!(previous.path().read_dir().expect("inspect original root").next().is_none());
 }
 
 #[tokio::test]
@@ -74,37 +77,20 @@ async fn new_session_restores_matching_workspace_hook_approval_before_session_st
     // so without this the test would persist it into the developer's own
     // `config.toml` and the session would read it back from there.
     let _user_data_guard = IsolatedUserDataDirs::set(user_data.path());
-    diapason_core::utils::dot_config::initialize_dot_folder()
-        .await
-        .expect("initialize the dot-config folder for the hook approval");
-    // The approval below is written through the process-wide manager. Prove
-    // the resolved file lives under the redirected roots first, so a failed
-    // redirection can never persist the approval into the developer's own
-    // `config.toml`.
+    // The process-wide manager may predate the environment guard. Check the
+    // exact instance we initialize before it creates even the default config.
+    let manager = get_dot_manager()
+        .expect("look up the process-wide dot-config manager")
+        .lock()
+        .expect("lock the process-wide dot-config manager")
+        .clone();
+    assert!(manager_is_isolated(&manager, user_data.path()), "cached user data roots escaped the test directory");
     let config_path = diapason_commons::diapason_paths::DiapasonPaths::resolve()
         .expect("resolve the redirected user data roots")
         .config_path("config.toml")
         .expect("resolve the dot-config file");
-    assert!(
-        config_path.starts_with(user_data.path()),
-        "the dot-config file must live under the temporary user data root, got {}",
-        config_path.display()
-    );
-    // Re-resolving the roots does not prove where the write lands: the manager
-    // caches its roots on first use, so it may have been initialized from a
-    // different root earlier in the process. Check the cached manager's own
-    // write target and fail closed unless it is the redirected file.
-    let cached_config_path = {
-        let manager =
-            diapason_core::utils::dot_config::get_dot_manager().expect("look up the process-wide dot-config manager");
-        let guard = manager.lock().expect("lock the process-wide dot-config manager");
-        guard.config_path().to_path_buf()
-    };
-    assert_config_path_under(&cached_config_path, user_data.path());
-    assert_eq!(
-        cached_config_path, config_path,
-        "the cached dot-config manager must target the redirected configuration file"
-    );
+    assert_eq!(manager.config_path(), config_path);
+    manager.initialize().await.expect("initialize the isolated dot-config folder");
 
     let mut vt_config = DiapasonConfig::default();
     vt_config.hooks.lifecycle.session_start.push(HookGroupConfig {
