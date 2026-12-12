@@ -87,6 +87,11 @@ inconclusive allocator results.
   and cancellation outside the interactive adapter. Atomically retain the last
   signal and phase and test exact cutoffs with Monotony. Clippy, 234 tests and
   both resume flows passed.
+- [x] (2026-12-12 07:01Z) M3 administration. Reproduced escape codes
+  in plain update output. Use anstream, keep device codes in the CLI and
+  replace raw key entry with dialoguer. Verified hidden empty input in a
+  pseudo-terminal with echo disabled. Clippy, all 2605 binary and CLI tests in
+  the selected suites and resume passed.
 - [x] (2026-12-12 06:14Z) M3 CLI diagnostics. Retire transcript log
   capture and isolate terminal recovery. All 153 selected binary and CLI tests
   passed, including an isolated panic.

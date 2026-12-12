@@ -66,6 +66,19 @@ requests exit once cancellation has been handled. While cancellation is still
 pending, repeated signals less than 200 milliseconds apart count as one.
 Changing the system clock cannot extend this window.
 
+## Administrative commands
+
+Login prints the link once as plain text. Device codes stay in the CLI. Open
+the link manually if the automatic browser prompt is unavailable. `secret add`
+reads a hidden line on a terminal and accepts a single line from a pipe. Empty
+input fails before storage. Keep redirected output private when signing in.
+
+`update --show-config`, `dependencies` and `check` honour the ordinary colour
+policy. Use `NO_COLOR=1` or `--no-colour` when collecting their output. The
+install prompt for an available update requires interactive input and standard
+error. Pressing Enter leaves the installed binary unchanged. Use
+`update --check` for a check without installation.
+
 ## Diagnostics
 
 Headless commands write errors to stderr with their cause chain and without

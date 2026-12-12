@@ -1,5 +1,6 @@
+use anstream::println;
 use anyhow::{Context, Result, anyhow, bail};
-use crossterm::style::Stylize;
+use diapason_commons::colours::style;
 use diapason_core::cli::args::CheckSubcommand;
 use diapason_core::tools::ast_grep_binary::{missing_ast_grep_message, resolve_ast_grep_binary_from_env_and_fs};
 use std::path::Path;
@@ -29,17 +30,17 @@ async fn handle_ast_grep_check(workspace: &Path) -> Result<()> {
         );
     }
 
-    println!("{}", "→ Running ast-grep rule tests...".cyan());
+    println!("{}", style("→ Running ast-grep rule tests...").cyan());
     run_ast_grep_subcommand(workspace, &ast_grep, "test")
         .await
         .with_context(|| "ast-grep rule tests failed")?;
 
-    println!("{}", "→ Running ast-grep repository scan...".cyan());
+    println!("{}", style("→ Running ast-grep repository scan...").cyan());
     run_ast_grep_subcommand(workspace, &ast_grep, "scan")
         .await
         .with_context(|| "ast-grep scan found issues")?;
 
-    println!("{}", "✓ ast-grep rules passed!".green());
+    println!("{}", style("✓ ast-grep rules passed!").green());
     Ok(())
 }
 
