@@ -56,6 +56,12 @@ pub(in crate::zed::agent::handlers) enum ToolRoundOutcome {
     LimitReached(String),
 }
 
+/// Buffered assistant updates are relayed only while this turn is live.
+/// Streamed turns already emitted their chunks.
+fn should_relay_assistant_updates(streamed: bool, session: &SessionHandle) -> bool {
+    !streamed && !session.cancellation.is_cancelled()
+}
+
 /// Rejects a provider batch whose tool-call IDs are not unique.
 ///
 /// Duplicate IDs make placeholder replacement ambiguous: the second result
@@ -91,6 +97,17 @@ pub(in crate::zed::agent::handlers) async fn execute_tool_round(
     } = request;
 
     if agent.tool_loop_limit_reached(*tool_loop_count) {
+        if should_relay_assistant_updates(streamed, session) {
+            agent
+                .send_assistant_updates(
+                    session_id,
+                    tool_loop_count.saturating_add(1),
+                    assistant_message,
+                    assistant_reasoning,
+                    tool_calls.len(),
+                )
+                .await;
+        }
         return Ok(ToolRoundOutcome::LimitReached(agent.tool_loop_limit_message()));
     }
     if let Err(error) = validate_tool_call_ids(tool_calls) {
@@ -101,16 +118,12 @@ pub(in crate::zed::agent::handlers) async fn execute_tool_round(
     }
     *tool_loop_count = tool_loop_count.saturating_add(1);
 
-    let assistant_tool_message = if streamed {
-        assistant_tool_call_message(
-            assistant_message.to_string(),
-            tool_calls.to_vec(),
-            assistant_reasoning,
-            reasoning_details,
-        )
-    } else {
-        Message::assistant_with_tools(assistant_message.to_string(), tool_calls.to_vec())
-    };
+    let assistant_tool_message = assistant_tool_call_message(
+        assistant_message.to_string(),
+        tool_calls.to_vec(),
+        assistant_reasoning,
+        reasoning_details,
+    );
     let thread = session.data.lock().map_err(|_err| SdkError::internal_error())?.thread.clone();
     drop(stage_thread_tool_calls(&thread, assistant_tool_message));
     let tool_call_count = tool_calls.len();
@@ -120,6 +133,18 @@ pub(in crate::zed::agent::handlers) async fn execute_tool_round(
     info!(session_id = %session_id, tool_call_count, tool_loop_count = *tool_loop_count,
           tool_recovery_outcome = "placeholders_staged", "ACP tool recovery placeholders staged");
     require_session_checkpoint(agent, session, "assistant_tool_calls_write_ahead").await?;
+
+    if should_relay_assistant_updates(streamed, session) {
+        agent
+            .send_assistant_updates(
+                session_id,
+                *tool_loop_count,
+                assistant_message,
+                assistant_reasoning,
+                tool_call_count,
+            )
+            .await;
+    }
 
     let execution_span = tracing::info_span!(
         "acp_tool_execution",
