@@ -2252,7 +2252,6 @@ dependencies = [
  "sha2 0.11.0",
  "tempfile",
  "the-newtype",
- "wait-timeout",
 ]
 
 [[package]]
