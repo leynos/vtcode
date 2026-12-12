@@ -81,6 +81,7 @@ pub(crate) fn parse_chat_response(
         tool_calls,
         model,
         usage: response_json.get("usage").map(|usage_value| {
+            crate::providers::shared::usage::openai(usage_value, include_cached_prompt_tokens);
             let cached_prompt_tokens = if include_cached_prompt_tokens {
                 usage_value
                     .get("prompt_tokens_details")

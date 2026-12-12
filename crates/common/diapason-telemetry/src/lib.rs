@@ -11,6 +11,9 @@ mod outcome;
 mod probe;
 mod runtime;
 mod traces;
+mod usage;
+pub use attempts::{UsageRecorder, usage_recorder};
+pub use usage::{Tokens, UsageFrame};
 pub mod transport;
 pub use runtime::{LogOptions, MetricOptions, TelemetryRuntime, TraceOptions, observe};
 #[cfg(test)]

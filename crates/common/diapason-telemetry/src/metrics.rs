@@ -58,6 +58,7 @@ fn inference_boundaries() -> Vec<f64> {
 pub(crate) struct Metrics {
     _provider: SdkMeterProvider,
     reader: Reader,
+    pub(crate) tokens: crate::usage::TokenMetrics,
     events: Counter<u64>,
     interactions: Counter<u64>,
     duration: Histogram<f64>,
@@ -83,6 +84,7 @@ impl Metrics {
         let meter = provider.meter("diapason");
         Self {
             _provider: provider,
+            tokens: crate::usage::TokenMetrics::new(&meter),
             reader,
             attempts: meter
                 .f64_histogram("diapason.operation.duration")

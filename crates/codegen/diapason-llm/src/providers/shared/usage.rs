@@ -1,0 +1,132 @@
+//! Observe numeric provider fields before legacy conversion can replace
+//! missing values with zero. Never derive billable usage from generated text.
+use diapason_telemetry::{Tokens, UsageFrame, UsageRecorder, usage_recorder};
+use serde_json::Value;
+
+fn number(value: Option<&Value>) -> Option<Option<u64>> {
+    match value {
+        None | Some(Value::Null) => Some(None),
+        Some(count) => count.as_u64().map(Some),
+    }
+}
+
+fn openai_counts(value: &Value, cache: bool) -> Option<Tokens> {
+    let input_details = value.get("input_tokens_details").or_else(|| value.get("prompt_tokens_details"));
+    let output_details = value
+        .get("output_tokens_details")
+        .or_else(|| value.get("completion_tokens_details"));
+    let input = number(value.get("input_tokens").or_else(|| value.get("prompt_tokens")))?;
+    let output = number(value.get("output_tokens").or_else(|| value.get("completion_tokens")))?;
+    if let (Some(input), Some(output), Some(total)) = (input, output, number(value.get("total_tokens"))?)
+        && input.checked_add(output) != Some(total)
+    {
+        return None;
+    }
+    let mut counts = Tokens {
+        input,
+        output,
+        reasoning: number(output_details.and_then(|details| details.get("reasoning_tokens")))?,
+        ..Tokens::default()
+    };
+    if cache {
+        counts.cache_read = number(
+            input_details
+                .and_then(|details| details.get("cached_tokens"))
+                .or_else(|| value.get("prompt_cache_hit_tokens"))
+                .or_else(|| value.get("cached_tokens")),
+        )?;
+        counts.cache_write = number(input_details.and_then(|details| details.get("cache_write_tokens")))?;
+    }
+    Some(counts)
+}
+
+pub(crate) fn openai(value: &Value, cache: bool) {
+    if let Some(recorder) = usage_recorder()
+        && !value.is_null()
+    {
+        recorder.record(openai_counts(value, cache).map_or(UsageFrame::Invalid, UsageFrame::Snapshot));
+    }
+}
+
+pub(crate) fn anthropic(value: &Value) {
+    if let Some(recorder) = usage_recorder() {
+        let counts = (|| {
+            Some(Tokens {
+                input: number(value.get("input_tokens"))?,
+                output: number(value.get("output_tokens"))?,
+                cache_read: number(value.get("cache_read_input_tokens"))?,
+                cache_write: number(value.get("cache_creation_input_tokens"))?,
+                ..Tokens::default()
+            })
+        })();
+        recorder.record(counts.map_or(UsageFrame::Invalid, UsageFrame::UncachedInput));
+    }
+}
+
+pub(crate) fn ollama(prompt: Option<u32>, completion: Option<u32>) {
+    if let Some(recorder) = usage_recorder() {
+        recorder.record(UsageFrame::Snapshot(Tokens {
+            input: prompt.map(u64::from),
+            output: completion.map(u64::from),
+            ..Tokens::default()
+        }));
+    }
+}
+
+fn gemini_counts(value: &Value) -> Option<Tokens> {
+    let candidates = number(value.get("candidatesTokenCount"))?;
+    let reasoning = number(value.get("thoughtsTokenCount"))?;
+    let output = match (candidates, reasoning) {
+        (Some(visible), Some(hidden)) => Some(visible.checked_add(hidden)?),
+        _ => candidates,
+    };
+    Some(Tokens {
+        input: number(value.get("promptTokenCount"))?,
+        output,
+        cache_read: number(value.get("cachedContentTokenCount"))?,
+        reasoning,
+        ..Tokens::default()
+    })
+}
+
+pub(crate) fn gemini(recorder: Option<UsageRecorder>, metadata: Option<&Value>) {
+    if let (Some(recorder), Some(metadata)) = (recorder, metadata) {
+        recorder.record(gemini_counts(metadata).map_or(UsageFrame::Invalid, UsageFrame::Snapshot));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rstest::rstest;
+    use serde_json::json;
+
+    #[rstest]
+    #[case(true, Some(3))]
+    #[case(false, None)]
+    fn cache_gate_preserves_inclusive_totals(#[case] cache: bool, #[case] read: Option<u64>) {
+        let value = json!({"input_tokens":10,"output_tokens":8,"total_tokens":18,"input_tokens_details":{"cached_tokens":3},"output_tokens_details":{"reasoning_tokens":5}});
+        let counts = openai_counts(&value, cache).unwrap();
+        assert_eq!(counts.input, Some(10));
+        assert_eq!(counts.output, Some(8));
+        assert_eq!(counts.reasoning, Some(5));
+        assert_eq!(counts.cache_read, read);
+    }
+
+    #[rstest]
+    #[case(json!({"completion_tokens":-1}))]
+    #[case(json!({"prompt_tokens":0.5}))]
+    #[case(json!({"input_tokens":7,"output_tokens":10,"total_tokens":8}))]
+    fn reject_invalid_counts(#[case] value: Value) {
+        assert!(openai_counts(&value, true).is_none());
+    }
+
+    #[rstest]
+    fn gemini_keeps_missing_input_and_includes_reasoning_once() {
+        let value = json!({"candidatesTokenCount":10,"thoughtsTokenCount":4});
+        let counts = gemini_counts(&value).unwrap();
+        assert_eq!(counts.input, None);
+        assert_eq!(counts.output, Some(14));
+        assert_eq!(counts.reasoning, Some(4));
+    }
+}

@@ -84,6 +84,29 @@ its own `diapason.operation.id`. HTTP child spans carry a fresh
 `diapason.attempt.id` and a one-based `diapason.attempt.index`. These IDs never
 become metric labels or stand in for external task identities.
 
+### Token accounting
+
+The OpenAI, Anthropic, Gemini and Ollama adapters report numeric provider usage
+to the current inference. At completion, known positive input and output counts
+increment `gen_ai.client.inference.usage.input_tokens` and
+`gen_ai.client.inference.usage.output_tokens`. Counters under the same prefix
+for `cache_read.input_tokens`, `cache_write.input_tokens` and
+`reasoning.output_tokens` describe subsets. Adding them to the totals would
+double-count work. Anthropic reports uncached input separately, so Diapason
+adds its disjoint cache counts once. Adapters without modality detail use
+`unknown`. Local tokenizer estimates never supply these counters.
+
+Sampled inference spans carry `diapason.usage.completeness`. The values are
+`complete`, `partial`, `invalid` and `unknown`. Only complete input and output
+totals enter the per-operation histograms. A known zero produces a histogram
+sample and no counter increment. Other states increment
+`diapason.usage.unknown` with the reason. A missing attempt leaves valid
+contributions intact. A decreasing snapshot or impossible subset invalidates
+that attempt. Cancellation before a provider reports usage can leave charges
+unknown. This evidence cannot establish invoice totals.
+
+### Completion and shutdown
+
 Completion metrics and the root span share one outcome. A command error or
 failed or unknown thread completion records failure even when exec returns a
 zero exit code. A cancelled thread records cancellation unless the command also
