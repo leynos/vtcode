@@ -2,7 +2,7 @@ use super::client::{
     CODEX_PROVIDER, CodexAppServerClient, CodexReviewStartRequest, CodexReviewTarget, CodexThreadEnvelope,
     CodexThreadRequest, CodexTurnRequest, ServerEvent,
 };
-use crate::agent::runloop::ResumeSession;
+use crate::session::ResumeSession;
 use crate::startup::require_full_auto_workspace_trust;
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;

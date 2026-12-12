@@ -91,15 +91,7 @@ async fn resolve_archive_session_id(
     match &args.command {
         Some(Commands::Exec { command: Some(ExecSubcommand::Resume(resume)), .. }) => {
             if resume.last {
-                let scope = if resume.all {
-                    SessionQueryScope::All
-                } else {
-                    SessionQueryScope::CurrentWorkspace(startup.workspace.clone())
-                };
-                list_recent_sessions_in_scope(1, &scope)
-                    .await
-                    .ok()
-                    .and_then(|listings| listings.first().map(|listing| listing.identifier()))
+                startup.latest_exec_id.clone()
             } else {
                 resume.session_or_prompt.clone()
             }
@@ -176,6 +168,7 @@ mod tests {
             full_auto_requested: false,
             automation_prompt: None,
             primary_agent_explicitly_configured: false,
+            latest_exec_id: None,
             session_resume: Some(SessionResumeMode::Specific("session-123".to_string())),
             resume_show_all: false,
             custom_session_id: None,
@@ -204,6 +197,7 @@ mod tests {
             full_auto_requested: false,
             automation_prompt: None,
             primary_agent_explicitly_configured: false,
+            latest_exec_id: None,
             session_resume: None,
             resume_show_all: false,
             custom_session_id: None,

@@ -1621,7 +1621,7 @@ pub(crate) async fn run_single_agent_loop_unified_impl(
             if config_watcher.should_reload() {
                 if let Some(reloaded) = config_watcher.load_config() {
                     vt_cfg = Some(reloaded);
-                    crate::agent::agents::apply_live_reload_overrides(vt_cfg.as_mut(), &config);
+                    crate::session::apply_live_reload_overrides(vt_cfg.as_mut(), &config);
                     idle_config = extract_idle_config(vt_cfg.as_ref());
                     tracing::debug!("Configuration reloaded due to file changes");
                 }
@@ -1642,7 +1642,7 @@ pub(crate) async fn run_single_agent_loop_unified_impl(
         if config_watcher.should_reload() {
             if let Some(reloaded) = config_watcher.load_config() {
                 vt_cfg = Some(reloaded);
-                crate::agent::agents::apply_live_reload_overrides(vt_cfg.as_mut(), &config);
+                crate::session::apply_live_reload_overrides(vt_cfg.as_mut(), &config);
                 idle_config = extract_idle_config(vt_cfg.as_ref());
                 tracing::debug!("Configuration reloaded during idle period");
             }

@@ -194,6 +194,7 @@ mod tests {
             full_auto_requested: false,
             automation_prompt: None,
             primary_agent_explicitly_configured: false,
+            latest_exec_id: None,
             session_resume: None,
             resume_show_all: false,
             custom_session_id: None,

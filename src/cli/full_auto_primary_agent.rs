@@ -4,7 +4,7 @@ use diapason_core::config::DiapasonConfig;
 use diapason_core::{ActivePrimaryAgent, build_primary_agent_runtime_config};
 use std::path::Path;
 
-use crate::agent::runloop::unified::session_setup::active_primary_agent_from_specs_for_mode;
+use crate::session::primary::active_primary_agent_from_specs_for_mode;
 
 #[derive(Debug)]
 pub(crate) struct FullAutoPrimaryAgentRuntime {
