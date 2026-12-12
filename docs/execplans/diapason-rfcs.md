@@ -226,6 +226,9 @@ inconclusive allocator results.
 - [x] (2026-12-12 09:25Z) M1 added offline policy manifest checks. All 93
       policy tests
   passed. Filesystem discovery and activation remain open under 3.1.1.
+- [x] (2026-12-12 09:39Z) M1 checked Linux unit snapshots and deterministic
+      digests.
+  All 116 policy tests passed. Cross-unit resolution remains open.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries

@@ -2229,6 +2229,7 @@ version = "0.156.1"
 dependencies = [
  "brush-parser",
  "googletest",
+ "hex",
  "insta",
  "monotony",
  "newt-hype",
@@ -2245,6 +2246,8 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
  "serde_with",
+ "sha2 0.11.0",
+ "tempfile",
  "the-newtype",
  "wait-timeout",
 ]

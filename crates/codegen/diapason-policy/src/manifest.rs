@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Upper bound before JSON allocation. The worker reads one extra byte to detect overflow.
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
-const MAX_FILES: usize = 128;
+pub(crate) const MAX_FILES: usize = 128;
 const MAX_DEPENDENCIES: usize = 32;
 
 /// Stable diagnostics. Never echo untrusted paths, keys or parser errors.
