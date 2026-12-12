@@ -13,6 +13,51 @@ current shell analyser cannot prove these path facts.
 | What happens when analysis is incomplete?                    | [Opaque input](#opaque-input)                 | Review                                    |
 | Can a recursive forced deletion reach outside this worktree? | [Worktree confinement](#worktree-confinement) | Deny unless every target is proven inside |
 
+## Check a drop-in directory on Linux
+
+Start with the
+[advisory example](../../crates/codegen/diapason-policy/tests/fixtures/advisory/manifest.json).
+Its
+[fixture](../../crates/codegen/diapason-policy/tests/fixtures/advisory/case.json)
+asks for review of effect 1. Copy the whole directory, including the module,
+private data and expected finding, into an empty staging directory.
+
+```sh
+root=$(mktemp -d) || exit 1
+cp -R crates/codegen/diapason-policy/tests/fixtures/advisory "$root/example"
+cargo run --locked -q -p diapason-policy -- --check-root "$root"
+```
+
+A successful offline check prints `root_fixtures_valid` and exits with status
+2. The copy stays in the temporary directory for experimentation. Change the
+expected finding in the copy to `deny`, leaving the data unchanged. The same
+command now prints `fault:fixtures` and exits with status 1. A duplicate unit
+ID or an unauthorized replacement produces `fault:source`.
+
+### Where the host looks
+
+The host API opens account units under `<user-config>/policies.d/<unit>/`. Only
+an explicit trust decision by the host can include
+`<workspace>/.vtcode/policies.d/<unit>/`. The offline probe reads only the
+directory you specify. Copying files into a checkout cannot activate rules in a
+running session.
+
+### What can change
+
+An ordinary addition keeps existing units active. A replacement must name the
+exact target ID and content digest. For example, a user can replace a product
+default only when the host supplies a verified permission for both digests and
+this workspace. Another administrator restriction still applies. A workspace
+can replace only its own rules. A manifest cannot grant itself permission, and
+the offline checker supplies none.
+
+The host reviews changes to ownership, active units and replacement authority
+before publication. A required update that fails verification blocks new
+reservations until a complete installation succeeds. A failed optional update
+leaves the previous inventory in force until expiry or revocation. See the
+[host contract](../../crates/codegen/diapason-policy/README.md#publish-a-checked-snapshot)
+for deadline and verification requirements.
+
 ## Compare a snapshot
 
 The following snapshot has a raw allow prefix and a more restrictive deny glob.

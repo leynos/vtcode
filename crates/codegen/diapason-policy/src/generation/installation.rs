@@ -2,12 +2,14 @@
 //! The host supplies trusted directory handles, authority records and the
 //! isolated compiler. Units cannot assert any of those properties themselves.
 
+pub mod review;
 use super::{Barrier, Blocked};
 use crate::discovery::{Candidates, DiscoveryError, Root};
 use crate::replacement::{Permission, Refusal, Scope, select};
 use crate::source::Source;
 use monotony::MonotonicClock;
-use std::collections::BTreeSet;
+use review::{Authorization, Changes};
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 use std::time::{Duration, Instant};
 
@@ -15,6 +17,7 @@ use std::time::{Duration, Instant};
 pub struct Installed {
     inventory: Candidates,
     active: BTreeSet<String>,
+    permissions: BTreeMap<String, Authorization>,
 }
 
 impl Installed {
@@ -83,6 +86,7 @@ impl<C: MonotonicClock> Barrier<Installed, C> {
         roots: &[Root<'_>],
         permission: impl FnMut(&Source) -> Option<Permission<'p>>,
         verify: impl FnMut(&Source) -> Result<(), E>,
+        review: impl FnOnce(&Changes<'_>) -> bool,
     ) -> Result<(), Failure<E>> {
         let baseline = self.baseline().map_err(Failure::Publication)?;
         if trust.epoch > baseline.epoch() {
@@ -100,6 +104,9 @@ impl<C: MonotonicClock> Barrier<Installed, C> {
                 return Err(Failure::Publication(Blocked::Changed));
             }
             let (generation, deadline) = stage(&trust, roots, permission, verify)?;
+            if !review(&generation.changes(baseline.retained()).map_err(Failure::Authority)?) {
+                return Err(Failure::Publication(Blocked::Refused));
+            }
             self.publish(baseline, generation, deadline).map_err(Failure::Publication)
         })();
         if result.is_err() && matches!(update, Update::Required) {
@@ -126,6 +133,7 @@ fn stage<'p, E>(
         now: trust.unix_time.as_secs(),
     };
     let mut deadline = trust.deadline;
+    let mut permissions = BTreeMap::new();
     let selected = select(
         catalogue,
         scope,
@@ -134,6 +142,16 @@ fn stage<'p, E>(
             let record = permission(source)?;
             let remaining = Duration::from_secs(record.expires).checked_sub(trust.unix_time)?;
             deadline = deadline.min(trust.sampled.checked_add(remaining)?);
+            let _ = permissions.insert(
+                source.digest().to_owned(),
+                Authorization {
+                    issuer: record.issuer,
+                    target: record.target.to_owned(),
+                    workspace: record.workspace,
+                    epoch: record.epoch,
+                    expires: record.expires,
+                },
+            );
             Some(record)
         },
     )
@@ -142,5 +160,5 @@ fn stage<'p, E>(
     for source in catalogue.sources() {
         verify(source).map_err(Failure::Validation)?;
     }
-    Ok((Installed { inventory, active }, deadline))
+    Ok((Installed { inventory, active, permissions }, deadline))
 }
