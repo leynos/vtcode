@@ -44,6 +44,12 @@ impl ZedAgent {
             return Ok(Vec::new());
         }
 
+        // Cancellation can arrive while the write-ahead checkpoint is pending.
+        // Return through interruption recovery without opening a tool lifecycle.
+        if session.cancellation.is_cancelled() {
+            return Err(SdkError::request_cancelled());
+        }
+
         let turn_id = uuid::Uuid::new_v4().to_string();
         let Some(client) = self.client() else {
             let mut results = Vec::with_capacity(calls.len());
