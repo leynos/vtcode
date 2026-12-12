@@ -235,10 +235,9 @@ early startup work is observable without adding work to normal launches.
 ### Patterns that pay off on the startup path
 
 - **Join independent disk I/O.** `initialize_dot_folder`,
-  `init_global_guardian`, `determine_theme`, and
-  `resolve_runtime_provider_auth` only depend on config that is already
-  resolved; run them through `tokio::join!` so their disk reads overlap instead
-  of running serially.
+  `init_global_guardian` and `resolve_runtime_provider_auth` only depend on
+  config that is already resolved; run them through `tokio::join!` so their
+  disk reads overlap instead of running serially.
 - **Gate inits behind `command_skips_provider_auth`.** Commands that never run
   tools (Login, Logout, Auth, ToolPolicy, AppServer, Notify, Pods, Schedule) do
   not need the guardian, file/command caches, gatekeeper, session-archive, or

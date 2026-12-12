@@ -2,14 +2,13 @@
 
 use anyhow::{Context, Result};
 use diapason_commons::walk::build_walker_single_threaded;
-use diapason_core::utils::colours::style;
 use diapason_core::utils::file_utils::ensure_dir_exists;
 use diapason_core::{ProjectData, SimpleProjectManager};
 use std::path::Path;
 
 /// Handle the init-project command
 pub async fn handle_init_project_command(name: Option<String>, force: bool, migrate: bool) -> Result<()> {
-    println!("{}", style("Initialize project with dot-folder structure").cyan().bold());
+    println!("Initialize project with dot-folder structure");
 
     // Initialize project manager
     let project_manager = SimpleProjectManager::new(std::env::current_dir()?);
@@ -33,28 +32,28 @@ pub async fn handle_init_project_command(name: Option<String>, force: bool, migr
     // Check if project already exists
     let project_dir = project_manager.project_data_dir(&project_name);
     if project_dir.exists() && !force {
-        println!("{} Project directory already exists: {}", style("Warning").red(), project_dir.display());
+        println!("Project directory already exists: {}", project_dir.display());
         println!("Use --force to overwrite existing project structure.");
         return Ok(());
     }
 
     // Create project structure
     project_manager.create_project(&project_name, Some("Diapason project"))?;
-    println!("{} Created project structure in: {}", style("Success").green(), project_dir.display());
+    println!("Created project structure in: {}", project_dir.display());
 
     // Create or update project metadata
     let current_dir = std::env::current_dir()?;
     let mut metadata = ProjectData::new(&project_name);
     metadata.description = Some("Diapason project".to_string());
     project_manager.update_project(&metadata)?;
-    println!("{} Created project metadata", style("Success").green());
+    println!("Created project metadata");
 
     // Migrate existing files if requested
     if migrate {
         migrate_existing_files(&project_manager, &project_name, &current_dir).await?;
     }
 
-    println!("\n{} Project initialization completed!", style("Success").green().bold());
+    println!("\nProject initialization completed!");
     println!("Project structure created at: {}", project_dir.display());
     println!("Configuration directory: {}", project_manager.config_dir(&project_name).display());
     println!("Cache directory: {}", project_manager.cache_dir(&project_name).display());
@@ -68,7 +67,7 @@ async fn migrate_existing_files(
     _project_name: &str,
     current_dir: &Path,
 ) -> Result<()> {
-    println!("\n{} Checking for existing config/cache files to migrate...", style("Info").cyan());
+    println!("\nChecking for existing config/cache files to migrate...");
 
     let mut files_to_migrate = Vec::new();
 
