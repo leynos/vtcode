@@ -227,7 +227,7 @@ fn responses_reducer_reconciles_snapshot_relations() {
     kani::assume(snapshot_case < 4);
     let mut accumulated = "a".to_string();
     let snapshot = match snapshot_case {
-        0 => "ax",
+        0 => "ab",
         1 => "a",
         2 => "",
         _ => "z",
@@ -235,7 +235,7 @@ fn responses_reducer_reconciles_snapshot_relations() {
     let actual = reconcile_snapshot(&mut accumulated, snapshot);
     match snapshot_case {
         0 => kani::assert(
-            actual == Ok(Some("x".to_string())) && accumulated == "ax",
+            actual == Ok(Some("b".to_string())) && accumulated == "ab",
             "an extension must append and return only its suffix",
         ),
         1 | 2 => kani::assert(
