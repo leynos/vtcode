@@ -6,7 +6,7 @@
 //! telemetry.
 
 #[cfg(any(test, feature = "telemetry-test-support"))]
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use hashbrown::HashMap;
 
@@ -34,7 +34,7 @@ impl AutoCompactionObserver for ProcessAutoCompactionObserver {
 #[cfg(any(test, feature = "telemetry-test-support"))]
 #[derive(Clone, Debug, Default)]
 pub struct RecordingAutoCompactionObserver {
-    events: Arc<Mutex<Vec<TelemetryEvent>>>,
+    events: Arc<parking_lot::Mutex<Vec<TelemetryEvent>>>,
 }
 
 #[cfg(any(test, feature = "telemetry-test-support"))]
@@ -46,7 +46,7 @@ impl RecordingAutoCompactionObserver {
 
     /// Return a snapshot of the recorded events.
     pub fn events(&self) -> Vec<TelemetryEvent> {
-        self.events.lock().expect("auto-compaction metric recorder lock").clone()
+        self.events.lock().clone()
     }
 }
 
@@ -56,7 +56,7 @@ impl AutoCompactionObserver for RecordingAutoCompactionObserver {
         let (name, value, tags) = project(event);
         let mut recorded = TelemetryEvent::new(name, value);
         recorded.tags = tags;
-        self.events.lock().expect("auto-compaction metric recorder lock").push(recorded);
+        self.events.lock().push(recorded);
     }
 }
 
