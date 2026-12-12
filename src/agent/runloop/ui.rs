@@ -489,6 +489,7 @@ mod tests {
 
     fn status_entry(agent_name: &str, colour: Option<&str>, status: SubagentStatus) -> SubagentStatusEntry {
         SubagentStatusEntry {
+            terminal_classification: None,
             id: format!("id-{agent_name}"),
             session_id: "session".to_string(),
             parent_thread_id: "parent".to_string(),
