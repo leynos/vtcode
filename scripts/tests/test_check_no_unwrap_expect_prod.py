@@ -80,6 +80,17 @@ class ProductionScannerTests(ScannerHarness):
 
         self.assertEqual(self.findings(), [])
 
+    def test_nested_platform_before_direct_test_operand(self) -> None:
+        """Keep platform-restricted tests separate from production alternatives."""
+        self.rust(
+            "src/lib.rs",
+            "#[cfg(all(any(unix, windows), test))] mod support;\n"
+            "#[cfg(any(all(unix, test), windows))] mod production;\n",
+        )
+        self.rust("src/support.rs", "fn helper() { value.unwrap(); }\n")
+        self.rust("src/production.rs", "fn helper() { value.unwrap(); }\n")
+        self.assertEqual(self.findings(), [("src/production.rs", 1)])
+
     def test_default_external_module_inherits_test_context(self) -> None:
         """Verify default external module inherits test context."""
         self.rust("src/lib.rs", "#[cfg(test)]\nmod support;\n")
