@@ -1,5 +1,7 @@
 //! Host reduction of validated policy findings.
 
+#[cfg(target_os = "linux")]
+pub mod catalogue;
 pub mod manifest;
 mod precedence;
 mod reduction;
