@@ -349,7 +349,7 @@ async fn summary_request_includes_redacted_tool_identity_and_arguments_from_disc
     // A single complete latest turn exceeds the 20k continuity target
     // but still fits the model, so the preceding call is summary-only.
     history.push(Message::assistant("recent progress ".repeat(16_000)));
-    assert!(history.last().expect("latest work").estimate_tokens() > super::CONTINUITY_TAIL_TARGET_TOKENS);
+    assert!(history.last().expect("latest work").estimate_tokens() > CONTINUITY_TAIL_TARGET_TOKENS);
 
     let config = CompactionConfig { always_summarize: true, ..Default::default() };
     let compacted = compact_history_manual(&provider, "test", &history, &config, &Default::default())
