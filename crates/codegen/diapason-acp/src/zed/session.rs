@@ -18,7 +18,6 @@ use diapason_core::llm::factory::register_custom_providers;
 use diapason_core::prompts::system::generate_system_instruction_with_config;
 use std::error::Error as StdError;
 use std::fmt;
-use std::future::pending;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tracing::{error, info, warn};
@@ -301,8 +300,9 @@ async fn run_acp_connection(agent: Arc<ZedAgent>) -> Result<()> {
     let builder = install_handlers(Agent.builder().name("diapason"), Arc::clone(&agent));
 
     // The SACP dispatch loop never exposes `ConnectionTo` outside handler
-    // closures, so capture it with `connect_with`. Parking on `pending()` keeps
-    // the spawned task alive for the connection lifetime.
+    // closures, so capture it with `connect_with`. Clean EOF does not cancel
+    // this callback. Wait for pending replies and close callbacks to finish
+    // before returning control to the session cleanup below.
     let attach_agent = Arc::clone(&agent);
     let connection_result = builder
         .connect_with(Stdio::new(), async move |cx: ConnectionTo<Client>| {
@@ -312,7 +312,7 @@ async fn run_acp_connection(agent: Arc<ZedAgent>) -> Result<()> {
                 drop(existing);
             }
             attach_agent.attach_client(Arc::clone(&handle));
-            drop(pending::<agent_client_protocol::Result<()>>().await);
+            handle.cx().incoming_closed().await;
             Ok(())
         })
         .await
