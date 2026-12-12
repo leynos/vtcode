@@ -323,6 +323,7 @@ sha2 = { workspace = true }
 # ANSI styling
 anstyle = { workspace = true }
 colorchoice = "1.0"
+anstream = "1.0"
 shell-words = { workspace = true }
 dialoguer = { workspace = true }
 crossterm = { workspace = true }

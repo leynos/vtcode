@@ -1,6 +1,4 @@
 use anyhow::{Context, Result};
-use crossterm::event::{self, Event, KeyCode, KeyEventKind};
-use crossterm::terminal::enable_raw_mode;
 use diapason_config::DiapasonConfig;
 use diapason_config::api_keys::{
     CredentialSource, clear_credential_with_mode, load_stored_credential_with_mode, resolve_credential_with_mode,
@@ -13,7 +11,6 @@ use diapason_core::config::models::Provider;
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 use std::str::FromStr;
-use unicode_width::UnicodeWidthChar;
 
 #[derive(Clone)]
 struct SecretTarget {
@@ -190,7 +187,13 @@ async fn handle_add(target: SecretTarget, workspace: &Path, storage_mode: AuthCr
     println!();
 
     let key = if io::stdin().is_terminal() {
-        prompt_hidden_input(&format!("{} API key: ", label))?
+        dialoguer::Password::new()
+            .with_prompt(format!("{label} API key"))
+            .allow_empty_password(true)
+            .interact()
+            .context("Failed to read hidden API key")?
+            .trim()
+            .to_owned()
     } else {
         eprintln!("Warning: stdin is not a terminal — the pasted key will be visible.");
         print!("{} API key: ", label);
@@ -355,100 +358,4 @@ async fn handle_migrate(
         anyhow::bail!("Some migrations failed. Review the errors above.");
     }
     Ok(())
-}
-
-#[allow(
-    clippy::let_unit_value,
-    reason = "Intentional compatibility, platform, or test-only suppression."
-)]
-fn prompt_hidden_input(prompt: &str) -> Result<String> {
-    if !io::stdin().is_terminal() {
-        anyhow::bail!("Cannot prompt for hidden input: stdin is not a terminal");
-    }
-
-    let _raw = enable_raw_mode().with_context(|| "Failed to enable raw mode for secret input")?;
-
-    {
-        let mut stdout = io::stdout();
-        write!(stdout, "{}", prompt)?;
-        stdout.flush()?;
-    }
-
-    let mut buffer = String::new();
-    loop {
-        let event = event::read().with_context(|| "Failed to read keypress while entering API key")?;
-        match handle_key(event, &mut buffer)? {
-            KeyAction::Continue => continue,
-            KeyAction::Submit => {
-                let mut stdout = io::stdout();
-                writeln!(stdout)?;
-                stdout.flush()?;
-                let trimmed = buffer.trim().to_string();
-                return Ok(trimmed);
-            }
-            KeyAction::Abort => {
-                println!();
-                anyhow::bail!("Secret entry cancelled.");
-            }
-        }
-    }
-}
-
-enum KeyAction {
-    Continue,
-    Submit,
-    Abort,
-}
-
-fn handle_key(event: Event, buffer: &mut String) -> Result<KeyAction> {
-    let Event::Key(key) = event else {
-        return Ok(KeyAction::Continue);
-    };
-    if key.kind != KeyEventKind::Press {
-        return Ok(KeyAction::Continue);
-    }
-    let mut stdout = io::stdout();
-    match key.code {
-        KeyCode::Enter => Ok(KeyAction::Submit),
-        KeyCode::Char('c') if key.modifiers.contains(event::KeyModifiers::CONTROL) => Ok(KeyAction::Abort),
-        KeyCode::Char('d') if key.modifiers.contains(event::KeyModifiers::CONTROL) => Ok(KeyAction::Submit),
-        KeyCode::Char('u') if key.modifiers.contains(event::KeyModifiers::CONTROL) => {
-            let width: usize = buffer.chars().map(|c| UnicodeWidthChar::width(c).unwrap_or(0).max(1)).sum();
-            for _ in 0..width {
-                write!(stdout, "\u{8}")?;
-            }
-            for _ in 0..width {
-                write!(stdout, " ")?;
-            }
-            for _ in 0..width {
-                write!(stdout, "\u{8}")?;
-            }
-            stdout.flush()?;
-            buffer.clear();
-            Ok(KeyAction::Continue)
-        }
-        KeyCode::Backspace => {
-            if let Some(c) = buffer.pop() {
-                let width = UnicodeWidthChar::width(c).unwrap_or(0).max(1);
-                for _ in 0..width {
-                    write!(stdout, "\u{8}")?;
-                }
-                for _ in 0..width {
-                    write!(stdout, " ")?;
-                }
-                for _ in 0..width {
-                    write!(stdout, "\u{8}")?;
-                }
-                stdout.flush()?;
-            }
-            Ok(KeyAction::Continue)
-        }
-        KeyCode::Char(c) if !c.is_control() => {
-            buffer.push(c);
-            write!(stdout, "*")?;
-            stdout.flush()?;
-            Ok(KeyAction::Continue)
-        }
-        _ => Ok(KeyAction::Continue),
-    }
 }

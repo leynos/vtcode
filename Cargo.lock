@@ -1893,6 +1893,7 @@ dependencies = [
 name = "diapason"
 version = "0.156.1"
 dependencies = [
+ "anstream",
  "anstyle",
  "anyhow",
  "assert_cmd",

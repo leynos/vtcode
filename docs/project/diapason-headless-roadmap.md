@@ -69,6 +69,9 @@ without creating a parallel runtime or a no-op renderer.
 
 - [ ] 2.1.1. Move required application behaviour out of presentation modules.
   - Reuse canonical `ThreadEvent` contracts and the narrow #42/#49/#50 seams.
+  - [x] Remove direct Crossterm imports from
+    [administrative commands](../development/diapason-headless-migration.md#administrative-commands).
+    Verify plain output and preserve callback input over pipes.
   - [x] Extract
         [browser approval and interrupt state](../development/diapason-headless-migration.md#authentication-and-interruption)
     from session rendering. Exercise the exact debounce and exit boundaries.

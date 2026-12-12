@@ -307,3 +307,31 @@ fn project_initialization_is_offline(#[case] command: &str) {
         assert!(home.path().join("sgconfig.yml").is_file());
     }
 }
+
+#[rstest::rstest]
+#[case(None)]
+#[case(Some("--no-colour"))]
+#[case(Some("--no-color"))]
+fn update_configuration_respects_plain_output(#[case] flag: Option<&str>) {
+    let (_home, mut cmd) = isolated_diapason_command();
+    if let Some(flag) = flag {
+        let _configured = cmd.env_remove("NO_COLOR").arg(flag);
+    }
+    let result = cmd
+        .args(["update", "--show-config"])
+        .assert()
+        .success()
+        .stdout(contains("Update Configuration"));
+    assert!(!result.get_output().stdout.contains(&0x1b));
+}
+
+#[rstest::rstest]
+fn empty_secret_pipe_fails_before_storage() {
+    let (_home, mut cmd) = isolated_diapason_command();
+    let _assertion = cmd
+        .args(["secret", "add", "anthropic"])
+        .write_stdin("\n")
+        .assert()
+        .failure()
+        .stderr(contains("API key cannot be empty"));
+}
