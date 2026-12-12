@@ -277,8 +277,10 @@ default or inconclusive result is a valid completion.
   - Success: at least five fresh-process paired repetitions report raw samples,
     uncertainty, PSS/private and process-tree memory, CPU, faults, threads,
     and resumed-turn latency; unavailable 50-process evidence is explicit.
-- [ ] 5.2.2. Implement only a fully qualified win and publish the final
+- [x] 5.2.2. Implement only a fully qualified win and publish the final
       decision.
+  - The [readiness evidence](../development/diapason-allocator-decision.md)
+    was inconclusive. Keep deployed defaults. No paired trial qualified.
   - Complete allocator tasks
     [3.1.1-3.1.2](diapason-allocator-roadmap.md).
   - Success: a go includes target-scoped selection, selection tests, a known
