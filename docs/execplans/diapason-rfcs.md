@@ -102,6 +102,10 @@ inconclusive allocator results.
   regressions caught renderer imports and dependencies, native notification
   selection and a default browser bridge. The policy gate and 13 workflow
   validation tests passed. Graph checks do not imply target compilation.
+- [x] (2026-12-12 13:21Z) M3 added headless presentation warnings and explicit
+      alternate-screen rejection. Locked Clippy and 72 startup tests passed.
+      Isolated CLI runs verified silent defaults, stderr-only warnings and
+      rejection before output.
 - [x] (2026-12-12 08:28Z) M3 remove the UI crate and tui feature. Keep
   PTY tools and plain diffs. ACP lists traditional skills and templates.
   Desktop notifications require explicit feature selection. Locked Rust 1.93.0
