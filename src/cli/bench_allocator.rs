@@ -1,18 +1,15 @@
 //! `diapason bench-allocator` — measure allocator RSS behaviour under a bursty,
 //! sparse Tokio workload.
 //!
-//! Reproduces the pattern from the mimalloc-vs-jemalloc analysis: bursts of many
-//! short-lived tasks (each allocating a payload `Bytes` + a `Vec<String>` of
-//! tokens) executed across a work-stealing Tokio runtime, with idle gaps
-//! between bursts. The diagnostic signature is whether RSS returns toward the
-//! baseline after the burst settles and workers go idle (jemalloc) or stays
-//! pinned near peak (mimalloc/glibc).
+//! RSS is sampled while the workload is in flight. Retention is a process
+//! observation and cannot by itself establish the cause of a memory change.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Result;
-use diapason_commons::memory::{sample_peak_rss_mb, sample_rss_mb};
+use crate::allocator::allocator_name;
+use anyhow::{Context, Result, ensure};
+use diapason_commons::memory::sample_rss_mb;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
@@ -38,7 +35,7 @@ fn make_payload(n: usize) -> Vec<u8> {
 /// one short-lived leaf task per token across the work-stealing runtime.
 async fn run_burst(events: usize, tokens_per_task: usize, payload_bytes: usize) -> Result<()> {
     let semaphore = Arc::new(Semaphore::new(events));
-    let mut events_set: JoinSet<()> = JoinSet::new();
+    let mut events_set: JoinSet<Result<()>> = JoinSet::new();
 
     for _ in 0..events {
         let permit = semaphore.clone().acquire_owned().await?;
@@ -54,16 +51,50 @@ async fn run_burst(events: usize, tokens_per_task: usize, payload_bytes: usize) 
                     leaf_task(data, token).await;
                 });
             }
-            while let Some(res) = tasks.join_next().await {
-                let _ = res;
-            }
+            join_leaves(tasks).await
         });
     }
 
     while let Some(res) = events_set.join_next().await {
-        res?;
+        res.context("allocator burst event failed")??;
     }
     Ok(())
+}
+
+async fn join_leaves(mut tasks: JoinSet<()>) -> Result<()> {
+    while let Some(result) = tasks.join_next().await {
+        result.context("allocator leaf task failed")?;
+    }
+    Ok(())
+}
+
+struct BurstSamples {
+    peak: f64,
+    immediate: f64,
+}
+
+fn rss() -> Result<f64> {
+    let value = sample_rss_mb();
+    ensure!(value > 0.0, "RSS measurement unavailable");
+    Ok(value)
+}
+
+async fn measure_burst(work: impl Future<Output = Result<()>>) -> Result<BurstSamples> {
+    let mut peak = rss()?;
+    let mut ticks = tokio::time::interval(Duration::from_millis(25));
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    tokio::pin!(work);
+    loop {
+        tokio::select! {
+            biased;
+            result = &mut work => {
+                result?;
+                let immediate = rss()?;
+                return Ok(BurstSamples { peak: peak.max(immediate), immediate });
+            }
+            _ = ticks.tick() => peak = peak.max(rss()?),
+        }
+    }
 }
 
 pub async fn handle_bench_allocator_command(args: BenchAllocatorArgs) -> Result<()> {
@@ -83,56 +114,40 @@ pub async fn handle_bench_allocator_command(args: BenchAllocatorArgs) -> Result<
 
     // Warm up so the runtime and any one-time allocations settle.
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let baseline = sample_rss_mb();
+    let baseline = rss()?;
     eprintln!("baseline RSS: {baseline:.1} MB\n");
 
     println!("burst | peak_rss_mb | post_burst_mb | post_idle_mb | retained_after_idle_mb");
     println!("------+-------------+---------------+--------------+------------------------");
 
     for b in 1..=bursts {
-        // Sample peak RSS concurrently while the burst runs.
-        let poll_handle =
-            tokio::spawn(async move { sample_peak_rss_mb(Duration::from_secs(60), Duration::from_millis(25)) });
-        run_burst(concurrency, tokens_per_task, payload_bytes).await?;
-        let peak = poll_handle.await?;
-        let post_burst = sample_rss_mb();
+        let BurstSamples { peak, immediate: post_burst } =
+            measure_burst(run_burst(concurrency, tokens_per_task, payload_bytes)).await?;
 
-        // Let Tokio workers go idle between bursts — this is the condition that
-        // triggers allocator RSS pinning for mimalloc/glibc.
+        // The sampler has been dropped. Only the requested idle timer remains.
         tokio::time::sleep(Duration::from_secs(idle_seconds)).await;
-        let post_idle = sample_rss_mb();
+        let post_idle = rss()?;
         let retained = post_idle - baseline;
 
         println!("{b:>5} | {peak:>11.1} | {post_burst:>13.1} | {post_idle:>12.1} | {retained:>22.1}",);
     }
 
-    let final_rss = sample_rss_mb();
+    let final_rss = rss()?;
     println!("\nfinal RSS: {final_rss:.1} MB (baseline {baseline:.1} MB)");
-    let pct = (final_rss / baseline - 1.0) * 100.0;
-    if final_rss > baseline * 1.5 {
-        if cfg!(target_os = "linux") {
-            eprintln!(
-                "VERDICT: RSS stayed pinned ~{pct:.0}% above baseline after idle — jemalloc is \
-                 active but not reclaiming. Tune MALLOC_CONF (background_thread:true, \
-                 dirty_decay_ms:10000, muzzy_decay_ms:0)."
-            );
-        } else {
-            eprintln!(
-                "VERDICT: RSS stayed pinned ~{pct:.0}% above baseline after idle — expected on \
-                 macOS: jemalloc's background_thread is unsupported here, so switching would not \
-                 help. Linux builds use jemalloc by default and reclaim memory."
-            );
-        }
-    } else {
-        eprintln!("VERDICT: RSS returned near baseline after idle — allocator reclaims memory.");
-    }
     Ok(())
 }
 
-fn allocator_name() -> &'static str {
-    if cfg!(feature = "allocator-jemalloc") {
-        "jemalloc"
-    } else {
-        "mimalloc"
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn cancelled_leaf_invalidates_burst() {
+        let mut tasks = JoinSet::new();
+        let leaf = tasks.spawn(std::future::pending::<()>());
+        leaf.abort();
+        let error = join_leaves(tasks).await.expect_err("aborted work must fail");
+        assert!(error.to_string().contains("leaf task failed"));
     }
 }

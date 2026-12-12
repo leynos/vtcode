@@ -4,32 +4,20 @@
 //! Run with the default allocator (mimalloc on macOS):
 //!
 //! ```bash
-//! cargo bench --bench allocator_throughput
+//! cargo bench --locked --bench allocator_throughput
 //! ```
 //!
-//! Run with jemalloc (any platform, via feature):
+//! Run with jemalloc (Unix, via feature):
 //!
 //! ```bash
-//! cargo bench --bench allocator_throughput --features allocator-jemalloc
+//! cargo bench --locked --bench allocator_throughput --features allocator-jemalloc
 //! ```
 //!
 //! Lower times = faster allocator. This measures allocation latency/throughput
 //! only — it does NOT measure RSS reclamation (see `diapason bench-allocator`).
-//!
-//! Build with the default allocator (mimalloc):
-//!   cargo bench --bench allocator_throughput
-//! Build with jemalloc:
-//!   cargo bench --bench allocator_throughput --features allocator-jemalloc
 
-// Use the exact same global allocator selection as the binary so the benchmark
-// compares the active allocator, not the system default.
-#[cfg(feature = "allocator-jemalloc")]
-#[global_allocator]
-static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
-
-#[cfg(not(feature = "allocator-jemalloc"))]
-#[global_allocator]
-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+#[path = "../src/allocator.rs"]
+mod allocator;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 
@@ -38,6 +26,11 @@ fn make_payload(n: usize) -> Vec<u8> {
 }
 
 fn bench_small_churn(c: &mut Criterion) {
+    if cfg!(feature = "profiling") {
+        eprintln!("Allocator comparisons require a build without profiling");
+        std::process::exit(2);
+    }
+    eprintln!("allocator: {}", allocator::allocator_name());
     let mut group = c.benchmark_group("alloc_small_churn");
     let count = 200_000usize;
     let _throughput = group.throughput(Throughput::Elements(count as u64));
