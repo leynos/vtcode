@@ -338,6 +338,9 @@ fn full_inference_budget_preserves_turns_and_root() -> Result<()> {
         trace.observe(&ThreadEvent::TurnStarted(Default::default()));
         let identity = inference::Identity { provider: "openai", model: Some("gpt-4o-mini") };
         if let Some(span) = trace.inference(identity) {
+            if let Some(request) = trace.attempt(&span.context(), u32::MAX) {
+                request.finish(outcome::Outcome::Failure, Duration::ZERO, Some("authentication"));
+            }
             span.finish(outcome::Outcome::Abandoned, Duration::ZERO, Some(Duration::ZERO));
         }
     }
@@ -346,6 +349,118 @@ fn full_inference_budget_preserves_turns_and_root() -> Result<()> {
     let traces = ExportTraceServiceRequest::decode(bytes.as_slice())?;
     let spans = &traces.resource_spans[0].scope_spans[0].spans;
     assert_eq!(spans[0].name, "diapason.interaction");
-    assert_eq!(spans.len(), 49);
+    assert_eq!(spans.len(), 61);
+    Ok(())
+}
+
+#[rstest]
+#[tokio::test]
+async fn concurrent_dispatches_isolate_physical_retries() -> Result<()> {
+    use opentelemetry_proto::tonic::{
+        common::v1::any_value::Value,
+        metrics::v1::{metric::Data, number_data_point},
+    };
+    let sink = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&sink)
+        .await;
+    let provider = MockServer::start().await;
+    for (path, status) in [("/busy", 429), ("/ok", 200)] {
+        Mock::given(wiremock::matchers::path(path))
+            .respond_with(ResponseTemplate::new(status).set_body_string("CONTENT_CANARY"))
+            .mount(&provider)
+            .await;
+    }
+    let client = reqwest::Client::builder().no_proxy().build()?;
+    let send = |path: &str| observe_provider_http(client.post(format!("{}{path}", provider.uri())).send());
+    let call = |retry: bool| async move {
+        let inference = Inference::start("openai", "gpt-4");
+        inference
+            .attempts()
+            .run(async {
+                if retry {
+                    assert_eq!(send("/busy").await.unwrap().status(), 429);
+                }
+                assert_eq!(send("/ok").await.unwrap().status(), 200);
+            })
+            .await;
+        inference.finish(InferenceResult::Complete);
+    };
+    runtime(&sink.uri())?
+        .run(async {
+            agent_retry();
+            tokio::join!(agent_attempt(call(true)), agent_attempt(call(false)));
+            Ok(())
+        })
+        .await?;
+    let requests = sink.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 2);
+    for request in requests {
+        let body = request.body.as_slice();
+        assert!(!String::from_utf8_lossy(body).contains("CANARY"));
+        if request.url.path() == "/v1/metrics" {
+            let metrics = ExportMetricsServiceRequest::decode(body)?;
+            let records = &metrics.resource_metrics[0].scope_metrics[0].metrics;
+            let metric = |name: &str| records.iter().find(|m| m.name == name).unwrap().data.as_ref().unwrap();
+            let Data::Sum(sum) = metric("diapason.retry.count") else {
+                panic!("retry count")
+            };
+            assert_eq!(sum.data_points.len(), 2);
+            let mut layers = Vec::new();
+            for point in &sum.data_points {
+                assert_eq!(point.value, Some(number_data_point::Value::AsInt(1)));
+                assert_eq!(point.attributes[0].key, "layer");
+                let Some(Value::StringValue(layer)) = &point.attributes[0].value.as_ref().unwrap().value else {
+                    panic!("retry layer")
+                };
+                layers.push(layer.as_str());
+            }
+            layers.sort();
+            assert_eq!(layers, ["agent", "provider"]);
+            for (name, count) in [
+                ("diapason.operation.duration", 3),
+                ("gen_ai.client.inference.duration", 2),
+            ] {
+                let Data::Histogram(histogram) = metric(name) else {
+                    panic!("duration")
+                };
+                assert_eq!(histogram.data_points.iter().map(|p| p.count).sum::<u64>(), count);
+            }
+        } else {
+            let traces = ExportTraceServiceRequest::decode(body)?;
+            let spans = &traces.resource_spans[0].scope_spans[0].spans;
+            assert_eq!(spans.len(), 6);
+            let mut counts = Vec::new();
+            let mut ids = std::collections::BTreeSet::new();
+            for parent in spans.iter().filter(|s| s.name == "chat gpt-4") {
+                for key in ["diapason.operation.id", "diapason.agent.attempt.id"] {
+                    let id = parent.attributes.iter().find(|a| a.key == key).unwrap();
+                    let Some(Value::StringValue(value)) = &id.value.as_ref().unwrap().value else {
+                        panic!("unique id")
+                    };
+                    assert!(ids.insert(value));
+                }
+                let mut indices = Vec::new();
+                for child in spans.iter().filter(|s| s.parent_span_id == parent.span_id) {
+                    assert_eq!(child.name, "diapason.provider.attempt");
+                    let id = child.attributes.iter().find(|a| a.key == "diapason.attempt.id").unwrap();
+                    let Some(Value::StringValue(value)) = &id.value.as_ref().unwrap().value else {
+                        panic!("attempt id")
+                    };
+                    assert!(ids.insert(value));
+                    let attr = child.attributes.iter().find(|a| a.key == "diapason.attempt.index").unwrap();
+                    let Some(Value::IntValue(index)) = attr.value.as_ref().unwrap().value else {
+                        panic!("attempt index")
+                    };
+                    indices.push(index);
+                }
+                counts.push(indices);
+            }
+            counts.sort();
+            assert_eq!(counts, [vec![1], vec![1, 2]]);
+            assert_eq!(String::from_utf8_lossy(body).matches("rate_limit").count(), 1);
+        }
+    }
     Ok(())
 }

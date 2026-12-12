@@ -148,6 +148,10 @@ inconclusive allocator results.
   collector and exec adapter own their stream lifetime. The first decoded
   output sets the optional first-chunk measurement. Preserve separate
   accounting for transport attempts, outer task retries and token totals.
+- [x] (2026-12-12 04:50Z) M2 HTTP attempt accounting. The concurrent
+  fixture records three sends for two logical calls with distinct provider and
+  agent retry series. The sampled budget preserves the root at 61 spans. Cover
+  WebSocket and other SDK transports before closing task 3.1.1.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
