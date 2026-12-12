@@ -7,6 +7,7 @@ use crate::core::custom_provider::{
     CustomProviderCommandAuthConfig, CustomProviderConfig, CustomProviderProfileConfig,
 };
 
+/// Assert a lowercase provider name validates and derives its env var.
 #[test]
 fn validate_accepts_lowercase_provider_name() {
     let config = base_provider_config();
@@ -15,6 +16,7 @@ fn validate_accepts_lowercase_provider_name() {
     assert_eq!(config.resolved_api_key_env(), "MYCORP_API_KEY");
 }
 
+/// Assert a name with spaces or uppercase is rejected.
 #[test]
 fn validate_rejects_invalid_provider_name() {
     let config = CustomProviderConfig {
@@ -27,6 +29,7 @@ fn validate_rejects_invalid_provider_name() {
     assert!(err.contains("must use lowercase letters, digits, hyphens, or underscores"));
 }
 
+/// Assert command auth and `api_key_env` cannot be combined.
 #[test]
 fn validate_rejects_auth_and_api_key_env_together() {
     let config = CustomProviderConfig {
@@ -42,6 +45,7 @@ fn validate_rejects_auth_and_api_key_env_together() {
     assert!(err.contains("`auth` cannot be combined with `api_key_env`"));
 }
 
+/// Assert command auth without a static env key validates.
 #[test]
 fn validate_accepts_command_auth_without_static_env_key() {
     let config = CustomProviderConfig {
@@ -58,6 +62,7 @@ fn validate_accepts_command_auth_without_static_env_key() {
     assert!(config.uses_command_auth());
 }
 
+/// Assert blank entries in `models` are rejected.
 #[test]
 fn validate_rejects_empty_model_entry_in_models_list() {
     let config = CustomProviderConfig {
@@ -70,6 +75,7 @@ fn validate_rejects_empty_model_entry_in_models_list() {
     assert!(err.contains("`models` entries must not be empty"));
 }
 
+/// Assert a zero context window is rejected.
 #[test]
 fn validate_rejects_zero_context_window() {
     let config = CustomProviderConfig { context_window: Some(0), ..base_provider_config() };
@@ -78,6 +84,7 @@ fn validate_rejects_zero_context_window() {
     assert!(err.contains("`context_window` must be greater than 0"));
 }
 
+/// Assert profile keys with surrounding whitespace are rejected.
 #[test]
 fn validate_rejects_malformed_profile_key() {
     let mut profiles = BTreeMap::new();

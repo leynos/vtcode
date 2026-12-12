@@ -1,0 +1,8 @@
+data: {"id":"chatcmpl-baseten","object":"chat.completion.chunk","model":"baseten/usage","choices":[{"index":0,"delta":{"content":"answer"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-baseten","object":"chat.completion.chunk","model":"baseten/usage","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: {"id":"chatcmpl-baseten","object":"chat.completion.chunk","model":"baseten/usage","choices":[],"usage":{"prompt_tokens":13,"completion_tokens":5,"total_tokens":18,"completion_tokens_details":{"reasoning_tokens":3}}}
+
+data: [DONE]
+

@@ -1,0 +1,6 @@
+data: {"id":"chatcmpl-cache","object":"chat.completion.chunk","model":"baseten/usage","choices":[{"index":0,"delta":{"content":"answer"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-cache","object":"chat.completion.chunk","model":"baseten/usage","choices":[],"usage":{"prompt_tokens":29,"completion_tokens":8,"total_tokens":37,"prompt_tokens_details":{"cached_tokens":5}}}
+
+data: [DONE]
+

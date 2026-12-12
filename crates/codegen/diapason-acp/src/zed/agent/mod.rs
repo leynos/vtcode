@@ -27,6 +27,8 @@ use super::types::SessionHandle;
 use crate::zed::constants::SESSION_WORKSPACE_RUNTIME_UNAVAILABLE_FAILURE;
 
 mod optional_setup;
+mod publication_clock;
+mod redaction;
 mod session_workspace;
 use optional_setup::{
     AcpMcpClientAttacher, AcpSubagentControllerAttacher, AcpSubagentControllerSetup, DefaultAcpMcpClientAttacher,
@@ -52,30 +54,24 @@ fn warn_hook_block_reason(hook_event: &'static str, reason: &str) {
     tracing::warn!(hook_event, reason_bytes = reason.len(), "ACP hook blocked an operation");
 }
 
-/// Renders an error through its source chain, deferring formatting until the
-/// event is actually enabled.
-struct ErrorChain<'a>(&'a dyn std::fmt::Display);
-
-impl std::fmt::Display for ErrorChain<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{:#}", self.0)
-    }
-}
-
-/// Record the originating error for a redacted ACP failure.
+/// Record a suppressed ACP failure with fixed fields only.
 ///
 /// ACP clients only ever see the closed-set `operation`/`error_category`
 /// reason codes, because the underlying error may embed workspace paths,
-/// provider detail or archive contents. That leaves the local log as the only
-/// place the root cause can be recovered, so it is emitted here at `debug`
-/// level, where trusted diagnostics are enabled deliberately rather than by
-/// default. The client-facing payloads are unchanged.
+/// provider payloads, hook text, archive contents, transport URLs, secrets or
+/// personal data. Those values are untrusted, and no redaction of free text can
+/// be shown to remove all of them, so the error's rendering is never written to
+/// a log at any level. Operators get the fixed operation and category, the size
+/// of the outer message, and a bounded digest that groups repeated identical
+/// failures without retaining their content.
 fn log_suppressed_error(error: &impl std::fmt::Display, operation: &'static str, error_category: &'static str) {
+    let detail = format!("{error:#}");
     tracing::debug!(
         operation,
         error_category,
-        error = %ErrorChain(error),
-        "Suppressed ACP failure detail"
+        error_bytes = error.to_string().len(),
+        detail_correlation = %redaction::detail_correlation(&detail),
+        "Suppressed ACP failure"
     );
 }
 
@@ -111,7 +107,9 @@ fn report_session_runtime_failure(error: &anyhow::Error) -> String {
 mod compaction;
 pub(crate) mod handlers;
 mod lody;
+mod lody_activity;
 mod lody_management;
+mod lody_notice;
 #[cfg(test)]
 mod lody_tests;
 mod lody_usage;
@@ -122,6 +120,9 @@ mod task_lifecycle;
 mod task_progress;
 #[cfg(test)]
 mod test_log_capture;
+#[cfg(test)]
+#[path = "test_setters.rs"]
+mod test_setters;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod tool_config;
@@ -134,153 +135,8 @@ mod tool_recovery;
 mod updates;
 
 #[cfg(test)]
-mod acp_logging_tests {
-    use super::{log_suppressed_error, warn_hook_block_reason, warn_hook_message, warn_workspace_mcp_shutdown_failure};
-    use diapason_core::hooks::HookMessage;
-    use std::fmt::Write as FmtWrite;
-    use std::sync::{Arc, Mutex};
-    use tracing::field::{Field, Visit};
-    use tracing_subscriber::layer::{Context, SubscriberExt};
-    use tracing_subscriber::{Layer, Registry};
-
-    #[derive(Clone, Default)]
-    struct HookLogCapture(Arc<Mutex<Vec<String>>>);
-
-    impl<S> Layer<S> for HookLogCapture
-    where
-        S: tracing::Subscriber + for<'lookup> tracing_subscriber::registry::LookupSpan<'lookup>,
-    {
-        fn on_event(&self, event: &tracing::Event<'_>, _context: Context<'_, S>) {
-            let mut fields = CapturedFields::default();
-            event.record(&mut fields);
-            self.0.lock().expect("hook log capture lock").push(fields.0);
-        }
-    }
-
-    #[derive(Default)]
-    struct CapturedFields(String);
-
-    impl Visit for CapturedFields {
-        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
-            write!(&mut self.0, " {}={value:?}", field.name()).expect("write trace field");
-        }
-
-        fn record_str(&mut self, field: &Field, value: &str) {
-            write!(&mut self.0, " {}={value:?}", field.name()).expect("write trace field");
-        }
-
-        fn record_u64(&mut self, field: &Field, value: u64) {
-            write!(&mut self.0, " {}={value}", field.name()).expect("write trace field");
-        }
-    }
-
-    #[test]
-    fn hook_logs_keep_event_level_and_size_without_hook_text() {
-        let private_path = "/home/private/workspace";
-        let private_message = format!("hook stdout from {private_path}");
-        let private_reason = format!("blocked because of {private_path}");
-        let capture = HookLogCapture::default();
-        let events = Arc::clone(&capture.0);
-        let subscriber = Registry::default().with(capture);
-
-        tracing::subscriber::with_default(subscriber, || {
-            warn_hook_message("PreToolUse", &HookMessage::warning(private_message.clone()));
-            warn_hook_block_reason("UserPromptSubmit", &private_reason);
-            warn_workspace_mcp_shutdown_failure(&anyhow::anyhow!("shutdown failed for {private_path}"));
-        });
-
-        let events = events.lock().expect("hook log capture lock");
-        assert_eq!(events.len(), 3);
-        let captured = events.join("\n");
-        assert!(!captured.contains(private_message.as_str()), "hook message text must stay out of logs");
-        assert!(!captured.contains(private_reason.as_str()), "hook block reasons must stay out of logs");
-        assert!(!captured.contains(private_path), "workspace paths must stay out of logs");
-        assert!(captured.contains("hook_event=\"PreToolUse\""));
-        assert!(captured.contains("level=Warning"));
-        assert!(captured.contains(&format!("message_bytes={}", private_message.len())));
-        assert!(captured.contains("hook_event=\"UserPromptSubmit\""));
-        assert!(captured.contains(&format!("reason_bytes={}", private_reason.len())));
-        assert!(captured.contains("error_category=\"mcp_client_shutdown\""));
-        assert!(captured.contains("error_chain_depth=1"));
-    }
-
-    #[test]
-    fn suppressed_error_detail_keeps_the_full_chain_at_debug() {
-        let capture = HookLogCapture::default();
-        let events = Arc::clone(&capture.0);
-        let subscriber = Registry::default().with(capture);
-        let error = anyhow::anyhow!("archive write failed").context("checkpointing ACP session");
-
-        tracing::subscriber::with_default(subscriber, || {
-            log_suppressed_error(&error, "session_checkpoint", "archive_write_failed");
-        });
-
-        let events = events.lock().expect("hook log capture lock");
-        assert_eq!(events.len(), 1);
-        let captured = &events[0];
-        assert!(captured.contains("operation=\"session_checkpoint\""));
-        assert!(captured.contains("error_category=\"archive_write_failed\""));
-        assert!(
-            captured.contains("error=checkpointing ACP session: archive write failed"),
-            "the debug event must retain the source chain, got {captured}"
-        );
-    }
-
-    #[test]
-    fn suppressed_error_detail_stays_out_of_default_log_levels() {
-        let capture = HookLogCapture::default();
-        let events = Arc::clone(&capture.0);
-        let subscriber = Registry::default()
-            .with(tracing_subscriber::filter::LevelFilter::INFO)
-            .with(capture);
-        let private_path = "/home/private/workspace";
-
-        tracing::subscriber::with_default(subscriber, || {
-            log_suppressed_error(
-                &anyhow::anyhow!("failed to read {private_path}"),
-                "session_list",
-                "archive_read_failed",
-            );
-        });
-
-        let events = events.lock().expect("hook log capture lock");
-        assert!(events.is_empty(), "suppressed detail must not reach warn/error output, got {events:?}");
-    }
-
-    #[test]
-    fn session_runtime_failure_reports_a_stable_reason_without_the_error_chain() {
-        let capture = HookLogCapture::default();
-        let events = Arc::clone(&capture.0);
-        // Capture only operator-visible severities: the full chain stays at
-        // debug by design, so asserting on it here would contradict the
-        // suppressed-detail convention this boundary follows.
-        let subscriber = Registry::default()
-            .with(tracing_subscriber::filter::LevelFilter::WARN)
-            .with(capture);
-        let private_context = "/home/private/workspace/session-archive";
-        let error =
-            anyhow::anyhow!("poisoned lock for {private_context}").context("reading ACP session workspace runtime");
-
-        let message = tracing::subscriber::with_default(subscriber, || super::report_session_runtime_failure(&error));
-
-        assert_eq!(
-            message,
-            crate::zed::constants::SESSION_WORKSPACE_RUNTIME_UNAVAILABLE_FAILURE,
-            "the client-facing failure must be a fixed message"
-        );
-        assert!(!message.contains(private_context), "the failure must not echo workspace detail");
-
-        let events = events.lock().expect("hook log capture lock");
-        let captured = events.join("\n");
-        assert!(!captured.contains(private_context), "workspace paths must stay out of logs");
-        assert!(!captured.contains("poisoned lock for"), "raw error text must stay out of warnings");
-        assert!(captured.contains("operation=\"session_workspace_runtime_read\""));
-        assert!(captured.contains("component=\"session_workspace_runtime\""));
-        assert!(captured.contains("outcome=\"failed\""));
-        assert!(captured.contains("error_category=\"session_lock_unavailable\""));
-        assert!(captured.contains("error_chain_depth=2"));
-    }
-}
+#[path = "acp_logging_tests.rs"]
+mod acp_logging_tests;
 
 /// SACP-style agent bridge. `Send + Sync` so it can be moved into SACP
 /// `cx.spawn` tasks and held inside the global connection registry.
@@ -313,6 +169,16 @@ pub(crate) struct ZedAgent {
     launch_workspace_runtime: Arc<SessionWorkspaceRuntime>,
     workspace_runtimes: tokio::sync::Mutex<WorkspaceRuntimeCache<SessionWorkspaceRuntime>>,
     workspace_trust_synchronizer: Arc<dyn crate::workspace::WorkspaceTrustSynchronizer + Send + Sync>,
+    /// Recorder for provider rate-limit notice publication outcomes.
+    notice_recorder: Arc<dyn crate::metrics::PublicationRecorder>,
+    /// Recorder for compaction activity-update publication outcomes.
+    compaction_update_recorder: Arc<dyn crate::metrics::PublicationRecorder>,
+    /// Recorder for automatic compaction outcomes.
+    compaction_recorder: Arc<dyn crate::metrics::CompactionRecorder>,
+    /// Identity and clock source for published compaction activities.
+    compaction_activity_source: Arc<dyn compaction::CompactionActivitySource>,
+    /// Clock source for the duration of an ACP publication send.
+    publication_clock: Arc<dyn publication_clock::PublicationClock>,
 }
 
 pub(crate) struct ZedAgentSetup<'a> {
@@ -391,6 +257,11 @@ impl ZedAgent {
             launch_workspace_runtime: Arc::clone(&launch_runtime),
             workspace_runtimes: tokio::sync::Mutex::new(workspace_runtimes),
             workspace_trust_synchronizer: Arc::new(crate::workspace::DefaultWorkspaceTrustSynchronizer::new()),
+            notice_recorder: crate::metrics::notice_recorder(),
+            compaction_update_recorder: crate::metrics::compaction_update_recorder(),
+            compaction_recorder: crate::metrics::compaction_recorder(),
+            compaction_activity_source: compaction::compaction_activity_source(),
+            publication_clock: publication_clock::publication_clock(),
         })
     }
 

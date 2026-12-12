@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use crate::types::ReasoningEffortLevel;
 
 use super::api_format::{CustomProviderApiFormat, skip_serializing_custom_provider_api_format};
+use super::pricing::CustomProviderPricingConfig;
 
 /// Sparse per-provider or per-model capability/profile settings.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -16,6 +17,10 @@ pub struct CustomProviderProfileConfig {
     /// Optional context window size in tokens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window: Option<usize>,
+
+    /// Optional pricing override for this exact model profile.
+    #[serde(default, skip_serializing_if = "CustomProviderPricingConfig::is_empty")]
+    pub pricing: CustomProviderPricingConfig,
 
     /// Optional sampling temperature override (0.0-2.0) sent with requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -82,12 +87,16 @@ pub struct CustomProviderProfileConfig {
 }
 
 impl CustomProviderProfileConfig {
+    /// Validate this profile's bounds, pricing, and reasoning level.
     pub(super) fn validate(&self, provider_name: &str, profile_key: &str) -> Result<(), String> {
         if self.context_window == Some(0) {
             return Err(format!(
                 "custom_providers[{provider_name}].profiles[{profile_key}]: `context_window` must be greater than 0"
             ));
         }
+
+        self.pricing
+            .validate(&format!("custom_providers[{provider_name}].profiles[{profile_key}]"))?;
 
         if let Some(temperature) = self.temperature
             && !(0.0..=2.0).contains(&temperature)
@@ -147,6 +156,7 @@ impl CustomProviderProfileConfig {
 pub struct ResolvedCustomProviderProfile {
     pub api_format: Option<CustomProviderApiFormat>,
     pub context_window: Option<usize>,
+    pub pricing: CustomProviderPricingConfig,
     pub temperature: Option<f32>,
     pub top_p: Option<f32>,
     pub top_k: Option<i32>,
@@ -167,6 +177,7 @@ pub struct ResolvedCustomProviderProfile {
 }
 
 impl ResolvedCustomProviderProfile {
+    /// Layer a profile over provider defaults, preferring profile values.
     pub(super) fn from_layers(
         defaults: &CustomProviderProfileConfig,
         profile: Option<&CustomProviderProfileConfig>,
@@ -183,6 +194,7 @@ impl ResolvedCustomProviderProfile {
         Self {
             api_format: profile.api_format.resolved().or(defaults.api_format.resolved()),
             context_window: profile.context_window.or(defaults.context_window),
+            pricing: CustomProviderPricingConfig::from_layers(defaults.pricing, profile.pricing),
             temperature: profile.temperature.or(defaults.temperature),
             top_p: profile.top_p.or(defaults.top_p),
             top_k: profile.top_k.or(defaults.top_k),

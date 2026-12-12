@@ -9,7 +9,10 @@ mod usage;
 
 pub use errors::{LLMError, LLMErrorMetadata};
 pub use tool_calls::{FunctionCall, ToolCall};
-pub use usage::{BackendKind, BalanceInfo, DeepSeekBalanceResponse, DeepSeekCurrencyBalance, FinishReason, Usage};
+pub use usage::{
+    BackendKind, BalanceInfo, DeepSeekBalanceResponse, DeepSeekCurrencyBalance, FinishReason, InputTokenSemantics,
+    Usage,
+};
 
 #[cfg(test)]
 mod tests;

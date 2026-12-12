@@ -1,0 +1,6 @@
+data: {"id":"chatcmpl-baseten","object":"chat.completion.chunk","model":"baseten/usage","choices":[{"index":0,"delta":{"content":"answer"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-baseten","object":"chat.completion.chunk","model":"baseten/usage","choices":[],"finish_reason":"stop"}
+
+data: [DONE]
+
