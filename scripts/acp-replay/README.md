@@ -1,0 +1,42 @@
+# Offline ACP replay
+
+Use Python 3.11 or later on Linux with VidaiMock 0.4.0 on PATH. The fixture
+starts VidaiMock on loopback in a fresh directory with no inherited API keys.
+It checks first-content latency, inter-frame pacing, usage before the terminal
+marker and termination after a tool result. Those checks exercise the provider
+independently of Diapason.
+
+```sh
+export TMPDIR=/var/tmp
+python3 -m unittest discover -s scripts/acp-replay -v
+cargo build --locked -p diapason --bin diapason
+python3 scripts/acp-replay/replay.py target/debug/diapason /var/tmp/acp-first-run
+```
+
+The driver expects a new output directory. Each JSON Lines file records one
+agent's responses and notifications in receive order with monotonic elapsed
+nanoseconds from before process launch. A successful run must have a final
+`complete` record. Treat any partial file as a failed trial. The fixture sends
+synthetic prompts only. Never point it at a private workspace or reuse real
+credentials.
+
+Use `--workers 1` or `--workers 2` to set the launcher override. Omitting the
+option measures the host default. Use `--pause 0.5` to defer reads for half a
+second per prompt and `--idle` to sample the first turn immediately and after
+1, 5, 30 and 60 seconds before the second turn. Samples describe the agent
+process. They exclude tool children, shared provider overhead and cgroup
+totals. Missing memory counters remain unavailable.
+
+The default is one process. Use `--agents 10` or `--agents 50` only within the
+experiment's host limits. Each process uses an isolated temporary home and
+workspace. Requests time out after 30 seconds with a 1 MiB frame limit, a 16
+MiB aggregate read limit and at most 10,000 frames per request. Unadvertised
+capability requests fail the run. The client grants one-time permission only
+for an empty-input List files request in its own session. It validates the
+fixture filename, tool sequence and exact reconstructed answer. This two-turn
+control alone cannot justify a change to scheduling or allocator defaults.
+
+Use `--cancel` for a separate cancellation and recovery trial. The client sends
+a cancellation notification 25 ms after submitting the first prompt and before
+reading output. It requires a cancelled result and a successful follow-up turn.
+An already completed first turn invalidates the trial.
