@@ -174,6 +174,11 @@ pub(crate) enum ResponsesLifecycleEvent {
 }
 
 #[derive(Debug, Deserialize)]
+struct ResponsesSequenceHeader {
+    sequence_number: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
 struct ResponsesEventHeader<'a> {
     sequence_number: Option<u64>,
     #[serde(rename = "type")]
@@ -208,11 +213,13 @@ impl ResponsesStreamAdapter {
             return Ok(ResponsesStreamEvent::Unknown { sequence_number: None });
         }
 
+        let sequence_header: ResponsesSequenceHeader = serde_json::from_str(trimmed)
+            .map_err(|err| StreamAssemblyError::InvalidPayload(err.to_string()).into_llm_error(provider_name))?;
+        if ignores(sequence_header.sequence_number) {
+            return Ok(ResponsesStreamEvent::Unknown { sequence_number: sequence_header.sequence_number });
+        }
         let header: ResponsesEventHeader<'_> = serde_json::from_str(trimmed)
             .map_err(|err| StreamAssemblyError::InvalidPayload(err.to_string()).into_llm_error(provider_name))?;
-        if ignores(header.sequence_number) {
-            return Ok(ResponsesStreamEvent::Unknown { sequence_number: header.sequence_number });
-        }
         let event_type = header.event_type.ok_or_else(|| {
             StreamAssemblyError::InvalidPayload("missing Responses stream event type".to_string())
                 .into_llm_error(provider_name)
@@ -852,6 +859,36 @@ mod tests {
 
     fn event_fixture(payload: Value) -> Result<ResponsesStreamEvent, LLMError> {
         ResponsesStreamAdapter::parse_sse_data(&payload.to_string())
+    }
+
+    #[test]
+    fn stale_frame_skips_header_and_body_validation() {
+        for payload in [
+            json!({"type": "response.output_text.delta", "sequence_number": 4, "call_id": 42}),
+            json!({"type": 42, "sequence_number": 3}),
+            json!({"type": "response.output_text.delta", "sequence_number": 4}),
+        ] {
+            let event = ResponsesStreamAdapter::parse_ordered("TestProvider", &payload.to_string(), |sequence| {
+                sequence.is_some_and(|number| number <= 4)
+            })
+            .expect("stale frame should be ignored before header or body validation");
+            assert_eq!(
+                event,
+                ResponsesStreamEvent::Unknown {
+                    sequence_number: payload["sequence_number"].as_u64()
+                }
+            );
+        }
+
+        for payload in [
+            json!({"type": "response.output_text.delta", "sequence_number": 5, "call_id": 42}),
+            json!({"type": "response.output_text.delta", "sequence_number": 5}),
+        ] {
+            assert!(
+                ResponsesStreamAdapter::parse_ordered("TestProvider", &payload.to_string(), |_| false).is_err(),
+                "fresh malformed frame must still fail"
+            );
+        }
     }
 
     #[track_caller]

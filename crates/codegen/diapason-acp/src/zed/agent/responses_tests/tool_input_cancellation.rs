@@ -4,7 +4,7 @@ use super::super::tests::{
     PROMPT_PROVIDER_TEST_LOCK, PromptProviderFactoryGuard, build_wire_test_agent_with_providers,
 };
 use super::super::*;
-use super::preview_recorder::{PreviewStatuses, record_preview};
+use super::preview_recorder::{PreviewStatuses, record_notification};
 use super::support::*;
 use crate::acp::{InitializeRequest, NewSessionRequest, SetSessionConfigOptionRequest};
 use agent_client_protocol::{Channel, on_receive_notification};
@@ -108,14 +108,13 @@ async fn cancelling_partial_tool_input_fails_preview_without_execution_retry_or_
         .on_receive_notification(
             async move |notification: acp::AgentNotification, _cx| {
                 if let acp::AgentNotification::SessionNotification(session) = notification {
-                    match session.update {
-                        acp::SessionUpdate::AgentMessageChunk(_) | acp::SessionUpdate::AgentThoughtChunk(_) => {
-                            let _previous_output_count = callback_model_output.fetch_add(1, Ordering::SeqCst);
-                        }
-                        update => {
-                            record_preview(&callback_statuses, update, "cancel-must-not-run", &callback_preview_visible)
-                        }
-                    }
+                    record_notification(
+                        &callback_statuses,
+                        session.update,
+                        "cancel-must-not-run",
+                        &callback_preview_visible,
+                        &callback_model_output,
+                    );
                 }
                 Ok(())
             },
@@ -181,7 +180,7 @@ async fn cancelling_partial_tool_input_fails_preview_without_execution_retry_or_
     assert!(
         preview_statuses
             .iter()
-            .all(|entry| entry.id == "provider-input-preview:call_cancel")
+            .all(|entry| entry.call_id == "provider-input-preview:call_cancel")
     );
     assert!(preview_statuses.iter().any(|entry| {
         entry.status == Some(acp::ToolCallStatus::Pending) && entry.content.contains("cancel-must-not-run")

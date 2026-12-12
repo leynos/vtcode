@@ -142,6 +142,7 @@ where
     P: Fn(Value) -> Result<LLMResponse, LLMError>,
 {
     /// Build a processor that records into the options' telemetry sink.
+    #[cfg(test)]
     fn new(options: ResponsesNormalizedStreamOptions, parse_final_response: P) -> Self {
         let recorder = ResponsesOutcomeRecorder::new(
             ResponsesStreamPath::Shared,
@@ -447,6 +448,15 @@ where
             .entry(call_id.to_string())
             .or_insert_with(|| name.to_string());
         let index = self.resolve_tool_call_index(call_id, output_index);
+        // A later provider ID names the same indexed builder as an earlier
+        // ID-less delta. Preserve its argument-presence evidence.
+        if self
+            .tool_call_indexes
+            .iter()
+            .any(|(known_id, known_index)| *known_index == index && self.received_arguments.contains(known_id))
+        {
+            self.received_arguments.insert(call_id.to_string());
+        }
         self.aggregator.handle_tool_calls(&[json!({
             "index": index,
             "id": call_id,
@@ -1407,6 +1417,57 @@ mod tests {
         };
 
         assert_ne!(make_id(), make_id(), "fabricated ids must differ across responses");
+    }
+
+    #[test]
+    fn idless_delta_then_provider_id_rejects_divergent_final_arguments() {
+        let mut processor = ResponsesNormalizedStreamProcessor::new(options(), |_| {
+            Ok(LLMResponse {
+                tool_calls: Some(vec![ToolCall::function(
+                    "call_final".into(),
+                    "search_workspace".into(),
+                    r#"{"query":"different"}"#.into(),
+                )]),
+                ..Default::default()
+            })
+        });
+        processor
+            .handle_payload(json!({
+                "type": "response.function_call_arguments.delta",
+                "output_index": 0,
+                "sequence_number": 1,
+                "delta": "{\"query\":\"streamed\"}"
+            }))
+            .expect("id-less delta");
+        processor
+            .handle_payload(json!({
+                "type": "response.output_item.added",
+                "output_index": 0,
+                "sequence_number": 2,
+                "item": {
+                    "type": "function_call",
+                    "id": "fc_1",
+                    "call_id": "call_final",
+                    "name": "search_workspace",
+                    "arguments": "",
+                    "status": "in_progress"
+                }
+            }))
+            .expect("provider ID metadata");
+        processor
+            .handle_payload(completion_event(
+                3,
+                json!([{
+                    "type": "function_call",
+                    "call_id": "call_final",
+                    "name": "search_workspace",
+                    "arguments": "{\"query\":\"different\"}"
+                }]),
+            ))
+            .expect("completed event");
+
+        let error = processor.finish().expect_err("streamed arguments must still be checked");
+        assert!(error.to_string().contains("diverges from streamed prefix"));
     }
 
     /// Prove a fabricated call ID pairs with the completed call at the same position.

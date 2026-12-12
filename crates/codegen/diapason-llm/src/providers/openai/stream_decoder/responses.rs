@@ -763,6 +763,62 @@ mod tests {
     }
 
     #[test]
+    fn legacy_idless_delta_then_provider_id_rejects_divergent_final_arguments() {
+        let mut aggregator = crate::providers::shared::StreamAggregator::new("gpt-5".into());
+        let mut state = super::super::tool_calls::ResponsesToolCallState::default();
+        state
+            .handle_arguments_delta(
+                &mut aggregator,
+                &json!({
+                    "type": "response.function_call_arguments.delta",
+                    "output_index": 0,
+                    "delta": "{\"query\":\"streamed\"}"
+                }),
+            )
+            .expect("id-less delta");
+        state.capture_metadata(
+            &mut aggregator,
+            &json!({
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_final",
+                "name": "search_workspace",
+                "arguments": "",
+                "status": "in_progress"
+            }),
+            Some(0),
+        );
+        let streamed = aggregator.finalize().tool_calls.expect("streamed call");
+        assert_eq!(streamed[0].id, "call_final");
+        assert!(state.received_arguments().contains("call_final"));
+
+        let mut response = LLMResponse {
+            tool_calls: Some(vec![ToolCall::function(
+                "call_final".into(),
+                "search_workspace".into(),
+                r#"{"query":"different"}"#.into(),
+            )]),
+            ..Default::default()
+        };
+        let raw = json!({"output": [{
+            "type": "function_call",
+            "call_id": "call_final",
+            "name": "search_workspace"
+        }]});
+        let error = reconcile_streamed_tool_calls(
+            &mut response,
+            Some(&streamed),
+            &state.fabricated_tool_call_ids(),
+            &state.fabricated_call_output_indexes(),
+            state.received_arguments(),
+            &raw,
+            false,
+        )
+        .expect_err("streamed arguments must still be checked");
+        assert!(error.to_string().contains("diverges from streamed prefix"));
+    }
+
+    #[test]
     fn legacy_fabricated_index_reconciles_second_same_name_call() {
         let final_calls = vec![
             ToolCall::function("call_0".into(), "search".into(), r#"{"query":"wrong"}"#.into()),

@@ -3,7 +3,7 @@ use super::super::tests::{
     PROMPT_PROVIDER_TEST_LOCK, PromptProviderFactoryGuard, build_wire_test_agent_with_providers,
 };
 use super::super::*;
-use super::preview_recorder::{PreviewStatuses, record_preview};
+use super::preview_recorder::{PreviewStatuses, record_notification};
 use super::support::*;
 use crate::acp::{InitializeRequest, NewSessionRequest, SetSessionConfigOptionRequest};
 use agent_client_protocol::{Channel, on_receive_notification};
@@ -107,12 +107,13 @@ async fn oversized_unicode_tool_input_is_truncated_without_execution_or_suffix_e
         .on_receive_notification(
             async move |notification: acp::AgentNotification, _cx| {
                 if let acp::AgentNotification::SessionNotification(session) = notification {
-                    match session.update {
-                        acp::SessionUpdate::AgentMessageChunk(_) | acp::SessionUpdate::AgentThoughtChunk(_) => {
-                            let _previous_output_count = callback_model_output.fetch_add(1, Ordering::SeqCst);
-                        }
-                        update => record_preview(&callback_statuses, update, "[preview truncated]", &callback_truncated),
-                    }
+                    record_notification(
+                        &callback_statuses,
+                        session.update,
+                        "[preview truncated]",
+                        &callback_truncated,
+                        &callback_model_output,
+                    );
                 }
                 Ok(())
             },
@@ -177,7 +178,7 @@ async fn oversized_unicode_tool_input_is_truncated_without_execution_or_suffix_e
     let preview_statuses = preview_statuses.lock().expect("preview statuses");
     assert!(!preview_statuses.is_empty());
     assert!(
-        preview_statuses.iter().all(|entry| entry.id == PREVIEW_ID),
+        preview_statuses.iter().all(|entry| entry.call_id == PREVIEW_ID),
         "previews must never reuse an executable tool-call id"
     );
 

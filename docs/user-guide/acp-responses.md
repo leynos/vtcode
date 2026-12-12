@@ -43,10 +43,9 @@ The agent-server entry then only needs the non-secret launch fields:
 }
 ```
 
-If the client cannot inherit the variable that way, set it in the client's
-agent-server `env` map instead, keeping that settings file untracked and
-readable only by your user. Never commit a real key: the Zed guide advises
-against hard-coding secrets in agent configuration.
+If the client cannot inherit the variable, use a launcher that retrieves the
+key from your operating system's credential store and sets it for the agent
+process. Keep the key out of the client's settings file and command line.
 
 See the [Zed ACP guide](../guides/zed-acp.md) for the full client setup.
 

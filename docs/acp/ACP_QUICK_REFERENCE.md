@@ -218,6 +218,8 @@ whose identifier is `provider-input-preview:<call id>`. Input beyond 8,192
 Unicode characters is discarded and marked `[preview truncated]`. A preview
 never executes a tool. When the stream ends, Diapason attempts to send a
 terminal update reporting `completed` or `failed`. Delivery is best effort.
+Diapason does not retry a failed terminal update, so the client may continue to
+display a pending preview.
 
 See
 [Responses hardening and verification](../development/responses-hardening.md).

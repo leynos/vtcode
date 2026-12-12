@@ -114,6 +114,18 @@ class TestCfgTestModuleParsing(unittest.TestCase):
 
         self.assertEqual(declared, {(Path(directory) / "helpers.rs").resolve()})
 
+    def test_nested_cfg_operand_still_gates_module(self) -> None:
+        """A nested platform choice before test keeps its module test-only."""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "lib.rs"
+            source.write_text(
+                '#[cfg(all(any(unix, windows), test))] #[path = "helpers.rs"] mod helpers;\n',
+                encoding="utf-8",
+            )
+            declared = scanner._declared_cfg_test_modules(source)
+
+        self.assertEqual(declared, {(Path(directory) / "helpers.rs").resolve()})
+
 
 class TestCfgTestPredicate(unittest.TestCase):
     """Exercise configuration predicates without parsing module bodies."""
@@ -125,9 +137,12 @@ class TestCfgTestPredicate(unittest.TestCase):
             '#[cfg(all(test, feature = "fixtures"))]',
             "#[cfg(all(unix, test))]",
             '#[cfg(all(unix, feature = "fixtures", test))]',
+            "#[cfg(all(any(unix, windows), test))]",
+            "#[cfg(all(not(any(unix, windows)), test))]",
+            '#[cfg(all(feature = "a,b", test))]',
         ):
             with self.subTest(line=line):
-                self.assertIsNotNone(scanner.CFG_TEST_RE.search(line))
+                self.assertTrue(scanner.has_required_test_cfg(line))
 
     def test_production_predicates_are_not_test_only(self) -> None:
         """Keep predicates that can succeed outside test builds."""
@@ -136,9 +151,32 @@ class TestCfgTestPredicate(unittest.TestCase):
             '#[cfg(any(test, feature = "fixtures"))]',
             "#[cfg(not(test))]",
             "#[cfg(all(unix, not(test)))]",
+            '#[cfg(any(all(unix, test), feature = "fixtures"))]',
+            "#[cfg(any(all(test, unix), all(windows, test)))]",
+            "#[cfg(all(any(unix, windows), not(test)))]",
         ):
             with self.subTest(line=line):
-                self.assertIsNone(scanner.CFG_TEST_RE.search(line))
+                self.assertFalse(scanner.has_required_test_cfg(line))
+
+    def test_nested_cfg_helper_is_skipped_but_production_helper_is_scanned(self) -> None:
+        """Enforce mode must still find a neighbouring production unwrap."""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "lib.rs"
+            source.write_text(
+                "#[cfg(all(any(unix, windows), test))]\n"
+                "fn test_helper() {\n"
+                "    Some(1).unwrap();\n"
+                "}\n"
+                "fn production_helper() {\n"
+                "    Some(2).unwrap();\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            with patch.object(scanner, "REPO_ROOT", Path(directory)):
+                findings = scanner.scan_file(source, [])
+
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0][:2], ("lib.rs", 6))
 
 
 if __name__ == "__main__":

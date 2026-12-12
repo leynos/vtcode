@@ -14,17 +14,48 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 UNWRAP_EXPECT_RE = re.compile(r"\.(unwrap|expect)\s*\(")
-# Match cfg(test) or a direct test operand of cfg(all(...)).
-# Substring matching would also accept `cfg(feature = "latest")` and
-# `cfg(any(test, ...))`, which can still compile as production code.
-CFG_TEST_RE = re.compile(
-    r"#\s*\[\s*cfg\s*\(\s*(?:test\s*\)|all\s*\(\s*(?:[^(),]+\s*,\s*)*test\s*[,)])"
-)
+CFG_TEST_RE = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
+CFG_ALL_RE = re.compile(r"#\s*\[\s*cfg\s*\(\s*all\s*\(")
 PATH_ATTRIBUTE_RE = re.compile(r'#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]')
 OUT_OF_LINE_MODULE_RE = re.compile(r"(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(\w+)\s*;")
 TEST_ROOT_DIRECTORIES = ("fuzz", "target", "tests")
 NESTED_TEST_DIRECTORIES = ("tests", "benches", "examples")
 TEST_SOURCE_SUFFIXES = ("_test.rs", "_tests.rs")
+
+
+def has_required_test_cfg(line: str) -> bool:
+    """Recognize cfg(test) or a direct test operand of cfg(all(...))."""
+    if CFG_TEST_RE.search(line):
+        return True
+    for match in CFG_ALL_RE.finditer(line):
+        start = match.end()
+        depth = 0
+        quoted = escaped = found = False
+        for index in range(start, len(line)):
+            char = line[index]
+            if quoted:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    quoted = False
+            elif char == '"':
+                quoted = True
+            elif char == "(":
+                depth += 1
+            elif char == ")":
+                if depth:
+                    depth -= 1
+                else:
+                    found |= line[start:index].strip() == "test"
+                    if found and re.match(r"\s*\)\s*\]", line[index + 1 :]):
+                        return True
+                    break
+            elif char == "," and depth == 0:
+                found |= line[start:index].strip() == "test"
+                start = index + 1
+    return False
 
 
 @dataclass
@@ -93,7 +124,7 @@ def _declared_modules(path: Path) -> tuple[set[Path], set[Path]]:
         line = raw_line.strip()
         if not line or line.startswith(("//", "/*")):
             continue
-        cfg_test_pending = cfg_test_pending or bool(CFG_TEST_RE.search(line))
+        cfg_test_pending = cfg_test_pending or has_required_test_cfg(line)
         path_match = PATH_ATTRIBUTE_RE.search(line)
         if path_match:
             declared_path = path_match.group(1)
@@ -246,7 +277,7 @@ def scan_file(path: Path, rules: list[AllowRule]) -> list[tuple[str, int, str]]:
     for idx, raw_line in enumerate(lines, start=1):
         line = raw_line
 
-        if CFG_TEST_RE.search(line):
+        if has_required_test_cfg(line):
             pending_cfg_test = True
 
         if pending_cfg_test:

@@ -47,6 +47,15 @@ impl ResponsesToolCallState {
         let output_index =
             output_index.or_else(|| item_id.and_then(|item_id| self.tool_call_indexes.get(item_id).copied()));
         let index = self.resolve_tool_call_index(call_id, output_index);
+        // Metadata may replace the fabricated ID of an earlier indexed delta.
+        // Keep the fact that argument bytes arrived under the provider ID.
+        if self
+            .tool_call_indexes
+            .iter()
+            .any(|(known_id, known_index)| *known_index == index && self.received_arguments.contains(known_id))
+        {
+            self.received_arguments.insert(call_id.to_string());
+        }
         aggregator.handle_tool_calls(&[json!({
             "index": index,
             "id": call_id,

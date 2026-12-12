@@ -222,7 +222,7 @@ integration test:
   mid-stream disconnect physics through the custom-provider adapter.
 
 Run the deterministic layers with normal crate tests. Run the wall-clock
-physics layer explicitly when VidaiMock 0.1.3 is installed:
+physics layer explicitly when VidaiMock 0.3.1 is installed:
 
 ```bash
 cargo nextest run --run-ignored ignored-only \
