@@ -64,3 +64,19 @@ checks the production precedence function over all boolean inputs and 64-bit
 masks. Verus checks the abstract intersection laws and the effect of adding
 restrictions. Neither proof covers the conversion of external modules to
 findings, OS enforcement, approval binding or the shell analyser.
+
+## Validator boundary
+
+The feasibility worker compares its pinned Rego result and passes the actual
+document through `reduce_units`. Supply one slot per active unit, in host
+order. An absent unit result is a fault. An explicit empty findings array is
+valid and leaves uncovered effects requiring review. A grant can cover only an
+ID in the host delegation for that unit. The v1 subset uses a single host ID
+per effect and a mask over the current profile catalogue. Unsupported fields,
+including host authority claims, fail closed.
+
+The current prototype caps all result documents together at 256 KiB and 10,000
+expanded node contributions before deduplication. These conservative limits are
+separate from parser limits. Only validated contributions reach the existing
+reduction algebra. Eligibility has no dispatch authority. The full request
+graph, provenance for explanations, activation and binding remain separate work.
