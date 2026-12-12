@@ -23,10 +23,11 @@ class HeadlessChecks(unittest.TestCase):
                 "use portable_pty::PtySize;\n"
                 "use diapason_core::{ui::theme::DEFAULT_THEME_ID};\n"
                 '#[cfg(feature = "tui")]\n'
-                "use ratatui as renderer;\n",
+                "use ratatui as renderer;\n"
+                "use ratatui_core::layout;\n",
                 encoding="utf-8",
             )
-            self.assertEqual(len(check_source(path)), 3)
+            self.assertEqual(len(check_source(path)), 4)
 
     def test_workspace_defaults(self) -> None:
         """Catch separately selected WebMCP even if the CLI closure is clean."""

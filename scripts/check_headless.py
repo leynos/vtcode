@@ -8,10 +8,14 @@ import re
 import subprocess
 from pathlib import Path
 
+if __package__:
+    from .renderer_boundary import imports_renderer
+else:
+    from renderer_boundary import imports_renderer
+
 ROOT = Path(__file__).resolve().parents[1]
 RENDERER = re.compile(
-    r"\b(?:ratatui(?:_cheese)?|crossterm|diapason_ui|ansi_to_tui|arboard|termion)\b"
-    r"|\b(?:EnterAlternateScreen|LeaveAlternateScreen|enable_raw_mode)\b"
+    r"\b(?:EnterAlternateScreen|LeaveAlternateScreen|enable_raw_mode)\b"
     r'|\bfeature\s*=\s*"tui"|\bmod\s+tui\b'
     r"|\b(?:crate|diapason_core)\s*::\s*ui\s*::"
     r"|\bui\s*::\s*(?:theme|tui|slash|diff_renderer|user_confirmation)\b"
@@ -23,7 +27,8 @@ def check_source(path: Path) -> list[str]:
     return [
         f"{path}:{number} references a retired terminal interface"
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
-        if not line.lstrip().startswith("//") and RENDERER.search(line)
+        if not line.lstrip().startswith("//")
+        and (imports_renderer(line) or RENDERER.search(line))
     ]
 
 

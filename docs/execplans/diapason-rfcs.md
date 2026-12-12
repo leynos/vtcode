@@ -106,6 +106,11 @@ inconclusive allocator results.
       alternate-screen rejection. Locked Clippy and 72 startup tests passed.
       Isolated CLI runs verified silent defaults, stderr-only warnings and
       rejection before output.
+- [x] (2026-12-12 14:42Z) M3 and #42. Use one renderer catalogue for Rust
+      imports
+  and resolved Cargo packages. The five product feature combinations and three
+  headless regression tests passed. The application integration also passed all
+  five boundary tests with the same catalogue.
 - [x] (2026-12-12 08:28Z) M3 remove the UI crate and tui feature. Keep
   PTY tools and plain diffs. ACP lists traditional skills and templates.
   Desktop notifications require explicit feature selection. Locked Rust 1.93.0
