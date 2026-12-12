@@ -284,6 +284,7 @@ allow_attributes_without_reason = "warn"
 
 
 [dependencies]
+monotony = "1.0"
 diapason-acp = { path = "crates/codegen/diapason-acp", version = "0.156.1" }
 diapason-commons = { path = "crates/common/diapason-commons", version = "0.156.1" }
 diapason-ui = { path = "crates/codegen/diapason-ui", version = "0.156.1" }
@@ -515,6 +516,7 @@ name = "diapason"
 path = "src/main.rs"
 
 [dev-dependencies]
+monotony = { version = "1.0", features = ["test-util"] }
 temp-env = { workspace = true }
 criterion = { workspace = true }
 rstest = { workspace = true }
