@@ -815,6 +815,7 @@ mod tests {
             state.received_arguments(),
             &raw,
             false,
+            false,
         )
         .expect_err("streamed arguments must still be checked");
         assert!(error.to_string().contains("diverges from streamed prefix"));
