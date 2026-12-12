@@ -20,6 +20,15 @@ use super::{
 };
 use crate::connection_pool::McpConnectionPool;
 
+fn validate_discovered_tool_input(tools: &[McpToolInfo], tool_name: &str, args: &Value) -> Result<()> {
+    let tool = tools
+        .iter()
+        .find(|tool| tool.name == tool_name)
+        .ok_or_else(|| anyhow!("MCP tool '{tool_name}' disappeared before dispatch"))?;
+    let input_schema = (!tool.input_schema.is_null()).then_some(&tool.input_schema);
+    crate::schema::validate_tool_input(input_schema, args)
+}
+
 /// Stable outcome categories for one configured MCP provider startup attempt.
 ///
 /// These categories are intentionally independent of provider names so they
@@ -360,6 +369,8 @@ impl McpClient {
 
         let provider = self.resolve_provider_for_tool(tool_name).await?;
         let allowlist_snapshot = self.state.read().allowlist.clone();
+        let tools = provider.list_tools(&allowlist_snapshot, self.tool_timeout()).await?;
+        validate_discovered_tool_input(&tools, tool_name, args)?;
         let result = provider
             .call_tool(tool_name, args, self.tool_timeout(), &allowlist_snapshot)
             .await?;
@@ -1298,11 +1309,38 @@ impl McpToolExecutor for McpClient {
 
 #[cfg(test)]
 mod tests {
-    use super::McpClient;
+    use super::{McpClient, McpToolInfo, validate_discovered_tool_input};
     use diapason_config::mcp::{
         McpClientConfig, McpHttpServerConfig, McpProviderConfig, McpRequirementsConfig, McpStdioServerConfig,
         McpTransportConfig,
     };
+    use serde_json::json;
+
+    #[test]
+    fn client_boundary_validates_selected_schema_and_extensions() {
+        let tools = vec![McpToolInfo {
+            name: "chosen".into(),
+            description: String::new(),
+            provider: "p".into(),
+            input_schema: json!({
+                "$schema":"https://json-schema.org/draft/2020-12/schema",
+                "type":"object", "properties":{"known":{"type":"string"}},
+                "required":["known"], "additionalProperties":true
+            }),
+        }];
+        assert!(
+            validate_discovered_tool_input(
+                &tools,
+                "chosen",
+                &json!({
+                    "known":"ok", "vendor":{"nested":1}
+                })
+            )
+            .is_ok()
+        );
+        assert!(validate_discovered_tool_input(&tools, "chosen", &json!({"known":1})).is_err());
+        assert!(validate_discovered_tool_input(&tools, "other", &json!({"known":"ok"})).is_err());
+    }
 
     fn base_config() -> McpClientConfig {
         McpClientConfig {

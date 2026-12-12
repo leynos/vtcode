@@ -358,13 +358,10 @@ async fn run_single_tool_attempt(
 
             let request = ToolExecutionRequest::new(name.to_string(), args.clone()).with_policy(policy);
             let outcome = registry.execute_public_tool_request(request).await;
-            let result: Result<Value, Error> = if let Some(output) = outcome.output {
-                Ok(output)
-            } else if let Some(error) = outcome.error {
-                Ok(error.to_json_value())
-            } else {
-                Err(anyhow::anyhow!("tool execution failed without output or error"))
-            };
+            let result: Result<Value, Error> = Ok(match outcome.result {
+                Ok(output) => output,
+                Err(error) => error.to_json_value(),
+            });
 
             progress_reporter.set_message(format!("Processing {name} results...")).await;
             progress_reporter.set_progress(90).await;

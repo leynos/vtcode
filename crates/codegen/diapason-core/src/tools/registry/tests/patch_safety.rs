@@ -37,7 +37,7 @@ async fn stale_apply_patch_hash_returns_diagnostics_without_writing(
         .await;
 
     assert!(!outcome.is_success());
-    let error = outcome.error.expect("hash mismatch error");
+    let error = outcome.result.expect_err("hash mismatch error");
     assert_eq!(error.error_type, ToolErrorType::InvalidParameters);
     let details = error.details.expect("structured mismatch details");
     assert_eq!(details["reason"], "content_hash_mismatch");
@@ -84,7 +84,7 @@ async fn stale_unrebasable_patch_reports_bounded_anchor_context(
         ))
         .await;
 
-    let details = outcome.error.and_then(|error| error.details).expect("mismatch details");
+    let details = outcome.result.expect_err("mismatch error").details.expect("mismatch details");
     assert_eq!(details["can_safely_rebase"], false);
     let failure = details["anchor_failures"]
         .as_array()
@@ -148,7 +148,7 @@ async fn stale_patch_bounds_oversized_anchor_context_and_caps_failures(
         ))
         .await;
 
-    let details = outcome.error.and_then(|error| error.details).expect("mismatch details");
+    let details = outcome.result.expect_err("mismatch error").details.expect("mismatch details");
     assert_eq!(details["can_safely_rebase"], false);
     let failures = details["anchor_failures"].as_array().expect("anchor failures");
     assert_eq!(failures.len(), 3, "failures must stay capped at three");

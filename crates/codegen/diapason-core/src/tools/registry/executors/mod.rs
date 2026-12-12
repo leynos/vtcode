@@ -442,7 +442,7 @@ impl ToolRegistry {
         }
     }
 
-    async fn execute_command_session_run_internal(
+    pub(super) async fn execute_command_session_run_internal(
         &self,
         args: Value,
         exec_settlement_mode: ExecSettlementMode,
@@ -519,7 +519,7 @@ impl ToolRegistry {
     /// conflict rejections would have no repeat bound at all. This wrapper
     /// supplies one: two identical failures are allowed for diagnosis and the
     /// third identical call is refused before it touches the workspace.
-    async fn execute_apply_patch(&self, args: Value) -> Result<Value> {
+    pub(super) async fn execute_apply_patch(&self, args: Value) -> Result<Value> {
         let signature = patch_failure_guard::request_signature(&args);
         let blocked = self.patch_failure_guard.lock().blocked_occurrence(&signature);
         if let Some(occurrence) = blocked {

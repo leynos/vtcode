@@ -49,6 +49,7 @@ impl FallbackRecommendation {
 #[derive(Debug, Clone)]
 pub struct PreparedToolCall {
     pub canonical_name: String,
+    pub canonical_builtin: Option<Box<diapason_application::BuiltinInvocation>>,
     pub readonly_classification: bool,
     pub parallel_safe_after_preflight: bool,
     pub effective_args: Value,
@@ -65,6 +66,7 @@ impl PreparedToolCall {
     ) -> Self {
         Self {
             canonical_name,
+            canonical_builtin: None,
             readonly_classification,
             parallel_safe_after_preflight,
             effective_args,

@@ -633,6 +633,20 @@ cargo run -- ask "list safe commands"
 RUST_LOG=debug cargo run
 ```
 
+## Canonical built-in requests
+
+The application decoder distinguishes shell text from an argument vector for
+`exec_command`, and write, poll and wait operations for `write_stdin`. The
+registry projects these values into the existing executor schema before its
+safety check. A command string keeps its exact line breaks, including heredoc
+syntax. An argument vector remains an array until the command-session adapter
+renders it. Contradictory command aliases and write actions are rejected.
+
+The registry outcome records tool transport success or failure as one `Result`.
+A successful command response can still report a nonzero process exit. A
+failure after dispatch of a mutating tool has unknown effects and is not
+automatically retried, even if its transport category is retryable.
+
 ## See Also
 
 - [docs/development/EXECUTION_POLICY.md](./EXECUTION_POLICY.md) - Overall

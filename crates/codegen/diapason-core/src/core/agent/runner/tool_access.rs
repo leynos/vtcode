@@ -11,6 +11,7 @@ use crate::tools::file_ops::restore_exact_text_content;
 use crate::tools::registry::{ExecutionPolicySnapshot, ToolErrorType, ToolExecutionError};
 use crate::tools::{command_args, tool_intent};
 use anyhow::{Result, bail};
+use diapason_application::{BuiltinInvocation, CommandSource};
 use serde_json::Value;
 use tracing::{info, warn};
 
@@ -45,6 +46,23 @@ fn restore_exact_file_read_output(mut output: Value) -> Value {
     }
 
     output
+}
+
+fn shell_command_for_prepared(prepared: &PreparedToolCall) -> Option<String> {
+    let resolved_tool_name = prepared.canonical_name.as_str();
+    let args = &prepared.effective_args;
+    if let Some(BuiltinInvocation::ExecCommand(source)) = prepared.canonical_builtin.as_deref() {
+        return match source {
+            CommandSource::Shell(text) => Some(text.clone()),
+            CommandSource::Argv(_) => command_args::command_text(args).ok().flatten(),
+        };
+    }
+    let implicit_run = resolved_tool_name == tools::UNIFIED_EXEC && tool_intent::command_session_action(args).is_none();
+    if implicit_run || tool_intent::is_command_run_tool_call(resolved_tool_name, args) {
+        command_args::command_text(args).ok().flatten()
+    } else {
+        None
+    }
 }
 
 impl AgentRunner {
@@ -198,14 +216,7 @@ impl AgentRunner {
         prepared: &PreparedToolCall,
     ) -> std::result::Result<(Value, u32), ToolExecutionError> {
         let resolved_tool_name = prepared.canonical_name.as_str();
-        let args = &prepared.effective_args;
-        let shell_command = if tool_intent::is_command_run_tool_call(resolved_tool_name, args)
-            || (resolved_tool_name == tools::UNIFIED_EXEC && tool_intent::command_session_action(args).is_none())
-        {
-            command_args::command_text(args).ok().flatten()
-        } else {
-            None
-        };
+        let shell_command = shell_command_for_prepared(prepared);
 
         // Enforce per-agent shell policies for shell-executed commands.
         if let Some(cmd_text) = shell_command {
@@ -272,14 +283,9 @@ impl AgentRunner {
             self.tool_registry.execute_prepared_public_tool_request(prepared, policy).await
         };
         let attempts = outcome.attempts;
-        match (outcome.output, outcome.error) {
-            (Some(output), None) => Ok((restore_exact_file_read_output(output), attempts)),
-            (_, Some(error)) => Err(error.with_surface("agent_runner")),
-            _ => Err(ToolExecutionError::policy_violation(
-                resolved_tool_name.to_string(),
-                "tool execution failed without output or error",
-            )
-            .with_surface("agent_runner")),
+        match outcome.result {
+            Ok(output) => Ok((restore_exact_file_read_output(output), attempts)),
+            Err(error) => Err(error.with_surface("agent_runner")),
         }
     }
 
@@ -309,9 +315,26 @@ impl AgentRunner {
 
 #[cfg(test)]
 mod tests {
+    use super::shell_command_for_prepared;
+    use crate::core::agent::harness_kernel::PreparedToolCall;
     use crate::retry::{RetryPolicy, RetryPolicyCoreExt};
+    use diapason_application::{BuiltinInvocation, CommandSource};
     use diapason_commons::ErrorCategory;
     use std::time::Duration;
+
+    #[test]
+    fn prepared_shell_policy_sees_exact_multiline_source() {
+        let source = "cat <<'EOF'\nhello world\nEOF\n";
+        let mut prepared = PreparedToolCall::new(
+            "exec_command".into(),
+            false,
+            false,
+            serde_json::json!({"action":"run", "command":source}),
+        );
+        prepared.canonical_builtin =
+            Some(Box::new(BuiltinInvocation::ExecCommand(CommandSource::Shell(source.into()))));
+        assert_eq!(shell_command_for_prepared(&prepared).as_deref(), Some(source));
+    }
 
     /// Verify that the canonical retry policy correctly identifies transient
     /// errors as retryable via the `ErrorCategory` classifier.

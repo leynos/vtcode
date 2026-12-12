@@ -755,6 +755,30 @@ async fn prevalidated_exec_mode_settles_noninteractive_run() -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn prepared_heredoc_keeps_canonical_source_through_dispatch() -> Result<()> {
+    let temp_dir = TempDir::new()?;
+    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    registry.allow_all_tools().await?;
+    let raw = "cat <<'EOF'\ncanonical payload\nEOF\n";
+    let prepared = registry.admit_public_tool_call(tools::EXEC_COMMAND, &json!({"cmd":raw}))?;
+    assert!(matches!(prepared.canonical_builtin.as_deref(),
+        Some(diapason_application::BuiltinInvocation::ExecCommand(
+            diapason_application::CommandSource::Shell(command)
+        )) if command == raw));
+    let outcome = registry
+        .execute_prepared_public_tool_request(
+            &prepared,
+            ExecutionPolicySnapshot::default().with_exec_settlement_mode(ExecSettlementMode::SettleNonInteractive),
+        )
+        .await;
+    let output = outcome.result.expect("heredoc execution");
+    assert!(output["output"].as_str().is_some_and(|text| text.contains("canonical payload")));
+    assert_eq!(output["exit_code"], 0);
+    Ok(())
+}
+
 #[tokio::test]
 async fn prevalidated_exec_mode_settles_pipe_poll_until_exit() -> Result<()> {
     let temp_dir = TempDir::new()?;
@@ -1815,11 +1839,11 @@ async fn failed_apply_patch_does_not_report_modified_files() -> Result<()> {
         .await;
 
     assert!(!outcome.is_success());
-    assert!(outcome.output.is_none());
+    assert!(outcome.result.is_err());
     assert!(
         outcome
-            .error
-            .expect("failed patch should expose an error")
+            .result
+            .expect_err("failed patch should expose an error")
             .to_json_value()
             .get("modified_files")
             .is_none()
@@ -2173,7 +2197,7 @@ async fn timeout_errors_are_structured_and_track_failures() -> Result<()> {
     assert!(!outcome.is_success());
     assert_eq!(outcome.attempts, 5);
 
-    let error = outcome.error.expect("timeout outcome should include error");
+    let error = outcome.result.expect_err("timeout outcome should include error");
     assert_eq!(error.tool_name, SLOW_TIMEOUT_TOOL_NAME);
     assert!(matches!(error.error_type, ToolErrorType::Timeout));
     assert_eq!(error.category, ErrorCategory::Timeout);
