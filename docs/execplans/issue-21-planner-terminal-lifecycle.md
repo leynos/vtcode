@@ -5,11 +5,11 @@
 A delegated ACP child that fails during planner setup must leave a complete,
 durable terminal lifecycle and an archive that identifies the task it accepted.
 At baseline, request/parse failure records only `TurnFailed`; artefact-write
-failures can return without a terminal event; and prompt/catalogue setup can fail
-before the accepted task reaches the child snapshot. After this work, every
-planner setup failure will record exactly one `TurnFailed` and one canonical
-`ThreadCompleted(ErrorDuringExecution)`, close the active turn, drain session
-persistence, and preserve the accepted task for child archival.
+failures can return without a terminal event; and prompt/catalogue setup can
+fail before the accepted task reaches the child snapshot. After this work,
+every planner setup failure will record exactly one `TurnFailed` and one
+canonical `ThreadCompleted(ErrorDuringExecution)`, close the active turn, drain
+session persistence, and preserve the accepted task for child archival.
 
 The observable outcome is that the planner-recovery ACP path reports a bounded
 error without a stuck in-flight turn, does not replay a provider request or
@@ -56,8 +56,8 @@ child.
 
 ## Constraints and tolerances
 
-Keep public event types and the existing archive format stable. Do not retry
-a failed setup, start a replacement child or replay a tool after an uncertain
+Keep public event types and the existing archive format stable. Do not retry a
+failed setup, start a replacement child or replay a tool after an uncertain
 effect. Keep global tracker ownership in #116. Stop if recovery would require
 altering the parent's permissions or verification constraints.
 
@@ -75,9 +75,9 @@ altering the parent's permissions or verification constraints.
 ## Surprises and discoveries
 
 The first replay looked for the event log at its former workspace location.
-Read it through the session directory resolver used by the current store.
-The direct-child fixture also ran the primary-agent tracker, which consumed
-an additional response. Both sides of the comparison must run as children.
+Read it through the session directory resolver used by the current store. The
+direct-child fixture also ran the primary-agent tracker, which consumed an
+additional response. Both sides of the comparison must run as children.
 
 ## Decision log
 
@@ -107,5 +107,5 @@ cargo nextest run --locked -p diapason-acp --run-ignored only \
 The first run passed 18 of 23 tests. Four failures involved the log location
 and one involved the child fixture. Keep both corrections covered on replay.
 
-On 12 December 2026 all 23 focused tests passed after the fixture changes.
-The separate child execution test also passed with VidaiMock 0.3.1.
+On 12 December 2026 all 23 focused tests passed after the fixture changes. The
+separate child execution test also passed with VidaiMock 0.3.1.
