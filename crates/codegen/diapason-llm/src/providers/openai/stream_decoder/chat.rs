@@ -36,7 +36,11 @@ fn capture_chat_usage(
         crate::providers::shared::usage::openai(usage_value, include_cached_prompt_metrics);
     }
     if chat_usage_is_complete(payload)
-        && let Some(usage) = crate::providers::common::parse_usage_openai_format(payload, include_cached_prompt_metrics)
+        && let Some(usage) = crate::providers::common::parse_usage_openai_format_for(
+            crate::providers::common::OpenAiUsageWireFormat::Chat,
+            payload,
+            include_cached_prompt_metrics,
+        )
     {
         aggregator.set_usage(usage);
     }
