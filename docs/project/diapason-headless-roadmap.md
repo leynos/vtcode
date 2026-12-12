@@ -34,6 +34,9 @@ presentation deletion without losing useful agent behaviour.
 - [ ] 1.2.1. Add headless acceptance fixtures before changing behaviour.
   - Use the real ACP/CLI binary with deterministic local providers and pipes.
   - Cover streaming, tools, approvals, cancellation, recovery, and clean stdout.
+  - [x] Run the [ACP fixture](../../scripts/acp-replay/README.md) with
+    one-time approval, one-time denial and cancellation. Require a second
+    turn and clean exit in all three scenarios.
   - [x] Fork a saved exec session by identifier or workspace recency.
     Preserve parent history and verify child identity and events.
   - [x] Verify
