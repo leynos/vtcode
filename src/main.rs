@@ -195,7 +195,8 @@ fn bootstrap_main() -> Result<BootstrapOutcome> {
 
     let cli_start = std::time::Instant::now();
     let cli_phase = diapason_commons::startup_trace::phase_started();
-    let matches = match build_augmented_cli_command().try_get_matches() {
+    let mut command = build_augmented_cli_command();
+    let matches = match command.try_get_matches_from_mut(std::env::args_os()) {
         Ok(m) => m,
         Err(err) => {
             let err_text = err.to_string();
@@ -208,6 +209,18 @@ fn bootstrap_main() -> Result<BootstrapOutcome> {
     };
     tracing::debug!(target = "diapason.startup", elapsed_ms = cli_start.elapsed().as_millis() as u64, "cli parsed");
     let args = Cli::from_arg_matches(&matches)?;
+    // Usage is offline. Preserve explicit one-shot and session requests.
+    if args.command.is_none()
+        && !args.ide
+        && args.print.is_none()
+        && args.full_auto.is_none()
+        && args.resume_session.is_none()
+        && !args.continue_latest
+        && args.fork_session.is_none()
+    {
+        command.print_help().context("failed to write command usage")?;
+        return Ok(BootstrapOutcome::ExitEarly);
+    }
     startup::ensure_webmcp_feature_available(matches!(
         args.command.as_ref(),
         Some(diapason_core::cli::args::Commands::Webmcp { .. })
