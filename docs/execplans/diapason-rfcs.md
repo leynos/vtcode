@@ -67,7 +67,7 @@ toolchain and workspace declare Rust 1.93.0.
 
 ## Decision log
 
-The user expressly authorised unattended implementation. Use the existing
+The user expressly authorized unattended implementation. Use the existing
 roadmap numbering inside each RFC. Deliver independently verifiable layers and
 keep measurement-dependent defaults unchanged until evidence exists.
 
@@ -129,7 +129,7 @@ shadow comparison.
 
 ## Outcomes & retrospective
 
-Stack initialisation succeeded. Implementation and qualification remain open.
+Stack initialization succeeded. Implementation and qualification remain open.
 
 ## Revision note
 
