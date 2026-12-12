@@ -98,6 +98,9 @@ fn build_child_config_from_runtime(
 ) -> DiapasonConfig {
     let mut child = parent.clone();
     child.agent.default_model = model.to_string();
+    // Resolve the application's child policy independently of the parent's
+    // orchestration mode; the parser never chooses whether planning is needed.
+    child.agent.harness.orchestration_mode = parent.agent.harness.child_planning_policy.orchestration_mode();
     child.runtime_agent_permissions = Some(runtime.permissions.clone());
     // Apply a lightweight default profile so a delegated child does not replay
     // the parent bootstrap cost on every turn. This is currently a fixed
@@ -700,6 +703,29 @@ mod tests {
             child.mcp.providers.is_empty(),
             "subagent should not inherit parent MCP providers unless explicitly requested"
         );
+    }
+
+    #[test]
+    fn child_planning_policy_resolves_identical_requests_without_changing_permissions() {
+        use diapason_config::core::agent::{ChildPlanningPolicy, HarnessOrchestrationMode};
+
+        let mut parent = DiapasonConfig::default();
+        parent.agent.harness.orchestration_mode = HarnessOrchestrationMode::PlanBuildEvaluate;
+        let spec = diapason_config::builtin_subagents()
+            .into_iter()
+            .find(|spec| spec.name == "explorer")
+            .expect("built-in explorer");
+        let direct = build_child_config(&parent, &spec, models::openai::GPT_5_6_SOL, Some(3), false);
+        parent.agent.harness.child_planning_policy = ChildPlanningPolicy::Required;
+        let required = build_child_config(&parent, &spec, models::openai::GPT_5_6_SOL, Some(3), false);
+
+        assert_eq!(direct.agent.harness.orchestration_mode, HarnessOrchestrationMode::Single);
+        assert_eq!(required.agent.harness.orchestration_mode, HarnessOrchestrationMode::PlanBuildEvaluate);
+        assert_eq!(direct.permissions.allow, required.permissions.allow);
+        assert_eq!(direct.permissions.deny, required.permissions.deny);
+        assert_eq!(direct.agent.default_model, required.agent.default_model);
+        assert_eq!(direct.automation.full_auto.max_turns, required.automation.full_auto.max_turns);
+        assert_eq!(parent.agent.harness.orchestration_mode, HarnessOrchestrationMode::PlanBuildEvaluate);
     }
 
     #[test]
