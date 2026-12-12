@@ -203,6 +203,10 @@ fn bootstrap_main() -> Result<BootstrapOutcome> {
     };
     tracing::debug!(target = "diapason.startup", elapsed_ms = cli_start.elapsed().as_millis() as u64, "cli parsed");
     let args = Cli::from_arg_matches(&matches)?;
+    startup::ensure_webmcp_feature_available(matches!(
+        args.command.as_ref(),
+        Some(diapason_core::cli::args::Commands::Webmcp { .. })
+    ))?;
     diapason_commons::startup_trace::record_phase("cli_parsing", cli_phase);
     let startup_policy = startup::command_startup_policy(&args);
     panic_hook::set_debug_mode(args.debug);

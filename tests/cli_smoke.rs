@@ -68,3 +68,25 @@ fn diapason_binary_accepts_both_no_colour_spellings() {
         let _assertion = cmd.assert().success().stdout(contains("--no-colour"));
     }
 }
+
+#[cfg(not(feature = "webmcp"))]
+#[rstest::rstest]
+#[case("serve")]
+#[case("status")]
+fn webmcp_rejects_explicit_activation_before_runtime(#[case] subcommand: &str) {
+    let (_home, mut cmd) = isolated_diapason_command();
+    // Invalid host configuration would fail runtime construction if reached.
+    let _configured = cmd
+        .env("TOKIO_WORKER_THREADS", "0")
+        .args(["webmcp", subcommand])
+        .timeout(std::time::Duration::from_secs(10));
+    let _assertion = cmd.assert().failure().stdout("").stderr(contains("--features webmcp"));
+}
+
+#[cfg(feature = "webmcp")]
+#[test]
+fn webmcp_exposes_supported_commands() {
+    let (_home, mut cmd) = isolated_diapason_command();
+    let _configured = cmd.args(["webmcp", "--help"]);
+    let _assertion = cmd.assert().success().stdout(contains("serve")).stdout(contains("pair"));
+}

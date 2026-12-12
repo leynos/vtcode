@@ -59,6 +59,9 @@ inconclusive allocator results.
   The host still needs to validate modules and construct profile masks.
 - [ ] M1. Qualify policy dependencies, migrate decisions and audit routes.
 - [ ] M2. Export privacy-safe signals and verify collector parity.
+- [x] (2026-12-12 01:03Z) M3 dependency selection. The four normal
+  dependency trees matched the requested feature states. Both default and
+  enabled binary Clippy checks passed. Runtime tests and pairing remain open.
 - [ ] M3. Deliver headless sessions and the WebMCP feature matrix.
 - [ ] M4. Qualify forwarding budgets and cancellation under load.
 - [ ] M5. Run the paired allocator experiment and record the decision.

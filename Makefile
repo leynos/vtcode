@@ -87,6 +87,7 @@ lint-shell:
 	done
 
 lint-policies:
+	CARGO="$(CARGO)" ./scripts/check-webmcp-features.sh
 	./scripts/check_workflow_security.sh
 	./scripts/check-workflow-scripts.sh
 	python3 scripts/check_compiler_cache_wiring.py

@@ -104,6 +104,7 @@ pub(super) async fn load_startup_config(args: &Cli) -> Result<LoadedStartupConfi
     diapason_commons::startup_trace::record_duration("config_loading", config_duration);
     let primary_agent_explicitly_configured = has_explicit_default_primary_agent(&manager.effective_config());
     let mut config = manager.config().clone();
+    super::ensure_webmcp_feature_available(config.webmcp.enabled || config.webmcp.remote_mcp.enabled)?;
 
     let (full_auto_requested, automation_prompt) = match args.full_auto.clone() {
         Some(value) if value.trim().is_empty() => (true, None),
