@@ -1,3 +1,7 @@
+//! Defines the LLM provider contract and shared request and streaming helpers.
+//! Capability snapshots describe the supplied provider instance and selected
+//! model. Two clients with the same names may use different profiles.
+
 use async_stream::try_stream;
 use async_trait::async_trait;
 use diapason_commons::llm::BackendKind;

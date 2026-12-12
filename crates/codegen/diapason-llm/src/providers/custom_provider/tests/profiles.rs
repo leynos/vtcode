@@ -274,3 +274,23 @@ fn capability_snapshots_follow_reloaded_configuration_and_model_switches() {
     let switched = get_cached_capabilities(&replacement, "other-model");
     assert_eq!((switched.tools, switched.reasoning), (true, false));
 }
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(32))]
+    #[test]
+    fn capability_snapshots_follow_interleaved_profile_queries(
+        first in (proptest::bool::ANY, proptest::bool::ANY),
+        second in (proptest::bool::ANY, proptest::bool::ANY),
+        queries in proptest::collection::vec((proptest::bool::ANY, proptest::bool::ANY), 1..32),
+    ) {
+        let left = capability_router(first.0, first.1);
+        let right = capability_router(second.0, second.1);
+        for (use_left, alternate) in queries {
+            let (router, (tools, reasoning)) = if use_left { (&left, first) } else { (&right, second) };
+            let model = if alternate { "other-model" } else { "shared-model" };
+            let actual = crate::provider::get_cached_capabilities(router, model);
+            let expected = if alternate { (!tools, !reasoning) } else { (tools, reasoning) };
+            proptest::prop_assert_eq!((actual.tools, actual.reasoning), expected);
+        }
+    }
+}
