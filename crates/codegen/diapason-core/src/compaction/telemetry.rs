@@ -38,19 +38,19 @@ pub static SYSTEM_CLOCK: SystemClock = SystemClock;
 #[cfg(any(test, feature = "telemetry-test-support"))]
 #[derive(Debug)]
 pub struct TestClock {
-    now: std::sync::Mutex<Instant>,
+    now: parking_lot::Mutex<Instant>,
 }
 
 #[cfg(any(test, feature = "telemetry-test-support"))]
 impl TestClock {
     /// Start at the current process instant.
     pub fn new() -> Self {
-        Self { now: std::sync::Mutex::new(Instant::now()) }
+        Self { now: parking_lot::Mutex::new(Instant::now()) }
     }
 
     /// Advance the clock by `duration`.
     pub fn advance(&self, duration: std::time::Duration) {
-        let mut now = self.now.lock().expect("test clock lock");
+        let mut now = self.now.lock();
         *now = now.checked_add(duration).unwrap_or(*now);
     }
 }
@@ -65,7 +65,7 @@ impl Default for TestClock {
 #[cfg(any(test, feature = "telemetry-test-support"))]
 impl MonotonicClock for TestClock {
     fn now(&self) -> Instant {
-        *self.now.lock().expect("test clock lock")
+        *self.now.lock()
     }
 }
 
