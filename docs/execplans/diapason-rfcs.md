@@ -286,6 +286,11 @@ inconclusive allocator results.
   account and opted-in checkout policy directories relative to parent
   descriptors. All 189 policy tests passed, including directory substitution.
   Runtime trust selection and activation remain open.
+- [x] (2026-12-12 15:49Z) M4 paused readers. Stop transport reads before
+  writing the prompt. All 21 driver tests and four VidaiMock scenarios passed.
+  Guarded debug trials with one worker per agent and 250 ms pauses at 1, 10 and
+  50 agents yielded 61 complete cancellation and recovery traces. This
+  exercises reader control without proving pipe saturation or a speedup.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
