@@ -133,13 +133,14 @@ the GitHub Actions-specific checks. The full configuration details are in
 ## Tool result reduction
 
 The [runner](../crates/codegen/diapason-core/src/core/agent/runner/tool_exec.rs)
-uses the [result reducer](../crates/codegen/diapason-core/src/core/agent/result_reducers.rs)
-re-exported by `harness_kernel` before recording tool output in history.
-The reader bounds `READ_FILE` results at the source. The reducer preserves
-the entire returned window, including `content_hash`, `truncated`, `has_more`
-and `next_read_args`. Removing lines here could leave a gap before the next
-window and break a conditional edit. The reducer still shortens long
-`UNIFIED_EXEC` command output. See the
+uses the
+[result reducer](../crates/codegen/diapason-core/src/core/agent/result_reducers.rs)
+re-exported by `harness_kernel` before recording tool output in history. The
+reader bounds `READ_FILE` results at the source. The reducer preserves the
+entire returned window, including `content_hash`, `truncated`, `has_more` and
+`next_read_args`. Removing lines here could leave a gap before the next window
+and break a conditional edit. The reducer still shortens long `UNIFIED_EXEC`
+command output. See the
 [read window decision](execplans/issue-40-read-result-metadata.md#decisions-and-discoveries).
 
 ## ACP interrupted tool recovery
