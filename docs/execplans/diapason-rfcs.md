@@ -238,6 +238,9 @@ inconclusive allocator results.
 - [x] (2026-12-12 10:37Z) M1 audited all parsed rules before offline replay.
   Locked Clippy and 143 tests passed. The initial profile accepts count, min
   and is_array. Trusted helpers and live activation remain open.
+- [x] (2026-12-12 11:02Z) M1 made worktree confinement a runnable offline unit.
+  All 144 policy tests passed, including inside, outside and unknown fixtures.
+  The host still needs to establish actual containment before enforcement.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
