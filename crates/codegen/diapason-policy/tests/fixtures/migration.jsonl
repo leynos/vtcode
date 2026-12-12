@@ -1,0 +1,26 @@
+{"schema_version":1,"expected":"allow","command":{"family":"inventory","text":"sample","config":{},"environment":{}}}
+{"schema_version":1,"expected":"forbidden","command":{"family":"inventory","text":" ","config":{},"environment":{}}}
+{"schema_version":1,"expected":"allow","command":{"family":"inventory","text":"samplemore","config":{"allow_list":["sample"]},"environment":{}}}
+{"schema_version":1,"expected":"forbidden","command":{"family":"inventory","text":"sample one","config":{"allow_list":["sample"],"deny_glob":["*one"]},"environment":{}}}
+{"schema_version":1,"expected":"allow","command":{"family":"inventory","text":"sample","config":{"allow_regex":["amp"]},"environment":{}}}
+{"schema_version":1,"expected":"forbidden","command":{"family":"inventory","text":"sample","config":{"allow_regex":["["]},"environment":{}}}
+{"schema_version":1,"expected":"allow","command":{"family":"inventory","text":"sample","config":{"deny_regex":["["]},"environment":{}}}
+{"schema_version":1,"expected":"allow","command":{"family":"inventory","text":"sample","config":{"allow_regex":["[","^sample$"]},"environment":{}}}
+{"schema_version":1,"expected":"forbidden","command":{"family":"inventory","text":"sample","config":{"allow_glob":["ample*"]},"environment":{}}}
+{"schema_version":1,"expected":"allow","command":{"family":"inventory","text":"sample one/two","config":{"allow_glob":["s*?"]},"environment":{}}}
+{"schema_version":1,"expected":"forbidden","command":{"family":"inventory","text":"a","config":{"allow_glob":["[ab]"]},"environment":{}}}
+{"schema_version":1,"expected":"allow","command":{"family":"inventory","text":"é","config":{"allow_glob":["?"]},"environment":{}}}
+{"schema_version":1,"expected":"forbidden","command":{"family":"inventory","text":"a\nb","config":{"allow_glob":["a*b"]},"environment":{}}}
+{"schema_version":1,"expected":"allow","command":{"family":"inventory","text":"sample","config":{"allow_list":["another"]},"environment":{"DIAPASON_COMMANDS_ALLOW_LIST":"other, , sample "}}}
+{"schema_version":1,"expected":"forbidden","command":{"family":"inventory","text":"sample","config":{"allow_list":["sample"]},"environment":{"DIAPASON_COMMANDS_DENY_REGEX":"^other$, ^sam"}}}
+{"schema_version":1,"expected":"allow","command":{"family":"inventory","text":"sample","config":{"allow_list":["other"]},"environment":{"DIAPASON_COMMANDS_ALLOW_GLOB":"other, sam?le"}}}
+{"schema_version":1,"expected":"allow","command":{"family":"argv","words":["sample","one"],"rules":[{"pattern":["sample"],"decision":"allow"},{"pattern":["sample","one"],"decision":"forbidden"}]}}
+{"schema_version":1,"expected":"forbidden","command":{"family":"argv","words":["sample","one"],"rules":[{"pattern":["sample"],"decision":"forbidden"},{"pattern":["sample","one"],"decision":"allow"}]}}
+{"schema_version":1,"expected":"prompt","command":{"family":"argv","words":["samplemore"],"rules":[{"pattern":["sample"],"decision":"allow"},{"pattern":["sample","one"],"decision":"forbidden"}]}}
+{"schema_version":1,"expected":"prompt","command":{"family":"argv","words":["sample","one"],"rules":[{"pattern":["sample"],"decision":"prompt"},{"pattern":["sample","one"],"decision":"allow"}]}}
+{"schema_version":1,"expected":"forbidden","command":{"family":"agent","text":"one && sample","deny_regex":["[","^sample$"],"deny_glob":["sam?le"]}}
+{"schema_version":1,"expected":"forbidden","command":{"family":"agent","text":"one || sample","deny_regex":["[","^sample$"],"deny_glob":["sam?le"]}}
+{"schema_version":1,"expected":"forbidden","command":{"family":"agent","text":"one ; sample","deny_regex":["[","^sample$"],"deny_glob":["sam?le"]}}
+{"schema_version":1,"expected":"allow","command":{"family":"agent","text":"one | sample","deny_regex":["[","^sample$"],"deny_glob":["sam?le"]}}
+{"schema_version":1,"expected":"forbidden","command":{"family":"agent","text":"echo 'one ; sample ; two'","deny_regex":["[","^sample$"],"deny_glob":["sam?le"]}}
+{"schema_version":1,"expected":"allow","command":{"family":"agent","text":" ","deny_regex":["[","^sample$"],"deny_glob":["sam?le"]}}

@@ -10,6 +10,7 @@ pub(super) const REVIEW: u8 = 11;
 pub(super) const SOURCE: u8 = 12;
 pub(super) const PARSE: u8 = 13;
 pub(super) const FAULT: u8 = 14;
+pub(super) const REPORT: u8 = 15;
 
 #[cfg(target_os = "linux")]
 fn restrict() -> bool {
@@ -99,6 +100,7 @@ pub(super) fn run(mode: &str) -> u8 {
         return FAULT;
     }
     match mode {
+        "--legacy-worker" => crate::legacy::compare(io::stdin().lock(), io::stdout().lock()).map_or(FAULT, |()| REPORT),
         "--parse" => analyse(io::stdin().lock(), io::stdout().lock()),
         "--evaluate" => policy(io::stdin().lock()).unwrap_or(FAULT),
         _ => FAULT,

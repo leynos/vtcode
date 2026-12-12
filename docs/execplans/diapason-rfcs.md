@@ -66,6 +66,11 @@ inconclusive allocator results.
   passed. The parser forwards a sealed graph of top-level Brush commands and
   source spans. The evaluator requires review for every ID. Nested commands,
   shell state, values and enforcement binding remain unresolved.
+- [x] (2026-12-12 03:44Z) M1 replay. Twenty-six inventory, agent and
+  token-policy cases agree across the existing matchers and the bounded Rego
+  probe. All 43 policy tests and 22 core replay tests passed. The probe
+  compared 256 list entries and rejected 257. A diagnostic difference has no
+  execution authority. Live shadowing and comparison of obligations remain open.
 - [ ] M1. Qualify policy dependencies, migrate decisions and audit routes.
 - [x] (2026-12-12 01:29Z) M2 event admission. All 64 event and queue
   tests passed with all features. The compatibility emitters now share a

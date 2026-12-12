@@ -2460,6 +2460,7 @@ dependencies = [
  "nutype",
  "pretty_assertions",
  "proptest",
+ "regex",
  "regorus",
  "rstest",
  "rstest-bdd",
