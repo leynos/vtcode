@@ -63,6 +63,9 @@ inconclusive allocator results.
   dependency trees matched the requested feature states. Both default and
   enabled binary Clippy checks passed. Runtime tests and pairing remain open.
 - [ ] M3. Deliver headless sessions and the WebMCP feature matrix.
+- [x] (2026-12-12 01:05Z) M4 worker selection. Capture the launcher value
+  before dotenv and report the scheduler's own count. Binary Clippy passed.
+  The default remains host parallelism until comparative runs are available.
 - [ ] M4. Qualify forwarding budgets and cancellation under load.
 - [ ] M5. Run the paired allocator experiment and record the decision.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
