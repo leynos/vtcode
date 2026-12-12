@@ -842,9 +842,12 @@ fn reconcile_tool_call(
     {
         FinalInputPreference::Final => {}
         FinalInputPreference::Streamed => {
-            let id = final_call.id.clone();
-            *final_call = streamed_call.clone();
-            final_call.id = id;
+            if let Some(function) = final_call.function.as_mut() {
+                function.arguments = streamed_call.raw_input().unwrap_or_default().to_owned();
+            }
+            if final_call.is_custom() {
+                final_call.text = Some(streamed_call.raw_input().unwrap_or_default().to_owned());
+            }
         }
     }
     Ok(())
@@ -932,6 +935,25 @@ mod tests {
         )
         .expect_err("explicit streamed empty object must be checked");
         assert!(error.to_string().contains("diverges from streamed prefix"));
+    }
+
+    #[test]
+    fn shorter_final_input_keeps_completed_call_metadata() {
+        let mut final_call = ToolCall::function_with_namespace(
+            "call_final".into(),
+            Some("provider_namespace".into()),
+            "search".into(),
+            String::new(),
+        );
+        final_call.thought_signature = Some("provider_signature".into());
+        let mut expected = final_call.clone();
+        let streamed = ToolCall::function("generated".into(), "search".into(), r#"{"query":"x"}"#.into());
+        expected.function.as_mut().expect("function call").arguments =
+            streamed.raw_input().expect("streamed input").into();
+
+        super::reconcile_tool_call(&mut final_call, &streamed, true, "TestProvider")
+            .expect("streamed input should extend the completed input");
+        assert_eq!(final_call, expected);
     }
 
     #[test]

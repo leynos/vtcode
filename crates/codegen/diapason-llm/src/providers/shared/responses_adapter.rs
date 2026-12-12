@@ -1588,6 +1588,30 @@ mod tests {
         }
     }
 
+    /// Prove the summary completion overlay accepts the documented `text` field.
+    #[test]
+    fn reasoning_summary_text_done_accepts_text_only_snapshot() {
+        assert_eq!(
+            event_fixture(json!({
+                "type": "response.reasoning_summary_text.done",
+                "sequence_number": 19,
+                "item_id": "summary_1",
+                "output_index": 3,
+                "summary_index": 2,
+                "text": "completed summary"
+            }))
+            .expect("text-only reasoning summary completion should parse"),
+            ResponsesStreamEvent::ReasoningDone {
+                text: "completed summary".to_string(),
+                item_id: Some("summary_1".to_string()),
+                output_index: Some(3),
+                sub_index: Some(2),
+                reasoning_channel: ReasoningChannel::Summary,
+                sequence_number: Some(19),
+            }
+        );
+    }
+
     /// Prove malformed reasoning part events are rejected.
     #[test]
     fn malformed_reasoning_part_events_are_rejected() {
