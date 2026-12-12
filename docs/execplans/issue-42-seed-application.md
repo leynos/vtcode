@@ -40,6 +40,9 @@ can interpret fields independently. #43 owns that migration.
 - [x] (2026-12-12) Add resolved-graph and import ratchet, CI invocation,
   negative controls, and documented temporary allowances.
 - [x] Run locked Clippy checks and six dispatch regressions.
+- [x] (2026-12-12) Parse Rust paths and grouped imports, reject application
+  build scripts and place the application crate before its consumers in the
+  publishing order. All five boundary tests and the order check passed.
 
 ## Surprises & discoveries
 
@@ -57,6 +60,20 @@ dependency while public JSON requests exist; #43 owns narrowing/removal.
 owns replacing it when canonical invocation is wired end to end.
 
 ## Verification plan
+
+Install the check dependencies in a virtual environment before running the
+Python commands below.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install -r scripts/boundary-requirements.txt
+```
+
+The source check parses Rust with Tree-sitter. It rejects unparseable files,
+root aliases and wildcard imports of `std` and `tokio`. It checks paths in
+source without expanding macros. Cargo metadata identifies build scripts even
+when they have a custom location. The seed allows none.
 
 The boundary invariant is that the application crate has only its approved
 direct dependency and no forbidden adapter in its normal/build dependency

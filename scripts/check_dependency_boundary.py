@@ -14,6 +14,11 @@ import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
+if __package__:
+    from .rust_imports import rust_paths
+else:
+    from rust_imports import rust_paths
+
 ROOT = Path(__file__).resolve().parents[1]
 APPLICATION = "diapason-application"
 ALLOWED_DIRECT = {"serde_json"}
@@ -44,8 +49,8 @@ FORBIDDEN = {
 FORBIDDEN_IMPORT = re.compile(
     r"\b(?:diapason_core|diapason_ui|diapason_acp|diapason_mcp|"
     r"diapason_webmcp|diapason_llm|diapason_bash_runner|"
-    r"agent_client_protocol|rmcp|reqwest|hyper|axum|ratatui|"
-    r"crossterm|termion|arboard|async_process|portable_pty)\b"
+    r"agent_client_protocol|rmcp|reqwest|hyper|axum|ratatui|ratatui_cheese|"
+    r"crossterm|termion|arboard|async_process|portable_pty|tokio_process)\b"
     r"|\b(?:std|tokio)\s*::\s*(?:fs|process)\b"
 )
 
@@ -80,6 +85,11 @@ def graph_errors(metadata: dict) -> list[str]:
     ]
     if len(roots) != 1:
         return [f"expected one {APPLICATION} package, found {len(roots)}"]
+    if any(
+        "custom-build" in target["kind"]
+        for target in packages[roots[0]].get("targets", [])
+    ):
+        return [f"{APPLICATION} cannot run a build script"]
     return _check_dependencies(roots[0], packages, nodes)
 
 
@@ -100,11 +110,16 @@ def _check_dependencies(root: str, packages: dict, nodes: dict) -> list[str]:
 
 def import_errors(source: str, path: Path) -> list[str]:
     """Check implementation imports; comments are not dependency edges."""
-    return [
-        f"{path}:{number}: forbidden outward import"
-        for number, line in enumerate(source.splitlines(), 1)
-        if not line.lstrip().startswith("//") and FORBIDDEN_IMPORT.search(line)
-    ]
+    try:
+        lines = {
+            number
+            for number, name in rust_paths(source)
+            if FORBIDDEN_IMPORT.search(name)
+            or name in {"std", "std::*", "tokio", "tokio::*"}
+        }
+    except ValueError:
+        return [f"{path}: Rust source parse failed"]
+    return [f"{path}:{number}: forbidden outward import" for number in sorted(lines)]
 
 
 def main() -> None:

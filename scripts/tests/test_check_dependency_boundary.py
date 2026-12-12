@@ -68,6 +68,45 @@ class DependencyBoundaryTests(unittest.TestCase):
             graph_errors(metadata),
         )
 
+    def test_disallow_application_build_scripts(self) -> None:
+        """Reject a build target regardless of its custom path."""
+        metadata = {
+            "packages": [
+                {
+                    "name": "diapason-application",
+                    "id": "app",
+                    "targets": [{"kind": ["custom-build"]}],
+                }
+            ],
+            "resolve": {"nodes": [{"id": "app", "deps": []}]},
+        }
+        self.assertEqual(
+            graph_errors(metadata), ["diapason-application cannot run a build script"]
+        )
+
+    def test_rust_use_trees_and_qualified_paths(self) -> None:
+        """Check grouped imports, aliases and paths without matching prose."""
+        path = Path("src/lib.rs")
+        for source in (
+            "use std::{fs::File, process::Command};",
+            "use std::\n    fs::File;",
+            "use {std::{fmt, process as proc}, serde_json::Value};",
+            "use std as system;",
+            "use ::std::*;",
+            "use tokio::{io, fs};",
+            "fn f() { ::std::/* note */r#fs::read(path); }",
+            "use std::{",
+        ):
+            with self.subTest(source=source):
+                self.assertTrue(import_errors(source, path))
+        self.assertEqual(
+            import_errors(
+                'use std::{fmt, io}; /* std::fs */ const S: &str = "std::process";',
+                path,
+            ),
+            [],
+        )
+
     def test_source_rejects_outward_import(self) -> None:
         """Match filesystem imports while ignoring comments."""
         self.assertEqual(

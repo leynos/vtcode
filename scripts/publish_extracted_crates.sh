@@ -18,7 +18,7 @@ Options:
                      performing the real publish. This is the default when the
                      DIAPASON_RELEASE_DRY_RUN environment variable is set to 1.
   --start-from CRATE Resume publishing from the provided crate name. Valid
-                     crates: diapason-commons, diapason-auth, diapason-exec-events,
+                     crates: diapason-application, diapason-commons, diapason-auth, diapason-exec-events,
                      diapason-memory, diapason-macros, diapason-config,
                      diapason-indexer, diapason-bash-runner, diapason-utility-tool-specs,
                      diapason-eval, diapason-safety, diapason-webmcp, diapason-a2a, diapason-llm,
@@ -94,6 +94,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 CRATES=(
+	diapason-application
 	diapason-commons
 	diapason-auth
 	diapason-exec-events
