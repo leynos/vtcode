@@ -15,19 +15,26 @@ to the supervisor and their exit codes have no authorization meaning.
 
 Brush parser 0.5.0 (MIT, Rust 1.88, default PEG parser) parses up to 256 KiB of
 UTF-8 Bash input without executing it. NUL and invalid encoding block. The
-parser preserves top-level commands, source adjacency and available UTF-8 spans
-in a versioned syntax graph. IDs follow source order within one document. The
+parser preserves command nesting, source adjacency and available UTF-8 spans in
+syntax graph version 2. IDs follow depth-first source order within one
+document. A parent ID refers to an enclosing compound command or function. The
+evaluator rejects forward links and references to closed branches. The
 supervisor seals an anonymous Linux memory file before passing it to a separate
 Regorus 0.13.0 process. The handoff contains no command text. It is limited to
 10,000 nodes and 1 MiB. Malformed input or a failed seal blocks the probe.
 
-Every node remains potentially reachable and opaque. Compound commands,
-functions and substitutions have no nested model yet. Empty input produces one
-unresolved node. Adjacency does not establish control flow. No expansion,
-dialect detection or executable identity is claimed. The evaluator checks that
-every opaque ID is included in the review finding. It compiles one embedded
-Rego v1 module with strict built-in errors, then checks the complete result
-against the required review finding. User modules are unsupported.
+Every node remains potentially reachable and opaque. The parser visits each
+conditional arm, loop body, group, subshell, coprocess and function body once.
+A function body records syntax without asserting invocation. Each nested list
+item starts with a containment edge. Pipeline and conditional operators connect
+siblings. Nesting beyond 16 parent links faults the entire probe. This syntax
+limit is independent of the proposed function call depth. Substitutions within
+words remain opaque. Empty input produces one unresolved node. Adjacency does
+not establish control flow. No expansion, dialect detection or executable
+identity is claimed. The evaluator checks that every opaque ID is included in
+the review finding. It compiles one embedded Rego v1 module with strict
+built-in errors, then checks the complete result against the required review
+finding. User modules are unsupported.
 
 Regorus declares MIT AND Apache-2.0 AND BSD-3-Clause and no minimum Rust
 version. The workspace compiler is 1.93.0. The first local test build took
