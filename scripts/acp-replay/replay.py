@@ -73,6 +73,7 @@ class Client:
     """One outstanding request and a bounded stream of ordered notifications."""
 
     def __init__(self, process: asyncio.subprocess.Process, output, start: int):
+        """Track one process, its evidence stream and its request sequence."""
         self.process = process
         self.output = output
         self.start = start
@@ -80,16 +81,19 @@ class Client:
         self.updates = []
 
     def record(self, kind: str, **values) -> None:
+        """Append one timestamped observation to the agent's JSON Lines file."""
         event = {"elapsed_ns": time.monotonic_ns() - self.start, "kind": kind, **values}
         self.output.write(json.dumps(event) + "\n")
         self.output.flush()
 
     async def send(self, message: dict) -> None:
+        """Write and drain a single JSON-RPC frame."""
         data = json.dumps({"jsonrpc": "2.0", **message}).encode() + b"\n"
         self.process.stdin.write(data)
         await self.process.stdin.drain()
 
     async def fixture_permission(self, message: dict, session: str | None) -> None:
+        """Approve only the expected fixture listing for the active session."""
         params = message.get("params", {})
         tool = params.get("toolCall", {})
         options = [
@@ -119,6 +123,7 @@ class Client:
     async def call(
         self, method: str, params: dict, *, pause: float = 0, cancel: bool = False
     ) -> dict:
+        """Collect notifications until the matching reply or the event limit."""
         self.updates.clear()
         self.sequence += 1
         request = self.sequence
@@ -167,6 +172,7 @@ class Client:
         raise RuntimeError("ACP response exceeded event budget")
 
     async def exercise(self, workspace: Path, idle: bool, pause: float, cancel: bool):
+        """Run two turns in the same session and sample at the requested offsets."""
         await self.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
         session = await self.call(
             "session/new", {"cwd": str(workspace), "mcpServers": []}
@@ -197,6 +203,7 @@ class Client:
 
 
 async def run_agent(binary: Path, provider: Provider, output: Path, args):
+    """Isolate one agent and reap its process group on failure."""
     with tempfile.TemporaryDirectory() as directory, output.open("x") as evidence:
         root = Path(directory)
         workspace = root / "workspace"
@@ -254,6 +261,7 @@ async def run_agent(binary: Path, provider: Provider, output: Path, args):
 
 
 async def main():
+    """Launch a bounded group of agents against the local provider."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("output", type=Path)

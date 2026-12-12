@@ -24,12 +24,14 @@ class Provider:
 
     @property
     def base_url(self) -> str:
+        """Return the loopback API root used by the isolated agent."""
         return f"http://127.0.0.1:{self.port}/v1"
 
     @contextlib.contextmanager
     def request(
         self, body: dict | None = None, **headers: str
     ) -> Iterator[http.client.HTTPResponse]:
+        """Close the HTTP connection even when a streaming assertion fails."""
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         try:
             if body is None:
