@@ -31,8 +31,8 @@ the content can be certified against the bytes on disk. Truncated responses,
 unsaved buffer content that diverges from disk, and append-only output that
 grows mid-read return no hash rather than one the model could not rely on.
 Passing a returned hash back to `apply_patch` as `expected_content_hash` makes
-the edit conditional on the file still being the version the model read.
-The recorded read result also retains its content kind, encoding, truncation
+the edit conditional on the file still being the version the model read. The
+recorded read result also retains its content kind, encoding, truncation
 indicators and any `next_read_args` continuation for partial reads.
 
 - If the hash matches, the patch applies normally.
