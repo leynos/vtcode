@@ -86,15 +86,21 @@ become metric labels or stand in for external task identities.
 
 ### Token accounting
 
-The OpenAI, Anthropic, Gemini and Ollama adapters report numeric provider usage
-to the current inference. At completion, known positive input and output counts
-increment `gen_ai.client.inference.usage.input_tokens` and
+The OpenAI, shared chat completions, OpenRouter, Anthropic, Gemini and Ollama
+adapters report numeric provider usage to the current inference. At completion,
+known positive input and output counts increment
+`gen_ai.client.inference.usage.input_tokens` and
 `gen_ai.client.inference.usage.output_tokens`. Counters under the same prefix
 for `cache_read.input_tokens`, `cache_write.input_tokens` and
 `reasoning.output_tokens` describe subsets. Adding them to the totals would
 double-count work. Anthropic reports uncached input separately, so Diapason
 adds its disjoint cache counts once. Adapters without modality detail use
 `unknown`. Local tokenizer estimates never supply these counters.
+
+A failed OpenAI-compatible or OpenRouter request can still report input usage.
+The adapter looks for `usage` or `response.usage` in the bounded error body
+already read for diagnostics. It ignores counts embedded in error messages. A
+cache miss alone gives no evidence of a cache write.
 
 Sampled inference spans carry `diapason.usage.completeness`. The values are
 `complete`, `partial`, `invalid` and `unknown`. Only complete input and output

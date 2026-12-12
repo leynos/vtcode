@@ -197,6 +197,8 @@ and workflow totals rely on them. See
     against generated frame sequences. Exercise retry totals and late
     decoder frames in decoded OTLP tests. Extend to further adapters as
     their dispatch boundaries are instrumented.
+  - [x] Verify a failed HTTP request with input usage against the loopback
+    collector. Exclude error text and preserve unknown output.
   - Handle cumulative and incremental snapshots, duplicate final frames,
     partial failed attempts, cached and reasoning subsets, and unknown modality.
   - Success: generated frame sequences match an independent attempt ledger;
