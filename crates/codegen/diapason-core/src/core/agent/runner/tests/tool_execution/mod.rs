@@ -40,8 +40,7 @@ async fn read_result_contract_reaches_runner_history(
 
     let mut runtime =
         AgentRuntime::new(AgentSessionState::new("session-read-contract".to_string(), 16, 4, 128_000), None, None);
-    let mut recorder = ExecEventRecorder::new("thread-read-contract", None, None);
-    super::super::tool_exec::record_internal_read(&runner, &mut runtime, &mut recorder, &args, original.clone());
+    super::super::tool_exec::record_internal_read(&runner, &mut runtime, &args, original.clone());
     let history = runtime.state.messages.last().expect("tool result in history").content.as_text();
     let retained: serde_json::Value = serde_json::from_str(&history).expect("structured read result");
 
@@ -76,13 +75,12 @@ async fn runner_retained_read_version_guards_patch_and_rejects_stale_version() {
 
     let mut runtime =
         AgentRuntime::new(AgentSessionState::new("session-read-patch".to_string(), 16, 4, 128_000), None, None);
-    let mut recorder = ExecEventRecorder::new("thread-read-patch", None, None);
     let args = json!({ "path": "note.txt" });
     let original = runner
         .execute_tool_internal(tools::READ_FILE, &args)
         .await
         .expect("read before patch");
-    super::super::tool_exec::record_internal_read(&runner, &mut runtime, &mut recorder, &args, original);
+    super::super::tool_exec::record_internal_read(&runner, &mut runtime, &args, original);
     let history = runtime.state.messages.last().expect("tool result in history").content.as_text();
     let retained: serde_json::Value = serde_json::from_str(&history).expect("structured read result");
     let version = retained["content_hash"].as_str().expect("retained version");

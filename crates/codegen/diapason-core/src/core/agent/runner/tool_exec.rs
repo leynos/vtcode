@@ -861,10 +861,10 @@ impl AgentRunner {
 pub(super) fn record_internal_read(
     runner: &AgentRunner,
     runtime: &mut AgentRuntime,
-    recorder: &mut ExecEventRecorder,
     args: &serde_json::Value,
     result: serde_json::Value,
 ) {
+    let recorder = &mut ExecEventRecorder::new("thread-read", None, None);
     let name = crate::config::constants::tools::READ_FILE;
     let item = resolve_tool_call_item(runtime, recorder, name, args, "call-read");
     apply_tool_success(runner, runtime, recorder, "[single]", "call-read", name, args, &item, result, false);
