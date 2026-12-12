@@ -7,11 +7,16 @@
 use super::protocol::{complete_protocol_prefix, continuity_tail, continuity_tail_selection, split_continuity_history};
 use super::{CompactionConfig, SUMMARY_PREFIX};
 use crate::llm::provider::{Message, MessageRole};
+use crate::llm::utils::truncate_to_token_limit;
 use chrono::{DateTime, Utc};
+use diapason_commons::sanitizer::redact_secrets;
 use retention::{UserRetentionPolicy, collect_retained_user_messages};
 use std::fmt::Write;
 
 pub(super) mod retention;
+
+const SUMMARY_TOOL_ARGUMENT_TOKENS: usize = 256;
+const SUMMARY_ARGUMENT_OMISSION: &str = " [tool arguments truncated]";
 
 /// Format visible history for summarization without provider reasoning traces.
 /// Include the provided work independently of later retention decisions;
@@ -33,10 +38,38 @@ pub(crate) fn build_summary_prompt(history: &[Message], instructions: &str) -> S
             MessageRole::Tool => "tool",
         };
         let content = message.content.as_text();
-        if content.trim().is_empty() {
+        let has_calls = message.tool_calls.as_ref().is_some_and(|calls| !calls.is_empty());
+        if content.trim().is_empty() && !has_calls {
             continue;
         }
-        let _ = writeln!(&mut formatted, "\n[{}]\n{}", role, content.trim());
+        let _ = writeln!(&mut formatted, "\n[{role}]");
+        if !content.trim().is_empty() {
+            let _ = writeln!(&mut formatted, "{}", content.trim());
+        }
+        if let Some(calls) = &message.tool_calls {
+            for call in calls {
+                let name = call.tool_name().unwrap_or(&call.call_type);
+                let _ = writeln!(
+                    &mut formatted,
+                    "tool call id={} name={}",
+                    redact_secrets(call.id.clone()),
+                    redact_secrets(name.to_string())
+                );
+                if let Some(arguments) = call.raw_input() {
+                    let redacted = redact_secrets(arguments.to_string());
+                    let bounded = truncate_to_token_limit(&redacted, SUMMARY_TOOL_ARGUMENT_TOKENS);
+                    let marker = if bounded.len() < redacted.len() {
+                        SUMMARY_ARGUMENT_OMISSION
+                    } else {
+                        ""
+                    };
+                    let _ = writeln!(&mut formatted, "arguments: {bounded}{marker}");
+                }
+            }
+        }
+        if let Some(call_id) = &message.tool_call_id {
+            let _ = writeln!(&mut formatted, "tool result for id={}", redact_secrets(call_id.clone()));
+        }
     }
 
     formatted

@@ -288,3 +288,82 @@ async fn hierarchical_detail_survives_when_context_requires_bounding() {
     assert!(compacted.iter().map(Message::estimate_tokens).sum::<usize>() <= history_budget);
     assert_correlated(&compacted);
 }
+
+/// Work excluded before the summary request must be disclosed in both the
+/// summarizer input and the retained, model-admitted history.
+#[tokio::test]
+async fn bounded_summary_reports_older_work_omitted_before_summarization() {
+    let provider = provider(4_096);
+    let original = task_message("Keep the original task END-TASK".into(), "bounded-task");
+    let mut history = vec![original.clone()];
+    history.push(Message::assistant_with_tools(
+        "".into(),
+        vec![ToolCall::function("early-call".into(), "read_file".into(), "{}".into())],
+    ));
+    history.push(Message::tool_response("early-call".into(), "EARLY-RESULT-SENTINEL".into()));
+    append_work(&mut history, 220);
+    history.push(Message::assistant("LATE-WORK-SENTINEL".into()));
+    let budget = compaction_history_budget(&provider, "test").expect("known budget");
+    assert!(history.iter().map(Message::estimate_tokens).sum::<usize>() > budget);
+
+    let compacted = compact_history_manual(
+        &provider,
+        "test",
+        &history,
+        &CompactionConfig { always_summarize: true, ..Default::default() },
+        &Default::default(),
+    )
+    .await
+    .expect("bounded summary")
+    .0;
+    let requests = provider.requests.lock().expect("requests lock");
+    let summary_input = requests[0].messages[0].content.as_text();
+    assert!(summary_input.contains("LATE-WORK-SENTINEL"));
+    assert!(!summary_input.contains("EARLY-RESULT-SENTINEL"));
+    assert!(summary_input.contains("source messages before summarization"));
+    assert!(requests[0].messages[0].estimate_tokens() < provider.context_size);
+    assert!(compacted[0].content.as_text().contains("source messages before summarization"));
+    assert_eq!(compacted.iter().find(|message| message.role == MessageRole::User), Some(&original));
+    assert!(compacted.iter().map(Message::estimate_tokens).sum::<usize>() <= budget);
+    assert_correlated(&compacted);
+}
+
+#[tokio::test]
+async fn summary_request_includes_redacted_tool_identity_and_arguments_from_discarded_turn() {
+    let provider = provider(100_000);
+    let original = task_message("Original task".into(), "original");
+    let mut history = vec![original];
+    history.push(Message::assistant_with_tools(
+        "".into(),
+        vec![ToolCall::function(
+            "write-rare".into(),
+            "write_file".into(),
+            r#"{"path":"src/rare_impl.rs","api_key":"sk-1234567890abcdefghijklmnop"}"#.into(),
+        )],
+    ));
+    history.push(Message::tool_response("write-rare".into(), "ok".into()));
+    history.push(task_message("Continue the work".into(), "latest"));
+    append_work(&mut history, 150);
+    let config = CompactionConfig { always_summarize: true, ..Default::default() };
+    let compacted = compact_history_manual(&provider, "test", &history, &config, &Default::default())
+        .await
+        .expect("summarize tool work")
+        .0;
+    let requests = provider.requests.lock().expect("requests lock");
+    let summary_input = requests[0].messages[0].content.as_text();
+    assert!(summary_input.contains("tool call id=write-rare name=write_file"));
+    assert!(summary_input.contains("src/rare_impl.rs"));
+    assert!(summary_input.contains("tool result for id=write-rare"));
+    assert!(!summary_input.contains("sk-1234567890abcdefghijklmnop"));
+    assert!(summary_input.contains("[REDACTED_SECRET]"));
+    assert!(
+        !compacted
+            .iter()
+            .any(|message| message.tool_call_id.as_deref() == Some("write-rare"))
+    );
+    assert!(
+        compacted.iter().map(Message::estimate_tokens).sum::<usize>()
+            <= compaction_history_budget(&provider, "test").expect("known budget")
+    );
+    assert_correlated(&compacted);
+}

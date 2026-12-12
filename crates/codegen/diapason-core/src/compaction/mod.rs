@@ -209,7 +209,7 @@ pub async fn compact_history(
         .await
         .context("Failed to generate compaction summary")?;
 
-    let summary = response.content.unwrap_or_default().trim().to_string();
+    let summary = summary_history.annotate_summary(response.content.unwrap_or_default().trim());
     bound_compacted_history_to_context(
         build_local_compacted_history(
             history,
@@ -470,7 +470,7 @@ async fn summarize_locally(
         .await
         .context("Failed to generate compaction summary")?;
 
-    let summary = response.content.unwrap_or_default().trim().to_string();
+    let summary = summary_history.annotate_summary(response.content.unwrap_or_default().trim());
     bound_compacted_history_to_context(
         build_summary_compacted_history(history, summary, &effective_config, true),
         provider,
@@ -501,12 +501,12 @@ async fn summarize_locally_hierarchical(
     let summary_history = summary_history_for_request(history, provider, model)?;
 
     // Abstract the oldest third; detail also covers the active turn.
-    let total = summary_history.len();
+    let total = summary_history.as_ref().len();
     let band_size = total / 3;
     let abstract_end = band_size;
 
     // Band 1 (oldest): compress into 1-2 sentence abstract.
-    let abstract_band = &summary_history[..abstract_end];
+    let abstract_band = &summary_history.as_ref()[..abstract_end];
     let abstract_prompt = format!(
         "In 1-2 sentences, what was the overall goal and major progress in this \
          portion of the conversation?\n\n{}",
@@ -528,7 +528,7 @@ async fn summarize_locally_hierarchical(
 
     // Include recent work in the detail summary even when its protocol tail
     // needs a bounded preview.
-    let detail_band = &summary_history[abstract_end..];
+    let detail_band = &summary_history.as_ref()[abstract_end..];
     let detail_prompt = build_summary_prompt(detail_band, &effective_config.summary_prompt);
     let detail_request = LLMRequest {
         messages: std::sync::Arc::new(vec![Message::user(detail_prompt)]),
@@ -542,7 +542,7 @@ async fn summarize_locally_hierarchical(
         .generate(detail_request)
         .await
         .context("Failed to generate detail summary")?;
-    let detail_summary = detail_response.content.unwrap_or_default().trim().to_string();
+    let detail_summary = summary_history.annotate_summary(detail_response.content.unwrap_or_default().trim());
 
     // Both summaries cover the active turn too; retain the authoritative user
     // instructions and bounded protocol work through the same builder as the

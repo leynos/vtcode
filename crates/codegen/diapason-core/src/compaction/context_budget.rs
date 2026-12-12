@@ -8,7 +8,8 @@ use super::CompactionConfig;
 use super::bounded_history::{protected_user_indices, select_bounded_history};
 use super::protocol::continuity_tail;
 use crate::llm::provider::{LLMProvider, Message};
-use anyhow::Result;
+use anyhow::{Result, anyhow};
+use std::borrow::Cow;
 
 /// Reserve model capacity for framing, memory and the next response.
 const COMPACTION_CONTEXT_OVERHEAD_FRACTION_DENOMINATOR: usize = 8;
@@ -93,18 +94,60 @@ pub(super) fn ensure_protected_user_budget(history: &[Message], provider: &dyn L
     Ok(())
 }
 
+/// Bounded summary source and an explicit record of work omitted before the
+/// model could summarize it. The notice also accompanies the retained summary.
+#[derive(Debug)]
+pub(super) struct SummaryHistory<'a> {
+    messages: Cow<'a, [Message]>,
+    omission_notice: Option<String>,
+}
+
+impl SummaryHistory<'_> {
+    pub(super) fn as_ref(&self) -> &[Message] {
+        self.messages.as_ref()
+    }
+
+    pub(super) fn annotate_summary(&self, summary: &str) -> String {
+        match &self.omission_notice {
+            Some(notice) => format!("{notice}\n{summary}"),
+            None => summary.to_string(),
+        }
+    }
+}
+
 /// Borrow history that fits, or build a bounded copy for the summary request.
 /// Full original/latest instructions retain priority over optional history.
 pub(super) fn summary_history_for_request<'a>(
     history: &'a [Message],
     provider: &dyn LLMProvider,
     model: &str,
-) -> Result<std::borrow::Cow<'a, [Message]>> {
+) -> Result<SummaryHistory<'a>> {
     ensure_protected_user_budget(history, provider, model)?;
     if let Some(budget) = compaction_history_budget(provider, model)
         && history.iter().map(Message::estimate_tokens).sum::<usize>() > budget
     {
-        return Ok(std::borrow::Cow::Owned(select_bounded_history(history, budget, true)));
+        // Reserve the notice before choosing recent units. Otherwise the
+        // marker itself could push the summary source past the model budget.
+        let provisional_notice = omission_notice(history.len());
+        let notice_budget = Message::system(provisional_notice).estimate_tokens();
+        let selected = select_bounded_history(history, budget.saturating_sub(notice_budget), true);
+        let omitted = history.len().saturating_sub(selected.len());
+        let omission_notice = (omitted > 0).then(|| omission_notice(omitted));
+        let mut messages = selected;
+        if let Some(notice) = &omission_notice {
+            messages.insert(0, Message::system(notice.clone()));
+        }
+        if messages.iter().map(Message::estimate_tokens).sum::<usize>() > budget {
+            return Err(anyhow!("Cannot compact history: no context budget remains to report omitted work"));
+        }
+        return Ok(SummaryHistory { messages: Cow::Owned(messages), omission_notice });
     }
-    Ok(std::borrow::Cow::Borrowed(history))
+    Ok(SummaryHistory {
+        messages: Cow::Borrowed(history),
+        omission_notice: None,
+    })
+}
+
+fn omission_notice(count: usize) -> String {
+    format!("[Compaction omitted {count} source messages before summarization; their contents are unavailable.]")
 }
