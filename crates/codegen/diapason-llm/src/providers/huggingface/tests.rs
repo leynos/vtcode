@@ -484,5 +484,8 @@ async fn chat_stream_rejects_a_frame_above_the_buffer_limit(#[future] stream_har
     }
 
     let error = error.expect("an over-limit frame must fail the stream");
-    assert!(error.to_string().contains("128KB"), "the failure must name the buffer limit, got {error}");
+    assert!(
+        error.to_string().contains("Stream buffer exceeded maximum size (128KB)"),
+        "the failure must name the buffer limit, got {error}"
+    );
 }
