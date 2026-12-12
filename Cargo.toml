@@ -356,11 +356,8 @@ hotpath-futures = ["dep:hotpath", "hotpath/futures"]
 # hotpath/hotpath-alloc — allocator tracking
 # hotpath/futures — future poll-level instrumentation
 # hotpath/tokio — tokio runtime monitoring + futures instrumentation
-# Opt into jemalloc (background-thread purging) on any platform. Recommended for
-# Linux servers/containers, where it returns memory to the OS between bursty/sparse
-# idle gaps. On macOS `background_thread` is unsupported, so jemalloc pins like
-# mimalloc there; the default allocator is mimalloc. See src/allocator.rs and
-# `diapason bench-allocator`.
+# Linux GNU packages opt into jemalloc. Verify effective settings on the
+# linked binary before attributing reclamation to the selected allocator.
 allocator-jemalloc = ["dep:tikv-jemallocator"]
 anthropic-api = ["diapason-core/anthropic-api"]
 a2a-server = ["diapason-core/a2a-server"]   # Enable OAuth callback server for provider authentication

@@ -1,10 +1,18 @@
-//! Global allocator selection, shared via `mod allocator;` in `src/main.rs`.
-//!
-//! The default allocator is `mimalloc`. `allocator-jemalloc` opts into
-//! `tikv-jemalloc` (background-thread purging), which returns memory to the OS
-//! between bursty/sparse workload idle gaps — beneficial on Linux servers, where
-//! `background_thread` is supported. On macOS `background_thread` is unsupported,
-//! so jemalloc pins like mimalloc; mimalloc is kept as the default there.
+//! Process-wide selection shared by the binary and throughput control.
+//! Build features select an allocator. Reclamation still needs measurement.
+
+/// Report the selected allocator without inferring effective purge settings.
+pub(crate) const fn allocator_name() -> &'static str {
+    if cfg!(feature = "profiling") {
+        "profiling"
+    } else if cfg!(all(feature = "allocator-jemalloc", unix)) {
+        "jemalloc"
+    } else if cfg!(feature = "allocator-jemalloc") {
+        "system"
+    } else {
+        "mimalloc"
+    }
+}
 
 // `hotpath::main` installs its own allocator when profiling is enabled. Keep
 // this module's allocator definitions mutually exclusive with that feature so

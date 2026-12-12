@@ -78,6 +78,11 @@ inconclusive allocator results.
   Nine synthetic tests passed. The review identified two missing controls,
   single-agent measurements and CPU cost at the intended density. Both now have
   regression tests. No allocator change or measurement claim follows.
+- [x] (2026-12-12 01:25Z) M5 control repair. A one-task offline run now
+  completes in the ten-second test budget. Clippy passed for the binary,
+  controls and throughput bench. All 20 focused tests passed, including both
+  ACP EOF cases and aborted allocator work. No production default changed. The
+  full comparison still requires effective settings and PSS.
 - [ ] M5. Run the paired allocator experiment and record the decision.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 

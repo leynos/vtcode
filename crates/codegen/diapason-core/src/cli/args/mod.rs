@@ -457,11 +457,10 @@ pub enum Commands {
 
     /// Measure allocator RSS behaviour under a bursty/sparse Tokio workload
     ///
-    /// Reproduces the mimalloc-vs-jemalloc analysis pattern: many short-lived
-    /// tasks allocated across Tokio worker threads, with idle gaps between
-    /// bursts. Reports the RSS trajectory so you can see whether the global
-    /// allocator returns memory to the OS (jemalloc) or pins it (mimalloc/glibc).
-    /// Build with `--features allocator-jemalloc` to compare allocators.
+    /// Sample process RSS during each burst, immediately afterwards and
+    /// after the requested idle interval. This offline control needs no
+    /// provider credentials. Compare like-for-like builds and workloads
+    /// before attributing a difference to the allocator.
     #[command(name = "bench-allocator")]
     BenchAllocator(BenchAllocatorArgs),
 
