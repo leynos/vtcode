@@ -38,7 +38,16 @@ FindingIdentity = tuple[str, str, str, tuple[DependencyIdentity, ...]]
 
 @dataclass(frozen=True)
 class Arguments:
-    """Scanner invocation and optional raw-output destination."""
+    """Scanner invocation and optional raw-output destination.
+
+    Attributes
+    ----------
+    scanner : str
+        Executable invoked with the unmaintained dependency scan arguments.
+    capture_json : Path or None
+        Destination for the exact scanner output before parsing, or None
+        when capture is disabled.
+    """
 
     scanner: str
     capture_json: Path | None
