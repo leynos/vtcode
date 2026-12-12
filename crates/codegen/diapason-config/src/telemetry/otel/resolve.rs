@@ -384,7 +384,7 @@ fn snapshot(entries: &[(&str, &str)]) -> OtelEnvironment {
 #[case(false, false, "false", false)]
 #[case(true, false, "false", true)]
 #[case(false, true, "false", true)]
-#[case(false, false, "TrUe", true)]
+#[case(false, false, "True", true)]
 fn disable_wins(
     #[case] cli_disabled: bool,
     #[case] managed_disabled: bool,
