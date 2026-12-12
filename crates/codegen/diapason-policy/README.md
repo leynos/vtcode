@@ -14,10 +14,18 @@ to the supervisor and their exit codes have no authorization meaning.
 ## Experimental boundary
 
 Brush parser 0.5.0 (MIT, Rust 1.88, default PEG parser) parses up to 256 KiB of
-UTF-8 Bash input without executing it. NUL and invalid encoding block. All
-parsed syntax collapses to one opaque effect. No expansion, control-flow
-analysis, dialect detection or command-effect model is claimed. The supervisor
-passes only that fact to a separate Regorus 0.13.0 process. It compiles one
+UTF-8 Bash input without executing it. NUL and invalid encoding block. The
+parser preserves top-level commands, source adjacency and available UTF-8 spans
+in a versioned syntax graph. IDs follow source order within one document. The
+supervisor seals an anonymous Linux memory file before passing it to a separate
+Regorus 0.13.0 process. The handoff contains no command text. It is limited to
+10,000 nodes and 1 MiB. Malformed input or a failed seal blocks the probe.
+
+Every node remains potentially reachable and opaque. Compound commands,
+functions and substitutions have no nested model yet. Empty input produces
+one unresolved node. Adjacency does not establish control flow. No expansion,
+dialect detection or executable identity is claimed. The evaluator checks
+that every opaque ID is included in the review finding. It compiles one
 embedded Rego v1 module with strict built-in errors, then checks the complete
 result against the required review finding. User modules are unsupported.
 
