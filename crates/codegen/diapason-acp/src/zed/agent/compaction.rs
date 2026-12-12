@@ -220,26 +220,7 @@ impl ZedAgent {
             Err(error) => return CompactionAttemptResult::failed(error),
         };
         if attempt.outcome.is_none() {
-            let unchanged = admit_and_publish(
-                AdmissionCandidate {
-                    thread: attempt.thread,
-                    history: attempt.history,
-                    prompt_tokens: decision.prompt_tokens,
-                    original_history_tokens: 0,
-                    configured_threshold: decision.configured_threshold,
-                    admission_budget: decision.admission_budget,
-                    changed: false,
-                },
-                &AdmissionMetricSink::Process,
-                &SYSTEM_CLOCK,
-            )
-            .await;
-            return match unchanged {
-                Ok(_) => CompactionAttemptResult::no_change(),
-                Err(error) => {
-                    CompactionAttemptResult::failed(CompactionFailure::admission_budget(error.to_string()).into_error())
-                }
-            };
+            return Self::admit_unchanged_attempt(attempt, decision).await;
         }
         let outcome = match verify_compaction_result(attempt.outcome, decision) {
             Ok(Some(outcome)) => outcome,
@@ -287,6 +268,32 @@ impl ZedAgent {
             );
         }
         CompactionAttemptResult::compacted(adopted.prompt_tokens)
+    }
+
+    async fn admit_unchanged_attempt(
+        attempt: CompactionAttempt,
+        decision: CompactionDecision,
+    ) -> CompactionAttemptResult {
+        let unchanged = admit_and_publish(
+            AdmissionCandidate {
+                thread: attempt.thread,
+                history: attempt.history,
+                prompt_tokens: decision.prompt_tokens,
+                original_history_tokens: 0,
+                configured_threshold: decision.configured_threshold,
+                admission_budget: decision.admission_budget,
+                changed: false,
+            },
+            &AdmissionMetricSink::Process,
+            &SYSTEM_CLOCK,
+        )
+        .await;
+        match unchanged {
+            Ok(_) => CompactionAttemptResult::no_change(),
+            Err(error) => {
+                CompactionAttemptResult::failed(CompactionFailure::admission_budget(error.to_string()).into_error())
+            }
+        }
     }
 
     /// Admit a candidate before publication, then checkpoint and estimate it.

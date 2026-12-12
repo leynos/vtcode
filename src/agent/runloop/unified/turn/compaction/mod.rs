@@ -28,7 +28,7 @@ pub(crate) use diapason_core::persistent_memory::{GroundedFactRecord, dedup_late
 
 use anyhow::Result;
 use diapason_core::compaction::SYSTEM_CLOCK;
-use diapason_core::compaction::auto::{AutoCompactionInput, auto_compact_messages};
+use diapason_core::compaction::auto::{AutoCompactionInput, AutoCompactionOutcome, auto_compact_messages};
 use diapason_core::config::loader::DiapasonConfig;
 use diapason_core::hooks::LifecycleHookEngine;
 use diapason_core::llm::provider::{LLMProvider, Message, MessageRole};
@@ -772,10 +772,8 @@ pub(crate) async fn maybe_auto_compact_history(
         provider,
         model,
         session_id,
-        thread_id,
         workspace_root,
         vt_cfg,
-        harness_emitter,
         ..
     } = context;
     let CompactionState {
@@ -787,11 +785,8 @@ pub(crate) async fn maybe_auto_compact_history(
 
     let current_prompt_pressure_tokens = context_manager.current_token_usage();
     let force_compaction = context_manager.compaction_pending();
-    if let Some(hard_threshold) = effective_compaction_threshold(vt_cfg, provider, model)
-        && current_prompt_pressure_tokens < hard_threshold
-        && !force_compaction
+    if defer_compaction_below_hard_threshold(context, context_manager, current_prompt_pressure_tokens, force_compaction)
     {
-        context_manager.mark_compaction_pending_at_soft_threshold(Some(hard_threshold));
         return Ok(None);
     }
 
@@ -825,8 +820,51 @@ pub(crate) async fn maybe_auto_compact_history(
         return Ok(None);
     };
 
-    // Binary-specific post-step: reset response-chain and token tracking, then
-    // emit the canonical `thread.compact_boundary` event.
+    let outcome = apply_auto_compaction_result(
+        context,
+        CompactionState {
+            history,
+            session_stats,
+            context_manager,
+            steering_update,
+        },
+        compacted_history,
+        outcome,
+    );
+    Ok(Some(outcome))
+}
+
+/// Defer a soft-threshold request until the hard threshold is reached.
+fn defer_compaction_below_hard_threshold(
+    context: CompactionContext<'_>,
+    context_manager: &mut ContextManager,
+    current_prompt_pressure_tokens: usize,
+    force_compaction: bool,
+) -> bool {
+    if force_compaction {
+        return false;
+    }
+    let Some(hard_threshold) = effective_compaction_threshold(context.vt_cfg, context.provider, context.model) else {
+        return false;
+    };
+    if current_prompt_pressure_tokens >= hard_threshold {
+        return false;
+    }
+
+    context_manager.mark_compaction_pending_at_soft_threshold(Some(hard_threshold));
+    true
+}
+
+/// Apply the successful compaction to runloop state and publish its boundary.
+fn apply_auto_compaction_result(
+    context: CompactionContext<'_>,
+    state: CompactionState<'_>,
+    compacted_history: Vec<Message>,
+    outcome: AutoCompactionOutcome,
+) -> CompactionOutcome {
+    let CompactionContext { provider, model, thread_id, harness_emitter, .. } = context;
+    let CompactionState { history, session_stats, context_manager, .. } = state;
+
     session_stats.clear_previous_response_chain_for(provider.name(), model);
     context_manager.reset_token_pressure_after_compaction();
     let segment_transition = session_stats.begin_request_segment(SegmentBoundaryReason::Compaction);
@@ -851,12 +889,12 @@ pub(crate) async fn maybe_auto_compact_history(
         compaction_mode = %outcome.mode.as_str(),
         "Applied automatic conversation compaction"
     );
-    Ok(Some(CompactionOutcome {
+    CompactionOutcome {
         original_len: outcome.original_len,
         compacted_len: outcome.compacted_len,
         mode: outcome.mode,
         history_artefact_path: outcome.history_artefact_path,
-    }))
+    }
 }
 
 #[cfg(test)]
