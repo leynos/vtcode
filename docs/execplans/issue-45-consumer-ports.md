@@ -100,12 +100,12 @@ alongside a healthy dynamic descriptor. Discovery grants no permission.
 
 The runner host retains its registry for session policy, prompting and
 snapshots. The tool consumer uses the injected ports. ACP constructs the
-executor and approval adapters from the same controller-scoped registry.
-Its execution context exposes those interfaces without a concrete registry.
+executor and approval adapters from the same controller-scoped registry. Its
+execution context exposes those interfaces without a concrete registry.
 
 The runner's constructor and snapshot paths now request neutral descriptors
-through its catalogue port and use the shared model-definition projector.
-The legacy catalogue accessor uses the same projector and retains its cached
+through its catalogue port and use the shared model-definition projector. The
+legacy catalogue accessor uses the same projector and retains its cached
 schema-token estimate. Regression assertions compare descriptor projection
 against the legacy path for client-local and hosted deferral. Moving that
 projector into a provider crate requires separating its current
