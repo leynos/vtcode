@@ -124,6 +124,23 @@ async fn await_harness_exec_session_exit_and_collect_output(
 
 struct CustomEchoTool;
 
+struct SuccessfulErrorFieldTool;
+
+#[async_trait]
+impl Tool for SuccessfulErrorFieldTool {
+    async fn execute(&self, _args: Value) -> Result<Value> {
+        Ok(json!({"success": true, "error": "diagnostic field", "status": "running"}))
+    }
+
+    fn name(&self) -> &str {
+        "successful_error_field_test_tool"
+    }
+
+    fn description(&self) -> &str {
+        "Returns a successful payload with an error-named field"
+    }
+}
+
 struct SlowTimeoutTool;
 
 #[async_trait]
@@ -2166,6 +2183,51 @@ fn timeout_policy_derives_from_config() {
 }
 
 #[tokio::test]
+async fn successful_payload_error_field_is_not_a_transport_failure() -> Result<()> {
+    let temp_dir = TempDir::new()?;
+    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    registry
+        .register_tool(ToolRegistration::from_tool_instance(
+            "successful_error_field_test_tool",
+            CapabilityLevel::CodeSearch,
+            SuccessfulErrorFieldTool,
+        ))
+        .await?;
+    registry.allow_all_tools().await?;
+
+    let outcome = registry
+        .execute_public_tool_request(ToolExecutionRequest::new("successful_error_field_test_tool", json!({})))
+        .await;
+    assert!(outcome.is_success());
+    let payload = outcome.result.expect("the handler returned a successful payload");
+    assert_eq!(payload["error"], "diagnostic field");
+    assert_eq!(payload["success"], true);
+    assert_eq!(payload["status"], "running");
+    assert!(payload.get("exit_code").is_none(), "running has no successful exit status");
+    Ok(())
+}
+
+#[tokio::test]
+async fn planning_rejection_keeps_pre_dispatch_effect() -> Result<()> {
+    let temp_dir = TempDir::new()?;
+    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    registry.allow_all_tools().await?;
+    registry.enable_planning();
+    registry.planning_workflow_state().enable();
+    let path = temp_dir.path().join("blocked.txt");
+    let outcome = registry
+        .execute_public_tool_request(
+            ToolExecutionRequest::new(tools::WRITE_FILE, json!({"path": path, "content": "blocked"}))
+                .with_policy(ExecutionPolicySnapshot::default().with_prevalidated(true)),
+        )
+        .await;
+    let error = outcome.result.expect_err("planning must reject the write before dispatch");
+    assert_eq!(error.dispatch_effect, DispatchEffect::PreDispatch);
+    assert!(!path.exists());
+    Ok(())
+}
+
+#[tokio::test]
 async fn timeout_errors_are_structured_and_track_failures() -> Result<()> {
     let temp_dir = TempDir::new()?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
@@ -2200,7 +2262,7 @@ async fn timeout_errors_are_structured_and_track_failures() -> Result<()> {
 
     let error = outcome.result.expect_err("timeout outcome should include error");
     assert_eq!(error.tool_name, SLOW_TIMEOUT_TOOL_NAME);
-    assert_eq!(error.dispatch_effect, error::DispatchEffect::UnknownAfterDispatch);
+    assert_eq!(error.dispatch_effect, DispatchEffect::UnknownAfterDispatch);
     assert!(matches!(error.error_type, ToolErrorType::Timeout));
     assert_eq!(error.category, ErrorCategory::Timeout);
     assert!(error.is_recoverable);

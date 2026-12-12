@@ -60,6 +60,7 @@ impl BuiltinInvocation {
             Self::ExecCommand(source) => {
                 drop(payload.remove("cmd"));
                 drop(payload.remove("raw_command"));
+                drop(payload.remove("args"));
                 payload.retain(|key, _| !key.starts_with("command."));
                 drop(payload.insert("action".into(), json!("run")));
                 drop(payload.insert(
@@ -115,6 +116,27 @@ fn indexed_argv(payload: &Map<String, Value>, count: usize) -> Result<CommandSou
     Ok(CommandSource::Argv(words))
 }
 
+fn shell_quote_argument(argument: &str) -> String {
+    format!("'{}'", argument.replace('\'', "'\\''"))
+}
+
+fn command_extra_arguments(payload: &Map<String, Value>) -> Result<Vec<String>, &'static str> {
+    let Some(arguments) = payload.get("args") else {
+        return Ok(Vec::new());
+    };
+    arguments
+        .as_array()
+        .ok_or("args must be an array")?
+        .iter()
+        .map(|argument| {
+            argument
+                .as_str()
+                .map(str::to_owned)
+                .ok_or("args array must contain only strings")
+        })
+        .collect()
+}
+
 fn decode_command(args: &Value) -> Result<CommandSource, &'static str> {
     let payload = args.as_object().ok_or("exec_command requires a JSON object")?;
     if payload.get("action").is_some_and(|value| value.as_str() != Some("run")) {
@@ -122,18 +144,33 @@ fn decode_command(args: &Value) -> Result<CommandSource, &'static str> {
     }
     let mut sources = ["command", "cmd", "raw_command"].into_iter().filter_map(|key| payload.get(key));
     let indexed = payload.keys().filter(|key| key.starts_with("command.")).count();
-    match (sources.next(), sources.next(), indexed) {
-        (Some(Value::String(text)), None, 0) => Ok(CommandSource::Shell(text.clone())),
-        (Some(Value::Array(values)), None, 0) => values
-            .iter()
-            .map(command_word)
-            .collect::<Result<_, _>>()
-            .map(CommandSource::Argv),
-        (Some(_), None, 0) => Err("command must be a string or array of strings"),
-        (None, None, 0) => Err("Missing required argument: command"),
-        (None, None, 1..) => indexed_argv(payload, indexed),
-        _ => Err("exec_command requires exactly one command source"),
+    let mut source = match (sources.next(), sources.next(), indexed) {
+        (Some(Value::String(text)), None, 0) => CommandSource::Shell(text.clone()),
+        (Some(Value::Array(values)), None, 0) => {
+            CommandSource::Argv(values.iter().map(command_word).collect::<Result<_, _>>()?)
+        }
+        (Some(_), None, 0) => return Err("command must be a string or array of strings"),
+        (None, None, 0) => return Err("Missing required argument: command"),
+        (None, None, 1..) => indexed_argv(payload, indexed)?,
+        _ => return Err("exec_command requires exactly one command source"),
+    };
+    let extra = command_extra_arguments(payload)?;
+    if !extra.is_empty() {
+        match &mut source {
+            CommandSource::Shell(text) => {
+                text.push(' ');
+                text.push_str(
+                    &extra
+                        .iter()
+                        .map(|argument| shell_quote_argument(argument))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                );
+            }
+            CommandSource::Argv(words) => words.extend(extra),
+        }
     }
+    Ok(source)
 }
 
 /// Decode built-in aliases without allowing a later stage to choose a different value.
@@ -211,11 +248,20 @@ impl WriteStdinDispatch {
 /// An invalid request cannot be classified as a read-only poll.
 pub fn write_stdin_dispatch(args: &Value) -> Result<WriteStdinDispatch, &'static str> {
     let payload = args.as_object().ok_or("write_stdin requires a JSON object")?;
-    if payload
-        .get("input")
-        .is_some_and(|input| payload.get("chars").is_some_and(|chars| chars != input))
-    {
-        return Err("write_stdin input aliases conflict");
+    let mut input: Option<&Value> = None;
+    for key in ["chars", "input", "text"] {
+        if let Some(value) = payload.get(key) {
+            if !value.is_string() {
+                if key == "chars" {
+                    return Err("write_stdin requires string chars");
+                }
+                return Err("write_stdin input aliases must be strings");
+            }
+            if input.is_some_and(|previous| previous != value) {
+                return Err("write_stdin input aliases conflict");
+            }
+            input = Some(value);
+        }
     }
     if let Some(action_value) = payload.get("action") {
         return explicit_dispatch(payload, action_value.as_str().ok_or("write_stdin action must be a string")?);
@@ -233,7 +279,10 @@ pub fn write_stdin_dispatch(args: &Value) -> Result<WriteStdinDispatch, &'static
 }
 
 fn explicit_dispatch(payload: &Map<String, Value>, action: &str) -> Result<WriteStdinDispatch, &'static str> {
-    let input = payload.get("chars").or_else(|| payload.get("input"));
+    let input = payload
+        .get("chars")
+        .or_else(|| payload.get("input"))
+        .or_else(|| payload.get("text"));
     if action.eq_ignore_ascii_case("poll") {
         return match input {
             None => Ok(WriteStdinDispatch::Poll),
@@ -295,6 +344,38 @@ mod tests {
     }
 
     #[test]
+    fn appended_command_arguments_are_canonical_before_policy_and_execution() {
+        let shell = json!({"cmd":"sed", "args":["-i", "s/a/b/", "file.txt"]});
+        let invocation = decode_builtin("exec_command", &shell).unwrap().unwrap();
+        assert_eq!(
+            invocation,
+            BuiltinInvocation::ExecCommand(CommandSource::Shell("sed '-i' 's/a/b/' 'file.txt'".into()))
+        );
+        let projected = invocation.executor_args(&shell);
+        assert_eq!(projected["command"], "sed '-i' 's/a/b/' 'file.txt'");
+        assert!(projected.get("args").is_none());
+        assert_eq!(invocation.executor_args(&projected), projected);
+
+        let argv = json!({"command":["sed"], "args":["-i", "s/a/b/", "file.txt"]});
+        let invocation = decode_builtin("exec_command", &argv).unwrap().unwrap();
+        assert_eq!(
+            invocation,
+            BuiltinInvocation::ExecCommand(CommandSource::Argv(vec![
+                "sed".into(),
+                "-i".into(),
+                "s/a/b/".into(),
+                "file.txt".into()
+            ]))
+        );
+        let projected = invocation.executor_args(&argv);
+        assert_eq!(projected["command"], json!(["sed", "-i", "s/a/b/", "file.txt"]));
+        assert!(projected.get("args").is_none());
+
+        assert!(decode_builtin("exec_command", &json!({"cmd":"sed", "args":"-i"})).is_err());
+        assert!(decode_builtin("exec_command", &json!({"cmd":"sed", "args":["-i", 1]})).is_err());
+    }
+
+    #[test]
     fn write_stdin_operations_are_unambiguous() {
         let explicit_empty = json!({"session_id":"s1", "action":"write", "chars":""});
         assert_eq!(
@@ -329,6 +410,25 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn write_stdin_rejects_contradictory_text_before_projection() {
+        for args in [
+            json!({"session_id":"s1", "action":"poll", "text":"unexpected input"}),
+            json!({"session_id":"s1", "action":"wait", "text":""}),
+            json!({"session_id":"s1", "action":"poll", "text":42}),
+            json!({"session_id":"s1", "action":"write", "chars":"safe", "text":"unsafe"}),
+            json!({"session_id":"s1", "action":"write", "chars":"safe", "input":"safe", "text":"unsafe"}),
+        ] {
+            assert!(decode_builtin("write_stdin", &args).is_err(), "{args}");
+        }
+
+        let matching = json!({"session_id":"s1", "action":"write", "chars":"safe", "text":"safe"});
+        let invocation = decode_builtin("write_stdin", &matching).unwrap().unwrap();
+        let projected = invocation.executor_args(&matching);
+        assert_eq!(projected["chars"], "safe");
+        assert!(projected.get("text").is_none());
     }
 
     #[test]

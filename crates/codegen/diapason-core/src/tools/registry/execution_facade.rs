@@ -40,6 +40,24 @@ use diapason_config::constants::execution::{LOOP_THROTTLE_MAX_MS, LOOP_THROTTLE_
 
 const REENTRANCY_STACK_DEPTH_LIMIT: usize = 64;
 
+#[derive(Default)]
+struct DispatchReceipt {
+    started: bool,
+    failure: Option<ToolExecutionError>,
+}
+
+tokio::task_local! {
+    static DISPATCH_RECEIPT: RefCell<DispatchReceipt>;
+}
+
+fn mark_dispatch_started() {
+    let _ = DISPATCH_RECEIPT.try_with(|receipt| receipt.borrow_mut().started = true);
+}
+
+fn record_typed_failure(error: &ToolExecutionError) {
+    let _ = DISPATCH_RECEIPT.try_with(|receipt| receipt.borrow_mut().failure = Some(error.clone()));
+}
+
 /// When a read-only tool call has been repeated this many times, stop returning
 /// cached results and return a hard error instead.  Must be greater than
 /// MIN_READONLY_IDENTICAL_LIMIT (currently 2).
@@ -71,12 +89,16 @@ fn is_pathless_mutating_command(tool_name: &str) -> bool {
     matches!(tool_name, tools::UNIFIED_EXEC | tools::EXEC_COMMAND | tools::EXEC_PTY_CMD | tools::WRITE_STDIN)
 }
 
-/// Describe a structured rejection envelope, if the value is one.
+/// Describe a structured rejection envelope, if the value is one. An explicit
+/// successful result may carry an ordinary `error` field as diagnostic data.
 ///
 /// Shared with `patch_failure_guard` so the repeat bound and the execution
 /// history classify a failure the same way.
 pub(super) fn structured_tool_output_error(value: &Value) -> Option<String> {
     let obj = value.as_object()?;
+    if obj.get("success").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
     if obj.get("success").and_then(Value::as_bool) == Some(false) {
         return obj
             .get("error")
@@ -409,29 +431,35 @@ impl ToolRegistry {
                 continue;
             }
 
-            let result = self
-                .execute_public_tool_ref_dispatch(
-                    tool_name,
-                    &request.args,
-                    request.canonical_builtin.as_ref(),
-                    policy.prevalidated,
-                    execution_kernel::DispatchMode::Harness,
-                    policy.exec_settlement_mode,
-                )
+            let (result, receipt) = DISPATCH_RECEIPT
+                .scope(RefCell::new(DispatchReceipt::default()), async {
+                    let result = self
+                        .execute_public_tool_ref_dispatch(
+                            tool_name,
+                            &request.args,
+                            request.canonical_builtin.as_ref(),
+                            policy.prevalidated,
+                            execution_kernel::DispatchMode::Harness,
+                            policy.exec_settlement_mode,
+                        )
+                        .await;
+                    let receipt = DISPATCH_RECEIPT.with(|receipt| std::mem::take(&mut *receipt.borrow_mut()));
+                    (result, receipt)
+                })
                 .await;
 
             match result {
                 Ok(output) => {
-                    if let Some(structured_error) = ToolExecutionError::from_tool_output(&output) {
+                    if let Some(structured_error) = receipt.failure {
                         let decorated = structured_error
                             .with_tool_call_context(tool_name, &request.args)
                             .with_attempt(attempt_index + 1)
                             .with_surface("tool_registry");
                         let mut decorated = decorated;
-                        if may_have_effects {
+                        if may_have_effects && receipt.started {
                             decorated.dispatch_effect = super::error::DispatchEffect::UnknownAfterDispatch;
                         }
-                        let permitted_attempts = if may_have_effects {
+                        let permitted_attempts = if may_have_effects && receipt.started {
                             attempt_index + 1
                         } else {
                             max_attempts
@@ -454,18 +482,20 @@ impl ToolRegistry {
                     return ToolExecutionOutcome::success(tool_name, attempt_index + 1, output);
                 }
                 Err(error) => {
-                    let mut base = ToolExecutionError::from_anyhow(
-                        tool_name,
-                        &error,
-                        attempt_index,
-                        false,
-                        false,
-                        Some("tool_registry"),
-                    );
-                    if may_have_effects {
+                    let mut base = receipt.failure.unwrap_or_else(|| {
+                        ToolExecutionError::from_anyhow(
+                            tool_name,
+                            &error,
+                            attempt_index,
+                            false,
+                            false,
+                            Some("tool_registry"),
+                        )
+                    });
+                    if may_have_effects && receipt.started {
                         base.dispatch_effect = super::error::DispatchEffect::UnknownAfterDispatch;
                     }
-                    let permitted_attempts = if may_have_effects {
+                    let permitted_attempts = if may_have_effects && receipt.started {
                         attempt_index + 1
                     } else {
                         max_attempts
@@ -1249,6 +1279,7 @@ impl ToolRegistry {
                     false,
                 );
 
+                record_typed_failure(&error);
                 return Ok(payload);
             }
         }
@@ -1343,6 +1374,7 @@ impl ToolRegistry {
                     false,
                 );
 
+                record_typed_failure(&error);
                 return Err(anyhow!(error.to_json_value()).context("tool denied by policy constraints"));
             }
         };
@@ -1428,6 +1460,7 @@ impl ToolRegistry {
                     false,
                 );
 
+                record_typed_failure(&error);
                 return Ok(error.to_json_value());
             }
 
@@ -1454,6 +1487,7 @@ impl ToolRegistry {
                 false,
             );
 
+            record_typed_failure(&error);
             return Ok(error.to_json_value());
         }
 
@@ -1498,6 +1532,7 @@ impl ToolRegistry {
                 .with_circuit_breaker_state(format!("{:?}", diag.status))
                 .with_retry_after(diag.retry_after),
             );
+            record_typed_failure(&error);
             return Ok(payload);
         }
 
@@ -1536,6 +1571,7 @@ impl ToolRegistry {
                         false,
                     );
 
+                    record_typed_failure(&error);
                     return Ok(error.to_json_value());
                 }
             }
@@ -1589,8 +1625,10 @@ impl ToolRegistry {
                 let mcp_name = mcp_tool_name
                     .as_deref()
                     .context("MCP tool routing inconsistency: resolved MCP tool name missing")?;
+                mark_dispatch_started();
                 self.execute_mcp_tool(mcp_name, args).await
             } else if let Some(builtin) = canonical_builtin {
+                mark_dispatch_started();
                 match builtin {
                     diapason_application::BuiltinInvocation::ExecCommand(_) => {
                         self.execute_command_session_run_internal(args.clone(), exec_settlement_mode)
@@ -1625,6 +1663,7 @@ impl ToolRegistry {
                     tools::EXEC_PTY_CMD => super::executors::normalize_command_session_run_alias_args(&args, true)?,
                     _ => args.clone(),
                 };
+                mark_dispatch_started();
                 if self.optimization_config.memory_pool.enabled {
                     let _execution_guard = self.memory_pool.get_value();
                     let _string_guard = self.memory_pool.get_string();
@@ -1635,6 +1674,7 @@ impl ToolRegistry {
                 }
             } else if exec_settlement_mode.settle_noninteractive() && tool_name == tools::WRITE_STDIN {
                 let (exec_args, dispatch) = super::executors::normalize_write_stdin_args(&args)?;
+                mark_dispatch_started();
                 match dispatch {
                     crate::tools::command_args::WriteStdinDispatch::Write => {
                         self.execute_command_session_write_for_tool(exec_args, tools::WRITE_STDIN).await
@@ -1658,6 +1698,7 @@ impl ToolRegistry {
                 }
 
                 let handler = registration.handler();
+                mark_dispatch_started();
                 match handler {
                     ToolHandler::RegistryFn(executor) => {
                         // PERFORMANCE OPTIMIZATION: Use memory pool for tool execution if enabled
@@ -1718,6 +1759,7 @@ impl ToolRegistry {
                     false,
                 );
 
+                record_typed_failure(&error);
                 Ok(error.to_json_value())
             }
         };
@@ -1796,6 +1838,7 @@ impl ToolRegistry {
                         Some(timeout_ms),
                         tripped,
                     );
+                    record_typed_failure(&timeout_error);
                     return Ok(timeout_payload);
                 }
             }
@@ -1859,6 +1902,12 @@ impl ToolRegistry {
                     output.remove("success");
                 }
                 let structured_error = structured_tool_output_error(&normalized_value);
+                if let Some(message) = structured_error.as_deref() {
+                    let typed = ToolExecutionError::from_tool_output(&normalized_value).unwrap_or_else(|| {
+                        ToolExecutionError::new(tool_name_owned.clone(), ToolErrorType::ExecutionError, message)
+                    });
+                    record_typed_failure(&typed);
+                }
 
                 if !readonly_classification {
                     // Invalidate only the cache records whose read target could
@@ -2001,6 +2050,7 @@ impl ToolRegistry {
                     )
                     .await;
 
+                record_typed_failure(&error);
                 Ok(payload)
             }
         }

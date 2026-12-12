@@ -9,6 +9,7 @@ async fn acp_local_exec_preserves_multiline_public_command_arguments() {
 
     for args in [
         serde_json::json!({"cmd": multiline}),
+        serde_json::json!({"command": multiline}),
         serde_json::json!({"cmd": multiline, "justification": "exercise ACP argument routing"}),
     ] {
         let report = agent

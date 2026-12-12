@@ -1,13 +1,13 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::Error;
+use diapason_core::core::agent::tool_batching::PreparedToolCall;
 use diapason_core::retry::RetryPolicy;
 #[cfg(test)]
 use diapason_core::retry::RetryPolicyCoreExt;
-use diapason_core::tools::registry::ToolTimeoutCategory;
+use diapason_core::tools::registry::{DispatchEffect, ToolTimeoutCategory};
 use diapason_core::tools::registry::{
-    ExecSettlementMode, ExecutionPolicySnapshot, ToolExecutionError, ToolExecutionRequest, ToolRegistry,
+    ExecSettlementMode, ExecutionPolicySnapshot, ToolErrorType, ToolExecutionError, ToolExecutionRequest, ToolRegistry,
 };
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -21,7 +21,7 @@ use crate::agent::runloop::unified::wait_feedback::{
 use diapason_core::exec::cancellation;
 
 use super::CancellationTokens;
-use super::execution_helpers::process_llm_tool_output;
+use super::execution_helpers::process_typed_tool_success;
 use super::status::ToolExecutionStatus;
 use super::timeout::{TimeoutWarningGuard, create_timeout_error};
 use super::{DEFAULT_TOOL_TIMEOUT, MAX_RETRY_BACKOFF, RETRY_BACKOFF_BASE};
@@ -84,9 +84,15 @@ async fn execute_tool_with_timeout_ref_inner(
         max_tool_retries,
         false,
         ExecSettlementMode::Manual,
-        false,
+        InvocationAdmission::default(),
     )
     .await
+}
+
+#[derive(Default)]
+pub(crate) struct InvocationAdmission<'a> {
+    pub(crate) safety_prevalidated: bool,
+    pub(crate) admitted: Option<&'a PreparedToolCall>,
 }
 
 #[cfg_attr(feature = "profiling", hotpath::measure)]
@@ -99,7 +105,7 @@ pub(crate) async fn execute_tool_with_timeout_ref_prevalidated(
     progress_reporter: Option<&ProgressReporter>,
     max_tool_retries: usize,
     exec_settlement_mode: ExecSettlementMode,
-    safety_prevalidated: bool,
+    admission: InvocationAdmission<'_>,
 ) -> ToolExecutionStatus {
     let tokens = CancellationTokens {
         state: ctrl_c_state.clone(),
@@ -114,7 +120,7 @@ pub(crate) async fn execute_tool_with_timeout_ref_prevalidated(
         max_tool_retries,
         true,
         exec_settlement_mode,
-        safety_prevalidated,
+        admission,
     )
     .await
 }
@@ -128,8 +134,20 @@ async fn execute_tool_with_timeout_ref_mode(
     max_tool_retries: usize,
     prevalidated: bool,
     exec_settlement_mode: ExecSettlementMode,
-    safety_prevalidated: bool,
+    admission: InvocationAdmission<'_>,
 ) -> ToolExecutionStatus {
+    let InvocationAdmission { safety_prevalidated, admitted } = admission;
+    if let Some(prepared) = admitted
+        && (prepared.canonical_name != name || &prepared.effective_args != args)
+    {
+        return ToolExecutionStatus::Failure {
+            error: ToolExecutionError::new(
+                name,
+                ToolErrorType::InvalidParameters,
+                "admitted invocation differs from execution arguments",
+            ),
+        };
+    }
     let created_local_reporter = progress_reporter.is_none();
     let fallback_progress_reporter = ProgressReporter::new();
     let progress_reporter = progress_reporter.unwrap_or(&fallback_progress_reporter);
@@ -170,6 +188,7 @@ async fn execute_tool_with_timeout_ref_mode(
         prevalidated,
         exec_settlement_mode,
         safety_prevalidated,
+        admitted,
     )
     .await;
 
@@ -196,6 +215,7 @@ async fn execute_tool_with_progress(
     prevalidated: bool,
     exec_settlement_mode: ExecSettlementMode,
     safety_prevalidated: bool,
+    admitted: Option<&PreparedToolCall>,
 ) -> ToolExecutionStatus {
     let deadline = Instant::now() + tool_timeout;
     let kernel_max_retries = if retry_allowed {
@@ -217,14 +237,19 @@ async fn execute_tool_with_progress(
         retry_policy,
         kernel_max_retries,
         safety_prevalidated,
+        admitted,
     )
     .await;
 
     let remaining_timeout = deadline.saturating_duration_since(Instant::now());
     if remaining_timeout < Duration::from_secs(1)
-        && matches!(status, ToolExecutionStatus::Failure { .. } | ToolExecutionStatus::Timeout { .. })
+        && let ToolExecutionStatus::Timeout { error } = &status
     {
+        let dispatch_effect = error.dispatch_effect;
         status = create_timeout_error(name, timeout_category, Some(tool_timeout));
+        if let ToolExecutionStatus::Timeout { error } = &mut status {
+            error.dispatch_effect = dispatch_effect;
+        }
     }
 
     let retries_used = status
@@ -260,6 +285,7 @@ async fn run_attempt_with_logging(
     retry_policy: &RetryPolicy,
     kernel_max_retries: usize,
     safety_prevalidated: bool,
+    admitted: Option<&PreparedToolCall>,
 ) -> ToolExecutionStatus {
     let attempt_start = Instant::now();
     let status = run_single_tool_attempt(
@@ -274,6 +300,7 @@ async fn run_attempt_with_logging(
         retry_policy,
         kernel_max_retries,
         safety_prevalidated,
+        admitted,
     )
     .await;
 
@@ -307,6 +334,7 @@ async fn run_single_tool_attempt(
     retry_policy: &RetryPolicy,
     kernel_max_retries: usize,
     safety_prevalidated: bool,
+    admitted: Option<&PreparedToolCall>,
 ) -> ToolExecutionStatus {
     let start_time = Instant::now();
     let warning_fraction = registry.timeout_policy().warning_fraction();
@@ -356,16 +384,17 @@ async fn run_single_tool_attempt(
             policy.retry_multiplier = retry_policy.multiplier;
             policy.retry_jitter = retry_policy.jitter;
 
-            let request = ToolExecutionRequest::new(name.to_string(), args.clone()).with_policy(policy);
+            let request = admitted
+                .map_or_else(
+                    || ToolExecutionRequest::new(name.to_string(), args.clone()),
+                    ToolExecutionRequest::from_prepared,
+                )
+                .with_policy(policy);
             let outcome = registry.execute_public_tool_request(request).await;
-            let result: Result<Value, Error> = Ok(match outcome.result {
-                Ok(output) => output,
-                Err(error) => error.to_json_value(),
-            });
 
             progress_reporter.set_message(format!("Processing {name} results...")).await;
             progress_reporter.set_progress(90).await;
-            result
+            outcome.result
         });
 
         if tokens.state.is_cancel_requested() || tokens.state.is_exit_requested() {
@@ -375,7 +404,7 @@ async fn run_single_tool_attempt(
 
         enum ExecutionControl {
             Continue,
-            Completed(Result<Value, Error>),
+            Completed(Result<Value, Box<ToolExecutionError>>),
             TimedOut,
             Cancelled,
         }
@@ -404,7 +433,7 @@ async fn run_single_tool_attempt(
                 }
                 result = &mut exec_future => {
                     match result {
-                        Ok(val) => ExecutionControl::Completed(val),
+                        Ok(val) => ExecutionControl::Completed(val.map_err(Box::new)),
                         Err(_) => ExecutionControl::TimedOut,
                     }
                 }
@@ -434,21 +463,11 @@ async fn run_single_tool_attempt(
                     Ok(output) => {
                         progress_reporter.set_message(format!("{name} completed")).await;
                         progress_reporter.set_progress(100).await;
-                        process_llm_tool_output(output)
+                        process_typed_tool_success(output)
                     }
                     Err(error) => {
                         progress_reporter.set_message(format!("{name} failed")).await;
-                        ToolExecutionStatus::Failure {
-                            error: ToolExecutionError::from_anyhow(
-                                name,
-                                &error,
-                                0,
-                                false,
-                                false,
-                                Some("unified_runloop"),
-                            )
-                            .with_tool_call_context(name, args),
-                        }
+                        status_from_typed_failure(*error)
                     }
                 };
             }
@@ -457,12 +476,29 @@ async fn run_single_tool_attempt(
                 terminate_active_exec_sessions(registry, name, "timed out").await;
                 progress_reporter.set_message(format!("{name} timed out")).await;
                 let timeout_category = registry.timeout_category_for_args(name, args).await;
-                break create_timeout_error(name, timeout_category, Some(tool_timeout));
+                break outer_timeout_status(name, timeout_category, tool_timeout);
             }
         }
     };
 
     warning_guard.cancel().await;
+    status
+}
+
+fn status_from_typed_failure(error: ToolExecutionError) -> ToolExecutionStatus {
+    if matches!(error.error_type, ToolErrorType::Timeout) {
+        ToolExecutionStatus::Timeout { error }
+    } else {
+        ToolExecutionStatus::Failure { error }
+    }
+}
+
+fn outer_timeout_status(name: &str, category: ToolTimeoutCategory, timeout: Duration) -> ToolExecutionStatus {
+    let mut status = create_timeout_error(name, category, Some(timeout));
+    if let ToolExecutionStatus::Timeout { error } = &mut status {
+        // The timed-out future may have reached the executor before cancellation.
+        error.dispatch_effect = DispatchEffect::UnknownAfterDispatch;
+    }
     status
 }
 
@@ -542,6 +578,7 @@ fn emit_tool_retry_outcome_metric(
 
 #[cfg(test)]
 mod tests {
+    use crate::agent::runloop::unified::state::CtrlCState;
     use anyhow::anyhow;
     use diapason_core::tools::{SafetyContext, ToolInvocationId};
     use serde_json::json;
@@ -549,8 +586,67 @@ mod tests {
     use tokio::sync::Notify;
 
     use super::*;
-    use crate::agent::runloop::unified::state::CtrlCState;
 
+    #[test]
+    fn typed_registry_failure_keeps_dispatch_effect() {
+        let mut error = ToolExecutionError::new("write_file", ToolErrorType::ExecutionError, "transport failure");
+        error.dispatch_effect = DispatchEffect::UnknownAfterDispatch;
+        let status = status_from_typed_failure(error);
+        assert_eq!(status.error().expect("typed failure").dispatch_effect, DispatchEffect::UnknownAfterDispatch);
+    }
+
+    #[test]
+    fn outer_timeout_has_unknown_dispatch_effect() {
+        let status = outer_timeout_status("write_file", ToolTimeoutCategory::Default, Duration::from_secs(1));
+        assert_eq!(status.error().expect("timeout error").dispatch_effect, DispatchEffect::UnknownAfterDispatch);
+    }
+
+    #[tokio::test]
+    async fn runloop_preserves_pre_dispatch_rejection() {
+        let temp_dir = TempDir::new().expect("temp dir");
+        let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+        registry.allow_all_tools().await.expect("allow fixture tools");
+        registry.enable_planning();
+        registry.planning_workflow_state().enable();
+        let path = temp_dir.path().join("blocked.txt");
+        let status = execute_tool_with_timeout_ref_prevalidated(
+            &registry,
+            diapason_core::config::constants::tools::WRITE_FILE,
+            &json!({"path": path, "content": "blocked"}),
+            &Arc::new(CtrlCState::new()),
+            &Arc::new(Notify::new()),
+            None,
+            0,
+            ExecSettlementMode::Manual,
+            InvocationAdmission { safety_prevalidated: false, admitted: None },
+        )
+        .await;
+        assert_eq!(status.error().expect("planning rejection").dispatch_effect, DispatchEffect::PreDispatch);
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn admitted_invocation_mismatch_fails_before_dispatch() {
+        let temp_dir = TempDir::new().expect("temp dir");
+        let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+        let prepared = PreparedToolCall::new("read_file".to_string(), true, true, json!({"path": "admitted.txt"}));
+        let status = execute_tool_with_timeout_ref_prevalidated(
+            &registry,
+            "read_file",
+            &json!({"path": "different.txt"}),
+            &Arc::new(CtrlCState::new()),
+            &Arc::new(Notify::new()),
+            None,
+            0,
+            ExecSettlementMode::Manual,
+            InvocationAdmission {
+                safety_prevalidated: true,
+                admitted: Some(&prepared),
+            },
+        )
+        .await;
+        assert!(matches!(status, ToolExecutionStatus::Failure { .. }));
+    }
     #[test]
     fn first_retry_backoff_is_non_zero_and_meaningful() {
         let delay = RetryPolicy::from_retries(2, RETRY_BACKOFF_BASE, MAX_RETRY_BACKOFF, 2.0).delay_for_attempt(0);
@@ -692,7 +788,7 @@ mod tests {
             None,
             0,
             ExecSettlementMode::Manual,
-            true,
+            InvocationAdmission { safety_prevalidated: true, admitted: None },
         )
         .await;
 

@@ -105,3 +105,14 @@ application tests passed after that change.
 
 The final combined run passed all 151 selected tests, including the new
 argument regression and existing ACP and MCP boundary cases.
+
+## Review follow-up
+
+The canonical request now includes appended command arguments. Standard input
+aliases must agree. Both ACP and the runloop preserve the prepared invocation
+through dispatch. A typed failure retains its dispatch effect, and a process
+exit status remains distinct from a transport failure.
+
+The focused locked run passed all 634 selected cases after restoring the
+existing diagnostic for a non-string public input field. Formatting, Clippy,
+the dependency boundary and the unwrap check passed.

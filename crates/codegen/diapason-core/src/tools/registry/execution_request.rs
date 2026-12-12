@@ -114,6 +114,17 @@ impl ToolExecutionRequest {
         }
     }
 
+    /// Build an execution request from the exact invocation admitted by preflight.
+    #[must_use]
+    pub fn from_prepared(prepared: &crate::core::agent::tool_batching::PreparedToolCall) -> Self {
+        Self {
+            tool_name: prepared.canonical_name.clone(),
+            args: prepared.effective_args.clone(),
+            canonical_builtin: prepared.canonical_builtin.as_deref().cloned(),
+            policy: ExecutionPolicySnapshot::default(),
+        }
+    }
+
     #[must_use]
     pub fn with_policy(mut self, policy: ExecutionPolicySnapshot) -> Self {
         self.policy = policy;
@@ -164,9 +175,28 @@ impl ToolExecutionOutcome {
 
 #[cfg(test)]
 mod tests {
-    use super::{ToolExecutionError, ToolExecutionOutcome};
+    use super::{ToolExecutionError, ToolExecutionOutcome, ToolExecutionRequest};
+    use crate::core::agent::tool_batching::PreparedToolCall;
     use crate::tools::registry::ToolErrorType;
     use serde_json::json;
+
+    #[test]
+    fn prepared_request_retains_admitted_operation_without_redecoding_aliases() {
+        let admitted = diapason_application::decode_builtin("exec_command", &json!({"cmd": "printf one"}))
+            .expect("decode admitted invocation")
+            .expect("built-in invocation");
+        let mut prepared = PreparedToolCall::new(
+            "exec_command".to_string(),
+            false,
+            false,
+            json!({"action": "run", "command": "printf one"}),
+        );
+        prepared.canonical_builtin = Some(Box::new(admitted.clone()));
+        let request = ToolExecutionRequest::from_prepared(&prepared);
+        assert_eq!(request.canonical_builtin, Some(admitted));
+        assert_eq!(request.tool_name, "exec_command");
+        assert_eq!(request.args, prepared.effective_args);
+    }
 
     #[test]
     fn transport_result_does_not_infer_process_success() {

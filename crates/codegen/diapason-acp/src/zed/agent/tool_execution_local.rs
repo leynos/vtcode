@@ -122,7 +122,7 @@ impl ZedAgent {
         let policy = ExecutionPolicySnapshot::default()
             .with_invocation_id(Some(invocation.call_id.to_string()))
             .with_prevalidated(prepared.already_preflighted);
-        let request = ToolExecutionRequest::new(prepared.canonical_name, prepared.effective_args).with_policy(policy);
+        let request = ToolExecutionRequest::from_prepared(&prepared).with_policy(policy);
         let outcome = registry.execute_public_tool_request(request).await;
         match outcome.result {
             Ok(output) => {
