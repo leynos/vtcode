@@ -151,6 +151,22 @@ explicitly want to keep the wrapper.
 Use this loop for any non-trivial performance change. Change one thing at a
 time so the comparison stays attributable.
 
+## Tokio worker count
+
+Set `TOKIO_WORKER_THREADS` in the launcher environment to a positive integer to
+fix the worker count before startup. The binary captures the override before
+loading dotenv files. A workspace cannot enlarge the budget by declaring the
+same variable locally. Without a launcher override the binary uses the host's
+available parallelism, falling back to one worker when the operating system
+cannot supply a count.
+
+A one-worker run still uses Tokio's multi-thread scheduler. This setting does
+not limit blocking tasks or tool processes. Enable the `diapason.startup`
+tracing target at info level to inspect `effective_worker_threads` and
+`worker_threads_source`. The effective count comes from the running scheduler.
+Keep the count, allocator and instrumentation fixed when comparing any other
+change.
+
 ## Standalone startup benchmark
 
 Startup policy is defined by the command case and launch state, not by one
