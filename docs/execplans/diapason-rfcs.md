@@ -57,6 +57,11 @@ inconclusive allocator results.
 - [x] (2026-12-12 00:55Z) M1 reduction core. Nineteen policy tests passed.
   Kani verified four assertions and Verus reported eight checks with no errors.
   The host still needs to validate modules and construct profile masks.
+- [x] (2026-12-12 01:55Z) M1 evaluator boundary. All 29 policy tests
+  passed. The host rejects missing, extra and malformed evaluator decisions.
+  The worker remains isolated from production authority. The
+  [ledger](../design/diapason-policy-ledger.md) records known live routes and
+  gaps in the inventory.
 - [ ] M1. Qualify policy dependencies, migrate decisions and audit routes.
 - [x] (2026-12-12 01:29Z) M2 event admission. All 64 event and queue
   tests passed with all features. The compatibility emitters now share a
@@ -66,10 +71,20 @@ inconclusive allocator results.
   suite passed all 531 tests, including 73 OTel cases. The ortho_config
   composer uses its JSON and TOML features. Its JSON-only build failed to
   compile the upstream file parser.
+- [x] (2026-12-12 01:55Z) M2 diagnostics. Offline status and doctor
+  passed provider-free command tests including invalid settings and redaction.
+- [x] (2026-12-12 01:57Z) M2 one-shot transport. All 72 SDK, queue and
+  collector tests passed, including trace and log correlation, partial
+  rejection, transient retries and a silent collector. Full provider, ACP
+  and delegated interaction coverage remains open.
 - [ ] M2. Export privacy-safe signals and verify collector parity.
 - [x] (2026-12-12 01:03Z) M3 dependency selection. The four normal
   dependency trees matched the requested feature states. Both default and
   enabled binary Clippy checks passed. Runtime tests and pairing remain open.
+- [x] (2026-12-12 01:55Z) M3 usage and provider progress. Bare invocation
+  displays usage before provider setup. Five provider tests passed after
+  removing the LLM crate's direct Ratatui dependency. The root binary and
+  core still link the UI.
 - [ ] M3. Deliver headless sessions and the WebMCP feature matrix.
 - [x] (2026-12-12 01:05Z) M4 worker selection. Capture the launcher value
   before dotenv and report the scheduler's own count. Binary Clippy passed. The
@@ -164,7 +179,12 @@ shadow comparison.
 
 ## Outcomes & retrospective
 
-Stack initialization succeeded. Implementation and qualification remain open.
+The draft stack preserves existing shell authority and allocator selection.
+The [experiment controls](../development/diapason-replay-controls.md) pin the
+pre-export revision, thresholds and evidence requirements. The Linux process
+marks itself non-dumpable at startup. Reading its memory breakdown from the
+driver failed with permission denied. Do not weaken process hardening. No
+resource improvement or launch-default change is established.
 
 ## Revision note
 
