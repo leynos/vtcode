@@ -1,112 +1,71 @@
-//! Covers concurrent prompt rejection over the official ACP transport.
+//! Proves queued ACP steering prompts serialize and append history only after gate acquisition.
 use super::*;
-
 use tokio::sync::Notify;
 
 struct BlockingPromptProvider {
     started: Arc<Notify>,
     release: Arc<Notify>,
+    calls: Arc<AtomicUsize>,
 }
 
 #[async_trait]
 impl LLMProvider for BlockingPromptProvider {
-    /// Returns the provider name used by the wire test harness.
     fn name(&self) -> &str {
         "wire-test"
     }
 
-    /// Advertises the single wire test model.
     fn supported_models(&self) -> Vec<String> {
         vec!["wire-model".to_string()]
     }
 
-    /// Reports that this provider streams responses.
     fn supports_streaming(&self) -> bool {
         true
     }
 
-    /// Accepts any request unchanged.
     fn validate_request(&self, _request: &LLMRequest) -> Result<(), LLMError> {
         Ok(())
     }
 
-    /// Blocks until released, then completes one response.
     async fn stream(&self, _request: LLMRequest) -> Result<LLMStream, LLMError> {
+        let call_index = self.calls.fetch_add(1, Ordering::SeqCst);
         self.started.notify_one();
-        self.release.notified().await;
-        let response = LLMResponse::new("wire-model", "first prompt complete");
+        // Hold only the first turn open. A queued steer reaches the provider
+        // after the gate is released, so it must not block here as well.
+        if call_index == 0 {
+            self.release.notified().await;
+        }
+        let response = LLMResponse::new("wire-model", format!("wire response {call_index}"));
         Ok(Box::pin(futures::stream::iter([Ok(LLMStreamEvent::Completed { response: Box::new(response) })])))
     }
 
-    /// Panics because this provider only streams.
     async fn generate(&self, _request: LLMRequest) -> Result<LLMResponse, LLMError> {
         panic!("blocking prompt test must use streaming")
     }
 }
 
-/// Drive one blocked prompt and one rejected concurrent prompt over ACP.
-async fn reject_concurrent_prompt(
-    cx: ConnectionTo<Agent>,
-    workspace_path: std::path::PathBuf,
-    wait_for_provider: Arc<Notify>,
-    unblock_provider: Arc<Notify>,
-) -> agent_client_protocol::Result<()> {
-    drop(
-        cx.send_request(InitializeRequest::new(acp::ProtocolVersion::V1))
-            .block_task()
-            .await?,
-    );
-    let session = cx.send_request(NewSessionRequest::new(workspace_path)).block_task().await?;
-    let first = cx
-        .send_request(PromptRequest::new(
-            session.session_id.clone(),
-            vec![acp::ContentBlock::Text(acp::TextContent::new("first prompt"))],
-        ))
-        .block_task();
-    tokio::pin!(first);
-    tokio::select! {
-        () = wait_for_provider.notified() => {}
-        response = &mut first => panic!("first prompt completed before provider blockage: {response:?}"),
-    }
-
-    let second = cx
-        .send_request(PromptRequest::new(
-            session.session_id,
-            vec![acp::ContentBlock::Text(acp::TextContent::new("second prompt"))],
-        ))
-        .block_task()
-        .await
-        .expect_err("a concurrent prompt must be rejected");
-    assert!(format!("{second:?}").contains("turn_in_progress"));
-
-    unblock_provider.notify_one();
-    let response = first.await?;
-    assert_eq!(response.stop_reason, acp::StopReason::EndTurn);
-    Ok(())
-}
-
-/// Rejects a concurrent prompt over the wire and leaves only one user message.
 #[tokio::test]
-async fn concurrent_prompt_is_rejected_over_official_acp_transport() {
+async fn concurrent_prompt_is_serialized_over_official_acp_transport() {
     let _history_test_guard = lock_history_test_guard().await;
     let session_dir = TempDir::new().expect("temporary ACP session archive directory");
     let _session_dir_guard = EnvGuard::set(SESSION_DIR_ENV, session_dir.path());
     let _test_lock = PROMPT_PROVIDER_TEST_LOCK.lock().await;
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
+    let calls = Arc::new(AtomicUsize::new(0));
     let provider_started = Arc::clone(&started);
     let provider_release = Arc::clone(&release);
+    let provider_calls = Arc::clone(&calls);
     let _factory_guard = PromptProviderFactoryGuard::install(
         "wire-test",
         Arc::new(move || {
             Box::new(BlockingPromptProvider {
                 started: Arc::clone(&provider_started),
                 release: Arc::clone(&provider_release),
+                calls: Arc::clone(&provider_calls),
             })
         }),
     );
     let workspace = TempDir::new().expect("wire test workspace");
-    let workspace_path = workspace.path().to_path_buf();
     let agent = Arc::new(build_wire_test_agent(workspace.path()).await);
     let inspected_agent = Arc::clone(&agent);
     let (agent_channel, client_channel) = Channel::duplex();
@@ -122,10 +81,81 @@ async fn concurrent_prompt_is_rejected_over_official_acp_transport() {
     let agent_task = tokio::spawn(agent_connection);
     let wait_for_provider = Arc::clone(&started);
     let unblock_provider = Arc::clone(&release);
+    let gate_agent = Arc::clone(&inspected_agent);
+    let gate_calls = Arc::clone(&calls);
     let client_connection = Client
         .builder()
         .connect_with(client_channel, async move |cx: ConnectionTo<Agent>| {
-            reject_concurrent_prompt(cx, workspace_path, wait_for_provider, unblock_provider).await
+            drop(
+                cx.send_request(InitializeRequest::new(acp::ProtocolVersion::V1))
+                    .block_task()
+                    .await?,
+            );
+            let session = cx
+                .send_request(NewSessionRequest::new(workspace.path().to_path_buf()))
+                .block_task()
+                .await?;
+            let first = cx
+                .send_request(PromptRequest::new(
+                    session.session_id.clone(),
+                    vec![acp::ContentBlock::Text(acp::TextContent::new("first prompt"))],
+                ))
+                .block_task();
+            tokio::pin!(first);
+            tokio::select! {
+                () = wait_for_provider.notified() => {}
+                response = &mut first => panic!("first prompt completed before provider blockage: {response:?}"),
+            }
+
+            // Poll once so the steer frame is written while the first turn
+            // still holds the session gate.
+            let mut second = Box::pin(
+                cx.send_request(PromptRequest::new(
+                    session.session_id.clone(),
+                    vec![acp::ContentBlock::Text(acp::TextContent::new("second prompt"))],
+                ))
+                .block_task(),
+            );
+            let _first_poll =
+                std::future::poll_fn(|poll_cx| std::task::Poll::Ready(Future::poll(second.as_mut(), poll_cx))).await;
+            // Wait until the steer has been admitted and is queued on the gate
+            // before releasing the first turn. The provider must still be on
+            // its first call here, and the `EndTurn` assertions below prove the
+            // steer was serialized behind that turn.
+            wait_for_gate_waiters(&gate_agent, &session.session_id, 1).await;
+            assert_eq!(
+                gate_calls.load(Ordering::SeqCst),
+                1,
+                "a queued steer must not reach the provider while the first turn holds the gate"
+            );
+            let queued_session = gate_agent
+                .session_handle(&session.session_id)
+                .expect("look up ACP session")
+                .expect("ACP session exists");
+            let queued_user_messages = queued_session
+                .data
+                .lock()
+                .expect("wire session data")
+                .thread
+                .messages()
+                .into_iter()
+                .filter(|message| message.role == diapason_core::llm::provider::MessageRole::User)
+                .count();
+            assert_eq!(
+                queued_user_messages, 1,
+                "a queued steer must not append its user message before it holds the gate"
+            );
+
+            unblock_provider.notify_one();
+            let first_response = first.await?;
+            let second_response = second.await?;
+            assert_eq!(first_response.stop_reason, acp::StopReason::EndTurn);
+            assert_eq!(
+                second_response.stop_reason,
+                acp::StopReason::EndTurn,
+                "a steer queued during an active turn must still receive a response"
+            );
+            Ok(())
         });
 
     tokio::time::timeout(Duration::from_secs(5), client_connection)
@@ -135,6 +165,7 @@ async fn concurrent_prompt_is_rejected_over_official_acp_transport() {
     agent_task.abort();
     drop(agent_task.await);
 
+    assert_eq!(calls.load(Ordering::SeqCst), 2, "each prompt must reach the provider once");
     let sessions = inspected_agent.sessions.lock().unwrap_or_else(|error| error.into_inner());
     let session = sessions.values().next().expect("wire session should remain attached");
     let messages = session.data.lock().expect("wire session data").thread.messages();
@@ -142,5 +173,5 @@ async fn concurrent_prompt_is_rejected_over_official_acp_transport() {
         .into_iter()
         .filter(|message| message.role == diapason_core::llm::provider::MessageRole::User)
         .count();
-    assert_eq!(user_messages, 1, "the rejected prompt must not mutate durable history");
+    assert_eq!(user_messages, 2, "both serialized prompts must persist their user message");
 }

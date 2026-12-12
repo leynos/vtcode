@@ -16,10 +16,15 @@ const PROVIDER_GENERATION_MS: &str = "diapason.acp.provider_generation_ms";
 const PROVIDER_RATE_LIMITED_TOTAL: &str = "diapason.acp.provider_rate_limited_total";
 const RATE_LIMIT_NOTIFICATION_FAILURE_TOTAL: &str = "diapason.acp.rate_limit_notification_failure_total";
 
+/// How a prompt turn reached the provider, or that it exited before one ran.
+///
+/// `PreInit` labels prompts that finish during admission, before a provider
+/// turn is initialized, so every admitted prompt still records one outcome.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ProviderMode {
     Buffered,
     Stream,
+    PreInit,
 }
 
 impl ProviderMode {
@@ -27,6 +32,7 @@ impl ProviderMode {
         match self {
             Self::Buffered => "buffered",
             Self::Stream => "stream",
+            Self::PreInit => "pre_init",
         }
     }
 }
@@ -230,8 +236,14 @@ impl ProviderMetricSink {
 
     pub(super) async fn record(&self, observation: ProviderMetricObservation) {
         let ProviderMetricRecord { metric, value, context } = observation.into_record();
-        let name = metric.name();
-        let tags = context.into_map();
+        self.emit(metric.name(), value, context.into_map()).await;
+    }
+
+    /// Emits one bounded metric through the request-owned sink.
+    ///
+    /// Shared with the prompt telemetry vocabulary so both families use the
+    /// same production and test seam.
+    pub(super) async fn emit(&self, name: &'static str, value: f64, tags: HashMap<String, String>) {
         match self {
             Self::Process => diapason_core::telemetry::perf::record_value(name, value, tags),
             #[cfg(test)]

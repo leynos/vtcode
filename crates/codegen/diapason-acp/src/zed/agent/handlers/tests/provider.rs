@@ -337,4 +337,5 @@ async fn invalid_request_is_not_retried() {
     assert_eq!(provider.attempts.load(Ordering::SeqCst), 1);
 }
 
+mod prompt_outcome;
 mod retry_metrics;

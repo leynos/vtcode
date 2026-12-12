@@ -25,6 +25,11 @@ impl<'a> RetryMetricWitness<'a> {
                     && !value.contains(self.forbidden_marker)
             })
         }));
+        let start = names
+            .iter()
+            .position(|name| *name == "diapason.acp.provider_attempt_total")
+            .expect("a retry must include an initial provider attempt");
+        let events = &events[start..];
         assert_eq!(
             (
                 (
@@ -169,6 +174,8 @@ async fn streaming_retry_records_bounded_perf_metrics() {
     let events = recorder.drain().await;
     RetryMetricWitness {
         expected_names: &[
+            "diapason.acp.prompt_gate_queue_depth",
+            "diapason.acp.prompt_gate_wait_ms",
             "diapason.acp.provider_attempt_total",
             "diapason.acp.provider_rate_limited_total",
             "diapason.acp.provider_retry_total",
@@ -176,6 +183,7 @@ async fn streaming_retry_records_bounded_perf_metrics() {
             "diapason.acp.rate_limit_notification_failure_total",
             "diapason.acp.provider_attempt_total",
             "diapason.acp.provider_generation_ms",
+            "diapason.acp.prompt_outcome_total",
         ],
         forbidden_marker: "provider-marker",
         forbid_marker_in_tag_keys: true,
