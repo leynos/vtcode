@@ -51,6 +51,12 @@ def trial(binary: Path, server, provider, mode: str) -> None:
                 'exporter="otlp"\n'
                 f'endpoint="{endpoint}/v1/{signal}"\n'
             )
+        if mode == "stream":
+            config += (
+                '[agent.harness]\norchestration_mode="single"\n'
+                'continuation_policy="off"\n[automation.full_auto]\nenabled=true\n'
+                'allowed_tools=["list_files"]\n'
+            )
         (workspace / "config.toml").write_text(config)
         (workspace / ".env").write_text(
             "OTEL_EXPORTER_OTLP_HEADERS=x-fixture=untrusted\n"
@@ -75,6 +81,9 @@ def trial(binary: Path, server, provider, mode: str) -> None:
         if mode == "probe":
             env.pop("OPENAI_API_KEY")
             command = ["telemetry", "doctor", "--send-test"]
+        elif mode == "stream":
+            env["DIAPASON_TRUST_WORKSPACE"] = "full-auto"
+            command = ["exec", "--json", "Give a short greeting to PROMPT_CANARY."]
         else:
             command = ["ask", "Reply briefly to PROMPT_CANARY."]
         result = subprocess.run(
@@ -83,7 +92,7 @@ def trial(binary: Path, server, provider, mode: str) -> None:
                 "--provider",
                 "openai",
                 "--model",
-                "gpt-4",
+                "gpt-5.6-sol" if mode == "stream" else "gpt-4",
                 *options,
                 *command,
             ],
@@ -104,7 +113,22 @@ def trial(binary: Path, server, provider, mode: str) -> None:
                 b"diapason.telemetry.test" not in body for _, body in server.records
             ):
                 raise RuntimeError("missing diagnostic record or acknowledgement")
-        if routes != expected:
+        if mode == "stream":
+            events = [json.loads(line) for line in result.stdout.splitlines()]
+            if not any(event.get("type") == "turn.completed" for event in events):
+                raise RuntimeError("no completed stream")
+            if set(routes) != {"/v1/logs", "/v1/metrics", "/v1/traces"}:
+                raise RuntimeError(f"missing stream signals: {routes!r}")
+            records = dict(server.records)
+            if (
+                b"gen_ai.client.inference.time_to_first_chunk"
+                not in records["/v1/metrics"]
+            ):
+                raise RuntimeError("missing first output measurement")
+            for key in (b"diapason.provider.attempt", b"diapason.agent.attempt.id"):
+                if records["/v1/traces"].count(key) != 1:
+                    raise RuntimeError(f"missing or duplicate {key!r}")
+        elif routes != expected:
             raise RuntimeError(f"{mode}: unexpected OTLP requests {routes!r}")
         if mode == "trusted":
             records = dict(server.records)
@@ -112,10 +136,17 @@ def trial(binary: Path, server, provider, mode: str) -> None:
                 raise RuntimeError("missing logical inference histogram")
             if b"chat gpt-4" not in records["/v1/traces"]:
                 raise RuntimeError("missing logical inference span")
+            if records["/v1/traces"].count(b"diapason.provider.attempt") != 1:
+                raise RuntimeError("expected one physical provider send")
         for _, body in server.records:
             if any(
                 value in body
-                for value in (b"PROMPT_CANARY", b"offline-fixture", directory.encode())
+                for value in (
+                    b"PROMPT_CANARY",
+                    b"offline-fixture",
+                    b"Hello. The task is complete.",
+                    directory.encode(),
+                )
             ):
                 raise RuntimeError("content found in OTLP payload")
         print(f"{mode} passed ({len(routes)} requests)")
@@ -136,6 +167,10 @@ def main():
         try:
             for mode in ("probe", "workspace", "disabled", "trusted"):
                 trial(args.binary.resolve(strict=True), server, provider, mode)
+            with local_provider(
+                config_dir=Path(__file__).with_name("webmcp")
+            ) as stream:
+                trial(args.binary.resolve(strict=True), server, stream, "stream")
         finally:
             server.shutdown()
             thread.join(5)
