@@ -294,8 +294,9 @@ settings. Each selected synthetic case makes one request capped at 2,048 output
 tokens, redirects and automatic retries are disabled, and the total requested
 budget may not exceed 10,000 tokens. Returned tools are never executed. Cases
 are independent: one failure does not prevent capture of the remaining selected
-cases. See [Friendli Responses compatibility probes](friendli-responses-probes.md)
-for the operator contract and exact outcome rules.
+cases. See
+[Friendli Responses compatibility probes](friendli-responses-probes.md) for the
+operator contract and exact outcome rules.
 
 The sanitized 2026-09-05 captures show one function call whose streamed and
 terminal IDs differ, two required-custom requests that returned HTTP 500, and
