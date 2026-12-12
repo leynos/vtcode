@@ -130,6 +130,7 @@ fn decode_command(args: &Value) -> Result<CommandSource, &'static str> {
             .collect::<Result<_, _>>()
             .map(CommandSource::Argv),
         (Some(_), None, 0) => Err("command must be a string or array of strings"),
+        (None, None, 0) => Err("Missing required argument: command"),
         (None, None, 1..) => indexed_argv(payload, indexed),
         _ => Err("exec_command requires exactly one command source"),
     }
