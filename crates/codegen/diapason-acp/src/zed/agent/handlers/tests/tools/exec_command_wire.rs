@@ -60,8 +60,8 @@ async fn run_exec_command_wire_case(arguments: serde_json::Value) -> ExecCommand
         .builder()
         .on_receive_request(
             async move |request: acp::RequestPermissionRequest, responder, _cx| {
-                recorded_reviews.fetch_add(1, Ordering::SeqCst);
-                responder.respond(super::allow_once_review(request))
+                let _ = recorded_reviews.fetch_add(1, Ordering::SeqCst);
+                responder.respond(allow_once_review(request))
             },
             on_receive_request!(),
         )

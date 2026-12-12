@@ -64,7 +64,7 @@ async fn prompt_driven_agent_tool_spawns_an_owned_background_task(
         .builder()
         .on_receive_request(
             async move |request: acp::RequestPermissionRequest, responder, _cx| {
-                recorded_reviews.fetch_add(1, Ordering::SeqCst);
+                let _ = recorded_reviews.fetch_add(1, Ordering::SeqCst);
                 responder.respond(allow_once_review(request))
             },
             on_receive_request!(),

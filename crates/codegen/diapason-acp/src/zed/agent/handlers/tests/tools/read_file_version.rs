@@ -291,8 +291,8 @@ pub(super) async fn run_windowed_read_flow_with_bytes(
         )
         .on_receive_request(
             async move |request: acp::RequestPermissionRequest, responder, _connection| {
-                recorded_reviews.fetch_add(1, Ordering::SeqCst);
-                responder.respond(super::allow_once_review(request))
+                let _ = recorded_reviews.fetch_add(1, Ordering::SeqCst);
+                responder.respond(allow_once_review(request))
             },
             on_receive_request!(),
         )

@@ -48,8 +48,8 @@ async fn run_approved_patch_flow(
         .builder()
         .on_receive_request(
             async move |request: acp::RequestPermissionRequest, responder, _cx| {
-                recorded_reviews.fetch_add(1, Ordering::SeqCst);
-                responder.respond(super::allow_once_review(request))
+                let _ = recorded_reviews.fetch_add(1, Ordering::SeqCst);
+                responder.respond(allow_once_review(request))
             },
             on_receive_request!(),
         )
@@ -229,8 +229,8 @@ async fn approved_delete_and_rename_patches_deliver_hashed_diffs_over_acp() {
         .builder()
         .on_receive_request(
             async move |request: acp::RequestPermissionRequest, responder, _cx| {
-                recorded_reviews.fetch_add(1, Ordering::SeqCst);
-                responder.respond(super::allow_once_review(request))
+                let _ = recorded_reviews.fetch_add(1, Ordering::SeqCst);
+                responder.respond(allow_once_review(request))
             },
             on_receive_request!(),
         )
