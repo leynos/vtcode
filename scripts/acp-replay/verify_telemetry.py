@@ -18,9 +18,11 @@ class Collector(BaseHTTPRequestHandler):
     """Accept only bounded OTLP requests and never print their contents."""
 
     def log_message(self, fmt, *args):
+        """Suppress request logging to keep diagnostic data private."""
         pass
 
     def do_POST(self):
+        """Validate the OTLP envelope before retaining a bounded test payload."""
         size = int(self.headers.get("Content-Length", "-1"))
         if (
             not 0 < size <= 1048576
@@ -39,6 +41,7 @@ class Collector(BaseHTTPRequestHandler):
 
 
 def trial(binary: Path, server, provider, mode: str) -> None:
+    """Run one trust or diagnostic scenario in a temporary workspace."""
     with tempfile.TemporaryDirectory() as directory:
         workspace = Path(directory)
         endpoint = f"http://127.0.0.1:{server.server_port}"
@@ -114,6 +117,7 @@ def trial(binary: Path, server, provider, mode: str) -> None:
 
 
 def main():
+    """Check export and veto behaviour against a local collector."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     args = parser.parse_args()
