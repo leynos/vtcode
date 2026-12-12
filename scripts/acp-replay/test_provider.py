@@ -8,7 +8,9 @@ from provider import local_provider
 
 
 class ProviderPhysics(unittest.TestCase):
+    """Check the mock's stream timing and tool-result behaviour."""
     def test_stream_delays_first_content_and_paces_frames(self):
+        """Check stream delays first content and paces frames."""
         with local_provider() as provider:
             body = {
                 "messages": [{"role": "user", "content": "Read fixture"}],
@@ -48,6 +50,7 @@ class ProviderPhysics(unittest.TestCase):
             )
 
     def test_retained_tool_result_terminates_the_loop(self):
+        """Check retained tool result terminates the loop."""
         with local_provider() as provider:
             messages = [{"role": "user", "content": "Read fixture"}]
             body = {
