@@ -138,6 +138,22 @@ trait PreviewUpdateSink {
     async fn publish(&mut self, update: acp::SessionUpdate) -> Result<(), Self::Error>;
 }
 
+/// Counts failed advisory publications without receiving streamed input or
+/// transport error text.
+trait PreviewPublishFailureSink {
+    fn record_failure(&mut self, phase: &'static str);
+}
+
+struct PerfPreviewPublishFailureSink;
+
+impl PreviewPublishFailureSink for PerfPreviewPublishFailureSink {
+    fn record_failure(&mut self, phase: &'static str) {
+        let mut tags = HashMap::new();
+        let _previous = tags.insert("phase".to_string(), phase.to_string());
+        diapason_core::telemetry::perf::record_value(PREVIEW_PUBLISH_FAILURE_TOTAL, 1.0, tags);
+    }
+}
+
 /// The production sink: the ACP session notification channel.
 struct AgentPreviewSink<'a> {
     agent: &'a ZedAgent,
@@ -165,19 +181,21 @@ pub(super) async fn publish_preview_updates(
     updates: Vec<acp::SessionUpdate>,
 ) {
     let mut sink = AgentPreviewSink { agent, session_id };
-    publish_preview_updates_via(&mut sink, session_id, phase, updates).await;
+    let mut failures = PerfPreviewPublishFailureSink;
+    publish_preview_updates_via(&mut sink, &mut failures, session_id, phase, updates).await;
 }
 
 /// Publish each update in order, recording advisory failures without stopping.
-async fn publish_preview_updates_via<S: PreviewUpdateSink>(
+async fn publish_preview_updates_via<S: PreviewUpdateSink, F: PreviewPublishFailureSink>(
     sink: &mut S,
+    failures: &mut F,
     session_id: &acp::SessionId,
     phase: &'static str,
     updates: Vec<acp::SessionUpdate>,
 ) {
     for update in updates {
         if sink.publish(update).await.is_err() {
-            record_preview_publish_failure(session_id, phase);
+            record_preview_publish_failure(failures, session_id, phase);
         }
     }
 }
@@ -187,10 +205,12 @@ async fn publish_preview_updates_via<S: PreviewUpdateSink>(
 /// The transport error is deliberately not logged: an `acp::Error` can carry
 /// arbitrary message text, and a preview failure must never expose streamed
 /// tool input.
-fn record_preview_publish_failure(session_id: &acp::SessionId, phase: &'static str) {
-    let mut tags = HashMap::new();
-    let _previous = tags.insert("phase".to_string(), phase.to_string());
-    diapason_core::telemetry::perf::record_value(PREVIEW_PUBLISH_FAILURE_TOTAL, 1.0, tags);
+fn record_preview_publish_failure(
+    failures: &mut impl PreviewPublishFailureSink,
+    session_id: &acp::SessionId,
+    phase: &'static str,
+) {
+    failures.record_failure(phase);
     tracing::warn!(
         session = %crate::zed::agent::redaction::session_correlation(&session_id.to_string()),
         phase,

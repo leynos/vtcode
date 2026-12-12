@@ -7,8 +7,8 @@
 //! failure policy.
 
 use super::{
-    PREVIEW_PUBLISH_STEP_BYTES, PreviewUpdateSink, STREAMED_TOOL_PREVIEW_MAX_CHARS, StreamedToolInputPreviews,
-    publish_preview_updates_via,
+    PREVIEW_PUBLISH_STEP_BYTES, PreviewPublishFailureSink, PreviewUpdateSink, STREAMED_TOOL_PREVIEW_MAX_CHARS,
+    StreamedToolInputPreviews, publish_preview_updates_via,
 };
 use crate::acp;
 use std::fmt::Write as _;
@@ -76,6 +76,17 @@ impl PreviewUpdateSink for RecordingSink {
     }
 }
 
+#[derive(Default)]
+struct RecordingFailureSink {
+    phases: Vec<&'static str>,
+}
+
+impl PreviewPublishFailureSink for RecordingFailureSink {
+    fn record_failure(&mut self, phase: &'static str) {
+        self.phases.push(phase);
+    }
+}
+
 /// Concatenate the text blocks of a preview update.
 fn preview_text(update: &acp::SessionUpdate) -> String {
     let content = match update {
@@ -130,10 +141,12 @@ async fn publisher_publishes_every_update_when_the_sink_succeeds() {
     let mut updates = previews.start("call_1".to_string(), Some("read_file".to_string()));
     updates.extend(previews.push_delta("call_1".to_string(), "{\"path\":\"a.txt\"}"));
     let mut sink = RecordingSink { attempts: 0, failures_remaining: 0 };
+    let mut failures = RecordingFailureSink::default();
 
-    publish_preview_updates_via(&mut sink, &session_id, "delta", updates).await;
+    publish_preview_updates_via(&mut sink, &mut failures, &session_id, "delta", updates).await;
 
     assert_eq!(sink.attempts, 2);
+    assert!(failures.phases.is_empty());
 }
 
 /// Prove the publisher continues after an advisory publication failure.
@@ -144,10 +157,12 @@ async fn publisher_keeps_publishing_after_an_advisory_failure() {
     let mut updates = previews.start("call_1".to_string(), Some("read_file".to_string()));
     updates.extend(previews.push_delta("call_1".to_string(), "{\"path\":\"a.txt\"}"));
     let mut sink = RecordingSink { attempts: 0, failures_remaining: 1 };
+    let mut failures = RecordingFailureSink::default();
 
-    publish_preview_updates_via(&mut sink, &session_id, "delta", updates).await;
+    publish_preview_updates_via(&mut sink, &mut failures, &session_id, "delta", updates).await;
 
     assert_eq!(sink.attempts, 2, "a failed preview must not stop later updates");
+    assert_eq!(failures.phases, ["delta"], "only the failed publication is counted");
 }
 
 /// Prove every publication phase publishes the updates production sends and
@@ -159,13 +174,14 @@ async fn preview_publish_failures_log_stable_categories_without_tool_input() {
     let _guard = tracing::subscriber::set_default(CapturedEvents { events: Arc::clone(&events) });
     let session_id = acp::SessionId::new("preview-trace");
     let mut sink = RecordingSink { attempts: 0, failures_remaining: usize::MAX };
+    let mut failures = RecordingFailureSink::default();
 
     let mut previews = StreamedToolInputPreviews::default();
     let start = previews.start("call_1".to_string(), Some("read_file".to_string()));
-    publish_preview_updates_via(&mut sink, &session_id, "start", start).await;
+    publish_preview_updates_via(&mut sink, &mut failures, &session_id, "start", start).await;
 
     let delta = previews.push_delta("call_1".to_string(), TOOL_INPUT_MARKER);
-    publish_preview_updates_via(&mut sink, &session_id, "delta", delta).await;
+    publish_preview_updates_via(&mut sink, &mut failures, &session_id, "delta", delta).await;
 
     for (phase, status, note) in [
         (
@@ -188,10 +204,11 @@ async fn preview_publish_failures_log_stable_categories_without_tool_input() {
             preview_title(&terminal[0]).contains("input preview (not executed)"),
             "{phase} terminal preview must stay non-executable"
         );
-        publish_preview_updates_via(&mut sink, &session_id, phase, terminal).await;
+        publish_preview_updates_via(&mut sink, &mut failures, &session_id, phase, terminal).await;
     }
 
     assert_eq!(sink.attempts, 5, "start, delta, completed, failed and cancelled all published");
+    assert_eq!(failures.phases, ["start", "delta", "completed", "failed", "cancelled"]);
     let events = events.lock().expect("captured event lock");
     let logs = events.join("\n");
     for phase in ["start", "delta", "completed", "failed", "cancelled"] {
