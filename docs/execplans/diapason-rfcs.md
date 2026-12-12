@@ -81,6 +81,11 @@ inconclusive allocator results.
   required review at 16 levels and faulted at 17. Generated lists matched the
   expected parent IDs. All 54 policy tests passed. Keep every node opaque
   pending expansion, control-flow and invocation evidence.
+- [x] (2026-12-12 08:33Z) M1 document offline shell policy comparisons
+  and test the worktree deletion example with pinned Regorus and the host
+  reducer. Nextest passed all 61 policy tests. Both offline CLI examples exited
+  2 with the expected denial comparison and review. Path facts are synthetic
+  and the example has no runtime authority.
 - [ ] M5. Run the paired allocator experiment and record the decision.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 

@@ -11,6 +11,10 @@ reason and exits with status 1. Never use this experimental binary to grant
 permission. It has no dispatch path. The built-in worker switches are private
 to the supervisor and their exit codes have no authorization meaning.
 
+See [shell policy examples](../../../docs/guides/shell-policy-examples.md) for
+offline rule comparisons, review decisions and a proposed worktree boundary.
+The probe cannot grant execution permission.
+
 ## Experimental boundary
 
 Brush parser 0.5.0 (MIT, Rust 1.88, default PEG parser) parses up to 256 KiB of
