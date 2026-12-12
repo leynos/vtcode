@@ -7,6 +7,8 @@
 use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::Arc;
+#[cfg(test)]
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -37,6 +39,9 @@ impl ProviderClass {
     }
 }
 
+#[cfg(test)]
+pub(crate) type ProviderFailureObserver = Arc<dyn Fn(&diapason_core::llm::provider::LLMError) + Send + Sync>;
+
 #[derive(Clone)]
 pub(crate) struct ProviderRequestRuntime {
     provider_name: Arc<str>,
@@ -48,6 +53,8 @@ pub(crate) struct ProviderRequestRuntime {
     deadline_policy: ProviderDeadlinePolicy,
     counters: Arc<ProviderRequestCounters>,
     metrics: Arc<MetricsCollector>,
+    #[cfg(test)]
+    failure_observer: Arc<Mutex<Option<ProviderFailureObserver>>>,
 }
 
 #[derive(Debug, Default)]
@@ -136,6 +143,8 @@ impl ProviderRequestRuntime {
             deadline_policy,
             counters: Arc::new(ProviderRequestCounters::default()),
             metrics,
+            #[cfg(test)]
+            failure_observer: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -148,8 +157,16 @@ impl ProviderRequestRuntime {
     }
 
     #[cfg(test)]
-    pub(crate) fn shares_request_state(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.counters, &other.counters)
+    pub(crate) fn set_failure_observer(
+        &self,
+        observer: Option<ProviderFailureObserver>,
+    ) -> Option<ProviderFailureObserver> {
+        std::mem::replace(&mut *self.failure_observer.lock().expect("provider failure observer"), observer)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn failure_observer(&self) -> Option<ProviderFailureObserver> {
+        self.failure_observer.lock().expect("provider failure observer").clone()
     }
 
     pub(crate) fn provider_class(&self) -> ProviderClass {

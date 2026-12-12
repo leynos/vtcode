@@ -291,6 +291,8 @@ pub(super) struct GenerationTelemetry {
     estimated_output_tokens: u64,
     runtime: ProviderRequestRuntime,
     finished: bool,
+    #[cfg(test)]
+    failure_observer: Option<crate::zed::provider_runtime::ProviderFailureObserver>,
 }
 
 pub(super) struct GenerationFailure<'a> {

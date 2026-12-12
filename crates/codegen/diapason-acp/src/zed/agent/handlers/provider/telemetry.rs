@@ -106,6 +106,8 @@ impl GenerationTelemetry {
             estimated_output_tokens: 0,
             runtime: runtime.clone(),
             finished: false,
+            #[cfg(test)]
+            failure_observer: runtime.failure_observer(),
         }
     }
 
@@ -223,7 +225,9 @@ impl GenerationTelemetry {
             error,
         } = failure;
         #[cfg(test)]
-        crate::zed::agent::handlers::responses_tests::record_provider_failure(error, runtime);
+        if let Some(observer) = &self.failure_observer {
+            observer(error);
+        }
         let elapsed_ms = duration_millis(self.started_at.elapsed());
         let first_output_ms = self
             .first_output_at

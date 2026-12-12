@@ -12,6 +12,7 @@ fn runtime(limit: usize, queue_timeout: Duration) -> ProviderRequestRuntime {
         deadline_policy: ProviderDeadlinePolicy::from_config(&CustomProviderRequestPolicyConfig::default()),
         counters: Arc::new(ProviderRequestCounters::default()),
         metrics: Arc::new(MetricsCollector::new()),
+        failure_observer: Arc::new(Mutex::new(None)),
     }
 }
 

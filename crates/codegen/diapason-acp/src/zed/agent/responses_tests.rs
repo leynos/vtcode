@@ -9,7 +9,6 @@
 
 #[path = "provider_failure_capture_tests.rs"]
 mod provider_failure_capture_tests;
-pub(super) use provider_failure_capture_tests::record_provider_failure;
 
 #[path = "responses_tests/support.rs"]
 mod support;

@@ -8,47 +8,25 @@ use crate::zed::{provider_runtime::ProviderRuntimeRegistry, types::SessionCancel
 use diapason_config::core::{CustomProviderConfig, CustomProviderRequestPolicyConfig};
 use std::sync::{Arc, Mutex};
 
-#[derive(Clone)]
-struct ProviderFailureCapture {
-    runtime: ProviderRequestRuntime,
-    failures: Arc<Mutex<Vec<String>>>,
-}
-
-static PROVIDER_FAILURE_CAPTURE: Mutex<Option<ProviderFailureCapture>> = Mutex::new(None);
-
-/// Observe the same failure consumed by the ACP loop before its intentionally
-/// bounded public projection. The provider test lock scopes installation;
-/// runtime identity excludes unrelated generations that do not take that lock.
+/// Scoped to one provider runtime and shared only with its clones.
 pub(super) struct ProviderFailureCaptureGuard {
-    previous: Option<ProviderFailureCapture>,
+    runtime: ProviderRequestRuntime,
+    previous: Option<crate::zed::provider_runtime::ProviderFailureObserver>,
 }
 
 impl ProviderFailureCaptureGuard {
     pub(super) fn install(runtime: ProviderRequestRuntime, failures: Arc<Mutex<Vec<String>>>) -> Self {
-        let previous = PROVIDER_FAILURE_CAPTURE
-            .lock()
-            .expect("provider failure observer")
-            .replace(ProviderFailureCapture { runtime, failures });
-        Self { previous }
+        let observer = Arc::new(move |error: &LLMError| {
+            failures.lock().expect("captured provider failures").push(error.to_string());
+        });
+        let previous = runtime.set_failure_observer(Some(observer));
+        Self { runtime, previous }
     }
 }
 
 impl Drop for ProviderFailureCaptureGuard {
     fn drop(&mut self) {
-        *PROVIDER_FAILURE_CAPTURE.lock().expect("provider failure observer") = self.previous.take();
-    }
-}
-
-pub(in super::super) fn record_provider_failure(error: &LLMError, runtime: &ProviderRequestRuntime) {
-    let capture = PROVIDER_FAILURE_CAPTURE.lock().expect("provider failure observer").clone();
-    if let Some(capture) = capture
-        && capture.runtime.shares_request_state(runtime)
-    {
-        capture
-            .failures
-            .lock()
-            .expect("captured provider failures")
-            .push(error.to_string());
+        self.runtime.set_failure_observer(self.previous.take());
     }
 }
 
@@ -83,7 +61,7 @@ impl LLMProvider for ConcurrentFailureProvider {
 }
 
 #[tokio::test]
-async fn provider_failure_capture_excludes_concurrent_unrelated_generation() {
+async fn provider_failure_capture_isolated_across_concurrent_generations() {
     let _test_lock = PROMPT_PROVIDER_TEST_LOCK.lock().await;
     let config = CustomProviderConfig {
         name: PROVIDER.to_string(),
@@ -106,6 +84,9 @@ async fn provider_failure_capture_excludes_concurrent_unrelated_generation() {
     .for_provider(PROVIDER);
     let failures = Arc::new(Mutex::new(Vec::new()));
     let _failure_guard = ProviderFailureCaptureGuard::install(observed_runtime.clone(), Arc::clone(&failures));
+    let unrelated_failures = Arc::new(Mutex::new(Vec::new()));
+    let _unrelated_guard =
+        ProviderFailureCaptureGuard::install(unrelated_runtime.clone(), Arc::clone(&unrelated_failures));
     let barrier = Arc::new(tokio::sync::Barrier::new(2));
     let observed_provider = ConcurrentFailureProvider {
         diagnostic: "observed-generation-failure",
@@ -135,6 +116,10 @@ async fn provider_failure_capture_excludes_concurrent_unrelated_generation() {
     assert_failed_generation(observed, &observed_runtime);
     assert_failed_generation(unrelated, &unrelated_runtime);
     assert_capture_isolated(&failures.lock().expect("isolated generation failures"));
+    let unrelated = unrelated_failures.lock().expect("unrelated generation failures");
+    assert_eq!(unrelated.len(), 1);
+    assert!(unrelated[0].contains("unrelated-generation-failure"));
+    assert!(!unrelated[0].contains("observed-generation-failure"));
 }
 
 fn assert_failed_generation(result: Result<LLMResponse, ProviderCallError>, runtime: &ProviderRequestRuntime) {
