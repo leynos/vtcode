@@ -44,7 +44,7 @@ An already completed first turn invalidates the trial.
 ## One-shot telemetry check
 
 With VidaiMock on PATH, run
-`python3 -B scripts/acp-replay/verify_telemetry.py target/debug/diapason`
-from the repository root. The script starts a loopback collector, checks
-workspace and command vetoes, then inspects trusted export for prompt, path
-and credential canaries. It does not measure ACP throughput.
+`python3 -B scripts/acp-replay/verify_telemetry.py target/debug/diapason` from
+the repository root. The script starts a loopback collector, checks workspace
+and command vetoes, then inspects trusted export for prompt, path and
+credential canaries. It does not measure ACP throughput.
