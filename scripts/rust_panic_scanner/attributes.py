@@ -31,6 +31,23 @@ class SourceSpan:
         return self.start <= offset < self.end
 
 
+def _has_direct_test_operand(words: list[str]) -> bool:
+    """Recognize a direct test conjunct without accepting nested predicates."""
+    depth = 0
+    start = 0
+    for index, word in enumerate(words):
+        if word == "(":
+            depth += 1
+        elif word == ")":
+            depth -= 1
+        if word != "," or depth:
+            continue
+        if words[start:index] == ["test"]:
+            return True
+        start = index + 1
+    return words[start:] == ["test"]
+
+
 @dataclass(frozen=True)
 class RustAttribute:
     """One balanced Rust attribute and its following token position.
@@ -64,19 +81,7 @@ class RustAttribute:
         if words in (["cfg", "(", "test", ")"], ["test"]):
             return True
         if words[:4] == ["cfg", "(", "all", "("] and words[-2:] == [")", ")"]:
-            depth = 0
-            operand: list[str] = []
-            for word in [*words[4:-2], ","]:
-                if word == "," and depth == 0:
-                    if operand == ["test"]:
-                        return True
-                    operand = []
-                    continue
-                operand.append(word)
-                if word == "(":
-                    depth += 1
-                elif word == ")":
-                    depth -= 1
+            return _has_direct_test_operand(words[4:-2])
         if words[:4] != ["tokio", ":", ":", "test"]:
             return False
         return len(words) == 4 or (words[4] == "(" and words[-1] == ")")
