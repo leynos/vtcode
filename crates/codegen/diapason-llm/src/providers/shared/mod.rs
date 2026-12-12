@@ -10,6 +10,7 @@ mod responses_adapter;
 pub(crate) mod responses_observability;
 pub(crate) mod responses_reconciler;
 mod responses_stream;
+mod responses_tool_call_remap;
 
 mod cache_usage;
 pub(crate) mod responses_tool_calls;
@@ -34,6 +35,7 @@ pub(crate) use responses_stream::{ResponsesNormalizedStreamOptions, create_respo
 pub(crate) use responses_stream::{
     ResponsesStreamEventPolicy, ensure_streamed_custom_calls_are_accounted, response_stream_event_policy,
 };
+pub(crate) use responses_tool_call_remap::correlate_streamed_function_calls;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 pub use tag_sanitizer::TagStreamSanitizer;

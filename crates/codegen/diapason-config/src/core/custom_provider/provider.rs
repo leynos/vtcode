@@ -90,6 +90,10 @@ pub struct CustomProviderConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports_stream_usage: Option<bool>,
 
+    /// Allow verified custom Responses providers to rewrite function-call IDs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub responses_allow_function_call_id_remap: Option<bool>,
+
     /// Optional support for context edits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports_context_edits: Option<bool>,
@@ -261,6 +265,7 @@ impl CustomProviderConfig {
             supports_context_caching: self.supports_context_caching,
             supports_responses_compaction: self.supports_responses_compaction,
             supports_stream_usage: self.supports_stream_usage,
+            responses_allow_function_call_id_remap: self.responses_allow_function_call_id_remap,
             supports_context_edits: self.supports_context_edits,
         }
     }

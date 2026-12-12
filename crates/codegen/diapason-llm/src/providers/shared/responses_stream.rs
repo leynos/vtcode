@@ -22,7 +22,7 @@ use super::responses_observability::{
     ResponsesOutcomeRecorder, ResponsesStreamOutcome, ResponsesStreamPath, ResponsesTelemetrySink,
     observe_responses_stream, process_responses_telemetry,
 };
-use super::responses_tool_calls::{correlated_response_call, missing_streamed_function_arguments};
+use super::responses_tool_calls::{correlate_response_calls, missing_streamed_function_arguments};
 
 // Retained shared Responses stream processor.
 // Rig 0.40 can consume SSE, but Diapason needs a provider-agnostic
@@ -36,6 +36,7 @@ pub struct ResponsesNormalizedStreamOptions {
     pub(crate) model: String,
     pub(crate) emit_reasoning: bool,
     pub(crate) include_cached_prompt_metrics: bool,
+    pub(crate) allow_function_call_id_remap: bool,
     pub(crate) telemetry: Arc<dyn ResponsesTelemetrySink>,
 }
 
@@ -504,6 +505,7 @@ where
             &received_arguments,
             &final_response,
             provider_name,
+            self.options.allow_function_call_id_remap,
         )
         .inspect_err(|_| {
             self.recorder.record(ResponsesStreamOutcome::ToolCallReconciliationFailed);
@@ -679,6 +681,7 @@ fn merge_streamed_response(
     received_arguments: &HashSet<String>,
     final_response: &Value,
     provider_name: &str,
+    allow_function_call_id_remap: bool,
 ) -> Result<(), LLMError> {
     if response.content.as_deref().unwrap_or_default().is_empty() {
         response.content = streamed.content;
@@ -697,6 +700,7 @@ fn merge_streamed_response(
         received_arguments,
         final_response,
         provider_name,
+        allow_function_call_id_remap,
     )?;
 
     if response.usage.is_none() {
@@ -784,6 +788,7 @@ fn reconcile_streamed_tool_calls(
     received_arguments: &HashSet<String>,
     final_response: &Value,
     provider_name: &str,
+    allow_function_call_id_remap: bool,
 ) -> Result<(), LLMError> {
     let final_output_empty = final_response_output_is_empty(final_response);
     if final_output_empty && missing_streamed_function_arguments(streamed_calls, received_arguments) {
@@ -800,24 +805,27 @@ fn reconcile_streamed_tool_calls(
         return Ok(());
     };
 
-    let mut claimed = vec![false; response_calls.len()];
-    for streamed_call in streamed_calls {
-        let position = correlated_response_call(
-            response_calls,
-            &claimed,
-            streamed_call,
-            fabricated_tool_call_ids,
-            fabricated_output_indexes.get(streamed_call.id.as_str()).copied(),
-            final_response,
-        )
-        .ok_or_else(|| provider_error(provider_name, "completed response omitted a streamed tool call"))?;
-        claimed[position] = true;
-        reconcile_tool_call(
-            &mut response_calls[position],
-            streamed_call,
-            received_arguments.contains(streamed_call.id.as_str()),
-            provider_name,
-        )?;
+    let correlations = correlate_response_calls(
+        response_calls,
+        streamed_calls,
+        fabricated_tool_call_ids,
+        fabricated_output_indexes,
+        received_arguments,
+        final_response,
+        allow_function_call_id_remap,
+    )
+    .map_err(|message| provider_error(provider_name, message))?;
+    for correlation in correlations {
+        let streamed_call = &streamed_calls[correlation.streamed_index];
+        let final_call = &mut response_calls[correlation.final_index];
+        if final_call.id == streamed_call.id || fabricated_tool_call_ids.contains(streamed_call.id.as_str()) {
+            reconcile_tool_call(
+                final_call,
+                streamed_call,
+                received_arguments.contains(streamed_call.id.as_str()),
+                provider_name,
+            )?;
+        }
     }
     Ok(())
 }
@@ -912,6 +920,7 @@ mod tests {
             &HashSet::new(),
             &final_response,
             "TestProvider",
+            false,
         )
         .expect("missing streamed arguments should use final arguments");
         assert_eq!(response.tool_calls.as_ref().unwrap()[0], final_call);
@@ -929,6 +938,7 @@ mod tests {
             &received,
             &final_response,
             "TestProvider",
+            false,
         )
         .expect_err("explicit streamed empty object must be checked");
         assert!(error.to_string().contains("diverges from streamed prefix"));
@@ -946,6 +956,7 @@ mod tests {
             &HashSet::new(),
             &json!({"output": []}),
             "TestProvider",
+            false,
         )
         .expect_err("missing arguments cannot become executable");
         assert!(error.to_string().contains("no arguments"));
@@ -979,6 +990,7 @@ mod tests {
             &HashSet::from(["generated".into()]),
             &final_response,
             "TestProvider",
+            false,
         )
         .expect("wire index should select the second call");
         assert_eq!(response.tool_calls.as_ref().unwrap(), &final_calls);
@@ -1001,6 +1013,7 @@ mod tests {
             model: "gpt-5".to_string(),
             emit_reasoning: true,
             include_cached_prompt_metrics: false,
+            allow_function_call_id_remap: false,
             telemetry: process_responses_telemetry(),
         }
     }
@@ -2383,6 +2396,7 @@ mod tests {
                 &received_arguments,
                 &Value::Null,
                 "TestProvider",
+                false,
             )
             .expect_err("divergent completed input must fail");
             assert!(error.to_string().contains("diverges from streamed prefix"));

@@ -59,6 +59,16 @@ terminal usage. This lets ACP tests distinguish the Responses wire path from
 Chat Completions without a Chat-shaped tokenizer shim.
 
 The
+[`providers/responses-function-remap.yaml`](../../tests/fixtures/vidaimock/providers/responses-function-remap.yaml)
+route is the issue 35 physics mutation. It preserves the sanitized Friendli
+capture's differing streamed and terminal function-call IDs, but changes the
+captured `fixture_echo({"text":"OK"})` call to the built-in, read-only
+`list_files({"path":""})` tool so ACP can safely prove one terminal execution.
+This is a mutation rather than an exact replay; the
+[`function-response.sse`](../../tests/fixtures/friendli/issue35/function-response.sse)
+capture supplies exact-replay coverage through WireMock.
+
+The
 [`providers/responses-physics-truncated.yaml`](../../tests/fixtures/vidaimock/providers/responses-physics-truncated.yaml)
 route deliberately omits the stop lifecycle at
 `/v1/responses-physics-truncated/responses`. It produces real paced Responses
