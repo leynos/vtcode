@@ -57,6 +57,8 @@ struct PreparedRun {
     args: Cli,
     startup: startup::StartupContext,
     print_mode: Option<String>,
+    runtime_worker_threads: usize,
+    runtime_worker_threads_source: startup::runtime::WorkerThreadSource,
 }
 
 fn main() -> std::process::ExitCode {
@@ -109,6 +111,9 @@ fn remove_runtime_env_var(key: &str) {
 }
 
 fn bootstrap_main() -> Result<()> {
+    // Capture the launcher-owned override before an optional dotenv load can
+    // introduce a repository-local value for the runtime's resource budget.
+    let trusted_worker_threads = std::env::var_os(startup::runtime::TOKIO_WORKER_THREADS_ENV);
     diapason_commons::validate_workspace_dir_override()?;
     // This must run before tracing initialization so early CLI/config phases
     // can be captured when DIAPASON_STARTUP_TRACE=1.
@@ -191,7 +196,7 @@ fn bootstrap_main() -> Result<()> {
     ))?;
     diapason_commons::startup_trace::record_phase("cli_parsing", cli_phase);
 
-    run_command(args, bootstrap_start, bootstrap_phase)
+    run_command(args, trusted_worker_threads, bootstrap_start, bootstrap_phase)
 }
 
 // The profiling guard owns a listener and writes a report at shutdown.
@@ -199,6 +204,7 @@ fn bootstrap_main() -> Result<()> {
 #[cfg_attr(feature = "profiling", hotpath::main)]
 fn run_command(
     args: Cli,
+    trusted_worker_threads: Option<std::ffi::OsString>,
     bootstrap_start: std::time::Instant,
     bootstrap_phase: Option<std::time::Instant>,
 ) -> Result<()> {
@@ -235,10 +241,16 @@ fn run_command(
     // runtime was created here and a second multi-threaded one later in main(),
     // which duplicated thread-pool and I/O-driver setup.
     let runtime_phase = diapason_commons::startup_trace::phase_started();
+    let worker_threads = startup::runtime::resolve_worker_threads(
+        trusted_worker_threads.as_deref(),
+        std::thread::available_parallelism().unwrap_or(std::num::NonZeroUsize::MIN),
+    )?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(worker_threads.worker_threads)
         .enable_all()
         .build()
         .context("failed to build Tokio runtime")?;
+    let effective_worker_threads = runtime.metrics().num_workers();
     diapason_commons::startup_trace::record_phase("runtime_creation", runtime_phase);
     tracing::debug!(
         target = "diapason.startup",
@@ -263,11 +275,23 @@ fn run_command(
         "bootstrap ready"
     );
 
-    runtime.block_on(run(PreparedRun { args, startup, print_mode }))
+    runtime.block_on(run(PreparedRun {
+        args,
+        startup,
+        print_mode,
+        runtime_worker_threads: effective_worker_threads,
+        runtime_worker_threads_source: worker_threads.source,
+    }))
 }
 
 async fn run(prepared: PreparedRun) -> Result<()> {
-    let PreparedRun { args, startup, print_mode } = prepared;
+    let PreparedRun {
+        args,
+        startup,
+        print_mode,
+        runtime_worker_threads,
+        runtime_worker_threads_source,
+    } = prepared;
     configure_debug_session_routing(&args, &startup, &print_mode).await;
 
     // Initialize tracing based on both RUST_LOG env var and config
@@ -284,6 +308,13 @@ async fn run(prepared: PreparedRun) -> Result<()> {
             eprintln!("warning: failed to initialize default error tracing: {err}");
         }
     }
+
+    tracing::info!(
+        target = "diapason.startup",
+        effective_worker_threads = runtime_worker_threads,
+        worker_threads_source = runtime_worker_threads_source.as_str(),
+        "Tokio runtime worker budget"
+    );
 
     let dispatch_result = cli::dispatch(&args, &startup, print_mode).await;
     diapason_core::utils::trace_writer::flush_trace_log();

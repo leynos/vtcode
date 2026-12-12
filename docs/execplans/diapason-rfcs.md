@@ -67,6 +67,9 @@ inconclusive allocator results.
   greeting fixture disables continuation because the harness otherwise asks the
   fixed-response provider for an additional verification step.
 - [ ] M3. Deliver headless sessions and the WebMCP feature matrix.
+- [x] (2026-12-12 01:05Z) M4 worker selection. Capture the launcher value
+  before dotenv and report the scheduler's own count. Binary Clippy passed. The
+  default remains host parallelism until comparative runs are available.
 - [x] (2026-12-12 01:17Z) M4 replay control. The pre-fix server hung after
   the second turn on EOF. After awaiting input closure, ten and then fifty
   isolated one-worker processes completed both turns. A separate two-worker
