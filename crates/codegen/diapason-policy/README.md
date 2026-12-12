@@ -70,6 +70,14 @@ trusted source digests. Omit workspace roots until the user opts in. An empty
 root list discovers nothing. The caller must detect missing required roots
 before discovery and keep staging directories private throughout the scan.
 
+On Linux, `discovery::PolicyDirectory::user` opens `policies.d` beneath the
+account configuration descriptor. After explicit workspace opt-in,
+`PolicyDirectory::trusted_workspace` opens `.vtcode/policies.d` beneath the
+checkout descriptor. Both reject missing directories, symbolic links and mount
+crossings. Pass each handle's `root()` to the same discovery call as the
+administrator roots. An open handle pins the directory across renames. It does
+not freeze its contents or establish trust in the parent.
+
 Discovery accepts up to 64 roots and 64 units in total. It loads immediate
 child directories in lexical order. A stray file, symbolic link, conflicting
 unit or mismatched managed inventory rejects the whole set. The returned
