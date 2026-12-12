@@ -139,7 +139,7 @@ async fn harness_refuses_different_raw_deletion_options() -> Result<()> {
         }))
         .await
         .expect_err("different options must fail closed");
-    assert!(error.to_string().contains("deletion"), "unexpected error: {error}");
+    assert!(error.to_string().contains("[commands] deny_regex"), "unexpected error: {error}");
     assert!(scratch.is_dir());
     Ok(())
 }
