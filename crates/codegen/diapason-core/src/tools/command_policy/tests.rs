@@ -316,3 +316,14 @@ fn structured_policy_queries_do_not_mutate_permission_cache_or_resolve_programs(
     assert_eq!(evaluator.resolver.lock().expect("resolver").cache_stats(), (0, 0));
     assert_eq!(evaluator.cache.lock().expect("cache").get(command), None);
 }
+
+#[rstest::rstest]
+#[case("cat <<'EOF'\nexample\nEOF")]
+#[case("pwd\ncat <<'EOF'\nexample\nEOF")]
+fn heredoc_policy_checks_source_and_literal_words_separately(#[case] source: &str) {
+    let evaluator = CommandPolicyEvaluator::from_config(&CommandsConfig::default());
+    let words = shell_words::split(source).expect("test input");
+    assert!(evaluator.decision_text(source).is_allowed(), "valid shell source");
+    assert!(evaluator.decision(&words).is_allowed(), "literal argv");
+    assert!(!evaluator.decision_text("cat <<'EOF'\nexample").is_allowed(), "missing terminator");
+}

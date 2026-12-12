@@ -203,11 +203,19 @@ impl CommandPolicyEvaluator {
         if command.is_empty() {
             return CommandPolicyDecision::DeniedEmptyCommand;
         }
-        self.decision_text(&command.join(" "))
+        // argv words have already been tokenized. Flattening for rule
+        // matching must not turn literal redirections back into syntax.
+        let display = command.join(" ");
+        let source = shell_words::join(command.iter().map(String::as_str));
+        self.evaluate_command(&display, &source)
     }
 
     /// Structured decision for a raw command line.
     pub fn decision_text(&self, command_text: &str) -> CommandPolicyDecision {
+        self.evaluate_command(command_text, command_text)
+    }
+
+    fn evaluate_command(&self, command_text: &str, source: &str) -> CommandPolicyDecision {
         let cmd = command_text.trim();
         if cmd.is_empty() {
             return CommandPolicyDecision::DeniedEmptyCommand;
@@ -218,7 +226,7 @@ impl CommandPolicyEvaluator {
         if let Some(denial) = self.deny_decision(cmd) {
             return denial;
         }
-        let candidates = match deny_candidates(cmd) {
+        let candidates = match deny_candidates(source) {
             Ok(candidates) => candidates,
             Err(_) => return CommandPolicyDecision::DeniedUnparseableCommand,
         };
