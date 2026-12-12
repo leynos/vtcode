@@ -39,9 +39,9 @@ Do not edit by hand — regenerate after dependency changes.
 --------------------------------------------------------------------------------
 License Overview
 --------------------------------------------------------------------------------
-  Apache License 2.0 (525 crates) — SPDX: Apache-2.0
-  MIT License (229 crates) — SPDX: MIT
-  ISC License (23 crates) — SPDX: ISC
+  Apache License 2.0 (570 crates) — SPDX: Apache-2.0
+  MIT License (231 crates) — SPDX: MIT
+  ISC License (26 crates) — SPDX: ISC
   Unicode License v3 (19 crates) — SPDX: Unicode-3.0
   BSD 3-Clause "New" or "Revised" License (9 crates) — SPDX: BSD-3-Clause
   BSD 2-Clause "Simplified" License (4 crates) — SPDX: BSD-2-Clause
@@ -128,8 +128,32 @@ Apache License 2.0 — SPDX: Apache-2.0
 --------------------------------------------------------------------------------
 Apache License 2.0 — SPDX: Apache-2.0
 --------------------------------------------------------------------------------
+  ambient-authority 0.0.2
+    Source: https://github.com/sunfishcode/ambient-authority
+    License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+  cap-primitives 4.0.3
+    Source: https://github.com/bytecodealliance/cap-std
+    License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+  cap-std 4.0.3
+    Source: https://github.com/bytecodealliance/cap-std
+    License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+  fs-set-times 0.20.4
+    Source: https://github.com/bytecodealliance/fs-set-times
+    License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+  io-extras 0.19.1
+    Source: https://github.com/sunfishcode/io-extras
+    License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+  io-lifetimes 2.0.4
+    Source: https://github.com/sunfishcode/io-lifetimes
+    License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+  io-lifetimes 3.0.2
+    Source: https://github.com/sunfishcode/io-lifetimes
+    License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
   linux-raw-sys 0.12.1
     Source: https://github.com/sunfishcode/linux-raw-sys
+    License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+  rustix-linux-procfs 0.1.1
+    Source: https://github.com/sunfishcode/rustix-linux-procfs
     License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
   rustix 1.1.4
     Source: https://github.com/bytecodealliance/rustix
@@ -140,6 +164,9 @@ Apache License 2.0 — SPDX: Apache-2.0
   wasip2 1.0.4+wasi-0.2.12
     Source: https://github.com/bytecodealliance/wasi-rs
     License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+  winx 0.36.5
+    Source: https://github.com/sunfishcode/winx
+    License: Apache-2.0 WITH LLVM-exception
   wit-bindgen 0.57.1
     Source: https://github.com/bytecodealliance/wit-bindgen
     License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
@@ -371,6 +398,9 @@ Apache License 2.0 — SPDX: Apache-2.0
   rustls-platform-verifier 0.7.0
     Source: https://github.com/rustls/rustls-platform-verifier
     License: MIT OR Apache-2.0
+  self_cell 1.3.0
+    Source: https://github.com/Voultapher/self_cell
+    License: Apache-2.0 OR GPL-2.0-only
   unarray 0.1.4
     Source: https://github.com/cameron1024/unarray
     License: MIT OR Apache-2.0
@@ -395,6 +425,18 @@ Apache License 2.0 — SPDX: Apache-2.0
   ipnet 2.12.0
     Source: https://github.com/krisprice/ipnet
     License: MIT OR Apache-2.0
+--------------------------------------------------------------------------------
+Apache License 2.0 — SPDX: Apache-2.0
+--------------------------------------------------------------------------------
+  fluent-bundle 0.16.0
+    Source: https://github.com/projectfluent/fluent-rs
+    License: Apache-2.0 OR MIT
+  fluent-syntax 0.12.0
+    Source: https://github.com/projectfluent/fluent-rs
+    License: Apache-2.0 OR MIT
+  intl-memoizer 0.5.3
+    Source: https://github.com/projectfluent/fluent-rs
+    License: Apache-2.0 OR MIT
 --------------------------------------------------------------------------------
 Apache License 2.0 — SPDX: Apache-2.0
 --------------------------------------------------------------------------------
@@ -530,6 +572,9 @@ Apache License 2.0 — SPDX: Apache-2.0
   roff 1.1.1
     Source: https://github.com/rust-cli/roff-rs
     License: MIT OR Apache-2.0
+  serde_spanned 0.6.9
+    Source: https://github.com/toml-rs/toml
+    License: MIT OR Apache-2.0
   serde_spanned 1.1.1
     Source: https://github.com/toml-rs/toml
     License: MIT OR Apache-2.0
@@ -539,16 +584,28 @@ Apache License 2.0 — SPDX: Apache-2.0
   terminal_size 0.4.4
     Source: https://github.com/eminence/terminal-size
     License: MIT OR Apache-2.0
+  toml 0.8.23
+    Source: https://github.com/toml-rs/toml
+    License: MIT OR Apache-2.0
   toml 1.1.4+spec-1.1.0
     Source: https://github.com/toml-rs/toml
     License: MIT OR Apache-2.0
+  toml_datetime 0.6.11
+    Source: https://github.com/toml-rs/toml
+    License: MIT OR Apache-2.0
   toml_datetime 1.1.1+spec-1.1.0
+    Source: https://github.com/toml-rs/toml
+    License: MIT OR Apache-2.0
+  toml_edit 0.22.27
     Source: https://github.com/toml-rs/toml
     License: MIT OR Apache-2.0
   toml_edit 0.25.13+spec-1.1.0
     Source: https://github.com/toml-rs/toml
     License: MIT OR Apache-2.0
   toml_parser 1.1.3+spec-1.1.0
+    Source: https://github.com/toml-rs/toml
+    License: MIT OR Apache-2.0
+  toml_write 0.1.2
     Source: https://github.com/toml-rs/toml
     License: MIT OR Apache-2.0
   toml_writer 1.1.2+spec-1.1.0
@@ -610,6 +667,12 @@ Apache License 2.0 — SPDX: Apache-2.0
 --------------------------------------------------------------------------------
   typenum 1.20.1
     Source: https://github.com/paholg/typenum
+    License: MIT OR Apache-2.0
+--------------------------------------------------------------------------------
+Apache License 2.0 — SPDX: Apache-2.0
+--------------------------------------------------------------------------------
+  maybe-owned 0.3.4
+    Source: https://github.com/rustonaut/maybe-owned
     License: MIT OR Apache-2.0
 --------------------------------------------------------------------------------
 Apache License 2.0 — SPDX: Apache-2.0
@@ -707,6 +770,9 @@ Apache License 2.0 — SPDX: Apache-2.0
   aligned 0.4.3
     Source: https://github.com/rust-embedded-community/aligned
     License: MIT OR Apache-2.0
+  ambient-authority 0.0.2
+    Source: https://github.com/sunfishcode/ambient-authority
+    License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
   arbitrary 1.4.2
     Source: https://github.com/rust-fuzz/arbitrary/
     License: MIT OR Apache-2.0
@@ -743,6 +809,9 @@ Apache License 2.0 — SPDX: Apache-2.0
   atomic-waker 1.1.2
     Source: https://github.com/smol-rs/atomic-waker
     License: Apache-2.0 OR MIT
+  atomic 0.6.1
+    Source: https://github.com/Amanieu/atomic-rs
+    License: Apache-2.0 OR MIT
   autocfg 1.5.1
     Source: https://github.com/cuviper/autocfg
     License: Apache-2.0 OR MIT
@@ -773,6 +842,15 @@ Apache License 2.0 — SPDX: Apache-2.0
   bumpalo 3.20.3
     Source: https://github.com/fitzgen/bumpalo
     License: MIT OR Apache-2.0
+  camino 1.2.6
+    Source: https://github.com/camino-rs/camino
+    License: MIT OR Apache-2.0
+  cap-primitives 4.0.3
+    Source: https://github.com/bytecodealliance/cap-std
+    License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+  cap-std 4.0.3
+    Source: https://github.com/bytecodealliance/cap-std
+    License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
   cast 0.3.0
     Source: https://github.com/japaric/cast.rs
     License: MIT OR Apache-2.0
@@ -872,6 +950,9 @@ Apache License 2.0 — SPDX: Apache-2.0
   fraction 0.17.0
     Source: https://github.com/dnsl48/fraction.git
     License: MIT OR Apache-2.0
+  fs-set-times 0.20.4
+    Source: https://github.com/bytecodealliance/fs-set-times
+    License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
   fs2 0.4.3
     Source: https://github.com/danburkert/fs2-rs
     License: MIT OR Apache-2.0
@@ -920,9 +1001,21 @@ Apache License 2.0 — SPDX: Apache-2.0
   indexmap 2.14.1
     Source: https://github.com/indexmap-rs/indexmap
     License: Apache-2.0 OR MIT
+  inlinable_string 0.1.15
+    Source: https://github.com/fitzgen/inlinable_string
+    License: Apache-2.0 OR MIT
   insta 1.48.0
     Source: https://github.com/mitsuhiko/insta
     License: Apache-2.0
+  io-extras 0.19.1
+    Source: https://github.com/sunfishcode/io-extras
+    License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+  io-lifetimes 2.0.4
+    Source: https://github.com/sunfishcode/io-lifetimes
+    License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+  io-lifetimes 3.0.2
+    Source: https://github.com/sunfishcode/io-lifetimes
+    License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
   itertools 0.13.0
     Source: https://github.com/rust-itertools/itertools
     License: MIT OR Apache-2.0
@@ -1028,6 +1121,9 @@ Apache License 2.0 — SPDX: Apache-2.0
   polling 3.11.0
     Source: https://github.com/smol-rs/polling
     License: Apache-2.0 OR MIT
+  proc-macro-hack 0.5.20+deprecated
+    Source: https://github.com/dtolnay/proc-macro-hack
+    License: MIT OR Apache-2.0
   proptest 1.11.0
     Source: https://github.com/proptest-rs/proptest
     License: MIT OR Apache-2.0
@@ -1058,6 +1154,9 @@ Apache License 2.0 — SPDX: Apache-2.0
   rustc_version 0.4.1
     Source: https://github.com/djc/rustc-version-rs
     License: MIT OR Apache-2.0
+  rustix-linux-procfs 0.1.1
+    Source: https://github.com/sunfishcode/rustix-linux-procfs
+    License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
   rustix 1.1.4
     Source: https://github.com/bytecodealliance/rustix
     License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
@@ -1151,6 +1250,18 @@ Apache License 2.0 — SPDX: Apache-2.0
   ucd-trie 0.1.7
     Source: https://github.com/BurntSushi/ucd-generate
     License: MIT OR Apache-2.0
+  unic-langid-impl 0.9.6
+    Source: https://github.com/zbraniecki/unic-locale
+    License: MIT OR Apache-2.0
+  unic-langid-macros-impl 0.9.6
+    Source: https://github.com/zbraniecki/unic-locale
+    License: MIT OR Apache-2.0
+  unic-langid-macros 0.9.6
+    Source: https://github.com/zbraniecki/unic-locale
+    License: MIT OR Apache-2.0
+  unic-langid 0.9.6
+    Source: https://github.com/zbraniecki/unic-locale
+    License: MIT OR Apache-2.0
   unicase 2.9.0
     Source: https://github.com/seanmonstar/unicase
     License: MIT OR Apache-2.0
@@ -1214,6 +1325,9 @@ Apache License 2.0 — SPDX: Apache-2.0
   xattr 1.6.1
     Source: https://github.com/Stebalien/xattr
     License: MIT OR Apache-2.0
+  xdg 3.0.0
+    Source: https://github.com/whitequark/rust-xdg
+    License: Apache-2.0 OR MIT
   yaml-rust 0.4.5
     Source: https://github.com/chyh1990/yaml-rust
     License: MIT OR Apache-2.0
@@ -1505,6 +1619,9 @@ Apache License 2.0 — SPDX: Apache-2.0
   dirs 6.0.0
     Source: https://github.com/soc/dirs-rs
     License: MIT OR Apache-2.0
+  dirs 7.0.0
+    Source: https://codeberg.org/dirs/dirs-rs
+    License: MIT OR Apache-2.0
   document-features 0.2.12
     Source: https://github.com/slint-ui/document-features
     License: MIT OR Apache-2.0
@@ -1520,6 +1637,12 @@ Apache License 2.0 — SPDX: Apache-2.0
   fdeflate 0.3.7
     Source: https://github.com/image-rs/fdeflate
     License: MIT OR Apache-2.0
+  figment 0.10.19
+    Source: https://github.com/SergioBenitez/Figment
+    License: MIT OR Apache-2.0
+  fluent-langneg 0.13.1
+    Source: https://github.com/projectfluent/fluent-langneg-rs
+    License: Apache-2.0 OR MIT
   gloo-timers 0.4.0
     Source: https://github.com/rustwasm/gloo/tree/master/crates/timers
     License: MIT OR Apache-2.0
@@ -1544,6 +1667,9 @@ Apache License 2.0 — SPDX: Apache-2.0
   indoc 2.0.7
     Source: https://github.com/dtolnay/indoc
     License: MIT OR Apache-2.0
+  intl_pluralrules 7.0.2
+    Source: https://github.com/zbraniecki/pluralrules
+    License: Apache-2.0 OR MIT
   itoa 1.0.18
     Source: https://github.com/dtolnay/itoa
     License: MIT OR Apache-2.0
@@ -1610,6 +1736,12 @@ Apache License 2.0 — SPDX: Apache-2.0
   path-clean 1.0.1
     Source: https://github.com/danreeves/path-clean
     License: MIT OR Apache-2.0
+  pear 0.2.9
+    Source: https://github.com/SergioBenitez/Pear
+    License: MIT OR Apache-2.0
+  pear_codegen 0.2.9
+    Source: https://github.com/SergioBenitez/Pear
+    License: MIT OR Apache-2.0
   pin-project-internal 1.1.13
     Source: https://github.com/taiki-e/pin-project
     License: Apache-2.0 OR MIT
@@ -1621,6 +1753,9 @@ Apache License 2.0 — SPDX: Apache-2.0
     License: Apache-2.0 OR MIT
   prettyplease 0.2.37
     Source: https://github.com/dtolnay/prettyplease
+    License: MIT OR Apache-2.0
+  proc-macro2-diagnostics 0.10.1
+    Source: https://github.com/SergioBenitez/proc-macro2-diagnostics
     License: MIT OR Apache-2.0
   proc-macro2 1.0.107
     Source: https://github.com/dtolnay/proc-macro2
@@ -1757,8 +1892,14 @@ Apache License 2.0 — SPDX: Apache-2.0
   time 0.3.54
     Source: https://github.com/time-rs/time
     License: MIT OR Apache-2.0
+  type-map 0.5.1
+    Source: https://github.com/kardeiz/type-map
+    License: MIT OR Apache-2.0
   typed-path 0.12.3
     Source: https://github.com/chipsenkbeil/typed-path
+    License: MIT OR Apache-2.0
+  uncased 0.9.10
+    Source: https://github.com/SergioBenitez/uncased
     License: MIT OR Apache-2.0
   unicode-ident 1.0.24
     Source: https://github.com/dtolnay/unicode-ident
@@ -2041,6 +2182,15 @@ ISC License — SPDX: ISC
   aws-lc-sys 0.45.0
     Source: https://github.com/aws/aws-lc-rs
     License: ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)
+  ortho_config 0.12.0
+    Source: https://github.com/leynos/ortho-config
+    License: ISC
+  ortho_config_macros 0.12.0
+    Source: https://github.com/leynos/ortho-config
+    License: ISC
+  ortho_l10n 0.12.0
+    Source: https://github.com/leynos/ortho-config
+    License: ISC
 --------------------------------------------------------------------------------
 MIT License — SPDX: MIT
 --------------------------------------------------------------------------------
@@ -2698,6 +2848,12 @@ MIT License — SPDX: MIT
 --------------------------------------------------------------------------------
 MIT License — SPDX: MIT
 --------------------------------------------------------------------------------
+  clap-dispatch 0.1.1
+    Source: https://github.com/jbirnick/clap-dispatch
+    License: MIT
+--------------------------------------------------------------------------------
+MIT License — SPDX: MIT
+--------------------------------------------------------------------------------
   tui-shimmer 0.1.3
     Source: https://github.com/vinhnx/tui-shimmer
     License: MIT
@@ -2836,6 +2992,9 @@ MIT License — SPDX: MIT
 --------------------------------------------------------------------------------
 MIT License — SPDX: MIT
 --------------------------------------------------------------------------------
+  winnow 0.7.15
+    Source: https://github.com/winnow-rs/winnow
+    License: MIT
   winnow 1.0.4
     Source: https://github.com/winnow-rs/winnow
     License: MIT
