@@ -61,7 +61,6 @@ pub(super) async fn resolve_file_conflict_status<S>(
     harness_emitter: Option<HarnessEventEmitter>,
     vt_cfg: Option<&DiapasonConfig>,
     max_tool_retries: usize,
-    safety_prevalidated: bool,
     show_live_pty_preview: bool,
 ) -> Result<ToolExecutionStatus>
 where
@@ -85,7 +84,6 @@ where
         harness_emitter,
         vt_cfg,
         max_tool_retries,
-        safety_prevalidated,
         show_live_pty_preview,
     )
     .await
@@ -114,7 +112,6 @@ async fn resolve_file_conflict_status_inner<S>(
     harness_emitter: Option<HarnessEventEmitter>,
     vt_cfg: Option<&DiapasonConfig>,
     max_tool_retries: usize,
-    safety_prevalidated: bool,
     show_live_pty_preview: bool,
 ) -> Result<ToolExecutionStatus>
 where
@@ -179,7 +176,6 @@ where
                     vt_cfg,
                     max_tool_retries,
                     ExecSettlementMode::Manual,
-                    safety_prevalidated,
                     show_live_pty_preview,
                     None,
                 )
@@ -433,11 +429,14 @@ mod tests {
     }
 
     async fn create_registry(workspace: &TempDir) -> ToolRegistry {
-        let registry = ToolRegistry::new(workspace.path().to_path_buf()).await;
+        let registry = crate::agent::runloop::unified::tool_routing::APPROVAL_PORT
+            .registry(workspace.path().to_path_buf())
+            .await;
         registry
             .allow_all_tools()
             .await
             .expect("test registry policy should be writable");
+        registry.safety_gateway().preapprove("write_file");
         registry
     }
 
@@ -485,7 +484,6 @@ mod tests {
             None,
             None,
             0,
-            false,
             true,
         )
         .await?;
@@ -535,7 +533,6 @@ mod tests {
             None,
             None,
             0,
-            false,
             true,
         )
         .await?;
@@ -586,7 +583,6 @@ mod tests {
             None,
             None,
             0,
-            false,
             true,
         )
         .await?;
@@ -640,7 +636,6 @@ mod tests {
             None,
             None,
             0,
-            false,
             true,
         )
         .await?;

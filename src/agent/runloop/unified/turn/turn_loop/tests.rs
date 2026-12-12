@@ -1268,6 +1268,17 @@ async fn successful_tool_round_resets_consecutive_text_response_cap() {
 
     let requests = Arc::new(AtomicUsize::new(0));
     let mut backing = TestTurnProcessingBacking::new(4).await;
+    backing
+        .turn_loop_context()
+        .tool_registry
+        .set_tool_policy(tool_names::APPLY_PATCH, diapason_core::tool_policy::ToolPolicy::Allow)
+        .await
+        .expect("allow fixture patch");
+    backing
+        .turn_loop_context()
+        .tool_registry
+        .safety_gateway()
+        .preapprove(tool_names::APPLY_PATCH);
     backing.set_provider(Box::new(CommentaryWithToolProgressProvider { requests: requests.clone() }));
 
     let mut history = vec![uni::Message::user(
@@ -1611,15 +1622,29 @@ async fn blocked_anti_blind_recovery_publishes_one_actionable_handoff() {
     let requests = Arc::new(AtomicUsize::new(0));
     let steps = Arc::new(Mutex::new(Vec::new()));
     let mut backing = TestTurnProcessingBacking::new(16).await;
+    backing
+        .turn_loop_context()
+        .tool_registry
+        .safety_gateway()
+        .preapprove(tool_names::APPLY_PATCH);
+    backing
+        .turn_loop_context()
+        .tool_registry
+        .safety_gateway()
+        .preapprove(tool_names::EXEC_COMMAND);
     let harness_path = backing.enable_harness_emitter();
     backing.set_provider(Box::new(VerificationRecoveryProvider { requests: requests.clone(), steps: steps.clone() }));
 
     let mut history = vec![uni::Message::user("apply the change and verify it".to_string())];
     let turn_context = backing.turn_loop_context();
+    // All eight scripted calls may arrive in one second. Exercise verification, not throttling.
+    turn_context.tool_registry.safety_gateway().set_rate_limits(8, None);
+    turn_context.tool_registry.allow_all_tools().await.expect("allow fixture tools");
     turn_context.harness_state.set_approved_plan_execution(true);
     let outcome = run_turn_loop(&mut history, turn_context)
         .await
         .expect("anti-blind recovery should return a blocked outcome");
+    assert!(backing.workspace_path().join("anti-blind-sequence-final.txt").is_file());
 
     assert!(
         matches!(

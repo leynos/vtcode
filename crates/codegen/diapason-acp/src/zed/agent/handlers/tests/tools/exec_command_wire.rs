@@ -154,7 +154,7 @@ fn tool_update_text(update: &agent_client_protocol::schema::v1::ToolCallUpdate) 
         .join("\n")
 }
 
-fn assert_session_routing(result: &ExecCommandWireResult) {
+fn assert_session_routing(result: &ExecCommandWireResult, expect_in_progress: bool) {
     assert!(
         !result.notifications.is_empty(),
         "the ACP client should receive session notifications for the model tool call"
@@ -166,13 +166,14 @@ fn assert_session_routing(result: &ExecCommandWireResult) {
             .all(|notification| notification.session_id == result.session_id),
         "every ACP update must be routed to the client-created session"
     );
-    assert!(
+    assert_eq!(
         result.notifications.iter().any(|notification| matches!(
             &notification.update,
             acp::SessionUpdate::ToolCallUpdate(update)
                 if update.fields.status == Some(acp::ToolCallStatus::InProgress)
         )),
-        "the authorized tool call should enter the ACP in-progress state"
+        expect_in_progress,
+        "only admitted commands should enter the ACP in-progress state"
     );
     assert_eq!(result.provider_calls, 2, "the tool result must return to the provider");
     assert!(
@@ -196,7 +197,7 @@ async fn model_exec_command_multiline_heredoc_flows_through_acp_without_justific
     let _test_lock = PROMPT_PROVIDER_TEST_LOCK.lock().await;
     let result = run_exec_command_wire_case(serde_json::json!({ "cmd": MULTILINE_HEREDOC_COMMAND })).await;
 
-    assert_session_routing(&result);
+    assert_session_routing(&result, true);
     let update = tool_update_for(&result.notifications);
     assert_eq!(update.fields.status, Some(acp::ToolCallStatus::Completed));
     let output = tool_update_text(update);
@@ -220,7 +221,7 @@ async fn model_exec_command_multiline_heredoc_flows_through_acp_with_justificati
     }))
     .await;
 
-    assert_session_routing(&result);
+    assert_session_routing(&result, true);
     let update = tool_update_for(&result.notifications);
     assert_eq!(update.fields.status, Some(acp::ToolCallStatus::Completed));
     let output = tool_update_text(update);
@@ -243,7 +244,8 @@ async fn model_exec_command_empty_arguments_return_missing_command_failure_over_
     let _test_lock = PROMPT_PROVIDER_TEST_LOCK.lock().await;
     let result = run_exec_command_wire_case(serde_json::json!({})).await;
 
-    assert_session_routing(&result);
+    // Empty arguments fail while binding approval, before any dispatch.
+    assert_session_routing(&result, false);
     let update = tool_update_for(&result.notifications);
     assert_eq!(update.fields.status, Some(acp::ToolCallStatus::Failed));
     assert!(tool_update_text(update).contains("Missing required argument: command"));

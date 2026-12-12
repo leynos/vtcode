@@ -58,7 +58,7 @@ pub(super) enum DispatchMode {
     /// Direct model-originated entry (e.g. `execute_public_tool_ref`,
     /// integration tests). Rejects anything not in the public route table.
     ModelPublic,
-    /// Harness entry (via `admit_public_tool_call`). Falls back to the internal
+    /// Harness entry (via the harness preflight or raw request route). Falls back to the internal
     /// builtin registration for the harness-dispatchable allowlist when the
     /// public route lookup misses.
     Harness,

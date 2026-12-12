@@ -1302,6 +1302,7 @@ async fn skill_executor_allows_tool_only_response_before_final_content() {
         .await
         .expect("register tool");
     registry.allow_all_tools().await.expect("allow tools");
+    registry.safety_gateway().preapprove(tool_name);
     let provider = ToolOnlyThenFinalizeProvider { tool_name, calls: Mutex::new(0) };
 
     let result = execute_skill_with_sub_llm(
@@ -1346,6 +1347,7 @@ async fn skill_executor_continues_after_stop_response_with_tool_calls() {
         .await
         .expect("register tool");
     registry.allow_all_tools().await.expect("allow tools");
+    registry.safety_gateway().preapprove(tool_name);
     let provider = StopWithToolCallsThenFinalizeProvider { tool_name, calls: Mutex::new(0) };
 
     let result = execute_skill_with_sub_llm(
@@ -1468,6 +1470,7 @@ async fn skill_executor_skips_repeated_tool_call_and_finalizes() {
         .await
         .expect("register tool");
     registry.allow_all_tools().await.expect("allow tools");
+    registry.safety_gateway().preapprove(tool_name);
     let provider = RepeatToolThenFinalizeProvider { tool_name, calls: Mutex::new(0) };
 
     let result = execute_skill_with_sub_llm(
@@ -1501,6 +1504,8 @@ async fn skill_executor_forces_final_synthesis_after_max_iterations() {
         Skill::new(manifest, PathBuf::from("/tmp"), "# Test Instructions".to_string()).expect("failed to create skill");
     let workspace = tempdir().expect("temp workspace");
     let mut registry = ToolRegistry::new(workspace.path().to_path_buf()).await;
+    // Exercise the iteration cap even when every mock call fits in a single burst.
+    registry.safety_gateway().set_rate_limits(MAX_SKILL_LLM_ITERATIONS, None);
     let tool_calls = Arc::new(Mutex::new(0usize));
     let mut available_tools = Vec::with_capacity(MAX_SKILL_LLM_ITERATIONS);
     let mut tool_names = Vec::with_capacity(MAX_SKILL_LLM_ITERATIONS);
@@ -1520,6 +1525,7 @@ async fn skill_executor_forces_final_synthesis_after_max_iterations() {
             format!("Iteration tool {index}"),
             json!({"type": "object"}),
         ));
+        registry.safety_gateway().preapprove(&tool_name);
         tool_names.push(tool_name);
     }
 

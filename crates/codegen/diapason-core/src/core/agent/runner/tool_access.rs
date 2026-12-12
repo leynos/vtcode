@@ -72,8 +72,8 @@ fn wall_clock_timeout_error(tool_name: &str, wall_clock_secs: u64) -> ToolExecut
         format!("tool execution exceeded the harness wall-clock budget of {wall_clock_secs}s"),
     )
     .with_surface("agent_runner");
-    // The deadline wraps dispatch. A mutating executor may already have
-    // changed external state, so outer recovery must not replay the call.
+    // The deadline wraps admission and dispatch. Once it expires, the runner
+    // cannot prove whether a mutating tool already caused external effects.
     error.dispatch_effect = DispatchEffect::UnknownAfterDispatch;
     error.partial_state_possible = true;
     error.retryable = false;
@@ -278,15 +278,14 @@ impl AgentRunner {
             info!(target = "policy", agent = ?self.agent_type, tool = resolved_tool_name, cmd = %cmd_text, "shell_policy_checked");
         }
 
-        let mut policy = ExecutionPolicySnapshot::default()
-            .with_prevalidated(prepared.already_preflighted)
-            .with_max_retries(self.config().agent.harness.max_tool_retries as usize);
+        let mut policy =
+            ExecutionPolicySnapshot::default().with_max_retries(self.config().agent.harness.max_tool_retries as usize);
         policy.retry_jitter = 0.15;
 
         // Enforce the harness tool wall-clock budget per call. This is the
         // single chokepoint for both parallel and sequential batch paths. On
-        // elapsed, preserve uncertain dispatch effects so recovery cannot
-        // replay a potentially mutating call.
+        // elapsed, preserve uncertain dispatch effects so outer recovery does
+        // not replay a potentially mutating call.
         // `0` disables the bound and preserves the previous unbounded behaviour.
         let wall_clock_secs = self.config().agent.harness.max_tool_wall_clock_secs;
         let outcome = if wall_clock_secs > 0 {
@@ -353,12 +352,13 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn mutating_runner_timeout_keeps_uncertain_effects_without_replay() {
-        let error = wall_clock_timeout_error("apply_patch", 1);
+    fn outer_deadline_timeout_preserves_uncertain_effect_without_retry() {
+        let error = wall_clock_timeout_error("apply_patch", 7);
         assert_eq!(error.error_type, ToolErrorType::Timeout);
         assert_eq!(error.dispatch_effect, DispatchEffect::UnknownAfterDispatch);
         assert!(error.partial_state_possible);
-        assert!(!error.retryable, "an uncertain mutation must not be replayed automatically");
+        assert!(!error.retryable);
+        assert!(error.message.contains("7s"));
     }
 
     #[test]

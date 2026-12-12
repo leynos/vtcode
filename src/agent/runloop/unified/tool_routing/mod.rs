@@ -392,35 +392,85 @@ async fn apply_permission_hook_updates(
     messages
 }
 
+pub(super) static APPROVAL_PORT: std::sync::LazyLock<diapason_core::tools::registry::ApprovalPort> =
+    std::sync::LazyLock::new(Default::default);
+
+/// The exact invocation entering the existing permission handoff.
+#[derive(Clone, Copy)]
+struct ApprovalInput<'a> {
+    name: &'a str,
+    args: Option<&'a Value>,
+    pending: Option<&'a diapason_core::tools::registry::PendingApproval>,
+}
+
+impl ApprovalInput<'_> {
+    async fn bind(self, registry: &ToolRegistry, updated_args: Option<&Value>) -> bool {
+        // Legacy internal dispatchers are policy classifications, not registry
+        // invocations. Their permission flow still runs, but no approval can be
+        // minted for a model-hidden name that the registry cannot dispatch.
+        if is_internal_permission_name(self.name) {
+            return true;
+        }
+        let (Some(args), Some(pending)) = (updated_args.or(self.args), self.pending) else {
+            tracing::warn!(tool = %self.name, "Invocation-bound tool preapproval is missing arguments or call ID");
+            return false;
+        };
+        if let Err(error) = APPROVAL_PORT.approve(registry, pending, args).await {
+            tracing::warn!(%error, "Invocation-bound tool preapproval failed");
+            return false;
+        }
+        true
+    }
+}
+
+fn is_internal_permission_name(name: &str) -> bool {
+    matches!(name, tools::UNIFIED_SEARCH | tools::UNIFIED_EXEC | tools::UNIFIED_FILE)
+}
+
+fn reusable_cached_approval(cache: &mut ToolPermissionCache, key: &str) -> bool {
+    matches!(cache.get_permission(key), Some(PermissionGrant::Session | PermissionGrant::Permanent))
+}
+
+async fn cache_reusable_approval(cache: &Arc<RwLock<ToolPermissionCache>>, keys: &[&str], grant: PermissionGrant) {
+    if !matches!(grant, PermissionGrant::Session | PermissionGrant::Permanent) {
+        return;
+    }
+    let mut permission_cache = cache.write().await;
+    for key in keys {
+        permission_cache.cache_grant((*key).to_string(), grant);
+    }
+}
+
 async fn approve_tool_permission(
     tool_registry: &ToolRegistry,
-    tool_name: &str,
+    approval: ApprovalInput<'_>,
     cache_keys: &[&str],
     tool_permission_cache: Option<&Arc<RwLock<ToolPermissionCache>>>,
     grant: Option<PermissionGrant>,
     updated_args: Option<Value>,
 ) -> ToolPermissionFlow {
-    tool_registry.mark_tool_preapproved(tool_name).await;
+    if !approval.bind(tool_registry, updated_args.as_ref()).await {
+        return ToolPermissionFlow::Denied;
+    }
 
     if let (Some(grant), Some(cache)) = (grant, tool_permission_cache) {
-        let mut permission_cache = cache.write().await;
-        for cache_key in cache_keys {
-            permission_cache.cache_grant((*cache_key).to_string(), grant);
-        }
+        cache_reusable_approval(cache, cache_keys, grant).await;
     }
 
     ToolPermissionFlow::Approved { updated_args }
 }
 
 /// Lightweight approval helper for paths that don't need cache updates.
-/// Centralizes `mark_tool_preapproved` + `Approved` return to prevent
+/// Centralizes invocation-bound preapproval and `Approved` return to prevent
 /// the bug where a path returns `Approved` without preapproving.
 async fn approve_tool_permission_no_cache(
     tool_registry: &ToolRegistry,
-    tool_name: &str,
+    approval: ApprovalInput<'_>,
     updated_args: Option<Value>,
 ) -> ToolPermissionFlow {
-    tool_registry.mark_tool_preapproved(tool_name).await;
+    if !approval.bind(tool_registry, updated_args.as_ref()).await {
+        return ToolPermissionFlow::Denied;
+    }
     ToolPermissionFlow::Approved { updated_args }
 }
 
@@ -476,15 +526,16 @@ fn policy_evaluation_name<'a>(tool_name: &'a str, tool_args: Option<&Value>) -> 
 
 async fn reuse_saved_approval(
     tool_registry: &ToolRegistry,
-    tool_name: &str,
+    approval: ApprovalInput<'_>,
     normalized_tool_name: &str,
-    tool_args: Option<&Value>,
     cache_key: &str,
     tool_permission_cache: Option<&Arc<RwLock<ToolPermissionCache>>>,
     approval_learning_target: &shell_approval::ApprovalLearningTarget,
     exact_shell_approval_target: Option<&shell_approval::ApprovalLearningTarget>,
     hook_rewritten_args: Option<Value>,
 ) -> Option<ToolPermissionFlow> {
+    let tool_name = approval.name;
+    let tool_args = approval.args;
     if let Some(approval_key) = persisted_segment_approval_hit_key(tool_registry, normalized_tool_name, tool_args).await
     {
         tracing::debug!(
@@ -494,7 +545,7 @@ async fn reuse_saved_approval(
         return Some(
             approve_tool_permission(
                 tool_registry,
-                tool_name,
+                approval,
                 &[cache_key],
                 tool_permission_cache,
                 Some(PermissionGrant::Permanent),
@@ -514,7 +565,7 @@ async fn reuse_saved_approval(
         return Some(
             approve_tool_permission(
                 tool_registry,
-                tool_name,
+                approval,
                 &[cache_key],
                 tool_permission_cache,
                 Some(PermissionGrant::Permanent),
@@ -526,13 +577,13 @@ async fn reuse_saved_approval(
 
     let cache = tool_permission_cache?;
 
-    let permission_cache = cache.read().await;
+    let mut permission_cache = cache.write().await;
     if session_approval_cache_keys(tool_name, cache_key, approval_learning_target, exact_shell_approval_target)
-        .any(|key| permission_cache.can_use_cached(key))
+        .any(|key| reusable_cached_approval(&mut permission_cache, key))
     {
         tracing::debug!("Using cached ACP permission for tool invocation: {}", cache_key);
         drop(permission_cache);
-        return Some(approve_tool_permission_no_cache(tool_registry, tool_name, hook_rewritten_args).await);
+        return Some(approve_tool_permission_no_cache(tool_registry, approval, hook_rewritten_args).await);
     }
 
     None
@@ -544,9 +595,8 @@ async fn reuse_saved_approval(
 )]
 async fn finalize_permission_decision(
     tool_registry: &ToolRegistry,
-    tool_name: &str,
+    approval: ApprovalInput<'_>,
     normalized_tool_name: &str,
-    tool_args: Option<&Value>,
     cache_key: &str,
     tool_permission_cache: Option<&Arc<RwLock<ToolPermissionCache>>>,
     approval_recorder: Option<&diapason_core::tools::ApprovalRecorder>,
@@ -556,13 +606,11 @@ async fn finalize_permission_decision(
     decision: HitlDecision,
     updated_args: Option<Value>,
 ) -> Result<ToolPermissionFlow> {
+    let tool_name = approval.name;
+    let tool_args = approval.args;
     match decision {
         HitlDecision::Approved | HitlDecision::ApprovedSession => {
-            let grant = if decision == HitlDecision::Approved {
-                PermissionGrant::Once
-            } else {
-                PermissionGrant::Session
-            };
+            let grant = (decision == HitlDecision::ApprovedSession).then_some(PermissionGrant::Session);
 
             if let Some(recorder) = approval_recorder {
                 record_approval_blocking(recorder, approval_learning_target, true).await;
@@ -570,7 +618,7 @@ async fn finalize_permission_decision(
 
             Ok(approve_tool_permission(
                 tool_registry,
-                tool_name,
+                approval,
                 &session_approval_cache_keys(
                     tool_name,
                     cache_key,
@@ -579,7 +627,7 @@ async fn finalize_permission_decision(
                 )
                 .collect::<Vec<_>>(),
                 tool_permission_cache,
-                Some(grant),
+                grant,
                 updated_args,
             )
             .await)
@@ -651,7 +699,7 @@ async fn finalize_permission_decision(
 
             Ok(approve_tool_permission(
                 tool_registry,
-                tool_name,
+                approval,
                 &session_approval_cache_keys(
                     tool_name,
                     cache_key,
@@ -739,14 +787,15 @@ fn headless_auto_permission_fallback_reason(
 async fn resolve_auto_permission(
     renderer: &mut AnsiRenderer,
     tool_registry: &ToolRegistry,
-    tool_name: &str,
-    tool_args: Option<&Value>,
+    approval: ApprovalInput<'_>,
     permission_request: &PermissionRequest,
     permissions: &PermissionsConfig,
     auto_permission_runtime: Option<AutoPermissionRuntimeContext<'_>>,
     session_stats: Option<&mut SessionStats>,
     allow_prompt_fallback: bool,
 ) -> Result<AutoPermissionPermissionOutcome> {
+    let tool_name = approval.name;
+    let tool_args = approval.args;
     let Some(stats) = session_stats else {
         tracing::warn!(tool = %tool_name, "auto permission review reviewer missing session stats");
         if !allow_prompt_fallback {
@@ -791,7 +840,9 @@ async fn resolve_auto_permission(
     .await
     {
         Ok(AutoPermissionReviewDecision::Allow { stage }) => {
-            tool_registry.mark_tool_preapproved(tool_name).await;
+            if !approval.bind(tool_registry, None).await {
+                return Ok(AutoPermissionPermissionOutcome::Block);
+            }
             stats.record_auto_permission_allow();
             tracing::trace!(tool = %tool_name, stage, "auto permission review approved tool");
             Ok(AutoPermissionPermissionOutcome::Allow)
@@ -931,7 +982,7 @@ pub(crate) fn ensure_tool_permission<'a, S: UiSession + ?Sized>(
     tool_name: &'a str,
     tool_args: Option<&'a Value>,
 ) -> impl Future<Output = Result<ToolPermissionFlow>> + 'a {
-    ensure_tool_permission_with_call_id(ctx, tool_name, tool_args, None, None)
+    ensure_tool_permission_with_call_id(ctx, tool_name, tool_args, Some("test-permission-call"), None)
 }
 
 #[cfg(test)]
@@ -1064,6 +1115,18 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
         (None, original) => original.cloned(),
     };
     let tool_args: Option<&Value> = effective_args.as_ref();
+    let inline_wizard = tool_name == tools::REQUEST_USER_INPUT && renderer.supports_inline_ui();
+    let pending = match (tool_args, tool_call_id) {
+        (Some(args), Some(id)) if !is_internal_permission_name(tool_name) && !inline_wizard => {
+            Some(tool_registry.begin_approval(tool_name, args, id).await?)
+        }
+        _ => None,
+    };
+    let approval = ApprovalInput {
+        name: tool_name,
+        args: tool_args,
+        pending: pending.as_ref(),
+    };
 
     let cache_key = cache_key(tool_name, tool_args);
 
@@ -1143,11 +1206,14 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
     // classified as an ordinary `Other` request and stopped by a second
     // generic permission prompt. Explicit policy/permission denies and the
     // full-auto allowlist have already been enforced above.
-    if normalized_tool_name == tools::REQUEST_USER_INPUT
+    if tool_name == tools::REQUEST_USER_INPUT
+        && normalized_tool_name == tools::REQUEST_USER_INPUT
         && renderer.supports_inline_ui()
         && policy_decision == ToolPermissionDecision::Allow
     {
-        return Ok(approve_tool_permission_no_cache(tool_registry, tool_name, hook_rewritten_args).await);
+        // The inline wizard handles this exact name without registry dispatch.
+        // Do not mint an unused registry approval for a UI interaction.
+        return Ok(ToolPermissionFlow::Approved { updated_args: hook_rewritten_args });
     }
 
     let effective_permission_decision =
@@ -1192,14 +1258,14 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
         persistent_approval_target(&normalized_tool_name, tool_args, &display_labels.learning_label);
 
     let cached_command_approval = if let Some(cache) = tool_permission_cache {
-        let permission_cache = cache.read().await;
+        let mut permission_cache = cache.write().await;
         session_approval_cache_keys(
             tool_name,
             &cache_key,
             &approval_learning_target,
             exact_shell_approval_target.as_ref(),
         )
-        .any(|key| permission_cache.can_use_cached(key))
+        .any(|key| reusable_cached_approval(&mut permission_cache, key))
     } else {
         false
     };
@@ -1229,9 +1295,8 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
     if can_reuse_saved_approval
         && let Some(flow) = reuse_saved_approval(
             tool_registry,
-            tool_name,
+            approval,
             &normalized_tool_name,
-            tool_args,
             &cache_key,
             tool_permission_cache,
             &approval_learning_target,
@@ -1247,7 +1312,7 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
     // exact command, skip the popup even when reuse_saved_approval returned
     // None (e.g. the persisted approval store doesn't have it yet).
     if cached_command_approval && !safety_requires_prompt {
-        return Ok(approve_tool_permission_no_cache(tool_registry, tool_name, hook_rewritten_args).await);
+        return Ok(approve_tool_permission_no_cache(tool_registry, approval, hook_rewritten_args).await);
     }
 
     if should_allow_without_prompt(
@@ -1257,7 +1322,7 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
         requires_rule_prompt,
         requires_sandbox_prompt,
     ) {
-        return Ok(approve_tool_permission_no_cache(tool_registry, tool_name, hook_rewritten_args).await);
+        return Ok(approve_tool_permission_no_cache(tool_registry, approval, hook_rewritten_args).await);
     }
 
     if policy_decision == ToolPermissionDecision::Allow
@@ -1266,7 +1331,7 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
         && !auto_permission_classifier_review
         && !full_auto_allowlist_active
     {
-        return Ok(approve_tool_permission_no_cache(tool_registry, tool_name, hook_rewritten_args).await);
+        return Ok(approve_tool_permission_no_cache(tool_registry, approval, hook_rewritten_args).await);
     }
 
     let mut requires_auto_fallback_prompt = false;
@@ -1274,13 +1339,13 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
     // auto-permission classifier must not override that decision — the
     // gateway's risk/destructive assessment is the authoritative signal.
     if auto_permission_classifier_review && !safety_requires_prompt {
+        let auto_approval = ApprovalInput { name: &normalized_tool_name, ..approval };
         let outcome = if let Some(state) = permissions_state {
             let guard = state.read().await;
             resolve_auto_permission(
                 renderer,
                 tool_registry,
-                &normalized_tool_name,
-                tool_args,
+                auto_approval,
                 &permission_request,
                 &guard,
                 auto_permission_runtime,
@@ -1293,8 +1358,7 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
             resolve_auto_permission(
                 renderer,
                 tool_registry,
-                &normalized_tool_name,
-                tool_args,
+                auto_approval,
                 &permission_request,
                 permissions_config.unwrap_or(&default_permissions),
                 auto_permission_runtime,
@@ -1322,7 +1386,7 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
     // flags destructive/risky tool calls that require explicit human review
     // regardless of the skip_confirmations setting.
     if skip_confirmations && !full_auto_allowlist_active && !safety_requires_prompt {
-        return Ok(approve_tool_permission_no_cache(tool_registry, tool_name, hook_rewritten_args).await);
+        return Ok(approve_tool_permission_no_cache(tool_registry, approval, hook_rewritten_args).await);
     }
 
     let should_prompt = requires_rule_prompt
@@ -1330,7 +1394,7 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
         || requires_auto_fallback_prompt
         || (policy_decision == ToolPermissionDecision::Prompt && !auto_permission_classifier_review);
     if !should_prompt {
-        return Ok(approve_tool_permission_no_cache(tool_registry, tool_name, hook_rewritten_args).await);
+        return Ok(approve_tool_permission_no_cache(tool_registry, approval, hook_rewritten_args).await);
     }
 
     if approval_policy_rejects_prompt(
@@ -1389,9 +1453,8 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
 
                     return finalize_permission_decision(
                         tool_registry,
-                        tool_name,
+                        approval,
                         &normalized_tool_name,
-                        tool_args,
                         &cache_key,
                         tool_permission_cache,
                         approval_recorder,
@@ -1473,9 +1536,8 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
     );
     finalize_permission_decision(
         tool_registry,
-        tool_name,
+        approval,
         &normalized_tool_name,
-        tool_args,
         &cache_key,
         tool_permission_cache,
         approval_recorder,

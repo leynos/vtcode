@@ -10,6 +10,7 @@ async fn identical_no_op_patch_escalates_across_registry_clones_without_writing(
     fs::write(&path, "same\n")?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove(tools::APPLY_PATCH);
     let breaker = Arc::new(crate::tools::circuit_breaker::CircuitBreaker::new(Default::default()));
     registry.set_shared_circuit_breaker(Arc::clone(&breaker));
     let patch = "*** Begin Patch\n*** Update File: same.txt\n@@\n-same\n+same\n*** End Patch\n";
@@ -87,6 +88,7 @@ async fn repeated_updates_to_one_path_apply_in_order_instead_of_reporting_a_no_o
     fs::write(&path, "alpha\nbeta\n")?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove(tools::APPLY_PATCH);
     // Both operations target the same file. Planning every operation against the
     // pre-patch snapshot made the planned final state equal the original, so the
     // guard reported a no-op and the productive first update never ran.
@@ -119,6 +121,7 @@ async fn reordered_independent_no_op_updates_escalate_the_ladder() -> Result<()>
     fs::write(temp_dir.path().join("b.txt"), "beta\n")?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove(tools::APPLY_PATCH);
     let forward = concat!(
         "*** Begin Patch\n",
         "*** Update File: a.txt\n",
@@ -180,6 +183,7 @@ async fn apply_patch_hash_rejects_malformed_and_invalid_scopes() -> Result<()> {
     fs::write(temp_dir.path().join("two.txt"), "two\n")?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove(tools::APPLY_PATCH);
     let valid = format!("sha256:{}", "0".repeat(64));
     let cases = [
         (

@@ -117,8 +117,8 @@ async fn test_run_tool_call_respects_max_tool_calls_budget() {
 
     let call = diapason_core::llm::provider::ToolCall::function(
         "call_budget".to_string(),
-        "read_file".to_string(),
-        "{}".to_string(),
+        tools::EXEC_COMMAND.to_string(),
+        json!({"cmd": "printf budget"}).to_string(),
     );
     let ctrl_c_state = Arc::new(CtrlCState::new());
     let ctrl_c_notify = Arc::new(Notify::new());
@@ -148,7 +148,7 @@ async fn test_run_tool_call_hook_deny_blocks_before_safety() {
     let hooks_config = HooksConfig {
         lifecycle: LifecycleHooksConfig {
             pre_tool_use: vec![HookGroupConfig {
-                matcher: Some("read_file".into()),
+                matcher: Some("exec_command".into()),
                 hooks: vec![HookCommandConfig {
                     kind: Default::default(),
                     // stderr text turns exit 2 into an explicit deny decision.
@@ -204,8 +204,8 @@ async fn test_run_tool_call_hook_deny_blocks_before_safety() {
 
     let call = diapason_core::llm::provider::ToolCall::function(
         "call_deny".to_string(),
-        tools::READ_FILE.to_string(),
-        json!({"path": "README.md"}).to_string(),
+        tools::EXEC_COMMAND.to_string(),
+        json!({"cmd": "cat README.md"}).to_string(),
     );
     let ctrl_c_state = Arc::new(CtrlCState::new());
     let ctrl_c_notify = Arc::new(Notify::new());
@@ -230,19 +230,19 @@ async fn test_run_tool_call_hook_rewrite_runs_hooks_exactly_once() {
     use diapason_core::hooks::LifecycleHookEngine;
 
     let mut test_ctx = TestContext::new().await;
-    // The hook rewrites the path argument and fails closed (exit 2) if it is
+    // The hook rewrites the public command argument and fails closed (exit 2) if it is
     // invoked a second time for the same call. A regression that re-runs the
     // hook phase after forwarding would therefore deny the call instead of
     // executing the rewritten arguments.
     let hook_invocations = test_ctx.workspace.join("rewrite-hook-invocations");
     let hook_script = format!(
-        "f=\"{}\"; cat >/dev/null; [ -f \"$f\" ] && exit 2; touch \"$f\"; printf '%s' '{{\"hookSpecificOutput\":{{\"hookEventName\":\"PreToolUse\",\"updatedInput\":{{\"path\":\"HOOK_REWROTE.md\"}}}}}}'",
+        "f=\"{}\"; cat >/dev/null; [ -f \"$f\" ] && exit 2; touch \"$f\"; printf '%s' '{{\"hookSpecificOutput\":{{\"hookEventName\":\"PreToolUse\",\"updatedInput\":{{\"cmd\":\"cat HOOK_REWROTE.md\"}}}}}}'",
         hook_invocations.display()
     );
     let hooks_config = HooksConfig {
         lifecycle: LifecycleHooksConfig {
             pre_tool_use: vec![HookGroupConfig {
-                matcher: Some("read_file".into()),
+                matcher: Some("exec_command".into()),
                 hooks: vec![HookCommandConfig {
                     kind: Default::default(),
                     command: hook_script,
@@ -297,8 +297,8 @@ async fn test_run_tool_call_hook_rewrite_runs_hooks_exactly_once() {
 
     let call = diapason_core::llm::provider::ToolCall::function(
         "call_rewrite".to_string(),
-        tools::READ_FILE.to_string(),
-        json!({"path": "README.md"}).to_string(),
+        tools::EXEC_COMMAND.to_string(),
+        json!({"cmd": "cat README.md"}).to_string(),
     );
     let ctrl_c_state = Arc::new(CtrlCState::new());
     let ctrl_c_notify = Arc::new(Notify::new());
@@ -364,8 +364,8 @@ async fn test_run_tool_call_allows_unlimited_budget_when_disabled() {
 
     let call = diapason_core::llm::provider::ToolCall::function(
         "call_unlimited".to_string(),
-        "read_file".to_string(),
-        "{}".to_string(),
+        tools::EXEC_COMMAND.to_string(),
+        json!({"cmd": "printf unlimited"}).to_string(),
     );
     let ctrl_c_state = Arc::new(CtrlCState::new());
     let ctrl_c_notify = Arc::new(Notify::new());
@@ -426,14 +426,12 @@ async fn test_run_tool_call_forwards_runtime_agent_permissions_to_routing() {
     };
 
     let args = serde_json::to_string(&json!({
-        "action": "write",
-        "path": "notes.md",
-        "content": "hello"
+        "input": "*** Begin Patch\n*** Add File: notes.md\n+hello\n*** End Patch\n"
     }))
-    .expect("serialize file_operation args");
+    .expect("serialize apply_patch args");
     let call = diapason_core::llm::provider::ToolCall::function(
         "call_active_agent_deny".to_string(),
-        tools::WRITE_FILE.to_string(),
+        tools::APPLY_PATCH.to_string(),
         args,
     );
     let ctrl_c_state = Arc::new(CtrlCState::new());
@@ -615,6 +613,10 @@ async fn test_run_tool_call_non_prevalidated_allows_task_tracker_in_planning_wor
     registry.planning_workflow_state().enable();
     plan_session.enter(diapason_core::core::interfaces::session::PlanningEntrySource::UserRequest);
 
+    registry
+        .set_tool_policy(tools::TASK_TRACKER, diapason_core::tool_policy::ToolPolicy::Allow)
+        .await
+        .expect("allow task tracker");
     let plans_dir = test_ctx.workspace.join(diapason_commons::workspace_dir_name()).join("plans");
     std::fs::create_dir_all(&plans_dir).expect("create plans dir");
     let plan_file = plans_dir.join("tracker-test-task-tracker-non-prevalidated.md");
@@ -703,8 +705,18 @@ async fn test_run_tool_call_invalid_preflight_does_not_consume_budget() {
 
     let call = diapason_core::llm::provider::ToolCall::function(
         "call_invalid_preflight".to_string(),
-        tools::READ_FILE.to_string(),
-        r#"{"path":"/var/db/shadow"}"#.to_string(),
+        tools::EXEC_COMMAND.to_string(),
+        r#"{"unexpected":"missing cmd"}"#.to_string(),
+    );
+    // The hidden file helper remains unavailable to model-originated calls.
+    let hidden = ctx
+        .tool_registry
+        .admit_public_tool_call(tools::READ_FILE, &json!({"path": "/var/db/shadow"}));
+    assert!(
+        hidden
+            .expect_err("read_file is model-hidden")
+            .to_string()
+            .contains("Unknown tool")
     );
     let ctrl_c_state = Arc::new(CtrlCState::new());
     let ctrl_c_notify = Arc::new(Notify::new());
@@ -1175,7 +1187,7 @@ async fn test_run_tool_call_reuses_streamed_invocation_item_without_duplicate_st
     let permission_cache_arc = Arc::new(tokio::sync::RwLock::new(ToolPermissionCache::new()));
     {
         let mut cache = permission_cache_arc.write().await;
-        cache.cache_grant(tools::READ_FILE.to_string(), PermissionGrant::Permanent);
+        cache.cache_grant(tools::EXEC_COMMAND.to_string(), PermissionGrant::Permanent);
     }
 
     let result_cache = Arc::new(tokio::sync::RwLock::new(ToolResultCache::new(10)));
@@ -1201,8 +1213,8 @@ async fn test_run_tool_call_reuses_streamed_invocation_item_without_duplicate_st
     emitter
         .emit(crate::agent::runloop::unified::inline_events::harness::tool_started_event(
             streamed_item_id.clone(),
-            tools::READ_FILE,
-            Some(&json!({"path":"note.txt"})),
+            tools::EXEC_COMMAND,
+            Some(&json!({"cmd":"cat note.txt"})),
             Some(tool_call_id.as_str()),
         ))
         .expect("emit tool started");
@@ -1229,8 +1241,8 @@ async fn test_run_tool_call_reuses_streamed_invocation_item_without_duplicate_st
 
     let call = diapason_core::llm::provider::ToolCall::function(
         tool_call_id.clone(),
-        tools::READ_FILE.to_string(),
-        r#"{"path":"note.txt"}"#.to_string(),
+        tools::EXEC_COMMAND.to_string(),
+        r#"{"cmd":"cat note.txt"}"#.to_string(),
     );
     let ctrl_c_state = Arc::new(CtrlCState::new());
     let ctrl_c_notify = Arc::new(Notify::new());
@@ -1281,6 +1293,7 @@ async fn test_prevalidated_runloop_execution_consumes_safety_budget_once() {
     let read_path = test_ctx.workspace.join("budget.txt");
     std::fs::write(&read_path, "hello").expect("write fixture");
 
+    let safety = diapason_core::tools::SafetyContext::new(registry.harness_context_snapshot().session_id);
     let gateway = registry.safety_gateway();
     gateway.set_limits(2, 10);
     gateway.start_turn();
@@ -1321,16 +1334,17 @@ async fn test_prevalidated_runloop_execution_consumes_safety_budget_once() {
     let ctrl_c_notify = Arc::new(Notify::new());
 
     for index in 0..2 {
-        let args = json!({ "path": read_path });
+        let args = json!({ "cmd": format!("cat {}", read_path.display()) });
 
+        let call_id = format!("call_budget_{index}");
         // The runloop handlers safety-admit each call BEFORE the pipeline.
+        let id = diapason_core::tools::ToolInvocationId::from_call_id(&call_id);
+        let prepared = ctx
+            .tool_registry
+            .admit_public_tool_call(tools::EXEC_COMMAND, &args)
+            .expect("prepare command");
         let admission = gateway
-            .check_and_record_with_id(
-                &diapason_core::tools::SafetyContext::new("runloop-safety-validator"),
-                tools::READ_FILE,
-                &args,
-                Some(diapason_core::tools::ToolInvocationId::new()),
-            )
+            .check_and_record_with_id(&safety, prepared.canonical_name(), prepared.effective_args(), Some(id))
             .await;
         assert!(
             matches!(admission.decision, diapason_core::tools::SafetyDecision::Allow),
@@ -1339,8 +1353,8 @@ async fn test_prevalidated_runloop_execution_consumes_safety_budget_once() {
         );
 
         let call = diapason_core::llm::provider::ToolCall::function(
-            format!("call_budget_{index}"),
-            tools::READ_FILE.to_string(),
+            call_id,
+            tools::EXEC_COMMAND.to_string(),
             serde_json::to_string(&args).expect("serialize args"),
         );
         let outcome = run_tool_call(&mut ctx, &call, &ctrl_c_state, &ctrl_c_notify, None, None, true, None, 0, true)

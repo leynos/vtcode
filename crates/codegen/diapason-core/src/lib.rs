@@ -444,6 +444,7 @@ mod tests {
         let workspace = temp_dir.path().to_path_buf();
         let registry = ToolRegistry::new(workspace.clone()).await;
         registry.initialize_async().await.expect("Failed to init registry");
+        registry.safety_gateway().preapprove("run_pty_cmd");
 
         // Test a simple PTY command
         let args = serde_json::json!({
@@ -467,6 +468,9 @@ mod tests {
             .expect("write isolated workspace config");
         let registry = ToolRegistry::new(workspace.clone()).await;
         registry.initialize_async().await.expect("Failed to init registry");
+        registry.safety_gateway().preapprove("create_pty_session");
+        registry.safety_gateway().preapprove("list_pty_sessions");
+        registry.safety_gateway().preapprove("close_pty_session");
 
         // Test creating a PTY session
         let args = serde_json::json!({

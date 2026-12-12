@@ -182,6 +182,7 @@ impl ToolRegistry {
             edited_file_monitor,
             no_op_patch_guard: Arc::new(Mutex::new(super::patch_guard::NoOpPatchGuard::default())),
             patch_failure_guard: Arc::new(Mutex::new(super::patch_failure_guard::PatchFailureGuard::default())),
+            approval_owner: std::sync::Weak::new(),
             policy_gateway: Arc::new(policy_gateway),
             pty_sessions,
             exec_sessions,

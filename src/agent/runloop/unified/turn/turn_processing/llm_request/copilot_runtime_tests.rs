@@ -620,7 +620,13 @@ async fn diapason_tool_calls_render_transcript_output_via_shared_pipeline() {
     let sample_file = workspace.join("sample.txt");
     std::fs::write(&sample_file, "hello from acp\n").expect("write sample file");
 
-    let mut tool_registry = ToolRegistry::new(workspace.clone()).await;
+    let mut tool_registry = crate::agent::runloop::unified::tool_routing::APPROVAL_PORT
+        .registry(workspace.clone())
+        .await;
+    tool_registry.allow_all_tools().await.expect("allow fixture command");
+    tool_registry
+        .safety_gateway()
+        .preapprove(diapason_core::config::constants::tools::EXEC_COMMAND);
     let tool_result_cache = Arc::new(RwLock::new(ToolResultCache::new(8)));
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
@@ -717,7 +723,16 @@ async fn copilot_blocks_mutating_tool_calls_while_verification_is_pending() {
     let target = workspace.join("blocked.txt");
     let blocked_target = workspace.join("blocked-after-checkpoint.txt");
 
-    let mut tool_registry = ToolRegistry::new(workspace).await;
+    let mut tool_registry = crate::agent::runloop::unified::tool_routing::APPROVAL_PORT
+        .registry(workspace)
+        .await;
+    tool_registry.allow_all_tools().await.expect("allow fixture tools");
+    tool_registry
+        .safety_gateway()
+        .preapprove(diapason_core::config::constants::tools::EXEC_COMMAND);
+    tool_registry
+        .safety_gateway()
+        .preapprove(diapason_core::config::constants::tools::APPLY_PATCH);
     let tool_result_cache = Arc::new(RwLock::new(ToolResultCache::new(8)));
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();

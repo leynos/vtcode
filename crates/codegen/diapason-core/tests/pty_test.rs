@@ -33,6 +33,20 @@ async fn temp_registry_with_config(diapason_toml: Option<&str>) -> Result<(TempD
     let registry = ToolRegistry::new_with_custom_policy(temp.path().to_path_buf(), policy_manager).await;
     registry.apply_commands_config(&pty_fixture_commands_config());
     registry.allow_all_tools().await.context("allow PTY fixture tools")?;
+    // This fixture exercises terminal transport after explicit session approval.
+    // Command policy still restricts the programs available to the fixture.
+    for name in [
+        "exec_command",
+        "unified_exec",
+        "create_pty_session",
+        "read_pty_session",
+        "list_pty_sessions",
+        "send_pty_input",
+        "write_stdin",
+        "close_pty_session",
+    ] {
+        registry.safety_gateway().preapprove(name);
+    }
 
     Ok((temp, registry))
 }
@@ -450,6 +464,10 @@ async fn test_exited_sessions_are_pruned_after_final_poll() {
     let (temp, registry) = temp_registry().await.expect("create test registry");
 
     let script = write_pty_script(&temp, "pty-prune.sh", r#"sleep 0.4; echo done"#);
+    const POLL_ATTEMPTS: usize = 20;
+    // Allow the start, list, re-read and close calls even if all polls share a burst.
+    registry.safety_gateway().set_rate_limits(POLL_ATTEMPTS + 4, None);
+
     let start = registry
         .execute_tool(
             "exec_command",
@@ -464,7 +482,7 @@ async fn test_exited_sessions_are_pruned_after_final_poll() {
 
     let sid = exec_session_id(&start).expect("execution session ID");
 
-    let (_, read) = read_session_until_exit(&registry, sid.as_str(), 20, 200).await;
+    let (_, read) = read_session_until_exit(&registry, sid.as_str(), POLL_ATTEMPTS, 200).await;
 
     assert_eq!(read["success"], true);
     assert_eq!(read["exit_code"].as_i64().or_else(|| read["code"].as_i64()), Some(0));

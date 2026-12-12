@@ -145,7 +145,9 @@ impl TestTurnProcessingBacking {
         let temp = tempfile::TempDir::new().expect("temp workspace");
         let workspace = temp.path().to_path_buf();
 
-        let tool_registry = diapason_core::tools::ToolRegistry::new(workspace.clone()).await;
+        let tool_registry = crate::agent::runloop::unified::tool_routing::APPROVAL_PORT
+            .registry(workspace.clone())
+            .await;
         let tools = Arc::new(RwLock::new(Vec::new()));
         let tool_result_cache = Arc::new(RwLock::new(ToolResultCache::new(8)));
         let tool_permission_cache = Arc::new(RwLock::new(ToolPermissionCache::new()));

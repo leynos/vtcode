@@ -1,5 +1,9 @@
 //! Tool registry and function declarations
 
+mod admission;
+pub(crate) use admission::PreparationBinding;
+mod approval_port;
+pub use approval_port::{ApprovalPort, PendingApproval};
 mod approval_recorder;
 mod assembly;
 mod availability_facade;
@@ -152,6 +156,7 @@ pub struct ToolRegistry {
     edited_file_monitor: Arc<EditedFileMonitor>,
     no_op_patch_guard: Arc<Mutex<patch_guard::NoOpPatchGuard>>,
     patch_failure_guard: Arc<Mutex<patch_failure_guard::PatchFailureGuard>>,
+    approval_owner: Weak<()>,
     policy_gateway: Arc<ToolPolicyGateway>,
     pty_sessions: PtySessionManager,
     exec_sessions: ExecSessionManager,

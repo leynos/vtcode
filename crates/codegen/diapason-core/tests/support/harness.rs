@@ -48,6 +48,9 @@ impl TestHarness {
     pub async fn registry(&self) -> ToolRegistry {
         let registry = ToolRegistry::new(self.workspace_path()).await;
         registry.set_harness_session(self.session_id.clone());
+        for name in ["run_pty_cmd", "exec_pty_cmd", "unified_exec"] {
+            registry.safety_gateway().preapprove(name);
+        }
         registry
     }
 

@@ -193,6 +193,18 @@ impl ZedAgent {
     ) -> Result<ToolAuthorization, SdkError> {
         let was_cancelled_before_permission = context.invocation.session.cancellation.is_cancelled();
         let mut authorization = ToolAuthorization::new(resolved);
+        // Capture the original invocation before any permission interaction.
+        // An unchanged call must retain this policy/sandbox generation across
+        // the prompt instead of refreshing it after the user responds.
+        let pending = match (&resolved.descriptor, &authorization.effective_args) {
+            (Some(ToolDescriptor::Local), Some(args)) => Some(
+                context
+                    .local_tool_registry
+                    .begin_approval(resolved.tool_name, args, &resolved.call_id.to_string())
+                    .await,
+            ),
+            _ => None,
+        };
         let permission_hook_decision = self
             .permission_hook_decision(context, resolved, was_cancelled_before_permission)
             .await?;
@@ -232,7 +244,8 @@ impl ZedAgent {
         // approved or announced as in progress; otherwise a cancelled call
         // would still execute and only be noticed after completion.
         refresh_cancellation_after_re_admission(&mut authorization, &context.invocation.session.cancellation);
-        self.mark_local_tool_preapproved(context, resolved, &authorization).await;
+        self.mark_local_tool_preapproved(context, resolved, &mut authorization, pending)
+            .await;
         self.send_tool_call_in_progress(context, resolved, &authorization).await?;
         Ok(authorization)
     }
@@ -290,7 +303,8 @@ impl ZedAgent {
         &self,
         context: &ToolExecutionContext<'_>,
         resolved: &ResolvedToolCall<'_>,
-        authorization: &ToolAuthorization,
+        authorization: &mut ToolAuthorization,
+        pending: Option<anyhow::Result<diapason_core::tools::registry::PendingApproval>>,
     ) {
         let is_authorized_local_call = matches!(resolved.descriptor, Some(ToolDescriptor::Local))
             && authorization.effective_args.is_some()
@@ -300,7 +314,41 @@ impl ZedAgent {
             // ACP has already completed (or explicitly bypassed) its permission
             // flow. Authorize exactly this execution in the core registry so a
             // local `prompt` policy does not fail closed a second time.
-            context.local_tool_registry.mark_tool_preapproved(resolved.tool_name).await;
+            let result = match authorization.effective_args.as_ref() {
+                Some(args) if resolved.parsed_args.as_ref() != Some(args) => {
+                    // A permission hook changed the invocation. Re-admission
+                    // has accepted these final args; the raw ticket cannot
+                    // authorize them, so bind a fresh ticket to this rewrite.
+                    match context
+                        .local_tool_registry
+                        .begin_approval(resolved.tool_name, args, &resolved.call_id.to_string())
+                        .await
+                    {
+                        Ok(ticket) => {
+                            crate::zed::agent::APPROVAL_PORT
+                                .approve(context.local_tool_registry, &ticket, args)
+                                .await
+                        }
+                        Err(error) => Err(error),
+                    }
+                }
+                Some(args) => match pending {
+                    Some(Ok(ticket)) => {
+                        crate::zed::agent::APPROVAL_PORT
+                            .approve(context.local_tool_registry, &ticket, args)
+                            .await
+                    }
+                    Some(Err(error)) => Err(error),
+                    None => Err(anyhow::anyhow!("missing approval request")),
+                },
+                None => Err(anyhow::anyhow!("missing approval request")),
+            };
+            if let Err(error) = result {
+                authorization.permission_override = Some(ToolExecutionReport::failure(
+                    resolved.tool_name,
+                    &format!("Invocation approval binding failed: {error}"),
+                ));
+            }
         }
     }
 }

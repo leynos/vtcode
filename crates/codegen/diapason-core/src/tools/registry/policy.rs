@@ -1,7 +1,7 @@
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
@@ -9,7 +9,9 @@ use tokio::sync::Mutex;
 
 use crate::config::constants::tools;
 use crate::config::mcp::McpAllowListConfig;
-use crate::tool_policy::{ToolExecutionDecision, ToolPolicy, ToolPolicyManager};
+use crate::tool_policy::{
+    AlternativeToolPolicyConfig, ToolExecutionDecision, ToolPolicy, ToolPolicyConfig, ToolPolicyManager,
+};
 use crate::tools::handlers::SessionToolsConfig;
 use crate::tools::names::canonical_tool_name;
 use crate::tools::tool_intent::file_operation_action_is;
@@ -101,12 +103,16 @@ use super::risk_scorer::{RiskLevel, ToolRiskContext, ToolRiskScorer, ToolSource,
 #[derive(Default)]
 pub(super) struct ToolPolicyGateway {
     tool_policy: Arc<Mutex<Option<ToolPolicyManager>>>,
-    preapproved_tools: Arc<Mutex<FxHashSet<String>>>,
+    policy_generation: Arc<AtomicU64>,
+    initial_policy_fault: Arc<parking_lot::Mutex<Option<super::admission::PolicyFault>>>,
+    preapproved_tools: Arc<Mutex<FxHashMap<String, super::admission::ApprovalBinding>>>,
     full_auto_allowlist: Arc<Mutex<Option<FxHashSet<String>>>>,
     full_auto_catalogue_config: Arc<Mutex<Option<SessionToolsConfig>>>,
     full_auto_catalogue_lifecycle: Arc<Mutex<()>>,
     #[cfg(test)]
     full_auto_catalogue_test_hooks: Arc<PolicyCatalogueTestHooks>,
+    #[cfg(test)]
+    admission_fault: Arc<parking_lot::Mutex<Option<super::admission::PolicyFault>>>,
     enforce_safe_mode_prompts: AtomicBool,
 }
 
@@ -114,12 +120,16 @@ impl Clone for ToolPolicyGateway {
     fn clone(&self) -> Self {
         Self {
             tool_policy: Arc::clone(&self.tool_policy),
+            policy_generation: Arc::clone(&self.policy_generation),
+            initial_policy_fault: Arc::clone(&self.initial_policy_fault),
             preapproved_tools: Arc::clone(&self.preapproved_tools),
             full_auto_allowlist: self.full_auto_allowlist.clone(),
             full_auto_catalogue_config: self.full_auto_catalogue_config.clone(),
             full_auto_catalogue_lifecycle: Arc::clone(&self.full_auto_catalogue_lifecycle),
             #[cfg(test)]
             full_auto_catalogue_test_hooks: Arc::clone(&self.full_auto_catalogue_test_hooks),
+            #[cfg(test)]
+            admission_fault: Arc::clone(&self.admission_fault),
             enforce_safe_mode_prompts: AtomicBool::new(self.enforce_safe_mode_prompts.load(Ordering::Relaxed)),
         }
     }
@@ -128,27 +138,40 @@ impl Clone for ToolPolicyGateway {
 impl ToolPolicyGateway {
     fn from_policy_manager(tool_policy: Option<ToolPolicyManager>) -> Self {
         Self {
+            policy_generation: Arc::new(AtomicU64::new(u64::from(tool_policy.is_some()))),
+            initial_policy_fault: Arc::new(parking_lot::Mutex::new(None)),
             tool_policy: Arc::new(Mutex::new(tool_policy)),
-            preapproved_tools: Arc::new(Mutex::new(FxHashSet::default())),
+            preapproved_tools: Arc::new(Mutex::new(FxHashMap::default())),
             full_auto_allowlist: Arc::new(Mutex::new(None)),
             full_auto_catalogue_config: Arc::new(Mutex::new(None)),
             full_auto_catalogue_lifecycle: Arc::new(Mutex::new(())),
             #[cfg(test)]
             full_auto_catalogue_test_hooks: Arc::new(PolicyCatalogueTestHooks::default()),
+            #[cfg(test)]
+            admission_fault: Arc::new(parking_lot::Mutex::new(None)),
             enforce_safe_mode_prompts: AtomicBool::new(false),
         }
     }
 
     pub async fn new(workspace_root: &Path) -> Self {
+        // Capture malformed on-disk policy before the legacy manager's
+        // backup-and-reset recovery can replace it with permissive defaults.
+        let config_path = workspace_root
+            .join(diapason_commons::workspace_dir_name())
+            .join("tool-policy.json");
+        let mut initial_fault = policy_file_fault(&config_path);
         let tool_policy = match ToolPolicyManager::new_with_workspace(workspace_root).await {
             Ok(manager) => Some(manager),
             Err(err) => {
                 tracing::warn!(%err, "Failed to initialize tool policy manager");
+                initial_fault.get_or_insert(super::admission::PolicyFault::Load);
                 None
             }
         };
 
-        Self::from_policy_manager(tool_policy)
+        let gateway = Self::from_policy_manager(tool_policy);
+        *gateway.initial_policy_fault.lock() = initial_fault;
+        gateway
     }
 
     /// Build a gateway for metadata-only registries without creating policy files.
@@ -257,12 +280,35 @@ impl ToolPolicyGateway {
 
     pub async fn set_policy_manager(&self, manager: ToolPolicyManager) {
         *self.tool_policy.lock().await = Some(manager);
+        *self.initial_policy_fault.lock() = None;
+        self.policy_generation.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Zero means no revision can be established; callers must recheck the gateway.
+    #[cfg(test)]
+    pub(super) fn inject_admission_fault(&self, fault: Option<super::admission::PolicyFault>) {
+        *self.admission_fault.lock() = fault;
+    }
+
+    pub(super) fn note_policy_change(&self) {
+        self.policy_generation.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(super) fn policy_generation(&self) -> Option<u64> {
+        match self.policy_generation.load(Ordering::Acquire) {
+            0 => None,
+            generation => Some(generation),
+        }
     }
 
     pub async fn set_tool_policy(&self, tool_name: &str, policy: ToolPolicy) -> Result<()> {
         let canonical = canonical_tool_name(tool_name);
         if let Some(ref mut manager) = *self.tool_policy.lock().await {
-            manager.set_policy(canonical, policy).await
+            let result = manager.set_policy(canonical, policy).await;
+            if result.is_ok() {
+                self.policy_generation.fetch_add(1, Ordering::AcqRel);
+            }
+            result
         } else {
             Err(anyhow!(ERR_POLICY_MANAGER_NOT_INITIALIZED))
         }
@@ -270,7 +316,11 @@ impl ToolPolicyGateway {
 
     pub async fn add_approval_cache_key(&self, approval_key: &str) -> Result<()> {
         if let Some(ref mut manager) = *self.tool_policy.lock().await {
-            manager.add_approval_cache_key_with_segments(approval_key).await
+            let result = manager.add_approval_cache_key_with_segments(approval_key).await;
+            if result.is_ok() {
+                self.policy_generation.fetch_add(1, Ordering::AcqRel);
+            }
+            result
         } else {
             Err(anyhow!(ERR_POLICY_MANAGER_NOT_INITIALIZED))
         }
@@ -278,7 +328,11 @@ impl ToolPolicyGateway {
 
     pub async fn add_approval_cache_prefix(&self, prefix_entry: &str) -> Result<()> {
         if let Some(ref mut manager) = *self.tool_policy.lock().await {
-            manager.add_approval_cache_prefix(prefix_entry).await
+            let result = manager.add_approval_cache_prefix(prefix_entry).await;
+            if result.is_ok() {
+                self.policy_generation.fetch_add(1, Ordering::AcqRel);
+            }
+            result
         } else {
             Err(anyhow!(ERR_POLICY_MANAGER_NOT_INITIALIZED))
         }
@@ -420,7 +474,7 @@ impl ToolPolicyGateway {
         &self,
         name: &str,
         safe_mode_prompt: bool,
-        default_permission: ToolPolicy,
+        _default_permission: ToolPolicy,
     ) -> Result<ToolPermissionDecision> {
         let canonical = canonical_tool_name(name);
         let normalized = canonical;
@@ -444,7 +498,6 @@ impl ToolPolicyGateway {
                 match policy_manager.get_policy(normalized) {
                     ToolPolicy::Deny => return Ok(ToolPermissionDecision::Deny),
                     ToolPolicy::Allow => {
-                        self.preapproved_tools.lock().await.insert(normalized.to_string());
                         return Ok(ToolPermissionDecision::Allow);
                     }
                     ToolPolicy::Prompt => {
@@ -453,23 +506,19 @@ impl ToolPolicyGateway {
                 }
             }
 
-            self.preapproved_tools.lock().await.insert(normalized.to_string());
-            return Ok(ToolPermissionDecision::Allow);
+            return Ok(ToolPermissionDecision::Deny);
         }
 
         if let Some(policy_manager) = self.tool_policy.lock().await.as_mut() {
             match policy_manager.get_policy(normalized) {
-                ToolPolicy::Allow => {
-                    self.preapproved_tools.lock().await.insert(normalized.to_string());
-                    Ok(ToolPermissionDecision::Allow)
-                }
+                ToolPolicy::Allow => Ok(ToolPermissionDecision::Allow),
                 ToolPolicy::Deny => Ok(ToolPermissionDecision::Deny),
                 ToolPolicy::Prompt => {
                     if Self::should_auto_approve_by_risk(normalized)
                         || ToolPolicyManager::is_auto_allow_tool(normalized)
                     {
                         policy_manager.set_policy(normalized, ToolPolicy::Allow).await?;
-                        self.preapproved_tools.lock().await.insert(normalized.to_string());
+                        self.note_policy_change();
                         Ok(ToolPermissionDecision::Allow)
                     } else {
                         Ok(ToolPermissionDecision::Prompt)
@@ -477,14 +526,7 @@ impl ToolPolicyGateway {
                 }
             }
         } else {
-            Ok(match default_permission {
-                ToolPolicy::Allow => {
-                    self.preapproved_tools.lock().await.insert(normalized.to_string());
-                    ToolPermissionDecision::Allow
-                }
-                ToolPolicy::Deny => ToolPermissionDecision::Deny,
-                ToolPolicy::Prompt => ToolPermissionDecision::Prompt,
-            })
+            Ok(ToolPermissionDecision::Deny)
         }
     }
 
@@ -504,31 +546,19 @@ impl ToolPolicyGateway {
         matches!(risk, RiskLevel::Low)
     }
 
-    pub async fn take_preapproved(&self, name: &str) -> bool {
-        let canonical = canonical_tool_name(name);
+    /// Consume a one-shot approval only for the exact invocation and state.
+    pub(super) async fn take_preapproved(&self, current: &super::admission::ApprovalBinding) -> bool {
         let mut preapproved = self.preapproved_tools.lock().await;
-        let was_preapproved = preapproved.remove(canonical);
-        tracing::trace!(
-            "take_preapproved: tool='{}', canonical='{}', was_preapproved={}, remaining={:?}",
-            name,
-            canonical,
-            was_preapproved,
-            *preapproved
-        );
-        was_preapproved
+        preapproved
+            .remove(&current.invocation_id)
+            .is_some_and(|stored| stored == *current)
     }
 
-    pub async fn preapprove(&self, name: &str) {
-        let canonical = canonical_tool_name(name);
-        let canonical_owned = canonical.to_owned();
-        let mut preapproved = self.preapproved_tools.lock().await;
-        preapproved.insert(canonical_owned.clone());
-        tracing::trace!(
-            "preapprove: tool='{}', canonical='{}', preapproved_tools={:?}",
-            name,
-            canonical_owned,
-            *preapproved
-        );
+    pub(super) async fn preapprove_bound(&self, binding: super::admission::ApprovalBinding) {
+        self.preapproved_tools
+            .lock()
+            .await
+            .insert(binding.invocation_id.clone(), binding);
     }
 
     pub async fn should_execute_tool(&self, name: &str) -> Result<ToolExecutionDecision> {
@@ -536,7 +566,7 @@ impl ToolPolicyGateway {
         if let Some(policy_manager) = self.tool_policy.lock().await.as_mut() {
             policy_manager.should_execute_tool(canonical).await
         } else {
-            Ok(ToolExecutionDecision::Allowed)
+            Err(anyhow!(ERR_POLICY_MANAGER_NOT_INITIALIZED))
         }
     }
 
@@ -546,6 +576,7 @@ impl ToolPolicyGateway {
     ) -> Result<Option<McpAllowListConfig>> {
         if let Some(policy_manager) = self.tool_policy.lock().await.as_mut() {
             policy_manager.update_mcp_tools(mcp_tool_index).await?;
+            self.note_policy_change();
             return Ok(Some(policy_manager.mcp_allowlist().clone()));
         }
         Ok(None)
@@ -554,8 +585,70 @@ impl ToolPolicyGateway {
     pub async fn persist_mcp_tool_policy(&self, provider: &str, tool_name: &str, policy: ToolPolicy) -> Result<()> {
         if let Some(manager) = self.tool_policy.lock().await.as_mut() {
             manager.set_mcp_tool_policy(provider, tool_name, policy).await?;
+            self.note_policy_change();
+            Ok(())
+        } else {
+            Err(anyhow!(ERR_POLICY_MANAGER_NOT_INITIALIZED))
         }
-        Ok(())
+    }
+}
+
+/// Validate the persisted policy that backs the generation stamp. The legacy
+/// manager can recover malformed JSON into defaults; admission must still see
+/// that original fault instead of treating the replacement as authorization.
+fn policy_file_fault(path: &Path) -> Option<super::admission::PolicyFault> {
+    use super::admission::PolicyFault;
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(_) => return Some(PolicyFault::Load),
+    };
+    if !metadata.is_file() {
+        return Some(PolicyFault::Load);
+    }
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(_) => return Some(PolicyFault::Load),
+    };
+    if let Ok(config) = serde_json::from_slice::<ToolPolicyConfig>(&bytes) {
+        if config.version != 1 {
+            return Some(PolicyFault::Schema);
+        }
+        if config
+            .approval_cache
+            .regexes
+            .iter()
+            .any(|pattern| regex::Regex::new(pattern).is_err())
+        {
+            return Some(PolicyFault::Evaluation);
+        }
+        return None;
+    }
+    match serde_json::from_slice::<AlternativeToolPolicyConfig>(&bytes) {
+        Ok(config) if config.version == 1 => None,
+        _ => Some(PolicyFault::Schema),
+    }
+}
+
+impl super::admission::PolicyRevisionSource for ToolPolicyGateway {
+    fn revision(&self) -> std::result::Result<Option<u64>, super::admission::PolicyFault> {
+        #[cfg(test)]
+        if let Some(fault) = *self.admission_fault.lock() {
+            return Err(fault);
+        }
+        if let Some(fault) = *self.initial_policy_fault.lock() {
+            return Err(fault);
+        }
+        let manager = self
+            .tool_policy
+            .try_lock()
+            .map_err(|_busy| super::admission::PolicyFault::Timeout)?;
+        if let Some(manager) = manager.as_ref()
+            && let Some(fault) = policy_file_fault(manager.config_path())
+        {
+            return Err(fault);
+        }
+        Ok(self.policy_generation())
     }
 }
 
@@ -579,6 +672,99 @@ mod tests {
             .await
             .expect("policy manager");
         ToolPolicyGateway::with_policy_manager(manager)
+    }
+
+    #[tokio::test]
+    async fn policy_owner_revisions_replace_and_fail_closed_when_unavailable() {
+        let unavailable = ToolPolicyGateway::without_persistence();
+        assert_eq!(unavailable.policy_generation(), None);
+        assert!(unavailable.should_execute_tool(tools::READ_FILE).await.is_err());
+
+        let gateway = gateway_with_constraints(tools::CODE_SEARCH, ToolConstraints::default()).await;
+        let first = gateway.policy_generation().expect("loaded revision");
+        let manager = gateway.policy_manager().await.expect("loaded policy");
+        gateway.set_policy_manager(manager).await;
+        let second = gateway.policy_generation().expect("replacement revision");
+        assert!(second > first);
+        gateway
+            .set_tool_policy(tools::CODE_SEARCH, ToolPolicy::Deny)
+            .await
+            .expect("policy change");
+        assert!(gateway.policy_generation().expect("changed revision") > second);
+    }
+
+    /// Each fault is produced by a real backing policy condition, not the
+    /// test-only injected label used by the admission contract tests.
+    #[tokio::test]
+    async fn policy_revision_rejects_real_load_schema_and_evaluation_faults() {
+        use super::super::admission::policy_revision;
+        let temp = tempfile::tempdir().expect("temp workspace");
+        let path = temp.path().join("tool-policy.json");
+        let valid = ToolPolicyConfig::default();
+        std::fs::write(&path, serde_json::to_vec(&valid).expect("valid policy json")).expect("write policy");
+        let manager = ToolPolicyManager::new_with_config_path(&path).await.expect("policy manager");
+        let gateway = ToolPolicyGateway::with_policy_manager(manager);
+        assert!(policy_revision(&gateway).is_ok());
+
+        std::fs::write(&path, b"{invalid json").expect("write malformed policy");
+        assert!(policy_revision(&gateway).unwrap_err().to_string().contains("Schema"));
+
+        let mut invalid_regex = valid.clone();
+        invalid_regex.approval_cache.regexes.insert("(".to_string());
+        std::fs::write(&path, serde_json::to_vec(&invalid_regex).expect("policy json"))
+            .expect("write invalid evaluation policy");
+        assert!(policy_revision(&gateway).unwrap_err().to_string().contains("Evaluation"));
+
+        std::fs::remove_file(&path).expect("remove test policy");
+        std::fs::create_dir(&path).expect("replace test policy with directory");
+        assert!(policy_revision(&gateway).unwrap_err().to_string().contains("Load"));
+    }
+
+    #[tokio::test]
+    async fn live_schema_fault_blocks_public_tool_dispatch() {
+        let temp = tempfile::tempdir().expect("temp workspace");
+        let registry = super::super::ToolRegistry::new(temp.path().to_path_buf()).await;
+        registry.allow_all_tools().await.expect("allow test tools");
+        let path = temp
+            .path()
+            .join(diapason_commons::workspace_dir_name())
+            .join("tool-policy.json");
+        std::fs::write(&path, b"{invalid json").expect("malformed live policy");
+        let outcome = registry
+            .execute_public_tool_request(super::super::ToolExecutionRequest::new(
+                tools::EXEC_COMMAND,
+                json!({"cmd":"printf should-not-run"}),
+            ))
+            .await;
+        let error = outcome.result.expect_err("invalid policy must block dispatch");
+        assert!(error.message.contains("Schema"), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn policy_revision_times_out_when_live_policy_state_is_unavailable() {
+        use super::super::admission::policy_revision;
+        let temp = tempfile::tempdir().expect("temp workspace");
+        let manager = ToolPolicyManager::new_with_config_path(temp.path().join("tool-policy.json"))
+            .await
+            .expect("policy manager");
+        let gateway = ToolPolicyGateway::with_policy_manager(manager);
+        let _busy = gateway.tool_policy.lock().await;
+        assert!(policy_revision(&gateway).unwrap_err().to_string().contains("Timeout"));
+    }
+
+    #[tokio::test]
+    async fn startup_schema_fault_survives_legacy_reset_until_valid_replacement() {
+        use super::super::admission::policy_revision;
+        let temp = tempfile::tempdir().expect("temp workspace");
+        let policy_dir = temp.path().join(diapason_commons::workspace_dir_name());
+        std::fs::create_dir(&policy_dir).expect("policy dir");
+        let path = policy_dir.join("tool-policy.json");
+        std::fs::write(&path, b"{invalid json").expect("malformed policy");
+        let gateway = ToolPolicyGateway::new(temp.path()).await;
+        assert!(policy_revision(&gateway).unwrap_err().to_string().contains("Schema"));
+        let replacement = ToolPolicyManager::new_with_config_path(&path).await.expect("valid replacement");
+        gateway.set_policy_manager(replacement).await;
+        assert!(policy_revision(&gateway).is_ok());
     }
 
     #[test]
