@@ -53,6 +53,8 @@ pub(crate) struct Metrics {
     events: Counter<u64>,
     interactions: Counter<u64>,
     duration: Histogram<f64>,
+    inference: Histogram<f64>,
+    first_chunk: Histogram<f64>,
 }
 
 impl Metrics {
@@ -72,6 +74,30 @@ impl Metrics {
         Self {
             _provider: provider,
             reader,
+            inference: meter
+                .f64_histogram("gen_ai.client.inference.duration")
+                .with_description("Logical inference duration including provider retries")
+                .with_unit("s")
+                .with_boundaries(
+                    DURATION_BUCKETS_SECONDS
+                        .iter()
+                        .copied()
+                        .take_while(|bound| *bound < 180.0)
+                        .collect(),
+                )
+                .build(),
+            first_chunk: meter
+                .f64_histogram("gen_ai.client.inference.time_to_first_chunk")
+                .with_description("Time from dispatch to first non-empty decoded output")
+                .with_unit("s")
+                .with_boundaries(
+                    DURATION_BUCKETS_SECONDS
+                        .iter()
+                        .copied()
+                        .take_while(|bound| *bound < 180.0)
+                        .collect(),
+                )
+                .build(),
             events: meter.u64_counter(EVENT_COUNT).build(),
             interactions: meter.u64_counter(INTERACTION_COUNT).build(),
             duration: meter
@@ -85,6 +111,21 @@ impl Metrics {
     pub(crate) fn observe(&self, event: &diapason_exec_events::ThreadEvent) {
         let kind = diapason_exec_events::projection::ProjectedEventKind::from(event);
         self.events.add(1, &[KeyValue::new("event.name", kind.as_str())]);
+    }
+
+    pub(crate) fn finish_inference(
+        &self,
+        identity: crate::inference::Identity,
+        outcome: crate::outcome::Outcome,
+        elapsed: Duration,
+        first: Option<Duration>,
+    ) {
+        let [operation, provider, model] = identity.attributes();
+        let labels = [operation, provider, model, KeyValue::new("outcome", outcome.label())];
+        self.inference.record(elapsed.as_secs_f64(), &labels);
+        if let Some(first) = first {
+            self.first_chunk.record(first.as_secs_f64(), &labels);
+        }
     }
 
     pub(crate) fn finish_interaction(&self, outcome: crate::outcome::Outcome, duration: Duration) {

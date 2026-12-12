@@ -106,6 +106,12 @@ def trial(binary: Path, server, provider, mode: str) -> None:
                 raise RuntimeError("missing diagnostic record or acknowledgement")
         if routes != expected:
             raise RuntimeError(f"{mode}: unexpected OTLP requests {routes!r}")
+        if mode == "trusted":
+            records = dict(server.records)
+            if b"gen_ai.client.inference.duration" not in records["/v1/metrics"]:
+                raise RuntimeError("missing logical inference histogram")
+            if b"chat gpt-4" not in records["/v1/traces"]:
+                raise RuntimeError("missing logical inference span")
         for _, body in server.records:
             if any(
                 value in body

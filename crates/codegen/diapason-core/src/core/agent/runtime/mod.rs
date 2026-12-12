@@ -12,6 +12,7 @@ use crate::llm::provider::{
 use crate::llm::providers::gemini::wire::{Content, Part};
 use anyhow::Result;
 use async_trait::async_trait;
+use diapason_telemetry::{Inference, InferenceResult};
 use futures::StreamExt;
 use std::collections::HashSet;
 use std::collections::VecDeque;
@@ -112,6 +113,23 @@ impl RuntimeModelAdapter for ProviderRuntimeModelAdapter<'_> {
         timeout: Option<std::time::Duration>,
         on_progress: &mut (dyn FnMut(RuntimeModelProgress) + Send),
     ) -> Result<RuntimeModelOutput> {
+        let mut inference = Inference::start(self.provider.name(), &request.model);
+        let mut terminal = InferenceResult::Failed;
+        let result = self.consume(request, timeout, on_progress, &mut inference, &mut terminal).await;
+        inference.finish(terminal);
+        result
+    }
+}
+
+impl ProviderRuntimeModelAdapter<'_> {
+    async fn consume(
+        &mut self,
+        request: LLMRequest,
+        timeout: Option<std::time::Duration>,
+        on_progress: &mut (dyn FnMut(RuntimeModelProgress) + Send),
+        inference: &mut Inference,
+        terminal: &mut InferenceResult,
+    ) -> Result<RuntimeModelOutput> {
         let started_at = Instant::now();
         let request_model = request.model.clone();
         let mut stream = if let Some(duration) = timeout {
@@ -142,10 +160,15 @@ impl RuntimeModelAdapter for ProviderRuntimeModelAdapter<'_> {
                 }) {
                     response.usage = None;
                 }
+                *terminal = InferenceResult::Cancelled;
                 return Ok(RuntimeModelOutput { response });
             }
 
-            match event_result? {
+            let event = event_result?;
+            if event.has_output() {
+                inference.output();
+            }
+            match event {
                 NormalizedStreamEvent::TextDelta { delta } => {
                     on_progress(RuntimeModelProgress::OutputDelta(delta));
                 }
@@ -172,6 +195,9 @@ impl RuntimeModelAdapter for ProviderRuntimeModelAdapter<'_> {
                             || final_usage.total_tokens > 0)
                     {
                         response.usage = Some(final_usage.clone());
+                    }
+                    if !matches!(response.finish_reason, FinishReason::Error(_)) {
+                        *terminal = InferenceResult::Complete;
                     }
                     completed_response = Some(response);
                     break;

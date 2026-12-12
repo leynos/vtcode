@@ -23,7 +23,8 @@ const OUTCOME_ATTRIBUTE: &str = "diapason.outcome";
 const MAX_SERVICE_NAME_BYTES: usize = 64;
 const MAX_ENCODED_REQUEST_BYTES: usize = 16 * 1024;
 const MAX_TURNS: u16 = 32;
-const MAX_ATTRIBUTES_PER_SPAN: u32 = 2;
+const MAX_INFERENCES: u16 = 16;
+const MAX_ATTRIBUTES_PER_SPAN: u32 = 6;
 const MAX_EVENTS_PER_SPAN: u32 = 0;
 const MAX_LINKS_PER_SPAN: u32 = 0;
 const MAX_ATTRIBUTES_PER_EVENT: u32 = 0;
@@ -34,6 +35,7 @@ pub(crate) struct Interaction {
     span: SdkSpan,
     turn: Option<SdkSpan>,
     turn_index: u16,
+    inferences: u16,
     provider: SdkTracerProvider,
     finished: Arc<Mutex<Vec<SpanData>>>,
     resource: Resource,
@@ -41,7 +43,50 @@ pub(crate) struct Interaction {
     start_time: SystemTime,
 }
 
+pub(crate) struct InferenceSpan {
+    span: SdkSpan,
+    started: SystemTime,
+}
+
+impl InferenceSpan {
+    pub(crate) fn finish(mut self, outcome: Outcome, elapsed: Duration, first: Option<Duration>) {
+        if let Some(first) = first {
+            self.span
+                .set_attribute(KeyValue::new("gen_ai.response.time_to_first_chunk", first.as_secs_f64()));
+        }
+        finish_span(&mut self.span, outcome, self.started.checked_add(elapsed).unwrap_or(self.started));
+    }
+}
+
 impl Interaction {
+    pub(crate) fn inference(&mut self, identity: crate::inference::Identity) -> Option<InferenceSpan> {
+        if !self.span.span_context().is_sampled() || self.inferences >= MAX_INFERENCES {
+            return None;
+        }
+        self.inferences += 1;
+        let parent = self.turn.as_ref().unwrap_or(&self.span);
+        let context = Context::new().with_remote_span_context(parent.span_context().clone());
+        let tracer = self.provider.tracer(INSTRUMENTATION_SCOPE);
+        let started = self.timestamp();
+        let name = identity
+            .model
+            .map_or_else(|| "chat".to_owned(), |model| format!("chat {model}"));
+        let span = tracer.build_with_context(
+            tracer
+                .span_builder(name)
+                .with_kind(SpanKind::Client)
+                .with_start_time(started)
+                .with_attributes(
+                    identity
+                        .attributes()
+                        .into_iter()
+                        .chain([KeyValue::new("diapason.operation.id", uuid::Uuid::new_v4().to_string())]),
+                ),
+            &context,
+        );
+        Some(InferenceSpan { span, started })
+    }
+
     pub(crate) fn sampled_context(&self) -> Option<opentelemetry::trace::SpanContext> {
         let context = self.span.span_context();
         (context.is_valid() && context.is_sampled()).then(|| context.clone())
@@ -83,6 +128,7 @@ impl Interaction {
             finished,
             turn: None,
             turn_index: 0,
+            inferences: 0,
             resource,
             started_at,
             start_time,
@@ -190,7 +236,7 @@ impl SpanProcessor for CaptureProcessor {
         let Ok(mut finished) = self.finished.lock() else {
             return;
         };
-        if finished.len() <= usize::from(MAX_TURNS) {
+        if finished.len() <= usize::from(MAX_TURNS + MAX_INFERENCES) {
             finished.push(span);
         }
     }
