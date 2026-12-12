@@ -257,6 +257,15 @@ impl TelemetryRuntime {
     }
 }
 
+pub(crate) fn with_inference_owner<T>(
+    create: impl FnOnce(Option<Arc<Metrics>>, Option<&mut Interaction>) -> Option<T>,
+) -> Option<T> {
+    CURRENT
+        .try_with(|owner| create(owner.metrics.clone(), owner.trace.borrow_mut().as_mut()))
+        .ok()
+        .flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

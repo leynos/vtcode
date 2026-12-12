@@ -177,6 +177,9 @@ and workflow totals rely on them. See
     [design §5](../design/diapason-observability-design.md#5-trace-topology-and-operation-semantics).
 
 - [ ] 3.1.2. Measure inference duration and first qualifying output chunk.
+  - [x] Measure the single-response collector and exec model adapter with a
+    [bounded logical span](../config/telemetry-diagnostics.md#export-one-interaction).
+    Check first output and terminal duration with an injected clock.
   - Keep the logical span through stream completion, retry backoff and known
     usage; omit time-to-first-chunk if no non-empty output arrives.
   - Success: a deterministic stream fixture verifies start, chunk and terminal
