@@ -123,6 +123,7 @@ async fn complete_stream_response(
         &request.turn.provider_key,
         &request.turn.session_model,
         &response,
+        &mut request.turn.lody_usage,
     );
     emit_response_fallback(request.turn, request.output, &response).await;
     StreamAttemptOutcome::Completed(Box::new(response))

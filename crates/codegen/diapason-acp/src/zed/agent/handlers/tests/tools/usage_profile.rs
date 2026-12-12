@@ -112,6 +112,7 @@ async fn wait_for_agent_attachment(
 /// attachment signalling, notification receipt and cleanup share one path.
 struct UsageConnection {
     agent: Arc<ZedAgent>,
+    accumulated: std::cell::RefCell<crate::zed::agent::lody_usage::LodyPromptUsage>,
     notifications_rx: mpsc::UnboundedReceiver<acp::AgentNotification>,
     release_client: Arc<Notify>,
     client_task: tokio::task::JoinHandle<agent_client_protocol::Result<()>>,
@@ -130,6 +131,7 @@ struct UsageConnection {
 fn connect_usage_connection(
     connection_name: &'static str,
     clock_step: Option<Duration>,
+    usage_version: Option<u8>,
 ) -> impl Future<Output = UsageConnection> {
     Box::pin(async move {
         // Provider registration and the session archive directory are process
@@ -153,6 +155,12 @@ fn connect_usage_connection(
             .expect("create ACP wire usage agent");
         if let Some(step) = clock_step {
             agent.set_publication_clock(Arc::new(SteppedPublicationClock::new(step)));
+        }
+        if let Some(version) = usage_version {
+            *agent.client_capabilities.lock().expect("client capabilities") = Some(
+                serde_json::from_value(serde_json::json!({"_meta": {"lody": {"usage": {"version": version}}}}))
+                    .expect("negotiated client capabilities"),
+            );
         }
         let agent = Arc::new(agent);
 
@@ -194,6 +202,7 @@ fn connect_usage_connection(
 
         UsageConnection {
             agent,
+            accumulated: std::cell::RefCell::new(crate::zed::agent::lody_usage::LodyPromptUsage::default()),
             notifications_rx,
             release_client,
             client_task,
@@ -215,6 +224,7 @@ impl UsageConnection {
             WIRE_PROVIDER,
             session_model,
             response,
+            &mut self.accumulated.borrow_mut(),
         );
     }
 
@@ -246,9 +256,57 @@ impl UsageConnection {
 /// Publish one usage delta through a real ACP connection and return the
 /// extension notifications the client received.
 async fn published_usage_updates(session_model: &str, response: LLMResponse) -> Vec<acp::AgentNotification> {
-    let mut connection = connect_usage_connection("diapason-usage-profile-test", None).await;
+    let mut connection = connect_usage_connection("diapason-usage-profile-test", None, None).await;
     connection.publish("session-usage-profile", session_model, &response);
     connection.finish(true).await
+}
+
+#[tokio::test]
+async fn negotiated_v2_publishes_disjoint_per_response_usage() {
+    let mut connection = connect_usage_connection("diapason-usage-v2-test", None, Some(2)).await;
+    assert_eq!(connection.agent.lody_usage_version(), 2);
+    for (model, input) in [(WIRE_MODEL, 10), (OTHER_MODEL, 20)] {
+        let response = LLMResponse {
+            model: model.to_string(),
+            usage: Some(Usage {
+                prompt_tokens: input,
+                completion_tokens: 8,
+                reasoning_output_tokens: Some(3),
+                ..Usage::default()
+            }),
+            ..LLMResponse::new(model, "answer")
+        };
+        connection.publish("session-usage-v2", WIRE_MODEL, &response);
+    }
+    let mut notifications = Vec::new();
+    for _ in 0..2 {
+        notifications.push(
+            tokio::time::timeout(Duration::from_secs(3), connection.notifications_rx.recv())
+                .await
+                .expect("v2 usage notification deadline")
+                .expect("v2 usage notification"),
+        );
+    }
+    notifications.extend(connection.finish(false).await);
+    let updates = notifications
+        .iter()
+        .filter_map(|notification| match notification {
+            acp::AgentNotification::ExtNotification(update)
+                if update.method.as_ref() == "lody/session/usage_update" =>
+            {
+                serde_json::from_str::<Value>(update.params.get()).ok()
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(updates.len(), 2);
+    assert_eq!(updates[0]["usage"]["inputTokens"], 10);
+    assert_eq!(updates[1]["usage"]["inputTokens"], 20);
+    assert_eq!(updates[0]["usage"]["outputTokens"], 5);
+    assert_eq!(updates[1]["usage"]["outputTokens"], 5);
+    assert_eq!(updates[1]["usage"]["reasoningOutputTokens"], 3);
+    assert!(updates[1]["modelUsage"].get(WIRE_MODEL).is_none());
+    assert_eq!(updates[1]["modelUsage"][OTHER_MODEL]["inputTokens"], 20);
 }
 
 /// Interval the injected usage-publication clock reports, in milliseconds.
@@ -271,7 +329,8 @@ enum ClockedOutcome {
 /// made to reject a notification from this harness.
 async fn clocked_publication(response: LLMResponse, outcome: ClockedOutcome) -> (Vec<acp::AgentNotification>, String) {
     let mut connection =
-        connect_usage_connection("diapason-usage-clock-test", Some(Duration::from_millis(USAGE_CLOCK_STEP_MS))).await;
+        connect_usage_connection("diapason-usage-clock-test", Some(Duration::from_millis(USAGE_CLOCK_STEP_MS)), None)
+            .await;
     let trace = TraceCapture::default();
     {
         let _guard = tracing::subscriber::set_default(Registry::default().with(trace.clone()));

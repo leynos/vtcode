@@ -65,7 +65,7 @@ parallel event type in a consumer crate.
   task is discarded. A failed notification send is logged and not retried.
   Clients reconcile by treating `_lody/subagents/list` as authoritative. The
   `_lody/*` extension surface carries session-scoped subagent management
-  requests and `_lody/session/usage_update` usage deltas.
+  requests and `_lody/session/usage_update` usage updates.
 
 **Implementation decisions.** Retry notices flow through the
 `AttemptFailureSink` port rather than being emitted from retry logic, so retry

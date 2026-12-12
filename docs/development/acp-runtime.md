@@ -410,15 +410,24 @@ adding one is tracked as
 
 ### Usage publication
 
-After each provider response, ACP sends `_lody/session/usage_update` with
-`sessionId`, a per-response `usage` delta, and `modelUsage` keyed by the
-responding model. The notification is omitted when the response carries no
-usage. The delta covers that response, not a running session total.
+ACP sends `_lody/session/usage_update` with `sessionId`, `usage` and
+`modelUsage` after a response containing provider usage. The server advertises
+`result.agentCapabilities._meta.lody.usage` with `version: 1` by default. A
+client can request version 2 by setting
+`clientCapabilities._meta.lody.usage.version` to the number `2` during
+`initialize`. Read the returned version before processing updates.
 
-The capability is advertised as `_meta.lody.usage = { "version": 2 }`. Under
-version 2, `outputTokens` is the visible completion count and
-`reasoningOutputTokens` is disjoint from it, so the two never double count.
-Version 1 carried the full completion total in `outputTokens`.
+For version 1, keep the latest snapshot for each prompt. It includes all
+reported responses so far, with per-model totals in `modelUsage`. For example,
+if two calls report 10 and 7 input tokens, the snapshots contain 10 and 17.
+Persist 17 at the end of the prompt. Adding the snapshots would count the first
+call twice.
+
+For version 2, add the per-response deltas instead. The same calls send 10 and
+7. Both versions omit notifications for responses without usage data.
+
+Version 1 includes reasoning in `outputTokens`. Version 2 separates visible
+`outputTokens` from `reasoningOutputTokens`.
 
 `publish_lody_usage` answers two different questions with two different models,
 and `publication_profile` keeps them apart. The **served** model — named by the

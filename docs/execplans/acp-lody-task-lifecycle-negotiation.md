@@ -723,12 +723,18 @@ management requests return only tasks owned by the requested ACP session.
   `background_subagents_enabled`. Rationale: negotiation must describe the ACP
   feature that is actually enabled, rather than infer support from a separate
   runtime-management predicate. Date/Author: 2026-08-28 / Codex.
-- Decision: advertise Lody usage version 1 unconditionally, but emit the
-  canonical `_lody/session/usage_update` only when a provider response carries
-  normalized usage. Emit one delta per response, including every tool-loop
-  response, and mirror the delta in the response model's `modelUsage` entry.
-  Rationale: capability negotiation is stable, absent provider data is not
-  fabricated, and Lody's accumulator expects additive per-response values.
+- Decision (2026-12-12): retain version 1 as the default and negotiate
+  version 2 only with an explicit client opt-in. The pinned client's
+  `applyUpdateToState` replaces the staged ordinary update before flushing, so
+  send cumulative prompt snapshots to version 1. Keep response deltas and
+  disjoint completion counts for version 2. This supersedes the original
+  additive assumption below.
+- Historical decision: advertise Lody usage version 1 unconditionally, but emit
+  the canonical `_lody/session/usage_update` only when a provider response
+  carries normalized usage. Emit one delta per response, including every
+  tool-loop response, and mirror the delta in the response model's `modelUsage`
+  entry. Rationale: capability negotiation is stable, absent provider data is
+  not fabricated, and Lody's accumulator expects additive per-response values.
   Date/Author: 2026-08-28 / Codex.
 - Decision: make custom-provider streamed usage a sparse profile capability,
   defaulting to false and following resolved profile precedence; leave native
@@ -1165,8 +1171,8 @@ milestone. The final branch is accepted only when:
   never emits `_vtcode/taskLifecycle`;
 - list/cancel/output succeed for owned foreground and background tasks and
   reject foreign IDs;
-- usage deltas preserve all available normalized counts and absent usage emits
-  nothing;
+- usage snapshots (v1) and deltas (v2) preserve normalized counts. A response
+  without usage emits nothing;
 - Baseten-shaped streaming usage is requested only under explicit profile
   opt-in and reaches Lody through local playback/physics tests;
 - `./scripts/check.sh` passes through `scrutineer` before every code commit and

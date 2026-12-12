@@ -22,12 +22,145 @@ mod properties;
 #[path = "tests/diagnostics.rs"]
 mod diagnostics;
 
+#[test]
+fn advertised_usage_capability_uses_the_selected_version() {
+    for version in [1, 2] {
+        let mut capabilities = acp::AgentCapabilities::default();
+        add_lody_usage_capability(&mut capabilities, version);
+        let value = serde_json::to_value(capabilities).expect("capabilities JSON");
+        assert_eq!(value["_meta"]["lody"]["usage"]["version"], version);
+    }
+}
+
 /// Resolve `usage` for the Lody projection with the given profile.
 fn resolved_notification(usage: &Usage, profile: UsageProfile) -> serde_json::Value {
     let notification =
         usage_notification(&acp::SessionId::new(Arc::from("session-1")), "model-a", resolve_turn_usage(usage, profile))
             .expect("usage notification");
     serde_json::from_str(notification.params.get()).expect("usage JSON")
+}
+
+fn prompt_snapshot(accumulated: &mut LodyPromptUsage, model: &str, usage: TurnUsage) -> serde_json::Value {
+    let notification =
+        cumulative_usage_notification(&acp::SessionId::new(Arc::from("prompt-session")), model, usage, accumulated)
+            .expect("cumulative usage notification");
+    serde_json::from_str(notification.params.get()).expect("usage JSON")
+}
+
+#[test]
+fn v1_snapshots_accumulate_responses_and_keep_model_attribution() {
+    let mut prompt = LodyPromptUsage::default();
+    let first = prompt_snapshot(
+        &mut prompt,
+        "served-a",
+        TurnUsage {
+            input_tokens: 10,
+            output_tokens: 5,
+            reasoning_output_tokens: Some(3),
+            cache_read_input_tokens: 2,
+            cache_creation_input_tokens: Some(1),
+            cost_usd: Some(0.5),
+            context_window: Some(100),
+        },
+    );
+    assert_eq!(first["usage"]["outputTokens"], 8, "v1 output includes reasoning");
+    assert_eq!(first["modelUsage"]["served-a"], first["usage"]);
+
+    let second = prompt_snapshot(
+        &mut prompt,
+        "served-b",
+        TurnUsage {
+            input_tokens: 20,
+            output_tokens: 7,
+            reasoning_output_tokens: Some(4),
+            cache_read_input_tokens: 3,
+            cache_creation_input_tokens: Some(2),
+            cost_usd: Some(0.75),
+            context_window: Some(200),
+        },
+    );
+    // Replay these same two snapshots through the pinned Lody tracker before one flush.
+    let staged: serde_json::Value =
+        serde_json::from_str(include_str!("tests/v1-prompt.json")).expect("v1 tracking fixture");
+    assert_eq!(serde_json::json!([first, second]), staged);
+    assert_eq!(second["sessionId"], "prompt-session");
+    assert_eq!(second["usage"]["inputTokens"], 30);
+    assert_eq!(second["usage"]["outputTokens"], 19);
+    assert_eq!(second["usage"]["reasoningOutputTokens"], 7);
+    assert_eq!(second["usage"]["cacheReadInputTokens"], 5);
+    assert_eq!(second["usage"]["cacheCreationInputTokens"], 3);
+    assert_eq!(second["usage"]["contextWindow"], 200);
+    assert_eq!(second["usage"]["costUSD"], 1.25);
+    assert_eq!(second["modelUsage"]["served-a"], first["usage"]);
+    assert_eq!(second["modelUsage"]["served-b"]["outputTokens"], 11);
+    assert_eq!(second["modelUsage"]["served-b"]["contextWindow"], 200);
+
+    let third = prompt_snapshot(
+        &mut prompt,
+        "served-a",
+        TurnUsage {
+            input_tokens: 4,
+            output_tokens: 2,
+            reasoning_output_tokens: Some(1),
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: None,
+            cost_usd: Some(0.25),
+            context_window: Some(100),
+        },
+    );
+    assert_eq!(third["usage"]["inputTokens"], 34);
+    assert_eq!(third["modelUsage"]["served-a"]["inputTokens"], 14);
+    assert_eq!(third["modelUsage"]["served-a"]["outputTokens"], 11);
+    assert_eq!(third["modelUsage"]["served-a"]["costUSD"], 0.75);
+}
+
+#[test]
+fn prompt_accumulators_are_isolated_and_unknown_cost_stays_absent() {
+    let mut first_prompt = LodyPromptUsage::default();
+    let initial = TurnUsage {
+        input_tokens: 9,
+        output_tokens: 2,
+        cost_usd: Some(0.1),
+        context_window: Some(100),
+        ..TurnUsage::default()
+    };
+    drop(prompt_snapshot(&mut first_prompt, "model-a", initial));
+    let later = prompt_snapshot(
+        &mut first_prompt,
+        "model-a",
+        TurnUsage {
+            input_tokens: 3,
+            output_tokens: 1,
+            cost_usd: None,
+            ..TurnUsage::default()
+        },
+    );
+    assert_eq!(later["usage"]["inputTokens"], 12);
+    assert!(later["usage"].get("costUSD").is_none());
+    assert!(later["usage"].get("contextWindow").is_none(), "do not retain an obsolete window");
+    let mut second_prompt = LodyPromptUsage::default();
+    let isolated = prompt_snapshot(&mut second_prompt, "model-a", initial);
+    assert_eq!(isolated["usage"]["inputTokens"], 9);
+}
+
+#[test]
+fn v2_keeps_disjoint_per_response_output() {
+    let session = acp::SessionId::new(Arc::from("session-v2"));
+    let usage = TurnUsage {
+        input_tokens: 10,
+        output_tokens: 5,
+        reasoning_output_tokens: Some(3),
+        ..TurnUsage::default()
+    };
+    let notification = usage_notification(&session, "model-a", usage).expect("v2 usage notification");
+    let value: serde_json::Value = serde_json::from_str(notification.params.get()).expect("usage JSON");
+    assert_eq!(value["usage"]["outputTokens"], 5);
+    assert_eq!(value["usage"]["reasoningOutputTokens"], 3);
+    let second = usage_notification(&session, "model-b", usage).expect("second v2 usage notification");
+    let second_value: serde_json::Value = serde_json::from_str(second.params.get()).expect("usage JSON");
+    assert_eq!(second_value["usage"]["inputTokens"], 10, "v2 remains per response");
+    assert!(second_value["modelUsage"].get("model-a").is_none());
+    assert_eq!(second_value["modelUsage"]["model-b"]["outputTokens"], 5);
 }
 
 /// Assert resolved usage maps to the Lody delta contract.

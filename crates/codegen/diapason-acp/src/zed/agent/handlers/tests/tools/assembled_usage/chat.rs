@@ -22,10 +22,7 @@ async fn terminal_only_baseten_usage_reaches_the_acp_client(#[future] assembled_
     );
     let update = &updates[0];
     assert_eq!(update["usage"]["inputTokens"], 13);
-    assert_eq!(
-        update["usage"]["outputTokens"], 2,
-        "reasoning tokens are reported separately and excluded from the output count"
-    );
+    assert_eq!(update["usage"]["outputTokens"], 5, "v1 output includes the separately reported reasoning tokens");
     assert_eq!(update["usage"]["reasoningOutputTokens"], 3);
     assert_eq!(update["usage"]["contextWindow"], 131_072);
     // OpenAI Chat reports prompt tokens inclusive of cache tokens, and the
@@ -37,7 +34,7 @@ async fn terminal_only_baseten_usage_reaches_the_acp_client(#[future] assembled_
         .expect("the declared rates must price the turn");
     assert!((cost - expected_cost).abs() < 1e-12, "expected {expected_cost} from the declared rates, got {cost}");
     assert_eq!(update["modelUsage"][BASETEN_MODEL]["inputTokens"], 13);
-    assert_eq!(update["modelUsage"][BASETEN_MODEL]["outputTokens"], 2);
+    assert_eq!(update["modelUsage"][BASETEN_MODEL]["outputTokens"], 5);
     assert_eq!(update["modelUsage"][BASETEN_MODEL]["reasoningOutputTokens"], 3);
 
     // The assembled path, not just the projection: the real OpenAI-chat

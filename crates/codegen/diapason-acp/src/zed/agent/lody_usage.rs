@@ -1,4 +1,4 @@
-//! Publishes usage deltas and advertises the Lody usage capability, including
+//! Publishes prompt usage and advertises the Lody usage capability, including
 //! the `_lody/session/usage_update` extension notification.
 
 use crate::acp;
@@ -16,15 +16,6 @@ use tracing::{field, info_span, warn};
 use super::redaction::{detail_correlation, elapsed_millis};
 use super::task_lifecycle::bounded_session_correlation;
 use super::{ZedAgent, lody::lody_capabilities_mut};
-
-/// Version of the Lody usage extension this adapter advertises.
-///
-/// Version 2 changed what `outputTokens` counts: it carries the visible
-/// completion tokens only, and `reasoningOutputTokens` reports the reasoning
-/// tokens separately, so the two never double count. Version 1 reported the
-/// whole completion total in `outputTokens`. The increment is the signal a
-/// client needs before it reinterprets the field.
-const LODY_EXTENSION_VERSION: u8 = 2;
 
 pub(super) const LODY_SESSION_USAGE_UPDATE_METHOD: &str = "_lody/session/usage_update";
 
@@ -52,8 +43,87 @@ struct LodySessionUsageUpdate<'a> {
     model_usage: BTreeMap<&'a str, LodyUsage>,
 }
 
-pub(super) fn add_lody_usage_capability(capabilities: &mut acp::AgentCapabilities) {
-    let usage = serde_json::json!({ "version": LODY_EXTENSION_VERSION });
+/// Usage accumulated only for the current ACP prompt. Lody v1 replaces staged
+/// updates before flush, so each v1 notification is a cumulative snapshot.
+#[derive(Default)]
+pub(super) struct LodyPromptUsage {
+    total: Option<LodyUsage>,
+    by_model: BTreeMap<String, LodyUsage>,
+}
+
+impl LodyUsage {
+    fn from_turn(usage: TurnUsage, version: u8) -> Self {
+        Self {
+            input_tokens: usage.input_tokens,
+            output_tokens: if version == 1 {
+                usage
+                    .output_tokens
+                    .saturating_add(usage.reasoning_output_tokens.unwrap_or_default())
+            } else {
+                usage.output_tokens
+            },
+            cache_read_input_tokens: usage.cache_read_input_tokens,
+            cache_creation_input_tokens: usage.cache_creation_input_tokens,
+            reasoning_output_tokens: usage.reasoning_output_tokens,
+            cost_usd: usage.cost_usd,
+            context_window: usage.context_window,
+        }
+    }
+
+    fn add(&mut self, next: &Self) {
+        self.input_tokens = self.input_tokens.saturating_add(next.input_tokens);
+        self.output_tokens = self.output_tokens.saturating_add(next.output_tokens);
+        self.cache_read_input_tokens = self.cache_read_input_tokens.saturating_add(next.cache_read_input_tokens);
+        self.cache_creation_input_tokens =
+            sum_optional_count(self.cache_creation_input_tokens, next.cache_creation_input_tokens);
+        self.reasoning_output_tokens = sum_optional_count(self.reasoning_output_tokens, next.reasoning_output_tokens);
+        self.cost_usd = match (self.cost_usd, next.cost_usd) {
+            (Some(previous), Some(current)) => Some(previous + current).filter(|cost| cost.is_finite()),
+            _ => None,
+        };
+        self.context_window = next.context_window;
+    }
+}
+
+fn sum_optional_count(previous: Option<u32>, next: Option<u32>) -> Option<u32> {
+    match (previous, next) {
+        (None, None) => None,
+        (previous, next) => Some(previous.unwrap_or_default().saturating_add(next.unwrap_or_default())),
+    }
+}
+
+impl LodyPromptUsage {
+    fn observe<'a>(&'a mut self, session_id: &'a str, model: &str, usage: TurnUsage) -> LodySessionUsageUpdate<'a> {
+        let next = LodyUsage::from_turn(usage, 1);
+        let total = match &mut self.total {
+            Some(total) => {
+                total.add(&next);
+                total.clone()
+            }
+            None => {
+                self.total = Some(next.clone());
+                next.clone()
+            }
+        };
+        let _model_total = self
+            .by_model
+            .entry(model.to_string())
+            .and_modify(|total| total.add(&next))
+            .or_insert(next);
+        LodySessionUsageUpdate {
+            session_id,
+            usage: total,
+            model_usage: self
+                .by_model
+                .iter()
+                .map(|(model, usage)| (model.as_str(), usage.clone()))
+                .collect(),
+        }
+    }
+}
+
+pub(super) fn add_lody_usage_capability(capabilities: &mut acp::AgentCapabilities, version: u8) {
+    let usage = serde_json::json!({ "version": version });
     if let Some(lody) = lody_capabilities_mut(capabilities) {
         let _ = lody.insert("usage".to_string(), usage);
     }
@@ -70,20 +140,23 @@ fn usage_notification(
     model: &str,
     usage: TurnUsage,
 ) -> anyhow::Result<acp::ExtNotification> {
-    let delta = LodyUsage {
-        input_tokens: usage.input_tokens,
-        output_tokens: usage.output_tokens,
-        cache_read_input_tokens: usage.cache_read_input_tokens,
-        cache_creation_input_tokens: usage.cache_creation_input_tokens,
-        reasoning_output_tokens: usage.reasoning_output_tokens,
-        cost_usd: usage.cost_usd,
-        context_window: usage.context_window,
-    };
+    let delta = LodyUsage::from_turn(usage, 2);
     let payload = LodySessionUsageUpdate {
         session_id: session_id.0.as_ref(),
         usage: delta.clone(),
         model_usage: BTreeMap::from([(model, delta)]),
     };
+    let params = serde_json::value::to_raw_value(&payload)?;
+    Ok(acp::ExtNotification::new(LODY_SESSION_USAGE_UPDATE_METHOD, Arc::from(params)))
+}
+
+fn cumulative_usage_notification(
+    session_id: &acp::SessionId,
+    model: &str,
+    usage: TurnUsage,
+    accumulated: &mut LodyPromptUsage,
+) -> anyhow::Result<acp::ExtNotification> {
+    let payload = accumulated.observe(session_id.0.as_ref(), model, usage);
     let params = serde_json::value::to_raw_value(&payload)?;
     Ok(acp::ExtNotification::new(LODY_SESSION_USAGE_UPDATE_METHOD, Arc::from(params)))
 }
@@ -186,7 +259,7 @@ fn record_usage_failure(
 }
 
 impl ZedAgent {
-    /// Publish one response's usage delta to the connected client.
+    /// Publish a v1 prompt snapshot or a negotiated v2 response delta.
     ///
     /// `provider_key` is the provider the session selected — `anthropic`, a
     /// custom provider's configured name, and so on. It is deliberately not the
@@ -200,6 +273,7 @@ impl ZedAgent {
         provider_key: &str,
         fallback_model: &str,
         response: &diapason_core::llm::provider::LLMResponse,
+        accumulated: &mut LodyPromptUsage,
     ) {
         let Some(client) = self.client() else {
             return;
@@ -218,7 +292,14 @@ impl ZedAgent {
         let model = effective_model(fallback_model, response);
         let profile =
             publication_profile(&self.workspace_runtime_config.custom_providers, provider_key, fallback_model, model);
-        let notification = match response_usage_notification(session_id, model, response, profile) {
+        let notification = match response.usage.as_ref() {
+            Some(usage) if self.lody_usage_version() == 1 => {
+                cumulative_usage_notification(session_id, model, resolve_turn_usage(usage, profile), accumulated)
+                    .map(Some)
+            }
+            _ => response_usage_notification(session_id, model, response, profile),
+        };
+        let notification = match notification {
             Ok(Some(notification)) => notification,
             Ok(None) => {
                 let finished_at = self.publication_clock.now();

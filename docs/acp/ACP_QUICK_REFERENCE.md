@@ -12,10 +12,12 @@ Launch the server with:
 diapason acp
 ```
 
-The server negotiates protocol version 1 during `initialize`. Its Lody usage
-capability is always advertised as
-`result.agentCapabilities._meta.lody.usage = { "version": 2 }`. When a subagent
-controller is configured, the handshake also advertises
+The server negotiates protocol version 1 during `initialize`. The server
+advertises `result.agentCapabilities._meta.lody.usage` with `version: 1` by
+default. A client can request version 2 by setting
+`clientCapabilities._meta.lody.usage.version` to the number `2` during
+`initialize`. Read the returned version before processing updates. When a
+subagent controller is configured, the handshake also advertises
 `result.agentCapabilities._meta.lody.subagents` version 1 with `lifecycle`,
 `list`, `cancel`, and `output` operations. The
 `result.agentCapabilities._meta.lody.tasks` capability, whose value is
@@ -119,8 +121,10 @@ request with `subagent_management_failed` and a bounded failure category in
 `detail`, so an unreadable archive is never reported as an empty task and the
 reply never names the session or the file it could not read.
 
-The server reports per-response provider usage through the extension
-notification `_lody/session/usage_update`. Its parameters contain:
+The server reports provider usage through the extension notification
+`_lody/session/usage_update`. Its parameters contain:
+
+Example of a version 2 response delta
 
 <!-- tested-example: acp-quick-reference-usage-update -->
 ```json
@@ -147,9 +151,14 @@ notification `_lody/session/usage_update`. Its parameters contain:
 
 `modelUsage` is keyed by the response model. When the provider supplies usage
 but the response names no model, the session model is used as the key instead.
-Each entry repeats the same delta as `usage`. The values are deltas for one
-provider response, and no notification is emitted when the provider supplies no
-usage data.
+For version 1, keep the latest snapshot for each prompt. It includes all
+reported responses so far, with per-model totals in `modelUsage`. For example,
+if two calls report 10 and 7 input tokens, the snapshots contain 10 and 17.
+Persist 17 at the end of the prompt. Adding the snapshots would count the first
+call twice.
+
+For version 2, add the per-response deltas instead. The same calls send 10 and
+7. Both versions omit notifications for responses without usage data.
 
 `inputTokens` is the full prompt count and already includes the tokens also
 reported separately as `cacheReadInputTokens` and `cacheCreationInputTokens`,
@@ -159,7 +168,7 @@ the three fields together double-counts the cached tokens.
 `reasoningOutputTokens`, `contextWindow`, and `costUSD` are optional. Under
 usage version 2, `outputTokens` is the visible completion count and
 `reasoningOutputTokens` is disjoint from it, so the two never double count;
-version 1 carried the full completion total in `outputTokens`. Baseten's nested
+version 1 carries the full completion total in `outputTokens`. Baseten's nested
 `completion_tokens_details.reasoning_tokens` field is preserved during
 normalization. `costUSD` is emitted when the resolved model profile supplies
 both input and output rates (USD per million tokens): catalogue pricing for

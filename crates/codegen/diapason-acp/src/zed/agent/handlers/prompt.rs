@@ -129,6 +129,7 @@ pub(super) struct PromptExecution {
     /// input semantics or an unrelated custom provider's pricing.
     provider_key: String,
     session_model: String,
+    lody_usage: super::super::lody_usage::LodyPromptUsage,
     reasoning_effort: Option<ReasoningEffortLevel>,
     provider_supports_tools: bool,
     allow_streaming: bool,
@@ -159,6 +160,7 @@ async fn initialize_prompt_execution(input: PromptInput) -> Result<PromptExecuti
         provider_runtime: provider.runtime,
         provider_key: provider.provider_key,
         session_model: provider.model,
+        lody_usage: super::super::lody_usage::LodyPromptUsage::default(),
         reasoning_effort: provider.reasoning_effort,
         provider_supports_tools: provider.supports_tools,
         allow_streaming,

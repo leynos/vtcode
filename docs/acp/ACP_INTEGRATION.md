@@ -28,8 +28,10 @@ The server responds to ACP `initialize` with protocol version 1 and advertises
 the standard session capabilities it implements. The Lody extension
 capabilities live inside the returned agent capabilities, not beside them in
 the top-level `_meta`: read them from `result.agentCapabilities._meta.lody`.
-The response always includes
-`result.agentCapabilities._meta.lody.usage = { "version": 2 }`. Usage
+The server advertises `result.agentCapabilities._meta.lody.usage` with
+`version: 1` by default. A client can request version 2 by setting
+`clientCapabilities._meta.lody.usage.version` to the number `2` during
+`initialize`. Read the returned version before processing updates. Usage
 notifications are sent only when the provider response includes usage data.
 
 When the launch workspace has a subagent controller, the response additionally
@@ -154,12 +156,13 @@ category never carries an exec-session identifier or a recorded path.
 
 ### Usage notification
 
-The server reports per-response provider usage with the
-`_lody/session/usage_update` extension notification. It is server-to-client and
-has no request or response. Its parameters contain `sessionId`, a `usage`
-object with normalized input, output, and cache token counts, and `modelUsage`,
-keyed by model name. `cacheCreationInputTokens` is omitted when the provider
-reports none.
+The server reports provider usage with the `_lody/session/usage_update`
+extension notification. It is server-to-client and has no request or response.
+Its parameters contain `sessionId`, a `usage` object with normalized input,
+output, and cache token counts, and `modelUsage`, keyed by model name.
+`cacheCreationInputTokens` is omitted when the provider reports none.
+
+Example of a version 2 response delta
 
 <!-- tested-example: acp-integration-usage-update -->
 ```json
@@ -180,8 +183,14 @@ reports none.
 }
 ```
 
-`modelUsage` is keyed by the response model. The values are deltas for one
-provider response, not a running total.
+For version 1, keep the latest snapshot for each prompt. It includes all
+reported responses so far, with per-model totals in `modelUsage`. For example,
+if two calls report 10 and 7 input tokens, the snapshots contain 10 and 17.
+Persist 17 at the end of the prompt. Adding the snapshots would count the first
+call twice.
+
+For version 2, add the per-response deltas instead. The same calls send 10 and
+7. Both versions omit notifications for responses without usage data.
 
 The normalized usage object may contain:
 
@@ -194,7 +203,7 @@ The normalized usage object may contain:
   the nested `completion_tokens_details.reasoning_tokens` field used by
   Baseten's OpenAI-compatible responses). Under usage version 2, `outputTokens`
   is the visible completion count and `reasoningOutputTokens` is disjoint from
-  it, so the two never double count. Version 1 carried the full completion
+  it, so the two never double count. Version 1 carries the full completion
   total in `outputTokens`, so a client that treats `outputTokens` as the total
   must add the two fields under version 2;
 - `contextWindow`, from the resolved provider/model profile; and

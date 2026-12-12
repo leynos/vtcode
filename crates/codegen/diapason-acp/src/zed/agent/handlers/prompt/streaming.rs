@@ -19,7 +19,7 @@ enum StreamResponseOutcome {
 }
 
 struct StreamCollectionRequest<'a> {
-    turn: &'a PromptExecution,
+    turn: &'a mut PromptExecution,
     span: &'a Span,
     started_at: Instant,
     attempt_index: u32,
@@ -179,7 +179,7 @@ fn streaming_request(turn: &PromptExecution) -> LLMRequest {
 
 /// Run one provider stream attempt under admission and deadline control.
 async fn collect_streaming_attempt(
-    turn: &PromptExecution,
+    turn: &mut PromptExecution,
     request: &LLMRequest,
     output: &mut ProviderOutput,
     attempt_index: u32,

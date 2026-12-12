@@ -154,12 +154,13 @@ notification events.
 
 ### ACP capability negotiation and Lody extensions
 
-During `initialize`, Diapason always advertises the Lody usage capability at
-version 2 (`result.agentCapabilities._meta.lody.usage`). Version 2 changed what
-`outputTokens` counts: it carries the visible completion tokens only, and
-`reasoningOutputTokens` reports the reasoning tokens separately, so the two
-never double count. A client that sees version 1 must read `outputTokens` as
-the whole completion total instead. If the launch workspace has a subagent
+During `initialize`, Diapason advertises version 1 of
+`result.agentCapabilities._meta.lody.usage` by default. Each update replaces
+the previous snapshot for this prompt. Its `outputTokens` includes reasoning.
+A client that sets `clientCapabilities._meta.lody.usage.version` to the number
+`2` receives version 2 response deltas instead. In these deltas,
+`outputTokens` counts visible completion tokens and `reasoningOutputTokens`
+counts reasoning tokens separately. If the launch workspace has a subagent
 controller, it also advertises version-1 subagent lifecycle and management
 capabilities under `result.agentCapabilities._meta.lody.subagents`: `lifecycle`,
 `list`, `cancel`, and `output`.
@@ -185,9 +186,11 @@ available: `_lody/subagents/list`, `_lody/subagents/cancel`, and
 return a bounded output tail respectively.
 
 Provider usage is sent as the `_lody/session/usage_update` extension
-notification. Its parameters contain `sessionId`, a per-response `usage` delta
-(input, output, and cache token counts), and `modelUsage` keyed by model name.
-No usage notification is sent when the provider response contains no usage data.
+notification. Its parameters contain `sessionId`, a `usage` object and
+`modelUsage` keyed by model name. Keep the latest snapshot per prompt for
+version 1. Clients that explicitly negotiate version 2 add each response delta
+instead. See the [ACP quick reference](../acp/ACP_QUICK_REFERENCE.md). No usage
+notification is sent when the provider response contains no usage data.
 
 MCP connections are scoped to the session that declares them. A subagent does
 not implicitly inherit its parent's MCP connections; declare the required MCP
