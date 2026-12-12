@@ -68,6 +68,15 @@ pub fn create_stream(
 
                     match event {
                         AnthropicStreamEvent::MessageStart { message } => {
+                            if let Some(recorder)=diapason_telemetry::usage_recorder() {
+                                recorder.record(diapason_telemetry::UsageFrame::UncachedInput(diapason_telemetry::Tokens {
+                                    input:Some(message.usage.input_tokens.into()),
+                                    output:Some(message.usage.output_tokens.into()),
+                                    cache_read:message.usage.cache_read_input_tokens.map(u64::from),
+                                    cache_write:message.usage.cache_creation_input_tokens.map(u64::from),
+                                    ..Default::default()
+                                }));
+                            }
                             aggregator.set_usage(Usage {
                                 prompt_tokens: message.usage.input_tokens,
                                 completion_tokens: 0,
@@ -228,6 +237,12 @@ pub fn create_stream(
                             }
                         }
                         AnthropicStreamEvent::MessageDelta { delta, usage } => {
+                            if let Some(u)=&usage && let Some(recorder)=diapason_telemetry::usage_recorder() {
+                                recorder.record(diapason_telemetry::UsageFrame::UncachedInput(diapason_telemetry::Tokens {
+                                    output:Some(u.output_tokens.into()),
+                                    ..Default::default()
+                                }));
+                            }
                             if let Some(u) = usage
                                 && let Some(mut current_usage) = aggregator.usage
                             {

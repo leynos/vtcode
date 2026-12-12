@@ -8,6 +8,7 @@ use crate::providers::common::{extract_reasoning_text_from_serialized_details, m
 mod responses_adapter;
 mod responses_stream;
 mod tag_sanitizer;
+pub(crate) mod usage;
 use crate::providers::split_reasoning_from_text;
 pub(crate) use responses_stream::{ResponsesNormalizedStreamOptions, create_responses_normalized_stream};
 pub(crate) use responses_stream::{ResponsesStreamEventPolicy, response_stream_event_policy};

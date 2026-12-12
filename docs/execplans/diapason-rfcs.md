@@ -152,6 +152,11 @@ inconclusive allocator results.
   fixture records three sends for two logical calls with distinct provider and
   agent retry series. The sampled budget preserves the root at 61 spans. Cover
   WebSocket and other SDK transports before closing task 3.1.1.
+- [x] (2026-12-12 05:27Z) M2 token accounting. The retry example produced
+  1,100 input and 200 output tokens, including 300 cache reads and 50 reasoning
+  tokens. Generated cumulative and incremental frame sequences matched the
+  independent ledger. Price evidence and migration of session consumers remain
+  open.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries

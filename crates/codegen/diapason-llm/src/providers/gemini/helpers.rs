@@ -628,14 +628,24 @@ impl GeminiProvider {
             content,
             tool_calls: (!tool_calls.is_empty()).then_some(tool_calls),
             model,
-            usage: response.usage.map(|usage| diapason_commons::llm::Usage {
-                prompt_tokens: usage.total_input_tokens.unwrap_or_default(),
-                completion_tokens: usage.total_output_tokens.unwrap_or_default(),
-                total_tokens: usage.total_tokens.unwrap_or_default(),
-                cached_prompt_tokens: usage.total_cached_tokens,
-                cache_creation_tokens: None,
-                cache_read_tokens: usage.total_cached_tokens,
-                iterations: None,
+            usage: response.usage.map(|usage| {
+                if let Some(recorder) = diapason_telemetry::usage_recorder() {
+                    recorder.record(diapason_telemetry::UsageFrame::Snapshot(diapason_telemetry::Tokens {
+                        input: usage.total_input_tokens.map(u64::from),
+                        output: usage.total_output_tokens.map(u64::from),
+                        cache_read: usage.total_cached_tokens.map(u64::from),
+                        ..Default::default()
+                    }));
+                }
+                diapason_commons::llm::Usage {
+                    prompt_tokens: usage.total_input_tokens.unwrap_or_default(),
+                    completion_tokens: usage.total_output_tokens.unwrap_or_default(),
+                    total_tokens: usage.total_tokens.unwrap_or_default(),
+                    cached_prompt_tokens: usage.total_cached_tokens,
+                    cache_creation_tokens: None,
+                    cache_read_tokens: usage.total_cached_tokens,
+                    iterations: None,
+                }
             }),
             finish_reason,
             reasoning,

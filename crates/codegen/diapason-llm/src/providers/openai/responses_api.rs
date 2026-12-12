@@ -404,6 +404,7 @@ pub(crate) fn parse_responses_payload(
     };
 
     let usage = response_json.get("usage").map(|usage_value| {
+        crate::providers::shared::usage::openai(usage_value, include_cached_prompt_metrics);
         let cached_prompt_tokens = parse_cached_prompt_tokens_from_usage(usage_value, include_cached_prompt_metrics);
         let cache_creation_tokens = parse_cache_write_tokens_from_usage(usage_value, include_cached_prompt_metrics);
 

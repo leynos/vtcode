@@ -55,6 +55,9 @@ fn parse_responses_sse_event(event: &str) -> Result<ParsedResponsesSseEvent, pro
 }
 
 fn capture_chat_usage(payload: &mut Value, aggregator: &mut crate::providers::shared::StreamAggregator) {
+    if let Some(value) = payload.get("usage") {
+        crate::providers::shared::usage::openai(value, false);
+    }
     if let Some(usage) = payload.get_mut("usage")
         && let Ok(usage) = serde_json::from_value::<provider::Usage>(std::mem::take(usage))
     {
@@ -110,6 +113,7 @@ fn merge_final_response_metadata(
     include_cached_prompt_metrics: bool,
 ) {
     if let Some(usage_value) = final_response.get("usage") {
+        crate::providers::shared::usage::openai(usage_value, include_cached_prompt_metrics);
         let cached_prompt_tokens = parse_cached_prompt_tokens_from_usage(usage_value, include_cached_prompt_metrics);
         let cache_creation_tokens = parse_cache_write_tokens_from_usage(usage_value, include_cached_prompt_metrics);
 

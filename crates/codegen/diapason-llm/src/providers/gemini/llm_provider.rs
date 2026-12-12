@@ -96,6 +96,10 @@ impl LLMProvider for GeminiProvider {
         let gemini_response: GenerateContentResponse =
             response.json().await.map_err(|e| format_parse_error("Gemini", &e))?;
 
+        crate::providers::shared::usage::gemini(
+            diapason_telemetry::usage_recorder(),
+            gemini_response.usage_metadata.as_ref(),
+        );
         Self::convert_from_gemini_response(gemini_response, model)
     }
 
@@ -212,6 +216,7 @@ impl LLMProvider for GeminiProvider {
         let streaming_timeout = self.timeouts.streaming_ceiling_seconds;
 
         let model_clone = model.clone();
+        let usage_recorder = diapason_telemetry::usage_recorder();
         tokio::spawn(async move {
             let config = StreamingConfig::with_total_timeout(streaming_timeout);
             let mut processor = StreamingProcessor::with_config(config);
@@ -241,6 +246,7 @@ impl LLMProvider for GeminiProvider {
             let result = processor.process_stream(response, &mut on_chunk).await;
             match result {
                 Ok(mut streaming_response) => {
+                    crate::providers::shared::usage::gemini(usage_recorder, streaming_response.usage_metadata.as_ref());
                     if streaming_response.candidates.is_empty() && !aggregator.content.trim().is_empty() {
                         streaming_response.candidates.push(StreamingCandidate {
                             content: Content {

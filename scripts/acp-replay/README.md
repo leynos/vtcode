@@ -68,6 +68,12 @@ a single provider send through exec. Only that subprocess receives full-auto
 trust for the disposable workspace, with the fixture's tool allowlist. These
 checks do not measure ACP throughput.
 
+To verify the exact token values, run
+`uv run --script scripts/acp-replay/verify_telemetry.py target/debug/diapason --decode`.
+The script uses the pinned OpenTelemetry protobuf classes to check that the
+streaming fixture reports 15 input tokens and six output tokens once in both
+the counters and the per-operation histograms.
+
 ## Check a paired exec turn
 
 Build Diapason with the WebMCP feature and install VidaiMock 0.4.0. Run

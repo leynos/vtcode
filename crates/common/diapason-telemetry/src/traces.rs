@@ -25,7 +25,7 @@ const MAX_ENCODED_REQUEST_BYTES: usize = 16 * 1024;
 const MAX_TURNS: u16 = 32;
 const MAX_INFERENCES: u16 = 16;
 const MAX_ATTEMPTS: u16 = 12;
-const MAX_ATTRIBUTES_PER_SPAN: u32 = 7;
+const MAX_ATTRIBUTES_PER_SPAN: u32 = 8;
 const MAX_EVENTS_PER_SPAN: u32 = 0;
 const MAX_LINKS_PER_SPAN: u32 = 0;
 const MAX_ATTRIBUTES_PER_EVENT: u32 = 0;
@@ -65,6 +65,10 @@ impl AttemptSpan {
 }
 
 impl InferenceSpan {
+    pub(crate) fn usage(&mut self, status: &'static str) {
+        self.span.set_attribute(KeyValue::new("diapason.usage.completeness", status));
+    }
+
     pub(crate) fn context(&self) -> opentelemetry::trace::SpanContext {
         self.span.span_context().clone()
     }
