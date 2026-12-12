@@ -179,7 +179,10 @@ Run `make lint-policies` from the workspace root. The headless checks also run
 in CI. The source check examines tracked and new Rust files for renderer
 imports, screen mode activation and the retired feature. Cargo metadata
 identifies the default workspace members. The graph check asks Cargo for normal
-dependencies rooted at the executable across targets in five builds.
+dependencies rooted at the executable across targets in five builds. Both
+checks use the [renderer catalogue](../../scripts/renderer_boundary.py). A
+package such as `ratatui-core` matches the same rule as a `ratatui_core`
+import. PTY execution stays outside the renderer catalogue.
 
 | Features            | Browser bridge | Native desktop backend |
 | ------------------- | -------------- | ---------------------- |
