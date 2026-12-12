@@ -75,6 +75,21 @@ a workspace can replace only its own units. Missing authority rejects the whole
 selection. Keep the catalogue for provenance. Selection neither installs units
 nor delegates any execution grant.
 
+## Publish a checked snapshot
+
+Use `generation::Barrier` for one installation. Capture a baseline before
+validating a candidate. Publish only after every required check succeeds, using
+the earliest authority expiry as the monotonic deadline. Discard an invalid
+optional update. Freeze the barrier on revocation or invalid mandatory input.
+Frozen snapshots remain available for diagnosis.
+
+Pin before analysis and pass the pin to `commit` with a synchronous host
+reservation for the exact request. A changed snapshot or expired deadline
+rejects the request before reservation. A successful reservation commits the
+dispatch, so start the process after leaving the barrier. The host still owns
+approval identity, one-use consumption and the sandbox. The offline checker
+does not install a live generation.
+
 ## Replay one unit's fixtures on Linux
 
 Use the [advisory example](tests/fixtures/advisory/manifest.json) to test a
