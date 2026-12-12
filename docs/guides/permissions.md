@@ -116,8 +116,8 @@ leading environment prefixes cannot hide a denied command from evaluation.
 ### GitHub CLI
 
 The curated validator accepts only `gh --version` and `gh version`. The
-configured command policy recognizes these exact forms and applies deny
-rules first. Its defaults block selected operations including `gh auth token`,
+configured command policy recognizes these exact forms and applies deny rules
+first. Its defaults block selected operations including `gh auth token`,
 `gh repo delete`, `gh workflow run` and API writes with explicit POST, PUT,
 PATCH or DELETE methods. API fields and input files can imply POST, so the
 default rules conservatively refuse those options even with an explicit GET.

@@ -172,8 +172,8 @@ jenkins, drone, buildkite, travis, appveyor
 
 This catalogue lists tools Diapason can work with; it is not the configured
 allow-list. The shipped command policy admits harmless `gh` queries but denies
-selected credential, API payload and destructive resource
-operations. Add a narrow rule in `[commands]` to block another operation. See
+selected credential, API payload and destructive resource operations. Add a
+narrow rule in `[commands]` to block another operation. See
 [Command Security Model](../development/COMMAND_SECURITY_MODEL.md#2a-github-cli).
 
 ### Web Development (15+)

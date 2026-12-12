@@ -137,12 +137,12 @@ Inspect repository state and manage commits safely:
 
 #### 2a. GitHub CLI
 
-The shipped version rule matches only `gh --version` and `gh version`.
-The curated validator accepts these two forms. The configured policy
-evaluates other commands against its own rules, including selected denials
-for credential disclosure, API payloads and resource changes. Aliases,
-extensions and compound commands receive no version allowance. Unmatched
-commands can still pass the configured policy.
+The shipped version rule matches only `gh --version` and `gh version`. The
+curated validator accepts these two forms. The configured policy evaluates
+other commands against its own rules, including selected denials for credential
+disclosure, API payloads and resource changes. Aliases, extensions and compound
+commands receive no version allowance. Unmatched commands can still pass the
+configured policy.
 
 #### 3. Build Systems
 
