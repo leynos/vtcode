@@ -1,4 +1,5 @@
-//! Fixed, non-authorizing feasibility workers. Source never enters Rego.
+//! Fixed, non-authorizing feasibility workers. Only syntax metadata enters Rego.
+use crate::graph::{Graph, MAX_BYTES as MAX_GRAPH_BYTES};
 use brush_parser::{Parser, ParserOptions};
 use diapason_policy::{Decision, Effect, EffectId, Profiles, UnitResult, reduce_units};
 use regorus::{Engine, Value};
@@ -13,13 +14,17 @@ pub(super) const FAULT: u8 = 14;
 #[cfg(target_os = "linux")]
 fn restrict() -> bool {
     use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
-    [(Resource::Core, 0), (Resource::As, 128 * 1024 * 1024)]
-        .into_iter()
-        .all(|(resource, ceiling)| {
-            let inherited = getrlimit(resource);
-            let limit = Some(inherited.current.unwrap_or(ceiling).min(ceiling));
-            setrlimit(resource, Rlimit { current: limit, maximum: limit }).is_ok()
-        })
+    [
+        (Resource::Core, 0),
+        (Resource::Fsize, MAX_GRAPH_BYTES),
+        (Resource::As, 128 * 1024 * 1024),
+    ]
+    .into_iter()
+    .all(|(resource, ceiling)| {
+        let inherited = getrlimit(resource);
+        let limit = Some(inherited.current.unwrap_or(ceiling).min(ceiling));
+        setrlimit(resource, Rlimit { current: limit, maximum: limit }).is_ok()
+    })
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -27,52 +32,66 @@ fn restrict() -> bool {
     false
 }
 
-fn analyse(reader: impl Read) -> u8 {
+fn analyse(reader: impl Read, writer: impl io::Write) -> u8 {
     const MAX_BYTES: u64 = 256 * 1024;
     let mut bytes = Vec::new();
     if !matches!(reader.take(MAX_BYTES + 1).read_to_end(&mut bytes), Ok(n) if n as u64 <= MAX_BYTES)
         || bytes.contains(&0)
-        || std::str::from_utf8(&bytes).is_err()
     {
         return SOURCE;
     }
-    // A successful parse represents a single opaque effect for this probe.
+    let Ok(source) = std::str::from_utf8(&bytes) else {
+        return SOURCE;
+    };
     let mut parser = Parser::new(bytes.as_slice(), &ParserOptions::default());
-    match parser.parse_program() {
-        Ok(_) => PARSED,
-        Err(_) => PARSE,
+    let Ok(program) = parser.parse_program() else {
+        return PARSE;
+    };
+    let Some(graph) = Graph::from_program(&program, source) else {
+        return FAULT;
+    };
+    if serde_json::to_writer(writer, &graph).is_ok() {
+        PARSED
+    } else {
+        FAULT
     }
 }
 
-fn evaluate(module: &str) -> Option<Value> {
+fn evaluate(module: &str, input: &str) -> Option<Value> {
     let mut engine = Engine::new();
     engine.set_rego_v0(false);
     engine.set_strict_builtin_errors(true);
     let _package = engine.add_policy("uncertainty.rego".into(), module.into()).ok()?;
-    engine.set_input_json(r#"{"graph":{"opaque":true}}"#).ok()?;
+    engine.set_input_json(input).ok()?;
     engine.eval_rule("data.diapason.units.uncertainty.result".into()).ok()
 }
 
-fn validated_review(output: &Value) -> bool {
-    let Ok(id) = EffectId::try_new(1) else { return false };
-    let bytes = output.to_string();
+fn policy(reader: impl Read) -> Option<u8> {
+    let mut bytes = Vec::new();
+    if reader.take(MAX_GRAPH_BYTES + 1).read_to_end(&mut bytes).ok()? as u64 > MAX_GRAPH_BYTES {
+        return None;
+    }
+    let graph: Graph = serde_json::from_slice(&bytes).ok()?;
+    let ids = graph.ids()?;
+    let effects = ids
+        .iter()
+        .map(|&id| EffectId::try_new(id).ok().map(Effect::Opaque))
+        .collect::<Option<Vec<_>>>()?;
+    let input = serde_json::json!({"graph": graph, "opaque_ids":ids});
+    let actual = evaluate(include_str!("uncertainty.rego"), &input.to_string())?;
+    let expected = serde_json::json!({"schema_version":1,"findings":[{
+        "rule_id":"opaque","kind":"review","node_ids":ids,"reason_code":"incomplete_analysis"
+    }]});
+    if actual != Value::from_json_str(&expected.to_string()).ok()? {
+        return None;
+    }
+    let result = actual.to_string();
     let unit = UnitResult {
         grants: &std::collections::BTreeSet::new(),
-        output: Some(bytes.as_bytes()),
+        output: Some(result.as_bytes()),
     };
-    reduce_units(&[Effect::Opaque(id)], &[unit], Profiles::new(1)).decision == Decision::Review
-}
-
-fn policy() -> u8 {
-    let expected = Value::from_json_str(
-        r#"{"schema_version":1,"findings":[{
-        "rule_id":"opaque","kind":"review","node_ids":[1],"reason_code":"incomplete_analysis"
-    }]}"#,
-    );
-    match (evaluate(include_str!("uncertainty.rego")), expected) {
-        (Some(actual), Ok(required)) if actual == required && validated_review(&actual) => REVIEW,
-        _ => FAULT,
-    }
+    let reduction = reduce_units(&effects, &[unit], Profiles::new(1));
+    (reduction.decision == Decision::Review && reduction.reviews.0.len() == ids.len()).then_some(REVIEW)
 }
 
 pub(super) fn run(mode: &str) -> u8 {
@@ -80,8 +99,8 @@ pub(super) fn run(mode: &str) -> u8 {
         return FAULT;
     }
     match mode {
-        "--parse" => analyse(io::stdin().lock()),
-        "--evaluate" => policy(),
+        "--parse" => analyse(io::stdin().lock(), io::stdout().lock()),
+        "--evaluate" => policy(io::stdin().lock()).unwrap_or(FAULT),
         _ => FAULT,
     }
 }
@@ -94,18 +113,60 @@ mod tests {
     proptest! {
         #[test]
         fn nul_never_becomes_an_empty_program(prefix in "[a-z]{0,32}", suffix in "[a-z]{0,32}") {
-            prop_assert_eq!(analyse(format!("{prefix}\0{suffix}").as_bytes()), SOURCE);
+            prop_assert_eq!(analyse(format!("{prefix}\0{suffix}").as_bytes(), io::sink()), SOURCE);
         }
     }
 
     #[test]
     fn no_ambient_clock() {
-        assert!(evaluate("package diapason.units.uncertainty\nresult := time.now_ns()").is_none());
+        assert!(evaluate("package diapason.units.uncertainty\nresult := time.now_ns()", "{}").is_none());
     }
 
     #[test]
     fn review_contract() {
-        let result = evaluate(include_str!("uncertainty.rego")).unwrap();
+        let result =
+            evaluate(include_str!("uncertainty.rego"), r#"{"graph":{"schema_version":1},"opaque_ids":[1]}"#).unwrap();
         insta::assert_snapshot!(result.to_string(), @r#"{"findings":[{"kind":"review","node_ids":[1],"reason_code":"incomplete_analysis","rule_id":"opaque"}],"schema_version":1}"#);
+    }
+}
+
+#[cfg(test)]
+mod graph_tests {
+    use super::*;
+    use rstest::rstest;
+
+    #[rstest]
+    #[case("echo PRIVATE_CANARY | cat && printf x || false; true", 5)]
+    #[case("echo $(printf PRIVATE_CANARY)", 1)]
+    #[case("if true; then echo PRIVATE_CANARY; fi", 1)]
+    #[case("# PRIVATE_CANARY", 1)]
+    fn complete_review_coverage(#[case] source: &str, #[case] count: usize) {
+        let mut bytes = vec![];
+        assert_eq!(analyse(source.as_bytes(), &mut bytes), PARSED);
+        assert!(!String::from_utf8_lossy(&bytes).contains("PRIVATE_CANARY"));
+        let graph: Graph = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(graph.ids().unwrap().len(), count);
+        assert_eq!(policy(bytes.as_slice()), Some(REVIEW));
+    }
+
+    #[rstest]
+    fn span_offsets_count_utf8_bytes() {
+        let mut bytes = vec![];
+        assert_eq!(analyse("echo café; true".as_bytes(), &mut bytes), PARSED);
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value["nodes"][0]["span"]["end"], 10);
+        assert_eq!(value["nodes"][1]["span"]["start"], 12);
+    }
+
+    #[rstest]
+    #[case("id", 0)]
+    #[case("id", 2)]
+    #[case("unknown", 1)]
+    fn malformed_graph_faults(#[case] field: &str, #[case] value: u32) {
+        let mut bytes = vec![];
+        assert_eq!(analyse("true".as_bytes(), &mut bytes), PARSED);
+        let mut graph: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        graph["nodes"][0][field] = value.into();
+        assert_eq!(policy(graph.to_string().as_bytes()), None);
     }
 }

@@ -44,9 +44,10 @@ needs a bounded alternative experiment. See design §§3, 5, 6, and 12; RFC 0001
     Cargo features, compile cost, and unsupported syntax/builtins.
   - Success: pinned candidates build with the repository's locked compiler
     settings, and all unsupported features have explicit activation failures.
-- [ ] 1.1.2. Build bounded feasibility prototypes for analysis and policy
+- [x] 1.1.2. Build bounded feasibility prototypes for analysis and policy
   evaluation.
-  - See [design §5][design-5].
+  - See [design §5][design-5] and the
+    [Linux probe](../../crates/codegen/diapason-policy/README.md).
   - Prototype parser/evaluator and Regorus compilation/evaluation workers at
     proposed source, node, time, and memory bounds; do not implement the full
     abstract interpreter in this feasibility task.

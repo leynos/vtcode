@@ -1,11 +1,18 @@
 //! Linux feasibility probe for RFC 0001. No result authorizes execution.
+mod graph;
 mod worker;
 
+#[cfg(target_os = "linux")]
 use monotony::{MonotonicClock, StdMonotonicClock};
-use std::process::{Child, Command, ExitCode, Stdio};
+use std::process::ExitCode;
+#[cfg(target_os = "linux")]
+use std::process::{Child, Command, Stdio};
+#[cfg(target_os = "linux")]
 use std::time::{Duration, Instant};
+#[cfg(target_os = "linux")]
 use wait_timeout::ChildExt;
 
+#[cfg(target_os = "linux")]
 fn collect(
     child: &mut Child,
     started: Instant,
@@ -33,14 +40,15 @@ fn collect(
     }
 }
 
-fn supervise(mode: &str, input: Stdio, millis: u64) -> Result<u8, &'static str> {
+#[cfg(target_os = "linux")]
+fn supervise(mode: &str, input: Stdio, output: Stdio, millis: u64) -> Result<u8, &'static str> {
     let clock = StdMonotonicClock;
     let started = clock.now();
     let mut child = Command::new("/proc/self/exe")
         .arg(mode)
         .env_clear()
         .stdin(input)
-        .stdout(Stdio::null())
+        .stdout(output)
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_error| "fault:worker")?;
@@ -48,17 +56,29 @@ fn supervise(mode: &str, input: Stdio, millis: u64) -> Result<u8, &'static str> 
     u8::try_from(code).map_err(|_error| "fault:worker")
 }
 
+#[cfg(not(target_os = "linux"))]
 fn probe() -> Result<&'static str, &'static str> {
-    if !cfg!(target_os = "linux") {
-        return Err("fault:unsupported");
-    }
-    match supervise("--parse", Stdio::inherit(), 250)? {
+    Err("fault:unsupported")
+}
+
+#[cfg(target_os = "linux")]
+fn probe() -> Result<&'static str, &'static str> {
+    use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
+    use std::io::Seek;
+    let mut graph = std::fs::File::from(
+        memfd_create("evidence", MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING).map_err(|_error| "fault:worker")?,
+    );
+    let output = graph.try_clone().map_err(|_error| "fault:worker")?;
+    match supervise("--parse", Stdio::inherit(), output.into(), 250)? {
         worker::PARSED => (),
         worker::SOURCE => return Err("fault:source"),
         worker::PARSE => return Err("fault:parse"),
         _ => return Err("fault:worker"),
     }
-    match supervise("--evaluate", Stdio::null(), 100)? {
+    let seals = SealFlags::WRITE | SealFlags::GROW | SealFlags::SHRINK | SealFlags::SEAL;
+    fcntl_add_seals(&graph, seals).map_err(|_error| "fault:worker")?;
+    graph.rewind().map_err(|_error| "fault:worker")?;
+    match supervise("--evaluate", graph.into(), Stdio::null(), 100)? {
         worker::REVIEW => Ok("review"),
         _ => Err("fault:policy"),
     }
