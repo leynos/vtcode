@@ -51,11 +51,11 @@ cargo run --locked --release --bin diapason --features allocator-jemalloc -- ben
 cargo bench --locked --bench allocator_throughput --features allocator-jemalloc
 ```
 
-The offline burst control needs no API key. Its 25 ms sampler runs only
-while the burst future is active. It reads process memory on the scheduler
-thread and may perturb the workload or miss short peaks. The immediate
-reading precedes the idle timer. Missing RSS or a failed task invalidates
-the run. The throughput control uses the same selector and rejects profiling.
+The offline burst control needs no API key. Its 25 ms sampler runs only while
+the burst future is active. It reads process memory on the scheduler thread and
+may perturb the workload or miss short peaks. The immediate reading precedes
+the idle timer. Missing RSS or a failed task invalidates the run. The
+throughput control uses the same selector and rejects profiling.
 
 RSS includes shared pages and live session state. A single peak or idle reading
 cannot distinguish allocator retention from live allocations. The
