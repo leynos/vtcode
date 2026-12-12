@@ -13,7 +13,9 @@ from replay import Client, process_sample, validate_turn
 
 
 class ClientTests(unittest.IsolatedAsyncioTestCase):
+    """Exercise bounded replies, approval scope and cancellation."""
     def setUp(self):
+        """Prepare an isolated in-memory client for each protocol case."""
         self.stream = asyncio.StreamReader()
         self.stdin = SimpleNamespace(write=Mock(), drain=AsyncMock())
         self.log = io.StringIO()
@@ -24,10 +26,12 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         )
 
     def emit(self, **fields):
+        """Queue a fixture response for the client reader."""
         data = json.dumps({"jsonrpc": "2.0", **fields}).encode() + b"\n"
         self.stream.feed_data(data)
 
     async def test_records_notifications_before_completion(self):
+        """Check records notifications before completion."""
         self.emit(method="session/update", params={"update": {"content": "hi"}})
         self.emit(id=1, result={"stopReason": "end_turn"})
         result = await self.client.call("session/prompt", {})
@@ -38,6 +42,7 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(update["elapsed_ns"], done["elapsed_ns"])
 
     async def test_cancel_first_turn_without_waiting_for_output(self):
+        """Check cancel first turn without waiting for output."""
         self.emit(id=1, result={"stopReason": "cancelled"})
         await self.client.call("session/prompt", {"sessionId": "one"}, cancel=True)
         request, notification = [
@@ -54,6 +59,7 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_fixture_permission_is_scoped_to_empty_listing(self):
+        """Check fixture permission is scoped to empty listing."""
         params = {
             "sessionId": "test",
             "toolCall": {
@@ -79,23 +85,27 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
             await self.client.call("session/prompt", {"sessionId": "test"})
 
     async def test_no_implicit_permission_response(self):
+        """Check no implicit permission response."""
         self.emit(id=1, method="session/request_permission", params={})
         with self.assertRaisesRegex(RuntimeError, "capability"):
             await self.client.call("session/prompt", {})
         self.stdin.write.assert_called_once()
 
     async def test_rejects_partial_success(self):
+        """Check rejects partial success."""
         self.emit(method="session/update", params={"update": {}})
         self.stream.feed_eof()
         with self.assertRaisesRegex(RuntimeError, "closed"):
             await self.client.call("session/prompt", {})
 
     async def test_rejects_wrong_response(self):
+        """Check rejects wrong response."""
         self.emit(id=2, result={})
         with self.assertRaisesRegex(RuntimeError, "wrong ID"):
             await self.client.call("initialize", {})
 
     def test_separate_process_samples(self):
+        """Check separate process samples."""
         sample = process_sample(os.getpid())
         self.assertGreaterEqual(sample["threads"], 1)
         self.assertGreater(sample["ticks_per_second"], 0)
@@ -105,7 +115,9 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TranscriptTests(unittest.TestCase):
+    """Check semantic equality independently of chunk boundaries."""
     def test_rechunked_answer_and_truncation(self):
+        """Check rechunked answer and truncation."""
         frames = [
             {"sessionUpdate": "agent_message_chunk", "content": {"text": part}}
             for part in ("Based on the tool ", "results, here is the answer. ")
