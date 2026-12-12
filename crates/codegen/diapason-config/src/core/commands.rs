@@ -2,11 +2,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::constants::commands as command_constants;
 
-/// Command execution configuration
+/// Command execution configuration.
+///
+/// The configured policy is a deny-list safety net: a command is blocked only
+/// when it matches a deny rule. Allow rules record commands the policy
+/// recognizes as safe, but an unmatched command is still allowed, so the
+/// policy does not need an entry for every harmless invocation.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CommandsConfig {
-    /// Commands that can be executed without prompting
+    /// Commands recognized as safe. A match records an explicit allowance;
+    /// an unmatched command is allowed by default.
     #[serde(default)]
     pub allow_list: Vec<String>,
 
@@ -22,7 +28,7 @@ pub struct CommandsConfig {
     #[serde(default)]
     pub deny_list: Vec<String>,
 
-    /// Glob patterns allowed for shell commands (applies to Bash)
+    /// Glob patterns recognized as safe for shell commands (applies to Bash)
     #[serde(default)]
     pub allow_glob: Vec<String>,
 
@@ -30,7 +36,7 @@ pub struct CommandsConfig {
     #[serde(default)]
     pub deny_glob: Vec<String>,
 
-    /// Regex allow patterns for shell commands
+    /// Regex allow patterns recognized as safe for shell commands
     #[serde(default)]
     pub allow_regex: Vec<String>,
 
@@ -315,6 +321,12 @@ impl Default for CommandsConfig {
                 // Recursive spellings and the long --force option, in any
                 // flag order or grouping. The short -f is deliberately allowed.
                 command_constants::DEFAULT_RM_DENY_REGEX.into(),
+                // GitHub CLI credential disclosure and mutating operations.
+                r"\bgh\b.*\bauth\b.*\b(token|refresh|setup-git)\b".into(),
+                r"\bgh\b.*\b(repo|release|workflow|secret|variable|ssh-key|gpg-key)\b.*\b(delete|remove|run|create|set|edit|upload)\b".into(),
+                r"(?i)\bgh\b.*\bapi\b.*(-X|--method)[ =]*(DELETE|PUT|PATCH|POST)\b".into(),
+                // Refuse direct writes to device nodes regardless of `dd` option order.
+                r"\bdd\b.*\bof=/dev/".into(),
                 // Sudo commands
                 r"sudo\s+.*".into(),
                 // Permission changes
