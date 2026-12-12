@@ -496,7 +496,7 @@ rewrite: `47fdd430d` moved to `e2a77616c` through two commits.
 - `e2a77616c docs(acp): keep the usage example and its doc test in step`
   repairs the same doc test this layer had just repaired, and reaches a
   different decision: it supplies the counts and the context window but drops
-  `costUSD` from the published example, because a hand-written dollar figure
+  `costUSD` from the published example, because a handwritten dollar figure
   would have to match the estimator bit for bit. Its prose now states that the
   example declares a window and no rates, so it carries no cost.
 
@@ -628,7 +628,7 @@ Two documentation defects were real and were corrected in `d662cc208`: the
 field was required although it is an `Option<String>` with a serde default, and
 the marker in `docs/user-guide/provider-rate-limits.md` was separated from its
 fence by a blank line that the shared loader contract forbids. The remaining
-`sanitised` spellings in the provider error-path plan were corrected in
+`sanitized` spellings in the provider error-path plan were corrected in
 `8111e7303`.
 
 The generator was checked rather than trusted. Running it to

@@ -392,7 +392,7 @@ pub(crate) fn parse_api_error(error: ProviderHttpError<'_>) -> LLMError {
 ///
 /// Some providers report exhausted quota with 401 or 403, which the
 /// status-based classifier treats as a non-retryable authentication failure.
-/// Callers that have already recognised an explicit quota signal use this
+/// Callers that have already recognized an explicit quota signal use this
 /// constructor so the retryable rate-limit category and the mapped headers
 /// survive the response status.
 #[cold]

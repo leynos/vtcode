@@ -208,7 +208,7 @@ time, and tests can supply a fixed one.
 ACP projects the same metadata twice. The warning notice carries the retry
 instruction and configured quota values in `_meta.lody.notice`; the optional
 push-only `_lody/rate_limits/update` notification carries a snapshot with a
-stable `limitId`, provider/model scope, and bounded utilisation. Neither path
+stable `limitId`, provider/model scope, and bounded utilization. Neither path
 infers an account identity, a quota query API, or a reset time from
 `Retry-After`. Failures to deliver either notification are counted by the
 bounded `diapason.acp.rate_limit_notification_failure_total` metric, tagged by
