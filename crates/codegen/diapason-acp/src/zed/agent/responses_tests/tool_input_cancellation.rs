@@ -4,6 +4,7 @@ use super::super::tests::{
     PROMPT_PROVIDER_TEST_LOCK, PromptProviderFactoryGuard, build_wire_test_agent_with_providers,
 };
 use super::super::*;
+use super::preview_recorder::{PreviewStatuses, record_preview};
 use super::support::*;
 use crate::acp::{InitializeRequest, NewSessionRequest, SetSessionConfigOptionRequest};
 use agent_client_protocol::{Channel, on_receive_notification};
@@ -85,7 +86,7 @@ async fn cancelling_partial_tool_input_fails_preview_without_execution_retry_or_
     let (agent_channel, client_channel) = Channel::duplex();
     let preview_visible = Arc::new(Notify::new());
     let callback_preview_visible = Arc::clone(&preview_visible);
-    let preview_statuses = Arc::new(Mutex::new(Vec::new()));
+    let preview_statuses: PreviewStatuses = Arc::new(Mutex::new(Vec::new()));
     let callback_statuses = Arc::clone(&preview_statuses);
     let late_model_output = Arc::new(AtomicUsize::new(0));
     let callback_model_output = Arc::clone(&late_model_output);
@@ -108,28 +109,12 @@ async fn cancelling_partial_tool_input_fails_preview_without_execution_retry_or_
             async move |notification: acp::AgentNotification, _cx| {
                 if let acp::AgentNotification::SessionNotification(session) = notification {
                     match session.update {
-                        acp::SessionUpdate::ToolCall(call) => {
-                            callback_statuses.lock().expect("preview statuses").push((
-                                call.tool_call_id.0.as_ref().to_string(),
-                                Some(call.status),
-                                tool_content_text(&call.content),
-                            ));
-                        }
-                        acp::SessionUpdate::ToolCallUpdate(update) => {
-                            let content = update.fields.content.as_deref().map(tool_content_text).unwrap_or_default();
-                            if content.contains("cancel-must-not-run") {
-                                callback_preview_visible.notify_one();
-                            }
-                            callback_statuses.lock().expect("preview statuses").push((
-                                update.tool_call_id.0.as_ref().to_string(),
-                                update.fields.status,
-                                content,
-                            ));
-                        }
                         acp::SessionUpdate::AgentMessageChunk(_) | acp::SessionUpdate::AgentThoughtChunk(_) => {
                             let _previous_output_count = callback_model_output.fetch_add(1, Ordering::SeqCst);
                         }
-                        _ => {}
+                        update => {
+                            record_preview(&callback_statuses, update, "cancel-must-not-run", &callback_preview_visible)
+                        }
                     }
                 }
                 Ok(())
@@ -196,14 +181,14 @@ async fn cancelling_partial_tool_input_fails_preview_without_execution_retry_or_
     assert!(
         preview_statuses
             .iter()
-            .all(|(id, _, _)| id == "provider-input-preview:call_cancel")
+            .all(|entry| entry.id == "provider-input-preview:call_cancel")
     );
-    assert!(preview_statuses.iter().any(|(_, status, content)| {
-        *status == Some(acp::ToolCallStatus::Pending) && content.contains("cancel-must-not-run")
+    assert!(preview_statuses.iter().any(|entry| {
+        entry.status == Some(acp::ToolCallStatus::Pending) && entry.content.contains("cancel-must-not-run")
     }));
     assert!(
         preview_statuses
             .iter()
-            .any(|(_, status, _)| *status == Some(acp::ToolCallStatus::Failed))
+            .any(|entry| entry.status == Some(acp::ToolCallStatus::Failed))
     );
 }

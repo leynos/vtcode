@@ -16,6 +16,8 @@ mod cancellation;
 mod deadlines;
 #[path = "responses_tests/disconnect.rs"]
 mod disconnect;
+#[path = "responses_tests/preview_recorder.rs"]
+mod preview_recorder;
 #[path = "responses_tests/previews.rs"]
 mod previews;
 #[path = "responses_tests/retry.rs"]

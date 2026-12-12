@@ -3,6 +3,7 @@ use super::super::tests::{
     PROMPT_PROVIDER_TEST_LOCK, PromptProviderFactoryGuard, build_wire_test_agent_with_providers,
 };
 use super::super::*;
+use super::preview_recorder::{PreviewStatuses, record_preview};
 use super::support::*;
 use crate::acp::{InitializeRequest, NewSessionRequest, SetSessionConfigOptionRequest};
 use agent_client_protocol::{Channel, on_receive_notification};
@@ -54,8 +55,6 @@ async fn oversized_tool_input_responses(State(state): State<DisconnectState>, _b
         .body(body)
         .expect("oversized tool-input Responses response")
 }
-
-type PreviewStatuses = Arc<Mutex<Vec<(String, Option<acp::ToolCallStatus>, String)>>>;
 
 /// Proves oversized Unicode tool input is truncated to the cap without execution or suffix exposure.
 #[tokio::test]
@@ -109,28 +108,10 @@ async fn oversized_unicode_tool_input_is_truncated_without_execution_or_suffix_e
             async move |notification: acp::AgentNotification, _cx| {
                 if let acp::AgentNotification::SessionNotification(session) = notification {
                     match session.update {
-                        acp::SessionUpdate::ToolCall(call) => {
-                            callback_statuses.lock().expect("preview statuses").push((
-                                call.tool_call_id.0.as_ref().to_string(),
-                                Some(call.status),
-                                tool_content_text(&call.content),
-                            ));
-                        }
-                        acp::SessionUpdate::ToolCallUpdate(update) => {
-                            let content = update.fields.content.as_deref().map(tool_content_text).unwrap_or_default();
-                            if content.contains("[preview truncated]") {
-                                callback_truncated.notify_one();
-                            }
-                            callback_statuses.lock().expect("preview statuses").push((
-                                update.tool_call_id.0.as_ref().to_string(),
-                                update.fields.status,
-                                content,
-                            ));
-                        }
                         acp::SessionUpdate::AgentMessageChunk(_) | acp::SessionUpdate::AgentThoughtChunk(_) => {
                             let _previous_output_count = callback_model_output.fetch_add(1, Ordering::SeqCst);
                         }
-                        _ => {}
+                        update => record_preview(&callback_statuses, update, "[preview truncated]", &callback_truncated),
                     }
                 }
                 Ok(())
@@ -196,14 +177,14 @@ async fn oversized_unicode_tool_input_is_truncated_without_execution_or_suffix_e
     let preview_statuses = preview_statuses.lock().expect("preview statuses");
     assert!(!preview_statuses.is_empty());
     assert!(
-        preview_statuses.iter().all(|(id, _, _)| id == PREVIEW_ID),
+        preview_statuses.iter().all(|entry| entry.id == PREVIEW_ID),
         "previews must never reuse an executable tool-call id"
     );
 
     let bounded = preview_statuses
         .iter()
-        .find(|(_, _, content)| content.contains("[preview truncated]"))
-        .map(|(_, _, content)| content)
+        .find(|entry| entry.content.contains("[preview truncated]"))
+        .map(|entry| &entry.content)
         .expect("a truncated preview update");
     let expected_prefix = "🚀".repeat(PREVIEW_CHAR_LIMIT);
     assert!(bounded.contains(&expected_prefix), "the retained prefix is character-bounded");
@@ -216,7 +197,7 @@ async fn oversized_unicode_tool_input_is_truncated_without_execution_or_suffix_e
     assert!(
         preview_statuses
             .iter()
-            .any(|(_, status, _)| *status == Some(acp::ToolCallStatus::Failed)),
+            .any(|entry| entry.status == Some(acp::ToolCallStatus::Failed)),
         "cancelling the stream must terminate the preview"
     );
 }
