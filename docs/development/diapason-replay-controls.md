@@ -73,6 +73,10 @@ memory, children or semantic checks makes a switch inconclusive.
 
 ## Readiness record
 
+The [subsequent guarded controls](diapason-allocator-decision.md) captured
+child-inclusive cgroup peaks at all three densities. Per-agent PSS remained
+unavailable. The comparison stopped with an inconclusive result.
+
 The debug control completed at all three densities. The one-worker fifty
 process trial recorded permission error 13 for `smaps_rollup`. It lacked a
 dedicated child-inclusive memory measurement. The host's one-minute load was
