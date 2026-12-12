@@ -8,16 +8,25 @@ description = "Bounded observation of Diapason runtime events"
 
 [dependencies]
 anyhow.workspace = true
+chrono.workspace = true
+uuid = { workspace = true, features = ["v4"] }
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+reqwest = { workspace = true, features = ["rustls-tls-webpki-roots"] }
+prost = "0.14"
+opentelemetry.workspace = true
+opentelemetry_sdk = { version = "0.32", default-features = false, features = ["trace", "metrics", "logs", "experimental_metrics_custom_reader"] }
+opentelemetry-proto = { version = "0.32", default-features = false, features = ["gen-tonic-messages", "trace", "metrics", "logs"] }
 bytebudget = "0.0.1-rc.1"
 diapason-exec-events.workspace = true
 parking_lot = "0.12"
 serde_json.workspace = true
 
 [dev-dependencies]
-chrono.workspace = true
+wiremock = "0.6"
 proptest = "1"
 rstest.workspace = true
-uuid.workspace = true
 
 [lints]
 workspace = true

@@ -186,6 +186,7 @@ mod tests {
 
     fn startup_context() -> StartupContext {
         StartupContext {
+            telemetry_settings: None,
             workspace: PathBuf::from("."),
             config: DiapasonConfig::default(),
             agent_config: runtime_config(),

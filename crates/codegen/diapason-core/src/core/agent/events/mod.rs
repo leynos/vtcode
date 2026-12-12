@@ -475,6 +475,7 @@ impl ExecEventRecorder {
         turn_id: Option<String>,
         event: ThreadEvent,
     ) {
+        diapason_telemetry::observe(&event);
         if let Some(sink) = &self.event_sink {
             let mut callback = sink.lock();
             callback(&event);

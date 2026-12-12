@@ -117,6 +117,7 @@ diapason-commons = { workspace = true }
 diapason-ui = { workspace = true }
 diapason-macros = { workspace = true }
 diapason-exec-events = { workspace = true }
+diapason-telemetry.workspace = true
 diapason-memory = { workspace = true }
 diapason-auth = { workspace = true }
 diapason-config = { workspace = true }
