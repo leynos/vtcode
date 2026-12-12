@@ -5,20 +5,19 @@ use diapason_core::config::DiapasonConfig;
 use diapason_core::config::models::ModelId;
 use diapason_core::config::types::AgentConfig as CoreAgentConfig;
 use diapason_core::core::threads::{
-    ArchivedSessionIntent, SessionQueryScope, ThreadBootstrap, build_thread_archive_metadata,
-    list_recent_sessions_in_scope, prepare_archived_session,
+    ArchivedSessionIntent, ThreadBootstrap, build_thread_archive_metadata, prepare_archived_session,
 };
 use diapason_core::review::{ReviewSpec, build_review_prompt};
 use diapason_core::utils::session_archive::{
     SessionArchive, SessionListing, find_session_by_identifier, generate_session_archive_identifier,
-    history_persistence_enabled, reserve_session_archive_identifier,
+    history_persistence_enabled, reserve_session_archive_identifier, session_listing_matches_workspace,
 };
 use diapason_core::utils::tty::TtyExt;
 use diapason_core::utils::validation::validate_non_empty;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use crate::agent::agents::{apply_persisted_resume_metadata, apply_runtime_overrides};
+use crate::session::{apply_persisted_resume_metadata, apply_runtime_overrides};
 use crate::startup::require_full_auto_workspace_trust;
 
 use super::super::exec::ExecCommandOptions;
@@ -70,9 +69,13 @@ struct ExecVtConfig {
     primary_agent_explicitly_configured: bool,
 }
 
-pub(crate) fn resolve_exec_command(command: Option<ExecSubcommand>, prompt: Option<String>) -> Result<ExecCommandKind> {
+pub(crate) fn resolve_exec_command(
+    command: Option<ExecSubcommand>,
+    prompt: Option<String>,
+    latest_exec_id: Option<&str>,
+) -> Result<ExecCommandKind> {
     match command {
-        Some(ExecSubcommand::Resume(resume)) => resolve_resume_command(resume),
+        Some(ExecSubcommand::Resume(resume)) => resolve_resume_command(resume, latest_exec_id),
         Some(ExecSubcommand::Eval(eval_args)) => Ok(ExecCommandKind::Eval {
             suite_path: PathBuf::from(&eval_args.suite),
             output_path: eval_args.output.map(PathBuf::from),
@@ -81,7 +84,7 @@ pub(crate) fn resolve_exec_command(command: Option<ExecSubcommand>, prompt: Opti
     }
 }
 
-fn resolve_resume_command(resume: ExecResumeArgs) -> Result<ExecCommandKind> {
+fn resolve_resume_command(resume: ExecResumeArgs, latest_exec_id: Option<&str>) -> Result<ExecCommandKind> {
     if resume.last {
         if resume.prompt.is_some() {
             bail!("Exec resume --last accepts a single prompt argument. Quote multi-word prompts or pipe stdin.");
@@ -89,7 +92,7 @@ fn resolve_resume_command(resume: ExecResumeArgs) -> Result<ExecCommandKind> {
 
         return Ok(ExecCommandKind::Resume {
             prompt_arg: resume.session_or_prompt,
-            session_id: None,
+            session_id: Some(latest_exec_id.context("Missing selection for exec resume --last")?.to_owned()),
             last: true,
             all: resume.all,
         });
@@ -426,25 +429,17 @@ async fn resolve_resume_listing(options: &ExecCommandOptions, config: &CoreAgent
         bail!("Internal error: resume listing requested for non-resume exec command");
     };
 
-    if *last {
-        let scope = if *all {
-            SessionQueryScope::All
-        } else {
-            SessionQueryScope::CurrentWorkspace(config.workspace.clone())
-        };
-        return list_recent_sessions_in_scope(1, &scope)
-            .await?
-            .into_iter()
-            .next()
-            .context("No archived exec sessions were found.");
-    }
-
-    let identifier = session_id
-        .as_deref()
-        .context("Session id is required when --last is not used.")?;
-    find_session_by_identifier(identifier)
+    let identifier = session_id.as_deref().context("Session id is required for exec resume.")?;
+    let listing = find_session_by_identifier(identifier)
         .await?
-        .with_context(|| format!("No archived exec session with identifier '{identifier}' was found."))
+        .with_context(|| format!("No archived exec session with identifier '{identifier}' was found."))?;
+    if *last
+        && (listing.snapshot.total_messages == 0
+            || (!*all && !session_listing_matches_workspace(&listing, &config.workspace)))
+    {
+        bail!("Selected exec session is no longer eligible for resume.");
+    }
+    Ok(listing)
 }
 
 #[cfg(test)]
@@ -474,6 +469,7 @@ mod tests {
                 prompt: None,
             })),
             None,
+            Some("session-1"),
         )
         .expect("resume command should resolve");
 
@@ -481,10 +477,10 @@ mod tests {
             command,
             ExecCommandKind::Resume {
                 last: true,
-                session_id: None,
+                session_id: Some(ref id),
                 prompt_arg: Some(ref prompt),
                 all: _,
-            } if prompt == "continue"
+            } if prompt == "continue" && id == "session-1"
         ));
     }
 
@@ -498,6 +494,7 @@ mod tests {
                 prompt: Some("extra".to_string()),
             })),
             None,
+            Some("session-1"),
         )
         .expect_err("second positional should be rejected");
 

@@ -17,7 +17,7 @@ mod welcome;
 #[cfg(test)]
 mod welcome_tests;
 
-pub(crate) use crate::agent::agents::ResumeSession;
+pub(crate) use crate::session::ResumeSession;
 pub(crate) use plugin_commands::{
     PluginCommandAction, PluginCommandOutcome, handle_plugin_command, parse_plugin_command,
 };

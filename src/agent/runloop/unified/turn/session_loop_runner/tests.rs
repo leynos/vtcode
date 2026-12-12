@@ -10,9 +10,9 @@ use super::{
         prepare_resume_bootstrap_without_archive, remove_transient_system_notes, take_pending_resumed_user_prompt,
     },
 };
-use crate::agent::agents::ResumeSession;
 use crate::agent::runloop::git::normalize_workspace_path;
 use crate::agent::runloop::unified::turn::context::TurnLoopResult;
+use crate::session::ResumeSession;
 use chrono::Utc;
 use diapason_core::core::threads::ArchivedSessionIntent;
 use diapason_core::exec::events::ThreadCompletionSubtype;
