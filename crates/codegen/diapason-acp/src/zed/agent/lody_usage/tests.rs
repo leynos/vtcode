@@ -49,7 +49,10 @@ fn prompt_snapshot(accumulated: &mut LodyPromptUsage, model: &str, usage: TurnUs
 
 #[test]
 fn v1_snapshots_accumulate_responses_and_keep_model_attribution() {
-    let mut prompt = LodyPromptUsage::default();
+    let mut prompt = LodyPromptUsage {
+        scope_id: Some("829cfeeb-bc4f-4e91-b524-d69ffdf86794".into()),
+        ..Default::default()
+    };
     let first = prompt_snapshot(
         &mut prompt,
         "served-a",
@@ -124,7 +127,7 @@ fn prompt_accumulators_are_isolated_and_unknown_cost_stays_absent() {
         context_window: Some(100),
         ..TurnUsage::default()
     };
-    drop(prompt_snapshot(&mut first_prompt, "model-a", initial));
+    let first = prompt_snapshot(&mut first_prompt, "model-a", initial);
     let later = prompt_snapshot(
         &mut first_prompt,
         "model-a",
@@ -140,6 +143,12 @@ fn prompt_accumulators_are_isolated_and_unknown_cost_stays_absent() {
     assert!(later["usage"].get("contextWindow").is_none(), "do not retain an obsolete window");
     let mut second_prompt = LodyPromptUsage::default();
     let isolated = prompt_snapshot(&mut second_prompt, "model-a", initial);
+    let scope = |value: &serde_json::Value| {
+        uuid::Uuid::parse_str(value["_meta"]["lody"]["usageScopeId"].as_str().expect("v1 prompt scope"))
+            .expect("valid scope UUID")
+    };
+    assert_eq!(scope(&first), scope(&later));
+    assert_ne!(scope(&first), scope(&isolated));
     assert_eq!(isolated["usage"]["inputTokens"], 9);
 }
 
@@ -154,6 +163,7 @@ fn v2_keeps_disjoint_per_response_output() {
     };
     let notification = usage_notification(&session, "model-a", usage).expect("v2 usage notification");
     let value: serde_json::Value = serde_json::from_str(notification.params.get()).expect("usage JSON");
+    assert!(value.get("_meta").is_none(), "v2 deltas do not need a cumulative scope");
     assert_eq!(value["usage"]["outputTokens"], 5);
     assert_eq!(value["usage"]["reasoningOutputTokens"], 3);
     let second = usage_notification(&session, "model-b", usage).expect("second v2 usage notification");

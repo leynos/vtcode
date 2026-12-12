@@ -267,6 +267,32 @@ mod tests {
     }
 
     #[test]
+    fn chat_stream_prefers_explicit_cache_read_count() {
+        let mut payload = json!({
+            "choices": [],
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 5,
+                "total_tokens": 105,
+                "cached_prompt_tokens": 40,
+                "cache_read_tokens": 30
+            }
+        });
+
+        let mut aggregator = StreamAggregator::new("custom-model".to_string());
+        capture_chat_usage(&mut payload, &mut aggregator, true);
+        let usage = aggregator.finalize().usage.expect("usage should be captured");
+        assert_eq!(usage.cached_prompt_tokens, Some(40));
+        assert_eq!(usage.cache_read_tokens, Some(30));
+
+        let mut aggregator = StreamAggregator::new("custom-model".to_string());
+        capture_chat_usage(&mut payload, &mut aggregator, false);
+        let usage = aggregator.finalize().usage.expect("usage should be captured");
+        assert_eq!(usage.cached_prompt_tokens, None);
+        assert_eq!(usage.cache_read_tokens, None);
+    }
+
+    #[test]
     fn chat_stream_rejects_usage_counts_that_do_not_fit_u32() {
         let mut payload = json!({
             "choices": [],

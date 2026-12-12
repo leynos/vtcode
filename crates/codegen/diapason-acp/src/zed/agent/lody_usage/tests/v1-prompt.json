@@ -1,6 +1,11 @@
 [
   {
     "sessionId": "prompt-session",
+    "_meta": {
+      "lody": {
+        "usageScopeId": "829cfeeb-bc4f-4e91-b524-d69ffdf86794"
+      }
+    },
     "usage": {
       "inputTokens": 10,
       "outputTokens": 8,
@@ -24,6 +29,11 @@
   },
   {
     "sessionId": "prompt-session",
+    "_meta": {
+      "lody": {
+        "usageScopeId": "829cfeeb-bc4f-4e91-b524-d69ffdf86794"
+      }
+    },
     "usage": {
       "inputTokens": 30,
       "outputTokens": 19,

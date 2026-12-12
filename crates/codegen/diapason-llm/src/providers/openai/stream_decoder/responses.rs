@@ -58,9 +58,11 @@ fn merge_final_response_metadata(
     final_response: &Value,
     include_cached_prompt_metrics: bool,
 ) {
-    if let Some(usage) =
-        crate::providers::common::parse_usage_openai_format(final_response, include_cached_prompt_metrics)
-    {
+    if let Some(usage) = crate::providers::common::parse_usage_openai_format_for(
+        crate::providers::common::OpenAiUsageWireFormat::Responses,
+        final_response,
+        include_cached_prompt_metrics,
+    ) {
         response.usage = Some(usage);
     }
 
@@ -331,6 +333,33 @@ mod tests {
         assert_eq!(usage.completion_tokens, 5);
         assert_eq!(usage.total_tokens, 17);
         assert_eq!(usage.cached_prompt_tokens, Some(9));
+    }
+
+    #[test]
+    fn empty_output_fallback_prefers_responses_token_counts() {
+        let final_response = json!({
+            "id": "resp_mixed_usage",
+            "output": [],
+            "usage": {
+                "input_tokens": 12,
+                "output_tokens": 5,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 17
+            }
+        });
+        let mut response = LLMResponse {
+            content: Some("streamed text".to_string()),
+            ..Default::default()
+        };
+        assert!(final_response_output_is_empty(&final_response));
+        assert!(streamed_response_is_usable(&response));
+
+        merge_final_response_metadata(&mut response, &final_response, false);
+
+        let usage = response.usage.expect("fallback usage should be populated");
+        assert_eq!((usage.prompt_tokens, usage.completion_tokens, usage.total_tokens), (12, 5, 17));
+        assert_eq!(response.request_id.as_deref(), Some("resp_mixed_usage"));
     }
 
     #[test]

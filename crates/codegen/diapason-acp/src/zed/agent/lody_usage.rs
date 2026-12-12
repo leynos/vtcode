@@ -39,6 +39,8 @@ struct LodyUsage {
 #[serde(rename_all = "camelCase")]
 struct LodySessionUsageUpdate<'a> {
     session_id: &'a str,
+    #[serde(rename = "_meta", skip_serializing_if = "Option::is_none")]
+    meta: Option<serde_json::Value>,
     usage: LodyUsage,
     model_usage: BTreeMap<&'a str, LodyUsage>,
 }
@@ -47,6 +49,8 @@ struct LodySessionUsageUpdate<'a> {
 /// updates before flush, so each v1 notification is a cumulative snapshot.
 #[derive(Default)]
 pub(super) struct LodyPromptUsage {
+    // Scope the cumulative baseline to one prompt, including across restarts.
+    scope_id: Option<String>,
     total: Option<LodyUsage>,
     by_model: BTreeMap<String, LodyUsage>,
 }
@@ -110,8 +114,10 @@ impl LodyPromptUsage {
             .entry(model.to_string())
             .and_modify(|total| total.add(&next))
             .or_insert(next);
+        let scope_id = self.scope_id.get_or_insert_with(|| uuid::Uuid::new_v4().to_string());
         LodySessionUsageUpdate {
             session_id,
+            meta: Some(serde_json::json!({"lody": {"usageScopeId": scope_id}})),
             usage: total,
             model_usage: self
                 .by_model
@@ -143,6 +149,7 @@ fn usage_notification(
     let delta = LodyUsage::from_turn(usage, 2);
     let payload = LodySessionUsageUpdate {
         session_id: session_id.0.as_ref(),
+        meta: None,
         usage: delta.clone(),
         model_usage: BTreeMap::from([(model, delta)]),
     };

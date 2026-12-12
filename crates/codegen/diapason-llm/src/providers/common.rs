@@ -1204,11 +1204,18 @@ pub(crate) fn parse_usage_openai_format_for(
         reasoning_output_tokens: parse_reasoning_tokens_from_usage(usage_value),
         total_tokens: parse_token_count(usage_value, "total_tokens", "total_tokens")?,
         cached_prompt_tokens,
-        // The cached prompt count *is* the cache read count for this wire
-        // shape, and the Anthropic and OpenRouter decoders report both fields
-        // from one value. Mirroring it keeps a reported top-level
-        // `cache_read_tokens` visible instead of dropping it.
-        cache_read_tokens: cached_prompt_tokens,
+        // Some providers report an explicit cache-read count distinct from
+        // their cached-prompt count. Preserve it when valid, then fall back to
+        // the legacy cached-prompt value.
+        cache_read_tokens: if include_cache_metrics {
+            usage_value
+                .get("cache_read_tokens")
+                .and_then(Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .or(cached_prompt_tokens)
+        } else {
+            None
+        },
         // Only a separately priced cache write belongs here.
         // `prompt_cache_miss_tokens` (DeepSeek-style) is not one: it is the part
         // of `prompt_tokens` that was not served from cache, already counted in

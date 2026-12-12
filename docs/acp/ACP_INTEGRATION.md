@@ -183,11 +183,15 @@ Example of a version 2 response delta
 }
 ```
 
-For version 1, keep the latest snapshot for each prompt. It includes all
-reported responses so far, with per-model totals in `modelUsage`. For example,
-if two calls report 10 and 7 input tokens, the snapshots contain 10 and 17.
-Persist 17 at the end of the prompt. Adding the snapshots would count the first
-call twice.
+Version 1 uses a fresh random UUID in `_meta.lody.usageScopeId` for each
+prompt, including after a restart. All snapshots within the prompt share this
+identifier. Keep the latest snapshot per scope and sum across scopes. Two
+prompts reporting 10 and 7 input tokens for the same model therefore total 17.
+
+Each snapshot includes all reported responses so far, with per-model totals in
+`modelUsage`. For example, if two calls report 10 and 7 input tokens, the
+snapshots contain 10 and 17. Persist 17 at the end of the prompt. Adding the
+snapshots would count the first call twice.
 
 For version 2, add the per-response deltas instead. The same calls send 10 and
 7. Both versions omit notifications for responses without usage data.
