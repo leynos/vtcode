@@ -5,6 +5,7 @@ use crate::config::types::CapabilityLevel;
 use crate::llm::provider::ToolDefinition;
 use crate::llm::providers::gemini::wire::FunctionDeclaration;
 use crate::subagents::is_subagent_tool;
+use crate::tools::consumer_ports::ToolDescriptor;
 use crate::tools::handlers::{
     SessionSurface, SessionToolsConfig, ToolCallError, ToolModelCapabilities, ToolSchemaEntry,
 };
@@ -52,6 +53,22 @@ impl ToolRegistry {
             entries.retain(|entry| !is_subagent_tool(entry.name.as_str()));
         }
         entries
+    }
+
+    /// Metadata view for currently visible or later-selectable public tools.
+    /// MCP registration identity is retained as provenance; execution still
+    /// passes through the normal registry admission gateway.
+    pub async fn catalogue_descriptors(
+        &self,
+        config: SessionToolsConfig,
+        discover_profile_hidden: bool,
+    ) -> Vec<ToolDescriptor> {
+        let assembly = self.tool_assembly.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut descriptors = assembly.catalogue().descriptors(config, discover_profile_hidden);
+        if !self.has_subagent_controller() {
+            descriptors.retain(|entry| !is_subagent_tool(entry.name.as_str()));
+        }
+        descriptors
     }
 
     /// Provider function declarations for the catalogue under `config`,

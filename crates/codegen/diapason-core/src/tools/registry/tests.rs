@@ -7,6 +7,7 @@ use crate::config::ToolDocumentationMode as ConfigToolDocumentationMode;
 use crate::config::ToolsConfig;
 use crate::constants::tools;
 use crate::tool_policy::{ToolConstraints, ToolPolicy, ToolPolicyConfig};
+use crate::tools::consumer_ports::ToolCatalogue as ConsumerToolCatalogue;
 use crate::tools::handlers::{
     PlanningWorkflowState, SessionSurface, SessionToolsConfig, TaskTrackerTool, ToolModelCapabilities, ToolProfile,
 };
@@ -463,6 +464,80 @@ async fn get_tool_schema_uses_runtime_planning_state_for_task_tracker() -> Resul
         "^[1-9][0-9]*(\\.[1-9][0-9]*)*$"
     );
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn missing_or_stalled_mcp_refresh_keeps_healthy_public_descriptors() -> Result<()> {
+    let temp_dir = TempDir::new()?;
+    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let config = SessionToolsConfig::full_public(
+        SessionSurface::AgentRunner,
+        CapabilityLevel::CodeSearch,
+        ConfigToolDocumentationMode::Full,
+        ToolModelCapabilities::default(),
+    )
+    .with_tool_profile(ToolProfile::AdvancedDiapason);
+
+    let has_builtin = |descriptors: &[crate::tools::consumer_ports::ToolDescriptor]| {
+        descriptors.iter().any(|entry| entry.name == tools::EXEC_COMMAND)
+    };
+    assert!(has_builtin(&ConsumerToolCatalogue::descriptors(&registry, config.clone()).await));
+
+    // Missing MCP capability is partial availability, not an empty catalogue.
+    registry.refresh_mcp_tools().await?;
+    assert!(has_builtin(&ConsumerToolCatalogue::descriptors(&registry, config.clone()).await));
+
+    registry
+        .set_mcp_client(Arc::new(McpClient::new(diapason_config::mcp::McpClientConfig::default())))
+        .await;
+    let healthy_name = crate::tools::mcp::model_visible_mcp_tool_name("healthy", "search");
+    registry
+        .register_tool(
+            ToolRegistration::new("mcp::healthy::search", CapabilityLevel::Basic, false, catalogue_race_executor)
+                .with_description("Healthy MCP search")
+                .with_parameter_schema(json!({"type": "object"}))
+                .with_aliases([healthy_name.clone()])
+                .with_llm_visibility(false),
+        )
+        .await?;
+    registry
+        .mcp_tool_index
+        .write()
+        .await
+        .insert("healthy".to_string(), vec!["search".to_string()]);
+
+    let before_refresh = ConsumerToolCatalogue::descriptors(&registry, config.clone()).await;
+    assert!(has_builtin(&before_refresh));
+    assert!(before_refresh.iter().any(|entry| entry.name == healthy_name));
+
+    // Hold the real MCP index lock so refresh cannot replace the healthy
+    // registration. Timeout borrows the future: it stays alive for the read.
+    let stalled_index = registry.mcp_tool_index.write().await;
+    let mut refresh = Box::pin(registry.refresh_mcp_tools());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), refresh.as_mut())
+            .await
+            .is_err(),
+        "refresh should wait for the held MCP index"
+    );
+    let descriptors =
+        tokio::time::timeout(Duration::from_millis(50), ConsumerToolCatalogue::descriptors(&registry, config))
+            .await
+            .expect("healthy catalogue remains available during stalled discovery");
+    assert!(has_builtin(&descriptors));
+    assert!(
+        descriptors
+            .iter()
+            .any(|entry| entry.name == healthy_name && entry.description.contains("Healthy MCP search")),
+        "healthy dynamic MCP descriptor must remain visible while another refresh is pending"
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), refresh.as_mut()).await.is_err(),
+        "refresh must still be pending after the consumer reads the catalogue"
+    );
+    drop(refresh);
+    drop(stalled_index);
     Ok(())
 }
 

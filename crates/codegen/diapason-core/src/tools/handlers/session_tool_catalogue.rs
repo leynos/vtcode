@@ -8,6 +8,7 @@ use crate::config::types::CapabilityLevel;
 use crate::llm::provider::{ToolDefinition, ToolNamespace, ToolSearchAlgorithm};
 use crate::llm::providers::gemini::wire::FunctionDeclaration;
 use crate::tool_policy::ToolPolicy;
+use crate::tools::consumer_ports::{ToolDescriptor, ToolDescriptorKind, ToolDescriptorNamespace, ToolDescriptorSource};
 #[cfg(test)]
 use crate::tools::handlers::compact::compact_tool_description;
 use crate::tools::handlers::compact::{MCP_TOOL_DESCRIPTION_MAX_LEN, compact_parameters};
@@ -440,15 +441,58 @@ impl SessionToolCatalogue {
             .collect()
     }
 
+    /// Read cheap, provenance-bound metadata. Discovery may include entries
+    /// hidden by the selected profile, but keeps capability, surface and
+    /// feature gates. Neither view constructs a handler or grants permission.
+    pub fn descriptors(&self, config: SessionToolsConfig, discover_profile_hidden: bool) -> Vec<ToolDescriptor> {
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                if discover_profile_hidden {
+                    entry.is_discoverable(&config)
+                } else {
+                    entry.is_visible(&config)
+                }
+            })
+            .map(|(index, entry)| self.descriptor_for_entry(index, entry, &config))
+            .collect()
+    }
+
+    fn descriptor_for_entry(
+        &self,
+        index: usize,
+        entry: &ToolCatalogueEntry,
+        config: &SessionToolsConfig,
+    ) -> ToolDescriptor {
+        let projection = self.projection(index, entry, config.documentation_mode);
+        ToolDescriptor {
+            name: entry.public_name.clone(),
+            description: self.description_for_entry(entry, projection, config).to_owned(),
+            parameters: self.parameters_for_entry(entry, projection, config),
+            registration_name: entry.registration_name.clone(),
+            source: match entry.source {
+                ToolCatalogueSource::Builtin => ToolDescriptorSource::Builtin,
+                ToolCatalogueSource::Mcp => ToolDescriptorSource::Mcp,
+                ToolCatalogueSource::Dynamic => ToolDescriptorSource::Dynamic,
+            },
+            kind: match entry.kind {
+                CatalogueToolKind::Function => ToolDescriptorKind::Function,
+                CatalogueToolKind::ApplyPatch => ToolDescriptorKind::ApplyPatch,
+            },
+            namespace: entry.namespace.as_ref().map(|namespace| ToolDescriptorNamespace {
+                name: namespace.name.clone(),
+                description: namespace.description.clone(),
+            }),
+            defer_eligible: should_defer_tool_loading(entry, config),
+        }
+    }
+
     /// Returns Gemini function declarations for all visible tools.
     pub fn function_declarations(&self, config: SessionToolsConfig) -> Vec<FunctionDeclaration> {
-        self.schema_entries(config)
+        self.descriptors(config, false)
             .into_iter()
-            .map(|entry| FunctionDeclaration {
-                name: entry.name,
-                description: entry.description,
-                parameters: entry.parameters,
-            })
+            .map(|entry| FunctionDeclaration::from_schema_parts(entry.name, entry.description, entry.parameters))
             .collect()
     }
 
@@ -517,12 +561,11 @@ impl SessionToolCatalogue {
 
         for index in visible_entry_indices {
             let entry = &self.entries[index];
-            let projection = self.projection(index, entry, config.documentation_mode);
-            let defer_loading = should_defer_tool_loading(entry, &config);
-            match entry.kind {
-                CatalogueToolKind::ApplyPatch if config.model_capabilities.supports_apply_patch_tool => {
-                    let mut tool =
-                        ToolDefinition::apply_patch(self.description_for_entry(entry, projection, &config).to_owned());
+            let descriptor = self.descriptor_for_entry(index, entry, &config);
+            let defer_loading = descriptor.defer_eligible;
+            match descriptor.kind {
+                ToolDescriptorKind::ApplyPatch if config.model_capabilities.supports_apply_patch_tool => {
+                    let mut tool = ToolDefinition::apply_patch(descriptor.description);
                     if defer_loading && !expose_tools_directly {
                         tool = tool.with_defer_loading(true);
                         has_deferred_tools = true;
@@ -530,28 +573,21 @@ impl SessionToolCatalogue {
                     tools.push(tool);
                 }
                 _ => {
-                    let mut tool = if entry.public_name == tools::MEMORY {
+                    let mut tool = if descriptor.name == tools::MEMORY {
                         ToolDefinition::anthropic_memory()
                     } else {
-                        ToolDefinition::function(
-                            entry.public_name.clone(),
-                            self.description_for_entry(entry, projection, &config).to_owned(),
-                            self.parameters_for_entry(entry, projection, &config),
-                        )
+                        ToolDefinition::function(descriptor.name, descriptor.description, descriptor.parameters)
                     };
                     if defer_loading && !expose_tools_directly {
                         tool = tool.with_defer_loading(true);
                         has_deferred_tools = true;
-                        // Namespace metadata is only attached to deferred
-                        // tools. It never reaches the wire payload (provider
-                        // formatters build their JSON manually field-by-field
-                        // for function tools and never serde-serialize the
-                        // whole `ToolDefinition`), but restricting it to the
-                        // deferred case keeps the blast radius small and
-                        // matches the article's design: namespace grouping
-                        // only matters once a tool is discoverable-only.
-                        if let Some(namespace) = entry.namespace.clone() {
-                            tool = tool.with_namespace(namespace);
+                        // Namespace provenance accompanies only deferred tools;
+                        // provider serializers decide what reaches the wire.
+                        if let Some(namespace) = descriptor.namespace {
+                            tool = tool.with_namespace(ToolNamespace {
+                                name: namespace.name,
+                                description: namespace.description,
+                            });
                         }
                     }
                     tools.push(tool);
@@ -792,22 +828,16 @@ impl ToolCatalogueEntry {
     /// Whether this entry is visible under the capability, profile, surface,
     /// and feature gates in `config`.
     fn is_visible(&self, config: &SessionToolsConfig) -> bool {
-        if self.capability > config.capability_level {
-            return false;
-        }
-
         let acp_core_tool = config.surface == SessionSurface::Acp
             && matches!(self.public_name.as_str(), tools::AGENT | tools::TASK_TRACKER);
-        if !acp_core_tool
-            && !profile_allows_tool(config.tool_profile, self.public_name.as_str(), config.planning_active)
-        {
+        (acp_core_tool || profile_allows_tool(config.tool_profile, self.public_name.as_str(), config.planning_active))
+            && self.is_discoverable(config)
+    }
+
+    fn is_discoverable(&self, config: &SessionToolsConfig) -> bool {
+        if self.capability > config.capability_level || !surface_allows_tool(config.surface, self) {
             return false;
         }
-
-        if !surface_allows_tool(config.surface, self) {
-            return false;
-        }
-
         match self.public_name.as_str() {
             tools::MEMORY => config.anthropic_native_memory_enabled,
             tools::REQUEST_USER_INPUT => config.request_user_input_enabled,

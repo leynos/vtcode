@@ -3,8 +3,67 @@ use super::support::build_agent;
 use crate::tooling::ToolDescriptor;
 use assert_fs::TempDir;
 use diapason_core::config::constants::tools;
+use diapason_core::tools::consumer_ports::{ToolAdmission, ToolExecutor};
+use diapason_core::tools::registry::{ExecutionPolicySnapshot, ToolExecutionOutcome};
 use serde_json::json;
 use std::fs;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[derive(Default)]
+struct FakeExecutor {
+    admissions: AtomicUsize,
+    executions: AtomicUsize,
+}
+
+impl ToolAdmission for FakeExecutor {
+    type Admitted = String;
+
+    fn admit_public(&self, name: &str, _args: &serde_json::Value) -> anyhow::Result<Self::Admitted> {
+        let _ = self.admissions.fetch_add(1, Ordering::SeqCst);
+        Ok(name.to_owned())
+    }
+}
+
+#[async_trait::async_trait]
+impl ToolExecutor for FakeExecutor {
+    async fn execute_admitted(&self, admitted: &String, policy: ExecutionPolicySnapshot) -> ToolExecutionOutcome {
+        let _ = self.executions.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(policy.invocation_id.as_deref(), Some("fake-call"));
+        ToolExecutionOutcome::success(admitted.clone(), 1, json!({"message": "from fake executor"}))
+    }
+}
+
+#[tokio::test]
+async fn local_consumer_uses_injected_executor_and_rejects_harness_file_tools() {
+    let temp = TempDir::new().unwrap();
+    let agent = build_agent(temp.path()).await;
+    let executor = FakeExecutor::default();
+    let args = json!({"query": "needle"});
+    let invocation = super::super::tool_execution_local::LocalToolInvocation {
+        tool_name: tools::CODE_SEARCH,
+        args: &args,
+        call_id: "fake-call",
+    };
+
+    let report = agent.execute_local_tool_with_port(&executor, invocation).await;
+    assert_eq!(report.status, crate::acp::ToolCallStatus::Completed);
+    assert_eq!(report.raw_output.unwrap()["result"]["message"], "from fake executor");
+    assert_eq!(executor.admissions.load(Ordering::SeqCst), 1);
+    assert_eq!(executor.executions.load(Ordering::SeqCst), 1);
+
+    let hidden_args = json!({"path": "secret.txt"});
+    for tool_name in [tools::READ_FILE, tools::WRITE_FILE, tools::EDIT_FILE, tools::LIST_FILES] {
+        let hidden = super::super::tool_execution_local::LocalToolInvocation {
+            tool_name,
+            args: &hidden_args,
+            call_id: "fake-call",
+        };
+        let rejected = agent.execute_local_tool_with_port(&executor, hidden).await;
+        assert_eq!(rejected.status, crate::acp::ToolCallStatus::Failed);
+    }
+    assert_eq!(executor.admissions.load(Ordering::SeqCst), 1);
+    assert_eq!(executor.executions.load(Ordering::SeqCst), 1);
+}
 
 #[tokio::test]
 async fn local_tool_execution_uses_registry_request_path() {

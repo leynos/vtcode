@@ -211,6 +211,13 @@ pub struct FunctionDeclaration {
     pub parameters: Value,
 }
 
+impl FunctionDeclaration {
+    /// Project provider-neutral function schema fields into Gemini wire metadata.
+    pub fn from_schema_parts(name: String, description: String, parameters: Value) -> Self {
+        Self { name, description, parameters }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ToolConfig {
     #[serde(skip_serializing_if = "Option::is_none", rename = "functionCallingConfig")]

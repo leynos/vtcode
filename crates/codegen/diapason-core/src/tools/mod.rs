@@ -169,6 +169,7 @@ pub mod read_limits;
 pub mod resilience;
 
 pub use resilience::rate_limiter;
+pub mod consumer_ports;
 pub mod defuddle;
 pub mod outline_search;
 pub mod registry;

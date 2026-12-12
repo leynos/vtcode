@@ -194,6 +194,7 @@ pub trait ToolCatalogue: Send + Sync {
     async fn model_tools(&self, config: SessionToolsConfig) -> Vec<ToolDefinition>;
 
     /// Resolve a public tool name to its canonical registration name.
+    #[deprecated(note = "Application consumers should use tools::consumer_ports::ToolCatalogue")]
     fn resolve_tool_name(&self, name: &str) -> Result<String, ToolCallError>;
 }
 

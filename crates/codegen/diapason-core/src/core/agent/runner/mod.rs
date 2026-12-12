@@ -20,6 +20,7 @@ pub struct RunnerSettings {
     pub verbosity: Option<VerbosityLevel>,
 }
 
+use crate::core::agent::harness_kernel::PreparedToolCall;
 use crate::core::agent::types::AgentType;
 use crate::core::loop_detector::LoopDetector;
 use crate::exec::events::ThreadEvent;
@@ -30,6 +31,7 @@ use crate::llm::provider as uni_provider;
 use crate::primary_agent::ActivePrimaryAgent;
 use crate::prompts::PromptContext;
 use crate::tools::ToolRegistry;
+use crate::tools::consumer_ports::{ToolCatalogue, ToolExecutor};
 
 use anyhow::{Context, Result, anyhow};
 use diapason_config::auth::OpenAIChatGptAuthHandle;
@@ -86,6 +88,9 @@ pub struct AgentRunner {
     provider_client: Box<dyn uni_provider::LLMProvider>,
     /// Tool registry with restricted access
     tool_registry: ToolRegistry,
+    /// Consumer contracts used by live admission and execution.
+    tool_catalogue: Arc<dyn ToolCatalogue>,
+    tool_executor: Arc<dyn ToolExecutor<Admitted = PreparedToolCall>>,
     /// System prompt content
     system_prompt: String,
     /// Token-budget report for `system_prompt`, computed at session
@@ -283,6 +288,8 @@ impl AgentRunner {
             Some(session_config.effective()),
         );
         let tool_registry = ToolRegistry::new(workspace.clone()).await;
+        let tool_catalogue: Arc<dyn ToolCatalogue> = Arc::new(tool_registry.clone());
+        let tool_executor: Arc<dyn ToolExecutor<Admitted = PreparedToolCall>> = Arc::new(tool_registry.clone());
         tool_registry.set_harness_session(session_id.clone());
         tool_registry.set_agent_type(agent_type.to_string());
         tool_registry.initialize_async().await?;
@@ -357,6 +364,8 @@ impl AgentRunner {
 
         Ok(Self {
             agent_type,
+            tool_catalogue,
+            tool_executor,
             client,
             provider_client,
             tool_registry,

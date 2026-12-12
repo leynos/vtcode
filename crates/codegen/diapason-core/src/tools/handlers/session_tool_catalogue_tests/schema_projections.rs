@@ -313,3 +313,98 @@ fn anthropic_policy_injects_tool_search_and_defers_non_core_tools() {
         .expect("mcp tool should be present");
     assert_eq!(mcp_tool.defer_loading, Some(true));
 }
+
+#[test]
+fn neutral_descriptors_preserve_mcp_provenance_and_later_profile_discovery() {
+    use crate::tools::consumer_ports::{ToolDescriptorKind, ToolDescriptorSource};
+
+    let builtin = registration(tools::EXEC_COMMAND)
+        .with_description("Run command")
+        .with_parameter_schema(json!({"type":"object"}));
+    let mcp = registration("mcp::context7::search")
+        .with_catalogue_source(ToolCatalogueSource::Mcp)
+        .with_llm_visibility(false)
+        .with_description("Search documentation")
+        .with_parameter_schema(json!({"type":"object","properties":{"query":{"type":"string"}}}))
+        .with_aliases(["mcp__context7__search"])
+        .with_server_hint("Context7 documentation server");
+    let catalogue = SessionToolCatalogue::rebuild_from_registrations(vec![builtin, mcp]);
+    let config = SessionToolsConfig::full_public(
+        SessionSurface::AgentRunner,
+        CapabilityLevel::CodeSearch,
+        ToolDocumentationMode::Full,
+        ToolModelCapabilities::default(),
+    )
+    .with_tool_profile(ToolProfile::Diapason)
+    .with_deferred_tool_policy(DeferredToolPolicy::openai_hosted(Vec::new()));
+
+    let visible = catalogue.descriptors(config.clone(), false);
+    assert!(visible.iter().any(|tool| tool.name == tools::EXEC_COMMAND));
+    assert!(!visible.iter().any(|tool| tool.name == "mcp__context7__search"));
+    let discoverable = catalogue.descriptors(config.clone(), true);
+    let mcp = discoverable
+        .iter()
+        .find(|tool| tool.name == "mcp__context7__search")
+        .expect("profile-hidden MCP tool remains discoverable");
+    assert_eq!(mcp.registration_name, "mcp::context7::search");
+    assert_eq!(mcp.source, ToolDescriptorSource::Mcp);
+    assert_eq!(mcp.kind, ToolDescriptorKind::Function);
+    assert_eq!(mcp.namespace.as_ref().map(|ns| ns.name.as_str()), Some("context7"));
+    assert!(mcp.defer_eligible);
+    assert_eq!(mcp.parameters["properties"]["query"]["type"], "string");
+
+    let selected = config.with_tool_profile(ToolProfile::AdvancedDiapason);
+    let selected_descriptor = catalogue
+        .descriptors(selected.clone(), false)
+        .into_iter()
+        .find(|tool| tool.name == mcp.name)
+        .expect("explicitly selected profile exposes MCP metadata");
+    let projected = catalogue
+        .model_tools(selected.clone())
+        .into_iter()
+        .find(|tool| tool.function_name() == mcp.name)
+        .expect("provider projection follows selected metadata");
+    assert_eq!(
+        projected.function.as_ref().map(|function| function.parameters.clone()),
+        Some(selected_descriptor.parameters)
+    );
+    assert_eq!(projected.defer_loading, Some(true));
+    assert_eq!(projected.namespace.as_ref().map(|ns| ns.name.as_str()), Some("context7"));
+    let gemini = catalogue
+        .function_declarations(selected)
+        .into_iter()
+        .find(|declaration| declaration.name == mcp.name)
+        .expect("Gemini projection retains selected MCP schema");
+    assert_eq!(gemini.parameters, mcp.parameters);
+}
+
+#[test]
+fn native_apply_patch_projection_keeps_descriptor_kind() {
+    use crate::tools::consumer_ports::ToolDescriptorKind;
+
+    let patch = registration(tools::APPLY_PATCH)
+        .with_llm_visibility(false)
+        .with_description("Apply a patch")
+        .with_parameter_schema(apply_patch_parameters())
+        .with_behaviour(ToolBehaviour::apply_patch(ToolMutationModel::Mutating, false, true));
+    let catalogue = SessionToolCatalogue::rebuild_from_registrations(vec![patch]);
+    let config = SessionToolsConfig::full_public(
+        SessionSurface::AgentRunner,
+        CapabilityLevel::CodeSearch,
+        ToolDocumentationMode::Full,
+        ToolModelCapabilities { supports_apply_patch_tool: true },
+    )
+    .with_tool_profile(ToolProfile::AdvancedDiapason);
+    let descriptor = catalogue
+        .descriptors(config.clone(), false)
+        .into_iter()
+        .find(|tool| tool.name == tools::APPLY_PATCH)
+        .expect("native patch descriptor");
+    assert_eq!(descriptor.kind, ToolDescriptorKind::ApplyPatch);
+    let projected = catalogue
+        .model_tools(config)
+        .into_iter()
+        .find(|tool| tool.function_name() == tools::APPLY_PATCH)
+        .expect("native patch projection");
+    assert_eq!(projected.tool_type, "apply_patch");
+}

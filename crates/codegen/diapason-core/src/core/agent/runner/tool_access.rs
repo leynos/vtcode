@@ -12,8 +12,11 @@ use crate::permissions::{
     evaluate_effective_permissions, evaluate_permissions,
 };
 use crate::primary_agent::primary_agent_allows_tool;
+use crate::tools::consumer_ports::{ToolAdmission, ToolCatalogue, ToolExecutor};
 use crate::tools::file_ops::restore_exact_text_content;
-use crate::tools::registry::{DispatchEffect, ExecutionPolicySnapshot, ToolErrorType, ToolExecutionError};
+use crate::tools::registry::{
+    DispatchEffect, ExecutionPolicySnapshot, ToolErrorType, ToolExecutionError, ToolExecutionOutcome,
+};
 use crate::tools::{command_args, tool_intent};
 use anyhow::{Result, bail};
 use diapason_application::{BuiltinInvocation, CommandSource};
@@ -70,6 +73,23 @@ fn shell_command_for_prepared(prepared: &PreparedToolCall) -> Option<String> {
     }
 }
 
+fn resolve_registered_tool(catalogue: &(impl ToolCatalogue + ?Sized), tool_name: &str) -> Option<String> {
+    catalogue.resolve_public_name(tool_name).ok()
+}
+
+async fn execute_admitted_with_budget<E: ToolExecutor<Admitted = PreparedToolCall> + ?Sized>(
+    executor: &E,
+    prepared: &PreparedToolCall,
+    policy: ExecutionPolicySnapshot,
+    wall_clock_secs: u64,
+) -> std::result::Result<ToolExecutionOutcome, tokio::time::error::Elapsed> {
+    if wall_clock_secs == 0 {
+        return Ok(executor.execute_admitted(prepared, policy).await);
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(wall_clock_secs), executor.execute_admitted(prepared, policy))
+        .await
+}
+
 fn wall_clock_timeout_error(tool_name: &str, wall_clock_secs: u64) -> ToolExecutionError {
     let mut error = ToolExecutionError::new(
         tool_name.to_string(),
@@ -87,7 +107,7 @@ fn wall_clock_timeout_error(tool_name: &str, wall_clock_secs: u64) -> ToolExecut
 
 impl AgentRunner {
     pub(super) async fn resolve_executable_tool_name(&self, tool_name: &str) -> Option<String> {
-        let canonical_name = self.tool_registry.resolve_public_tool_name(tool_name).ok()?;
+        let canonical_name = resolve_registered_tool(self.tool_catalogue.as_ref(), tool_name)?;
 
         self.is_tool_exposed(&canonical_name).await.then_some(canonical_name)
     }
@@ -100,16 +120,16 @@ impl AgentRunner {
     ) -> Result<PreparedToolCall> {
         let normalized_args = self.normalize_tool_args(tool_name, args, session_state);
         let Some(active_primary_agent) = self.active_primary_agent.as_ref() else {
-            return self.tool_registry.admit_public_tool_call(tool_name, &normalized_args);
+            return ToolAdmission::admit_public(self.tool_executor.as_ref(), tool_name, &normalized_args);
         };
         let normalized_tool_name = self
-            .tool_registry
-            .resolve_public_tool_name(tool_name)
+            .tool_catalogue
+            .resolve_public_name(tool_name)
             .unwrap_or_else(|_| tool_name.to_string());
 
         if matches!(normalized_tool_name.as_str(), tools::EXEC_COMMAND | tools::APPLY_PATCH) {
             // Admission selects the command or patch that dispatch will use.
-            let prepared = self.tool_registry.admit_public_tool_call(tool_name, &normalized_args)?;
+            let prepared = ToolAdmission::admit_public(self.tool_executor.as_ref(), tool_name, &normalized_args)?;
             self.ensure_active_primary_agent_allows_tool_call(
                 active_primary_agent,
                 &prepared.canonical_name,
@@ -123,7 +143,7 @@ impl AgentRunner {
             &normalized_tool_name,
             &normalized_args,
         )?;
-        self.tool_registry.admit_public_tool_call(tool_name, &normalized_args)
+        ToolAdmission::admit_public(self.tool_executor.as_ref(), tool_name, &normalized_args)
     }
 
     fn ensure_active_primary_agent_allows_tool_call(
@@ -293,14 +313,8 @@ impl AgentRunner {
         // not replay a potentially mutating call.
         // `0` disables the bound and preserves the previous unbounded behaviour.
         let wall_clock_secs = self.config().agent.harness.max_tool_wall_clock_secs;
-        let outcome = if wall_clock_secs > 0 {
-            let budget = std::time::Duration::from_secs(wall_clock_secs);
-            match tokio::time::timeout(
-                budget,
-                self.tool_registry.execute_prepared_public_tool_request(prepared, policy),
-            )
-            .await
-            {
+        let outcome =
+            match execute_admitted_with_budget(self.tool_executor.as_ref(), prepared, policy, wall_clock_secs).await {
                 Ok(outcome) => outcome,
                 Err(_elapsed) => {
                     warn!(
@@ -311,10 +325,7 @@ impl AgentRunner {
                     );
                     return Err(wall_clock_timeout_error(resolved_tool_name, wall_clock_secs));
                 }
-            }
-        } else {
-            self.tool_registry.execute_prepared_public_tool_request(prepared, policy).await
-        };
+            };
         let attempts = outcome.attempts;
         match outcome.result {
             Ok(output) => Ok((restore_exact_file_read_output(output), attempts)),
@@ -336,7 +347,7 @@ impl AgentRunner {
         tool_name: &str,
         args: &Value,
     ) -> std::result::Result<Value, ToolExecutionError> {
-        let prepared = self.tool_registry.admit_public_tool_call(tool_name, args).map_err(|error| {
+        let prepared = ToolAdmission::admit_public(self.tool_executor.as_ref(), tool_name, args).map_err(|error| {
             ToolExecutionError::from_anyhow(tool_name, &error, 0, false, false, Some("agent_runner"))
                 .with_tool_call_context(tool_name, args)
         })?;
@@ -348,13 +359,110 @@ impl AgentRunner {
 
 #[cfg(test)]
 mod tests {
-    use super::{shell_command_for_prepared, wall_clock_timeout_error};
+    use super::{
+        execute_admitted_with_budget, resolve_registered_tool, shell_command_for_prepared, wall_clock_timeout_error,
+    };
     use crate::core::agent::harness_kernel::PreparedToolCall;
     use crate::retry::{RetryPolicy, RetryPolicyCoreExt};
     use crate::tools::registry::{DispatchEffect, ToolErrorType};
     use diapason_application::{BuiltinInvocation, CommandSource};
     use diapason_commons::ErrorCategory;
+    use std::sync::Arc;
     use std::time::Duration;
+
+    struct FakeCatalogue;
+
+    #[async_trait::async_trait]
+    impl crate::tools::consumer_ports::ToolCatalogue for FakeCatalogue {
+        fn resolve_public_name(&self, name: &str) -> Result<String, crate::tools::handlers::ToolCallError> {
+            match name {
+                "exec_command" | "mcp__healthy__search" => Ok(name.to_string()),
+                _ => Err(crate::tools::handlers::ToolCallError::respond("tool unavailable")),
+            }
+        }
+
+        async fn descriptors(
+            &self,
+            _config: crate::tools::handlers::SessionToolsConfig,
+        ) -> Vec<crate::tools::consumer_ports::ToolDescriptor> {
+            ["exec_command", "mcp__healthy__search"]
+                .into_iter()
+                .map(|name| {
+                    crate::tools::consumer_ports::ToolDescriptor::basic(
+                        name.to_string(),
+                        "available".to_string(),
+                        serde_json::json!({"type":"object"}),
+                    )
+                })
+                .collect()
+        }
+    }
+
+    #[test]
+    fn runner_name_resolution_accepts_partial_catalogue_without_registry() {
+        let catalogue = FakeCatalogue;
+        assert_eq!(resolve_registered_tool(&catalogue, "exec_command").as_deref(), Some("exec_command"));
+        assert_eq!(
+            resolve_registered_tool(&catalogue, "mcp__healthy__search").as_deref(),
+            Some("mcp__healthy__search")
+        );
+        assert_eq!(resolve_registered_tool(&catalogue, "mcp__stalled__search"), None);
+    }
+
+    #[derive(Default)]
+    struct FakeExecutor;
+
+    impl crate::tools::consumer_ports::ToolAdmission for FakeExecutor {
+        type Admitted = PreparedToolCall;
+
+        fn admit_public(&self, name: &str, args: &serde_json::Value) -> anyhow::Result<Self::Admitted> {
+            Ok(PreparedToolCall::new(name.to_string(), false, false, args.clone()))
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl crate::tools::consumer_ports::ToolExecutor for FakeExecutor {
+        async fn execute_admitted(
+            &self,
+            admitted: &PreparedToolCall,
+            policy: crate::tools::registry::ExecutionPolicySnapshot,
+        ) -> crate::tools::registry::ToolExecutionOutcome {
+            assert_eq!(policy.max_retries, 2);
+            crate::tools::registry::ToolExecutionOutcome::success(
+                admitted.canonical_name.clone(),
+                1,
+                serde_json::json!({"exit_code": 1}),
+            )
+        }
+    }
+
+    #[tokio::test]
+    async fn runner_execution_budget_seam_accepts_fake_without_registry() {
+        let executor = FakeExecutor;
+        let prepared = PreparedToolCall::new("exec_command".into(), false, false, serde_json::json!({"cmd": "exit 1"}));
+        let policy = crate::tools::registry::ExecutionPolicySnapshot::default().with_max_retries(2);
+        let outcome = execute_admitted_with_budget(&executor, &prepared, policy, 1)
+            .await
+            .expect("fake responds within application time budget");
+        assert_eq!(outcome.result.expect("transport succeeded")["exit_code"], 1);
+    }
+
+    #[tokio::test]
+    async fn runner_live_tool_path_uses_injected_consumer_ports() {
+        let temp = tempfile::TempDir::new().expect("temp dir");
+        let mut config = crate::config::DiapasonConfig::default();
+        config.agent.harness.max_tool_retries = 2;
+        let mut runner = Box::pin(super::super::tests::make_runner(&temp, config, "runner-port-injection")).await;
+        runner.tool_catalogue = Arc::new(FakeCatalogue);
+        runner.tool_executor = Arc::new(FakeExecutor);
+
+        assert_eq!(runner.resolve_executable_tool_name("read_file").await, None);
+        let output = runner
+            .execute_tool_internal("fixture_tool", &serde_json::json!({}))
+            .await
+            .expect("the fake executor supplies the result");
+        assert_eq!(output["exit_code"], 1);
+    }
 
     #[test]
     fn outer_deadline_timeout_preserves_uncertain_effect_without_retry() {
