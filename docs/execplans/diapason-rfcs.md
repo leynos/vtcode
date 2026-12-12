@@ -262,6 +262,10 @@ inconclusive allocator results.
       alternate-screen rejection. Locked Clippy and 72 startup tests passed.
       Isolated CLI runs verified silent defaults, stderr-only warnings and
       rejection before output.
+- [x] (2026-12-12 13:31Z) M1 Linux worktree observations now feed the Rego
+      example and reducer tests. All 176 policy tests passed, including mixed
+      operands, nested symlinks, replacement and exhaustion. Runtime
+      enforcement remains open.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
