@@ -574,6 +574,7 @@ async fn plan_command_still_routes_to_planning_workflow() {
     ));
 }
 
+#[cfg(feature = "webmcp")]
 #[tokio::test]
 async fn webmcp_pair_command_starts_an_active_bridge() {
     let workspace = std::env::current_dir().expect("workspace");
@@ -611,6 +612,7 @@ async fn webmcp_pair_command_starts_an_active_bridge() {
     }
 }
 
+#[cfg(feature = "webmcp")]
 #[tokio::test]
 async fn webmcp_status_and_unpair_commands_route_to_runtime_handlers() {
     let workspace = std::env::current_dir().expect("workspace");

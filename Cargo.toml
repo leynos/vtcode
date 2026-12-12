@@ -287,7 +287,7 @@ diapason-ui = { path = "crates/codegen/diapason-ui", version = "0.156.1" }
 diapason-config = { path = "crates/codegen/diapason-config", version = "0.156.1" }
 diapason-auth = { path = "crates/codegen/diapason-auth", version = "0.156.1" }
 diapason-core = { path = "crates/codegen/diapason-core", version = "0.156.1", default-features = false }
-diapason-webmcp = { path = "crates/codegen/diapason-webmcp", version = "0.156.1" }
+diapason-webmcp = { path = "crates/codegen/diapason-webmcp", version = "0.156.1", optional = true }
 diapason-agent-plugins = { path = "crates/common/diapason-agent-plugins", version = "0.156.1" }
 diapason-memory = { path = "crates/codegen/diapason-memory", version = "0.156.1" }
 diapason-eval = { path = "crates/codegen/diapason-eval", version = "0.156.1" }
@@ -344,6 +344,7 @@ hotpath = { workspace = true, optional = true }
 
 [features]
 default = ["tool-chat", "desktop-notifications"]
+webmcp = ["dep:diapason-webmcp"]
 tool-chat = []
 profiling = ["dep:hotpath", "hotpath/hotpath", "hotpath/hotpath-cpu", "hotpath/futures", "hotpath/tokio", "diapason-core/profiling"]
 hotpath = ["dep:hotpath", "hotpath/hotpath"]
