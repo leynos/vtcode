@@ -147,6 +147,7 @@ def main() -> None:
                 os.environ.get("CARGO", "cargo"),
                 "metadata",
                 "--locked",
+                "--all-features",
                 "--format-version=1",
             ],
             cwd=ROOT,

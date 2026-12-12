@@ -3,12 +3,49 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
+from scripts import check_dependency_boundary
 from scripts.check_dependency_boundary import graph_errors, import_errors, source_errors
 
 
 class DependencyBoundaryTests(unittest.TestCase):
     """Exercise the graph and source rules independently."""
+
+    def test_disabled_optional_dependency(self) -> None:
+        """Resolve an unused, renamed optional dependency with Cargo itself."""
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for directory, name in [
+                (root, "diapason-application"),
+                (root / "dep", "reqwest"),
+            ]:
+                (directory / "src").mkdir(parents=True)
+                (directory / "src/lib.rs").touch()
+                (directory / "Cargo.toml").write_text(
+                    f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2024"\n',
+                    encoding="utf-8",
+                )
+            with (root / "Cargo.toml").open("a", encoding="utf-8") as manifest:
+                manifest.write(
+                    "[workspace]\n[dependencies]\n"
+                    'client = { package = "reqwest", path = "dep", optional = true }\n'
+                )
+            (root / "Cargo.lock").write_text(
+                'version = 4\n[[package]]\nname = "diapason-application"\n'
+                'version = "0.1.0"\ndependencies = ["reqwest"]\n'
+                '[[package]]\nname = "reqwest"\nversion = "0.1.0"\n',
+                encoding="utf-8",
+            )
+            with (
+                patch.object(check_dependency_boundary, "ROOT", root),
+                self.assertRaises(SystemExit) as failure,
+            ):
+                check_dependency_boundary.main()
+            self.assertIn(
+                "unapproved direct dependency reqwest", str(failure.exception)
+            )
+            self.assertIn("reaches forbidden package reqwest", str(failure.exception))
 
     def test_build_cycles_and_dev_only_edges(self) -> None:
         """Keep mixed edges visible without following dev-only cycles."""
