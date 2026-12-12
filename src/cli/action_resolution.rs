@@ -13,11 +13,7 @@ pub(crate) enum ResolvedCliAction {
     FullAuto {
         prompt: String,
     },
-    Resume {
-        mode: crate::startup::SessionResumeMode,
-    },
     Command(Commands),
-    Chat,
 }
 
 pub(crate) fn resolve_action(
@@ -36,24 +32,40 @@ pub(crate) fn resolve_action(
         return Ok(ResolvedCliAction::FullAuto { prompt });
     }
 
-    if let Some(mode) = startup.session_resume.clone() {
-        return Ok(ResolvedCliAction::Resume { mode });
-    }
+    let command = args
+        .command
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("No task selected. Use diapason ask, exec or acp standard."))?;
+    Ok(ResolvedCliAction::Command(command))
+}
 
-    // The `continue` subcommand mirrors the `--continue` flag: resume the most
-    // recent conversation automatically. A custom session id turns it into a
-    // fork of the latest session.
-    if matches!(args.command, Some(Commands::Continue)) {
-        let mode = if startup.custom_session_id.is_some() {
-            crate::startup::SessionResumeMode::Fork("__latest__".to_string())
-        } else {
-            crate::startup::SessionResumeMode::Latest
-        };
-        return Ok(ResolvedCliAction::Resume { mode });
+pub(crate) fn reject_retired_session(args: &Cli) -> Result<()> {
+    if matches!(args.command, Some(Commands::Chat | Commands::ChatVerbose)) {
+        anyhow::bail!(
+            "Terminal chat has been removed. Use diapason ask for a question, diapason exec for a task or diapason acp standard for an editor session."
+        );
     }
-
-    Ok(match args.command.clone() {
-        Some(command) => ResolvedCliAction::Command(command),
-        None => ResolvedCliAction::Chat,
-    })
+    if matches!(args.command, Some(Commands::Continue))
+        || args.resume_session.is_some()
+        || args.continue_latest
+        || args.fork_session.is_some()
+        || args.summarize
+        || args.session_id.is_some()
+    {
+        anyhow::bail!(
+            "The interactive session picker has been removed. For saved exec tasks use diapason exec resume SESSION_ID PROMPT or diapason exec resume --last PROMPT. Add --fork for a full history copy."
+        );
+    }
+    if args.all
+        && !matches!(
+            args.command,
+            Some(Commands::Exec {
+                command: Some(diapason_core::cli::args::ExecSubcommand::Resume(_)),
+                ..
+            })
+        )
+    {
+        anyhow::bail!("Use --all with diapason exec resume --last.");
+    }
+    Ok(())
 }

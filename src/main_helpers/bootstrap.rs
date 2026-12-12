@@ -9,17 +9,6 @@ use std::time::Instant;
 
 use crate::startup::StartupContext;
 
-fn env_flag_enabled(var_name: &str) -> bool {
-    std::env::var(var_name)
-        .ok()
-        .map(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on" | "debug"))
-        .unwrap_or(false)
-}
-
-pub(crate) fn debug_runtime_flag_enabled(debug_arg_enabled: bool, env_var: &str) -> bool {
-    cfg!(debug_assertions) && (debug_arg_enabled || env_flag_enabled(env_var))
-}
-
 pub(crate) fn resolve_runtime_colour_policy(args: &Cli) -> ColourOutputPolicy {
     if args.no_colour {
         return ColourOutputPolicy {
@@ -158,10 +147,7 @@ pub(crate) async fn resolve_startup_context(args: &Cli) -> Result<StartupContext
 
 /// Well-known global flag names that users might type without the `--` prefix.
 const GLOBAL_FLAG_CANDIDATES: &[&str] = &[
-    "--continue",
-    "--resume",
     "--full-auto",
-    "--fork-session",
     "--agent",
     "--model",
     "--provider",
@@ -189,7 +175,7 @@ fn build_candidate_list() -> Vec<String> {
     let mut seen = HashSet::new();
     let mut candidates = Vec::new();
 
-    for cmd in Cli::command().get_subcommands() {
+    for cmd in Cli::command().get_subcommands().filter(|cmd| !cmd.is_hide_set()) {
         let name = cmd.get_name().to_string();
         if seen.insert(name.clone()) {
             candidates.push(name);
@@ -441,21 +427,20 @@ mod tests {
         assert!(score >= 0.5, "substring match should score >= 0.5: {score}");
     }
 
-    #[test]
-    fn suggest_similar_commands_finds_chat() {
+    #[rstest::rstest]
+    fn suggestions_exclude_retired_commands() {
         let candidates = cached_candidates();
-        let suggestions = suggest_similar_commands("ch", candidates, 3);
-        assert!(suggestions.iter().any(|s| s == "chat"), "should suggest 'chat' for 'ch': {suggestions:?}");
-    }
-
-    #[test]
-    fn suggest_similar_commands_finds_continue_flag() {
-        let candidates = cached_candidates();
-        let suggestions = suggest_similar_commands("contnue", candidates, 3);
-        assert!(
-            suggestions.iter().any(|s| s == "--continue"),
-            "should suggest '--continue' for 'contnue': {suggestions:?}"
-        );
+        for retired in [
+            "chat",
+            "chat-verbose",
+            "continue",
+            "--continue",
+            "--resume",
+            "--fork-session",
+        ] {
+            assert!(!candidates.iter().any(|name| name == retired));
+        }
+        assert!(suggest_similar_commands("ch", candidates, 3).iter().any(|name| name == "check"));
     }
 
     #[test]
@@ -478,7 +463,7 @@ mod tests {
         assert!(enhanced.is_some(), "should enhance error for 'ch'");
         let text = enhanced.unwrap();
         assert!(text.contains("Did you mean one of these?"), "should contain suggestion header: {text}");
-        assert!(text.contains("chat"), "should suggest 'chat': {text}");
+        assert!(text.contains("check"), "should suggest 'check': {text}");
     }
 
     #[test]

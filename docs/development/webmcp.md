@@ -53,8 +53,8 @@ budgets.
 The browser-generated diff is a review preview, not an authorization or agent
 input source. An active `turn.request` may include the `proposal_id` returned by
 `patch.propose`; the active adapter revalidates every stored base snapshot and
-hands the existing runtime a bounded prompt containing the server-generated
-authoritative diff. A stale proposal is rejected before it can enter the TUI,
+hands the exec runtime a bounded prompt containing the server-generated
+authoritative diff. A stale proposal is rejected before it can enter the task,
 and the proposal is never applied automatically by the handoff.
 
 ## WebMCP API versus the Diapason bridge
@@ -72,15 +72,15 @@ The WebMCP browser app implements two related but separate directions:
 2. The Diapason editor connection uses the authenticated `/webmcp` WebSocket.
    It is a Diapason-specific adapter, not a WebMCP wire protocol: browser
    requests go to Diapason and Diapason returns responses and canonical
-   `VersionedThreadEvent` notifications. This is the path used by **DIAPASON
-   TURN**, terminal approval, workspace proposals, and runtime event updates.
+   `VersionedThreadEvent` notifications. This is the path used by browser task
+   handoff, workspace proposals, and shared runtime event updates.
 
 The WebMCP specification defines the page `ModelContext` API and browser-agent
 observation/invocation. It does not define a server-to-page WebSocket or a way
-for a Rust terminal agent to call `document.modelContext.executeTool()`
-directly. A future Diapason-to-page tool-call relay would therefore need an
-explicit, separately documented bridge extension and must retain terminal
-approval; it must not be presented as native WebMCP.
+for a Rust agent to call `document.modelContext.executeTool()` directly. A
+future Diapason-to-page tool-call relay would therefore need an explicit,
+separately documented bridge extension; it must not be presented as native
+WebMCP.
 
 WebMCP calls also require the WebMCP app page to remain open in a supported
 browser browsing context. Current Chrome gates the page API on origin isolation
@@ -169,9 +169,9 @@ non-secret listener host/port, pairing lease, frame limit, in-flight limit, and
 remote-proxy flag, plus the exact authenticated browser origin. It also
 includes the adapter's canonical workspace root and runtime capabilities. The
 WebMCP app renders these values in its Settings dialog and refreshes them from
-the authenticated heartbeat, so the TUI configuration is the source of truth.
-Pairing codes, session tokens, and other credentials are never returned as
-settings or persisted by the browser.
+the authenticated heartbeat, so the Diapason configuration is the source of
+truth. Pairing codes, session tokens, and other credentials are never returned
+as settings or persisted by the browser.
 
 ## Remote MCP transport
 
@@ -308,29 +308,16 @@ If the variable is unset, an otherwise permitted check request fails closed
 with an adapter error containing `missing sandbox executable path`; the command
 is not run without the sandbox.
 
-The slash command `/webmcp` reports the command family and security boundary
-inside an active session. `/webmcp pair <origin>` starts an authenticated
-bridge owned by that interactive TUI session, prints its WebSocket URL,
-one-time pairing code, and browser next-step instruction, then routes
-`turn.request` prompts into the existing interaction loop. The browser pastes
-the URL and code into **Settings → Connect or re-pair a Diapason bridge**. The
-browser still cannot authorize writes; normal Diapason terminal permissions and
-tool policy remain authoritative. If the bridge is already running, the pair
-command prints its current endpoint, one-time code, and expiry for the active
-pairing origin. Pairing another configured origin issues a new one-time code
-without revoking existing sessions. Use `/webmcp pair --replace <origin>` to
-open a terminal confirmation before disconnecting current browsers and issuing
-a fresh pairing code. `/webmcp unpair` also requires terminal confirmation
-before it stops the bridge and revokes its in-memory sessions.
+## Active browser tasks
 
-`/webmcp` and `/webmcp help` also print the supported command arguments and the
-active-session pairing boundary directly in the TUI.
+The only active browser mode is a paired `exec` process. Its command, pairing
+flow, one-task lifetime, and shared runtime events are documented in
+[Pair a headless exec session](#pair-a-headless-exec-session).
 
-The standalone `diapason webmcp serve` adapter is intentionally headless. It
-serves one root per process, reports `turns_available: false`, and rejects
-`turn.request` because it has no active agent runtime. Multiple configured
-roots are rejected until an explicit root-selection flow is wired through
-terminal approval.
+The standalone `diapason webmcp serve` adapter is workspace-only. It serves one
+root per process, reports `turns_available: false`, and rejects `turn.request`
+because it has no agent task runtime. Multiple configured roots are rejected
+until an explicit root-selection flow is implemented.
 
 ## Pair a headless exec session
 
@@ -351,26 +338,24 @@ prompts and subcommands. Exec ignores stdin, applies its normal tool policy and
 dry-run settings, and sends the browser the same runtime events emitted as JSON
 on stdout. Treat the paired browser as a recipient of task data. The bridge
 rejects further prompts and closes when the run ends. Start a fresh command for
-another turn.
+another task.
 
 ## Runtime adapters
 
-`RuntimeAdapter` serves interactive and exec sessions. The active adapter
-routes proposals and reads through the bounded workspace adapter, queues agent
-turn prompts for the session owner, and publishes canonical runtime events
-through the existing harness emitter. Direct browser apply/check/revert
-operations remain denied so the session's normal tool policy is the only write
-path. When a proposal is attached to a turn, the adapter sends its identity and
-authoritative unified diff through that prompt-only path; it does not call the
-apply operation. Bridge prompts use a prompt-only inline event, so text
-beginning with `/` is sent to the model and cannot invoke a TUI slash command.
-A headless adapter must keep the explicit full-auto policy, workspace-trust
-gate, and allowed-root restrictions.
+`RuntimeAdapter` serves active exec sessions. The active adapter routes
+proposals and reads through the bounded workspace adapter, queues one task
+prompt for the exec runtime, and publishes canonical runtime events through the
+existing harness emitter. Direct browser apply/check/revert operations remain
+denied so the task's normal tool policy is the only write path. When a proposal
+is attached to a task, the adapter sends its identity and authoritative unified
+diff through that prompt-only path; it does not call the apply operation. A
+headless adapter must keep the explicit full-auto policy, workspace-trust gate,
+and allowed-root restrictions.
 
-Do not add a parallel event enum. Wrap runtime `ThreadEvent` values in
-`VersionedThreadEvent` at the pipeline boundary, then publish the versioned
-value through `WebmcpEventHub::publish`; preserve bridge sequence ordering when
-adding replay or client-side event handling.
+Do not add a parallel event enum. WebMCP shares the runtime `ThreadEvent`
+contract. Wrap its values in `VersionedThreadEvent` at the pipeline boundary,
+then publish the versioned value through `WebmcpEventHub::publish`; preserve
+bridge sequence ordering when adding replay or client-side event handling.
 
 ## Configuration and verification
 

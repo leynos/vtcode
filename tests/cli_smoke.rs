@@ -335,3 +335,26 @@ fn empty_secret_pipe_fails_before_storage() {
         .failure()
         .stderr(contains("API key cannot be empty"));
 }
+
+#[rstest::rstest]
+#[case(&["chat"])]
+#[case(&["chat-verbose"])]
+#[case(&["continue"])]
+#[case(&["--continue"])]
+#[case(&["--continue-session"])]
+#[case(&["--resume"])]
+#[case(&["-r", "old"])]
+#[case(&["--fork-session","old"])]
+#[case(&["--session-id","suffix"])]
+#[case(&["--summarize"])]
+fn retired_sessions_fail_before_runtime(#[case] args: &[&str]) {
+    let (_home, mut cmd) = isolated_diapason_command();
+    let _result = cmd
+        .env("TOKIO_WORKER_THREADS", "0")
+        .args(args)
+        .assert()
+        .failure()
+        .stdout("")
+        .stderr(contains("has been removed"))
+        .stderr(contains("diapason exec"));
+}

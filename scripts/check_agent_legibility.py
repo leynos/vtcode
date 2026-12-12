@@ -33,26 +33,11 @@ class LegibilityTarget:
 
 
 TARGETS = (
-    LegibilityTarget(
-        path="src/agent/runloop/unified/session_setup/ui/mod.rs",
-        label="session setup ui",
-    ),
-    LegibilityTarget(
-        path="src/agent/runloop/unified/turn/context/mod.rs",
-        label="turn context",
-    ),
-    LegibilityTarget(
-        path="src/agent/runloop/unified/turn/turn_processing/planning_workflow/mod.rs",
-        label="planning workflow",
-    ),
-    LegibilityTarget(
-        path="src/agent/runloop/unified/turn/tool_outcomes/execution_result/mod.rs",
-        label="execution result",
-    ),
-    LegibilityTarget(
-        path="src/agent/runloop/unified/turn/session/slash_commands/diagnostics/memory.rs",
-        label="diagnostics memory",
-    ),
+    LegibilityTarget(path="src/startup/mod.rs", label="startup"),
+    LegibilityTarget(path="src/cli/acp.rs", label="ACP dispatch"),
+    LegibilityTarget(path="src/cli/exec/prep.rs", label="task preparation"),
+    LegibilityTarget(path="src/cli/exec/run.rs", label="task execution"),
+    LegibilityTarget(path="src/cli/exec/event_output.rs", label="event projection"),
 )
 
 

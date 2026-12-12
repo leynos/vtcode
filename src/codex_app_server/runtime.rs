@@ -1,37 +1,22 @@
 use super::client::{
-    CODEX_PROVIDER, CodexAppServerClient, CodexReviewStartRequest, CodexReviewTarget, CodexThreadEnvelope,
-    CodexThreadRequest, CodexTurnRequest, ServerEvent,
+    CODEX_PROVIDER, CodexAppServerClient, CodexReviewStartRequest, CodexReviewTarget, CodexThreadRequest,
+    CodexTurnRequest, ServerEvent,
 };
-use crate::session::ResumeSession;
-use crate::startup::require_full_auto_workspace_trust;
-use anyhow::{Context, Result, anyhow, bail};
-use async_trait::async_trait;
-use dialoguer::{Select, theme::ColorfulTheme};
+use anyhow::{Context, Result, bail};
 use diapason_core::cli::args::AskCommandOptions;
 use diapason_core::config::types::AgentConfig as CoreAgentConfig;
 use diapason_core::core::agent::steering::SteeringMessage;
-use diapason_core::core::interfaces::session::{PlanningEntrySource, SessionRuntime, SessionRuntimeParams};
-use diapason_core::core::threads::build_thread_archive_metadata;
 use diapason_core::llm::provider::{FinishReason, LLMResponse, MessageRole};
-use diapason_core::planning;
-use diapason_core::ui::terminal;
-use diapason_core::utils::session_archive::{
-    SessionArchive, SessionArchiveMetadata, SessionMessage, SessionProgressArgs, generate_session_archive_identifier,
-    history_persistence_enabled, reserve_session_archive_identifier,
-};
+use diapason_core::utils::session_archive::SessionMessage;
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::io::Write as _;
+use std::io::{IsTerminal as _, Write as _};
 use tokio::sync::broadcast;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-const APPROVAL_POLICY_INTERACTIVE: &str = "on-request";
+const APPROVAL_POLICY_ON_REQUEST: &str = "on-request";
 const APPROVAL_POLICY_AUTOMATIC: &str = "never";
 const MCP_SERVER_STATUS_UPDATED_METHOD: &str = "mcpServerStatus/updated";
-use diapason_core::prompts::system::{PLANNING_WORKFLOW_HINT, PLANNING_WORKFLOW_IMPLEMENTATION_PROMPT};
-
-#[derive(Debug, Default, Clone, Copy)]
-pub(crate) struct CodexSessionRuntime;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CodexMcpStartupStatus {
@@ -171,22 +156,6 @@ impl CodexMcpStartupTracker {
     }
 }
 
-#[async_trait]
-impl SessionRuntime<ResumeSession> for CodexSessionRuntime {
-    async fn run_session(&self, params: SessionRuntimeParams<'_, ResumeSession>) -> Result<()> {
-        run_interactive_session(
-            params.agent_config,
-            params.vt_config.as_ref(),
-            params.skip_confirmations,
-            params.full_auto,
-            params.planning_entry_source,
-            params.resume,
-            params.steering_receiver.take(),
-        )
-        .await
-    }
-}
-
 pub(crate) async fn handle_codex_ask_command(
     config: CoreAgentConfig,
     prompt: Vec<String>,
@@ -210,7 +179,6 @@ pub(crate) async fn handle_codex_ask_command(
         &mut events,
         &mut mcp_startup,
         build_turn_request(&config, thread.thread.id, prompt_text, None, true, options.skip_confirmations),
-        false,
         None,
     )
     .await?;
@@ -304,8 +272,7 @@ async fn run_codex_noninteractive_inner(
             let review = client
                 .review_start(CodexReviewStartRequest { thread_id: thread_id.clone(), target })
                 .await?;
-            collect_turn_output(&client, &mut events, &mut mcp_startup, thread_id.clone(), review.turn.id, false, None)
-                .await?
+            collect_turn_output(&client, &mut events, &mut mcp_startup, thread_id.clone(), review.turn.id, None).await?
         } else {
             run_turn(
                 &client,
@@ -319,7 +286,6 @@ async fn run_codex_noninteractive_inner(
                     run.read_only,
                     run.skip_confirmations,
                 ),
-                false,
                 None,
             )
             .await?
@@ -337,7 +303,6 @@ async fn run_codex_noninteractive_inner(
                 run.read_only,
                 run.skip_confirmations,
             ),
-            false,
             None,
         )
         .await?
@@ -353,184 +318,6 @@ fn normalize_turn_instructions(instructions: Option<String>) -> Option<String> {
     instructions
         .map(|instructions| instructions.trim().to_string())
         .filter(|instructions| !instructions.is_empty())
-}
-
-async fn run_interactive_session(
-    config: &CoreAgentConfig,
-    vt_cfg: Option<&diapason_config::DiapasonConfig>,
-    skip_confirmations: bool,
-    full_auto: bool,
-    planning_entry_source: PlanningEntrySource,
-    resume: Option<ResumeSession>,
-    mut steering_receiver: Option<UnboundedReceiver<SteeringMessage>>,
-) -> Result<()> {
-    if full_auto {
-        // The non-interactive `--auto` path (`src/cli/auto.rs`) gates full-auto on
-        // workspace trust; the interactive codex-app-server path must too, so a
-        // session cannot flip into auto trust semantics without the operator
-        // granting (or having granted) full-auto trust for this workspace.
-        require_full_auto_workspace_trust(
-            config.workspace.as_path(),
-            "interactive full-auto sessions",
-            "diapason ask / codex full-auto",
-        )
-        .await?;
-    }
-    let client = CodexAppServerClient::connect(vt_cfg).await?;
-    let mut events = client.subscribe();
-    let mut mcp_startup = load_mcp_startup_tracker(&client).await;
-    let history_enabled = history_persistence_enabled();
-    let mut planning_active = !matches!(planning_entry_source, PlanningEntrySource::None);
-    let (thread, mut archive, mut messages, mut turn_number) =
-        prepare_session_state(&client, config, resume, history_enabled, skip_confirmations || full_auto).await?;
-    drain_startup_notifications(&mut events, &mut mcp_startup)?;
-
-    println!("Codex thread: {}", thread.thread.id);
-    println!("Type `exit` or `/exit` to end the session.");
-    if planning_active {
-        println!("{PLANNING_WORKFLOW_HINT}");
-    }
-
-    loop {
-        let Some(input) = read_user_prompt()? else {
-            break;
-        };
-        if input.trim().is_empty() {
-            continue;
-        }
-        if should_exit_session(&input) {
-            break;
-        }
-        let (user_input, turn_input) = normalize_planning_input(&input, &mut planning_active);
-        if turn_input.is_empty() {
-            continue;
-        }
-
-        messages.push(SessionMessage::new(MessageRole::User, user_input));
-
-        match run_turn(
-            &client,
-            &mut events,
-            &mut mcp_startup,
-            build_turn_request(
-                config,
-                thread.thread.id.clone(),
-                turn_input,
-                None,
-                // A planning-to-execution transition must not keep the
-                // app-server sandbox read-only after the plan is approved.
-                // Ordinary planning turns remain read-only.
-                planning_active,
-                skip_confirmations || full_auto,
-            ),
-            true,
-            steering_receiver.as_mut(),
-        )
-        .await
-        {
-            Ok(output) => {
-                messages.push(SessionMessage::new(MessageRole::Assistant, output));
-                turn_number += 1;
-                if let Some(warning) = persist_archive_progress(archive.as_ref(), &messages, turn_number) {
-                    tracing::warn!("{warning}");
-                }
-                if planning_active {
-                    println!("{PLANNING_WORKFLOW_HINT}");
-                }
-            }
-            Err(err) => {
-                tracing::error!("{err}");
-            }
-        }
-    }
-
-    if let Some(warning) = finalize_archive(archive.take(), messages) {
-        tracing::warn!("{warning}");
-    }
-    Ok(())
-}
-
-async fn prepare_session_state(
-    client: &CodexAppServerClient,
-    config: &CoreAgentConfig,
-    resume: Option<ResumeSession>,
-    history_enabled: bool,
-    skip_confirmations: bool,
-) -> Result<(CodexThreadEnvelope, Option<SessionArchive>, Vec<SessionMessage>, usize)> {
-    let thread_request = build_thread_request(config, false, skip_confirmations);
-
-    let Some(resume) = resume else {
-        let thread = client.thread_start(thread_request, false).await?;
-        let archive = create_new_archive(config, &thread.thread.id, history_enabled, None).await?;
-        return Ok((thread, archive, Vec::new(), 0));
-    };
-
-    let upstream_thread_id = resume
-        .snapshot()
-        .metadata
-        .external_thread_id
-        .clone()
-        .ok_or_else(|| anyhow!("archived session is missing its Codex thread id"))?;
-    let thread = if resume.is_fork() {
-        client.thread_fork(&upstream_thread_id, thread_request, false).await?
-    } else {
-        client.thread_resume(&upstream_thread_id).await?
-    };
-    let messages = if resume.is_fork() && resume.summarize_fork() {
-        Vec::new()
-    } else {
-        resume.history().iter().map(SessionMessage::from).collect()
-    };
-    let archive = if history_enabled {
-        Some(if resume.is_fork() {
-            let custom_suffix = resume.custom_suffix().map(ToOwned::to_owned);
-            create_new_archive(config, &thread.thread.id, true, custom_suffix)
-                .await?
-                .ok_or_else(|| anyhow!("failed to create archive for forked Codex session"))?
-        } else {
-            let metadata = build_archive_metadata(config, &thread.thread.id);
-            SessionArchive::resume_from_listing(resume.listing(), metadata)
-        })
-    } else {
-        None
-    };
-
-    let turn_number = messages.len() / 2;
-    Ok((thread, archive, messages, turn_number))
-}
-
-async fn create_new_archive(
-    config: &CoreAgentConfig,
-    thread_id: &str,
-    history_enabled: bool,
-    custom_suffix: Option<String>,
-) -> Result<Option<SessionArchive>> {
-    if !history_enabled {
-        return Ok(None);
-    }
-
-    let workspace_label = workspace_archive_label(config.workspace.as_path());
-    let archive_id = reserve_session_archive_identifier(&workspace_label, custom_suffix.clone())
-        .await
-        .unwrap_or_else(|_| generate_session_archive_identifier(&workspace_label, custom_suffix));
-    let metadata = build_archive_metadata(config, thread_id);
-    Ok(Some(
-        SessionArchive::new_with_identifier(metadata, archive_id)
-            .await
-            .context("failed to create Codex session archive")?,
-    ))
-}
-
-fn build_archive_metadata(config: &CoreAgentConfig, thread_id: &str) -> SessionArchiveMetadata {
-    build_thread_archive_metadata(
-        &config.workspace,
-        &config.model,
-        CODEX_PROVIDER,
-        &config.theme,
-        config.reasoning_effort.as_str(),
-    )
-    .with_external_thread_id(thread_id.to_string())
-    .with_debug_log_path(crate::main_helpers::runtime_debug_log_path().map(|path| path.to_string_lossy().to_string()))
 }
 
 fn build_thread_request(config: &CoreAgentConfig, read_only: bool, skip_confirmations: bool) -> CodexThreadRequest {
@@ -570,7 +357,7 @@ fn approval_policy(skip_confirmations: bool) -> &'static str {
     if skip_confirmations {
         APPROVAL_POLICY_AUTOMATIC
     } else {
-        APPROVAL_POLICY_INTERACTIVE
+        APPROVAL_POLICY_ON_REQUEST
     }
 }
 
@@ -579,20 +366,10 @@ async fn run_turn(
     events: &mut broadcast::Receiver<ServerEvent>,
     mcp_startup: &mut CodexMcpStartupTracker,
     request: CodexTurnRequest,
-    render_stream: bool,
     steering_receiver: Option<&mut UnboundedReceiver<SteeringMessage>>,
 ) -> Result<String> {
     let started = client.turn_start(request.clone()).await?;
-    collect_turn_output(
-        client,
-        events,
-        mcp_startup,
-        request.thread_id,
-        started.turn.id,
-        render_stream,
-        steering_receiver,
-    )
-    .await
+    collect_turn_output(client, events, mcp_startup, request.thread_id, started.turn.id, steering_receiver).await
 }
 
 async fn collect_turn_output(
@@ -601,7 +378,6 @@ async fn collect_turn_output(
     mcp_startup: &mut CodexMcpStartupTracker,
     thread_id: String,
     turn_id: String,
-    render_stream: bool,
     steering_receiver: Option<&mut UnboundedReceiver<SteeringMessage>>,
 ) -> Result<String> {
     let mut output = String::new();
@@ -636,19 +412,12 @@ async fn collect_turn_output(
             {
                 if let Some(delta) = event.params["delta"].as_str() {
                     output.push_str(delta);
-                    if render_stream {
-                        print!("{delta}");
-                        terminal::flush_stdout();
-                    }
                 }
             }
             "turn/completed"
                 if event.params["threadId"].as_str() == Some(thread_id.as_str())
                     && event.params["turn"]["id"].as_str() == Some(turn_id.as_str()) =>
             {
-                if render_stream && !output.ends_with('\n') {
-                    println!();
-                }
                 let status = event.params["turn"]["status"].as_str().unwrap_or("unknown");
                 if status != "completed" {
                     let message = event.params["turn"]["error"]["message"].as_str().unwrap_or("turn failed");
@@ -747,8 +516,12 @@ fn handle_mcp_startup_notification(event: &ServerEvent, tracker: &mut CodexMcpSt
 
 fn emit_mcp_startup_messages(messages: Vec<String>) {
     for message in messages {
-        diapason_core::ui::styled::warning(&message);
+        eprintln!("{}", escape_terminal_controls(&message));
     }
+}
+
+fn escape_terminal_controls(value: &str) -> String {
+    value.chars().flat_map(|character| character.escape_debug()).collect()
 }
 
 fn parse_mcp_startup_notification(event: &ServerEvent) -> Option<(String, CodexMcpStartupStatus)> {
@@ -776,44 +549,47 @@ fn parse_mcp_startup_notification(event: &ServerEvent) -> Option<(String, CodexM
 }
 
 fn prompt_for_approval_decision(method: &str, params: &Value) -> Result<Value> {
-    if terminal::is_piped_input() || terminal::is_piped_output() {
+    if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
         return Ok(json!({ "decision": "decline" }));
     }
 
-    let (prompt, options) = match method {
+    let prompt = match method {
         "item/commandExecution/requestApproval" => {
-            let command = params["command"].as_str().unwrap_or("command");
-            let cwd = params["cwd"].as_str().unwrap_or(".");
-            (
-                format!("Approve Codex command?\n  {command}\n  cwd: {cwd}"),
-                vec![
-                    ("Approve once", json!({ "decision": "accept" })),
-                    ("Approve for session", json!({ "decision": "acceptForSession" })),
-                    ("Decline", json!({ "decision": "decline" })),
-                    ("Cancel turn", json!({ "decision": "cancel" })),
-                ],
+            let command = escape_terminal_controls(params["command"].as_str().unwrap_or("command"));
+            let cwd = escape_terminal_controls(params["cwd"].as_str().unwrap_or("."));
+            format!(
+                "Approve Codex command?\n  {command}\n  cwd: {cwd}\nChoose [y]es once, [s]ession, [n]o, or [c]ancel: "
             )
         }
-        "item/fileChange/requestApproval" => (
-            "Approve Codex file changes?".to_string(),
-            vec![
-                ("Approve once", json!({ "decision": "accept" })),
-                ("Approve for session", json!({ "decision": "acceptForSession" })),
-                ("Decline", json!({ "decision": "decline" })),
-                ("Cancel turn", json!({ "decision": "cancel" })),
-            ],
-        ),
+        "item/fileChange/requestApproval" => {
+            "Approve Codex file changes? Choose [y]es once, [s]ession, [n]o, or [c]ancel: ".to_string()
+        }
         _ => return Ok(json!({ "decision": "decline" })),
     };
 
-    let labels = options.iter().map(|(label, _)| *label).collect::<Vec<_>>();
-    let selection = Select::with_theme(&ColorfulTheme::default())
-        .with_prompt(prompt)
-        .items(&labels)
-        .default(0)
-        .interact()?;
+    let mut stderr = std::io::stderr().lock();
+    if let Err(err) = write!(stderr, "{prompt}").and_then(|()| stderr.flush()) {
+        tracing::warn!("failed to display Codex approval prompt; declining request: {err}");
+        return Ok(json!({ "decision": "decline" }));
+    }
+    drop(stderr);
 
-    Ok(options[selection].1.clone())
+    let mut input = String::new();
+    if let Err(err) = std::io::stdin().read_line(&mut input) {
+        tracing::warn!("failed to read Codex approval decision; declining request: {err}");
+        return Ok(json!({ "decision": "decline" }));
+    }
+
+    Ok(json!({ "decision": approval_decision(&input) }))
+}
+
+fn approval_decision(input: &str) -> &'static str {
+    match input.trim().to_ascii_lowercase().as_str() {
+        "y" | "yes" | "once" => "accept",
+        "s" | "session" => "acceptForSession",
+        "c" | "cancel" => "cancel",
+        _ => "decline",
+    }
 }
 
 async fn next_event(
@@ -833,129 +609,70 @@ async fn next_event(
     }
 }
 
-fn read_user_prompt() -> Result<Option<String>> {
-    tokio::task::block_in_place(|| -> Result<Option<String>> {
-        print!("> ");
-        terminal::flush_stdout();
-        let mut buffer = String::new();
-        let bytes_read = std::io::stdin().read_line(&mut buffer).context("failed to read user input")?;
-        if bytes_read == 0 {
-            Ok(None)
-        } else {
-            Ok(Some(buffer.trim().to_string()))
-        }
-    })
-}
-
-fn should_exit_session(input: &str) -> bool {
-    matches!(input.trim(), "exit" | "quit" | "/exit" | "/quit")
-}
-
-fn persist_archive_progress(
-    archive: Option<&SessionArchive>,
-    messages: &[SessionMessage],
-    turn_number: usize,
-) -> Option<String> {
-    let archive = archive?;
-
-    archive
-        .persist_progress(SessionProgressArgs {
-            total_messages: messages.len(),
-            distinct_tools: Vec::new(),
-            messages: messages.to_vec(),
-            recent_messages: messages.to_vec(),
-            turn_number,
-            token_usage: None,
-            max_context_tokens: None,
-            loaded_skills: None,
-            turn_diagnostics: None,
-        })
-        .err()
-        .map(|err| archive_save_warning_message("after turn completion", &err))
-}
-
-fn finalize_archive(archive: Option<SessionArchive>, messages: Vec<SessionMessage>) -> Option<String> {
-    let archive = archive?;
-
-    let transcript = messages
-        .iter()
-        .map(|message| {
-            let role = match message.role {
-                MessageRole::User => "user",
-                MessageRole::Assistant => "assistant",
-                MessageRole::System => "system",
-                MessageRole::Tool => "tool",
-            };
-            format!("{role}: {}", message.content.as_text())
-        })
-        .collect::<Vec<_>>();
-
-    archive
-        .finalize(transcript, messages.len(), Vec::new(), messages)
-        .err()
-        .map(|err| archive_save_warning_message("during session shutdown", &err))
-}
-
-fn archive_save_warning_message(context: &str, err: &anyhow::Error) -> String {
-    format!(
-        "Failed to save the Codex session archive {context}; Diapason will continue, but persisted session history may be stale. Error: {err}"
-    )
-}
-
-fn workspace_archive_label(workspace: &std::path::Path) -> String {
-    workspace
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("workspace")
-        .to_string()
-}
-
 fn codex_experimental_features_enabled(vt_cfg: Option<&diapason_config::DiapasonConfig>) -> bool {
     vt_cfg.is_some_and(|cfg| cfg.agent.codex_app_server.experimental_features)
-}
-
-fn normalize_planning_input(input: &str, planning_active: &mut bool) -> (String, String) {
-    let user_input = input.trim().to_string();
-    let mut turn_input = user_input.clone();
-
-    if *planning_active && should_switch_to_execution_mode(input) {
-        *planning_active = false;
-        if is_planning_active_implementation_alias(input) {
-            turn_input = PLANNING_WORKFLOW_IMPLEMENTATION_PROMPT.to_string();
-        }
-    }
-
-    (user_input, turn_input)
-}
-
-/// Whether the input is an alias that clears the planning-active flag and
-/// switches the session to execution mode.
-///
-/// The alias literals live in `diapason_core::planning` so they stay in lockstep
-/// with the runloop's `detect_planning_intent` (previously the bridge silently
-/// missed `approve`/`lgtm`/`ship it`/`implement now`).
-fn should_switch_to_execution_mode(input: &str) -> bool {
-    planning::is_execution_mode_alias(input)
-}
-
-/// Whether the input is an *implementation* alias (rewritten to the execution
-/// prompt) vs. a flag-clearing-only alias (passed through verbatim).
-fn is_planning_active_implementation_alias(input: &str) -> bool {
-    planning::is_implementation_alias(input)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         CodexMcpStartupStatus, CodexMcpStartupTracker, MCP_SERVER_STATUS_UPDATED_METHOD, ServerEvent,
-        archive_save_warning_message, codex_experimental_features_enabled, finalize_archive, normalize_planning_input,
-        parse_mcp_startup_notification, persist_archive_progress,
+        codex_experimental_features_enabled, parse_mcp_startup_notification,
     };
-    use anyhow::anyhow;
-    use diapason_core::llm::provider::MessageRole;
-    use diapason_core::prompts::system::PLANNING_WORKFLOW_IMPLEMENTATION_PROMPT;
-    use diapason_core::utils::session_archive::SessionMessage;
     use serde_json::json;
+
+    #[rstest::rstest]
+    #[case("", "decline")]
+    #[case("yesterday", "decline")]
+    #[case("yes\nno", "decline")]
+    #[case(" YES\n", "accept")]
+    #[case("session", "acceptForSession")]
+    #[case("c", "cancel")]
+    fn terminal_approval_is_explicit(#[case] input: &str, #[case] expected: &str) {
+        assert_eq!(super::approval_decision(input), expected);
+    }
+
+    #[rstest::rstest]
+    fn approval_display_cannot_move_the_cursor() {
+        let rendered = super::escape_terminal_controls("first\nsecond\r\x1b[2J");
+        assert!(rendered.contains("first") && rendered.contains("second"));
+        assert!(!rendered.chars().any(char::is_control));
+    }
+
+    #[rstest::rstest]
+    fn piped_approval_declines_without_consuming_stdin() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        const CHILD: &str = "DIAPASON_APPROVAL_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            for method in [
+                "item/commandExecution/requestApproval",
+                "item/fileChange/requestApproval",
+            ] {
+                let result = super::prompt_for_approval_decision(method, &json!({})).expect("decision");
+                assert_eq!(result, json!({"decision": "decline"}));
+            }
+            let mut input = String::new();
+            let _bytes = std::io::stdin().read_line(&mut input).expect("read untouched input");
+            assert_eq!(input, "yes\n");
+            return;
+        }
+        let mut child = Command::new(std::env::current_exe().expect("binary"))
+            .args([
+                "--exact",
+                "codex_app_server::runtime::tests::piped_approval_declines_without_consuming_stdin",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("spawn");
+        child.stdin.take().expect("pipe").write_all(b"yes\n").expect("input");
+        let output = child.wait_with_output().expect("child");
+        assert!(output.status.success());
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+    }
 
     #[test]
     fn tracker_emits_immediate_failure_and_settled_summary() {
@@ -1068,98 +785,6 @@ mod tests {
                 },
             ))
         );
-    }
-
-    #[test]
-    fn normalize_planning_input_switches_to_implementation_prompt() {
-        let mut planning_active = true;
-        let (user_input, turn_input) = normalize_planning_input("implement", &mut planning_active);
-
-        assert_eq!(user_input, "implement");
-        assert_eq!(turn_input, PLANNING_WORKFLOW_IMPLEMENTATION_PROMPT);
-        assert!(!planning_active);
-    }
-
-    #[test]
-    fn normalize_planning_input_preserves_continue_user_prompt() {
-        let mut planning_active = true;
-        let (user_input, turn_input) = normalize_planning_input("continue", &mut planning_active);
-
-        assert_eq!(user_input, "continue");
-        assert_eq!(turn_input, PLANNING_WORKFLOW_IMPLEMENTATION_PROMPT);
-        assert!(!planning_active);
-    }
-
-    #[test]
-    fn normalize_planning_input_recognizes_approval_aliases() {
-        // Regression: the bridge previously only knew `implement|continue|go|
-        // start|yes`, so a Codex server user typing `approve`/`lgtm`/`ship it`/
-        // `implement now` stayed stuck in plan mode. These now derive from
-        // `diapason_core::planning` and must clear the flag + rewrite to the
-        // implementation prompt.
-        for alias in [
-            "approve",
-            "approved",
-            "lgtm",
-            "accepted",
-            "ship it",
-            "implement now",
-            "start implementing",
-            "execute the plan",
-        ] {
-            let mut planning_active = true;
-            let (user_input, turn_input) = normalize_planning_input(alias, &mut planning_active);
-            assert_eq!(user_input, alias, "user_input for {alias}");
-            assert_eq!(turn_input, PLANNING_WORKFLOW_IMPLEMENTATION_PROMPT, "turn_input rewrite for {alias}");
-            assert!(!planning_active, "flag cleared for {alias}");
-        }
-    }
-
-    #[test]
-    fn normalize_planning_input_exit_planning_workflow_clears_flag_without_rewrite() {
-        // "exit planning workflow" clears the planning-active flag (it is a
-        // flag-clearing alias) but is *not* an implementation intent, so it must
-        // pass through verbatim rather than being rewritten to the
-        // implementation prompt. Both alias sets now derive from
-        // `diapason_core::planning`.
-        let mut planning_active = true;
-        let (user_input, turn_input) = normalize_planning_input("exit planning workflow", &mut planning_active);
-
-        assert_eq!(user_input, "exit planning workflow");
-        assert_eq!(turn_input, "exit planning workflow");
-        assert!(!planning_active);
-    }
-
-    #[test]
-    fn normalize_planning_input_leaves_unrelated_input_untouched() {
-        let mut planning_active = true;
-        let (user_input, turn_input) = normalize_planning_input("add a login page", &mut planning_active);
-
-        assert_eq!(user_input, "add a login page");
-        assert_eq!(turn_input, "add a login page");
-        assert!(planning_active);
-    }
-
-    #[test]
-    fn archive_save_warning_message_mentions_context_and_continuation() {
-        let warning =
-            archive_save_warning_message("after turn completion", &anyhow!("disk full while writing archive"));
-
-        assert!(warning.contains("after turn completion"));
-        assert!(warning.contains("Diapason will continue"));
-        assert!(warning.contains("disk full while writing archive"));
-    }
-
-    #[test]
-    fn persist_archive_progress_without_archive_is_noop() {
-        let messages = vec![SessionMessage::new(MessageRole::User, "hello")];
-        assert!(persist_archive_progress(None, &messages, 1).is_none());
-    }
-
-    #[test]
-    fn finalize_archive_without_archive_is_noop() {
-        let messages = vec![SessionMessage::new(MessageRole::Assistant, "done")];
-        assert!(finalize_archive(None, messages).is_none());
     }
 
     #[test]

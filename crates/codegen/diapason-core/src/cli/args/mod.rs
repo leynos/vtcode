@@ -158,7 +158,7 @@ pub struct Cli {
     #[arg(long = "no-codex-experimental", global = true, conflicts_with = "codex_experimental")]
     pub no_codex_experimental: bool,
 
-    /// Print response without launching the interactive TUI
+    /// Print a single response without tools
     #[arg(
         short = 'p',
         long = "print",
@@ -190,6 +190,7 @@ Full-auto does not override explicit denies or grant tools outside `[automation.
 
     /// Resume a previous conversation (use without ID for interactive picker)
     #[arg(
+        hide = true,
         short = 'r',
         long = "resume",
         global = true,
@@ -202,8 +203,9 @@ Full-auto does not override explicit denies or grant tools outside `[automation.
 
     /// Continue the most recent conversation automatically
     #[arg(
+        hide = true,
         long = "continue",
-        visible_alias = "continue-session",
+        alias = "continue-session",
         global = true,
         conflicts_with_all = ["resume_session", "full_auto"]
     )]
@@ -211,6 +213,7 @@ Full-auto does not override explicit denies or grant tools outside `[automation.
 
     /// Fork an existing session with a new session ID
     #[arg(
+        hide = true,
         long = "fork-session",
         global = true,
         value_name = "SESSION_ID",
@@ -223,11 +226,11 @@ Full-auto does not override explicit denies or grant tools outside `[automation.
     pub all: bool,
 
     /// Custom suffix for session identifier (alphanumeric, dash, underscore only, max 64 chars)
-    #[arg(long = "session-id", global = true, value_name = "CUSTOM_SUFFIX")]
+    #[arg(hide = true, long = "session-id", global = true, value_name = "CUSTOM_SUFFIX")]
     pub session_id: Option<String>,
 
     /// Use summarized history when forking a session
-    #[arg(long, global = true)]
+    #[arg(hide = true, long, global = true)]
     pub summarize: bool,
 
     /// Override the default agent model for this session
@@ -300,19 +303,12 @@ pub enum Commands {
         command: SessionStoreCommand,
     },
 
-    /// Interactive AI coding assistant
+    /// Terminal chat has been removed. Use diapason ask, exec or acp standard.
+    #[command(hide = true)]
     Chat,
 
-    /// Resume the most recent conversation automatically
-    ///
-    /// Equivalent to `diapason --continue`. Loads the latest archived session in
-    /// the current workspace (or across all workspaces with `--all`) and resumes
-    /// it without showing the interactive picker.
-    ///
-    /// Examples:
-    ///   diapason continue
-    ///   diapason continue --all
-    ///   diapason continue --session-id my-fork   # fork latest into a new session
+    /// Removed. Use diapason exec resume --last PROMPT for a saved task.
+    #[command(hide = true)]
     Continue,
 
     /// Single prompt mode - prints model reply without tools
@@ -416,7 +412,8 @@ pub enum Commands {
         command: SchemaCommands,
     },
 
-    /// Verbose interactive chat with debug output
+    /// Terminal chat has been removed. Use diapason exec with --debug.
+    #[command(hide = true)]
     ChatVerbose,
 
     /// Analyse workspace (structure, security, performance).
