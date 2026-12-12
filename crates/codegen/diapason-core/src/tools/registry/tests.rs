@@ -29,6 +29,7 @@ use tempfile::TempDir;
 #[path = "../../../tests/support/config_defaults.rs"]
 mod config_defaults;
 
+mod deletion;
 mod stale_exec_session;
 
 #[cfg(unix)]
