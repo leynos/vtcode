@@ -75,16 +75,20 @@ inconclusive allocator results.
   passed provider-free command tests including invalid settings and redaction.
 - [x] (2026-12-12 01:57Z) M2 one-shot transport. All 72 SDK, queue and
   collector tests passed, including trace and log correlation, partial
-  rejection, transient retries and a silent collector. Full provider, ACP
-  and delegated interaction coverage remains open.
+  rejection, transient retries and a silent collector. Full provider, ACP and
+  delegated interaction coverage remains open.
+- [x] (2026-12-12 02:07Z) M2 dispatch. All 30 focused root tests passed.
+  With VidaiMock, the explicit doctor probe sent three synthetic records.
+  Workspace-only selection and the command veto sent none. The trusted ask sent
+  metrics and a trace. No prompt or credential canary appeared.
 - [ ] M2. Export privacy-safe signals and verify collector parity.
 - [x] (2026-12-12 01:03Z) M3 dependency selection. The four normal
   dependency trees matched the requested feature states. Both default and
   enabled binary Clippy checks passed. Runtime tests and pairing remain open.
 - [x] (2026-12-12 01:55Z) M3 usage and provider progress. Bare invocation
   displays usage before provider setup. Five provider tests passed after
-  removing the LLM crate's direct Ratatui dependency. The root binary and
-  core still link the UI.
+  removing the LLM crate's direct Ratatui dependency. The root binary and core
+  still link the UI.
 - [ ] M3. Deliver headless sessions and the WebMCP feature matrix.
 - [x] (2026-12-12 01:05Z) M4 worker selection. Capture the launcher value
   before dotenv and report the scheduler's own count. Binary Clippy passed. The
@@ -179,11 +183,11 @@ shadow comparison.
 
 ## Outcomes & retrospective
 
-The draft stack preserves existing shell authority and allocator selection.
-The [experiment controls](../development/diapason-replay-controls.md) pin the
-pre-export revision, thresholds and evidence requirements. The Linux process
-marks itself non-dumpable at startup. Reading its memory breakdown from the
-driver failed with permission denied. Do not weaken process hardening. No
+The draft stack preserves existing shell authority and allocator selection. The
+[experiment controls](../development/diapason-replay-controls.md)
+pin the pre-export revision, thresholds and evidence requirements. The Linux
+process marks itself non-dumpable at startup. Reading its memory breakdown from
+the driver failed with permission denied. Do not weaken process hardening. No
 resource improvement or launch-default change is established.
 
 ## Revision note
