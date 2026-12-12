@@ -1,4 +1,9 @@
-//! Shared helpers for command-style tool arguments.
+//! Decode command arguments and identify missing session inputs before dispatch.
+//!
+//! Callers can supply a command string, an array, or indexed command fields.
+//! The session helpers extract interactive input and session identifiers without
+//! starting a process. The application crate owns the decision to poll or write
+//! and this module re-exports that decision for existing tool callers.
 
 use std::path::Path;
 

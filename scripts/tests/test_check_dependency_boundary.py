@@ -175,6 +175,31 @@ macro_rules! read_bytes {
                 ["example: target outside checked Rust sources"],
             )
 
+    def test_application_source_symlink(self) -> None:
+        """Reject a linked source even if the target has no forbidden import."""
+        with TemporaryDirectory() as directory:
+            crate = Path(directory)
+            source = crate / "lib.rs"
+            source.write_text("fn ok() {}", encoding="utf-8")
+            (crate / "link.rs").symlink_to(source)
+            self.assertEqual(
+                source_errors(crate, []), ["link.rs: application source symlink"]
+            )
+
+    def test_invalid_source(self) -> None:
+        """A parse error must fail the check and identify the affected file."""
+        self.assertEqual(
+            import_errors("fn broken(", Path("src/lib.rs")),
+            ["src/lib.rs: Rust source parse failed"],
+        )
+
+    def test_missing_application(self) -> None:
+        """An empty graph cannot satisfy the application boundary."""
+        self.assertEqual(
+            graph_errors({"packages": [], "resolve": {"nodes": []}}),
+            ["expected one diapason-application package, found 0"],
+        )
+
     def test_source_redirection(self) -> None:
         """Source selection must stay inside the checked crate."""
         for source in (
