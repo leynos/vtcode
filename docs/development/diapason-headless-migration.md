@@ -55,6 +55,14 @@ as a fallback. The
 [resume replay](../../scripts/acp-replay/README.md#resume-an-exec-session)
 checks identity and the persisted event order.
 
+To branch from a saved task, run
+`diapason exec --json resume --fork SESSION_ID "Try another approach"`. Replace
+`SESSION_ID` with `--last` for the most recent eligible session. Forking
+requires file history. The child inherits the conversation and loaded skills,
+records its parent, and starts a separate event log and provider thread. This
+copies history without summarizing it. The workspace is shared. Changes to
+files in one session are visible in the other.
+
 ## Authentication and interruption
 
 Browser approval defaults to no. A known host still requires explicit approval.
