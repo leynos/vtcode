@@ -8,9 +8,9 @@ the bounded work moves through the shared serial runner.
 ## Purpose and scope
 
 The integrated plateau must make retry timing finite and deterministic, prevent
-provider response-body data from entering error metadata, keep Gemini quota
-projection explicitly empty, and make rate-limit header defaults easier to
-validate without changing their public configuration path.
+provider response-body data from entering header-only metadata, keep Gemini
+quota projection explicitly empty, and make rate-limit header defaults easier
+to validate without changing their public configuration path.
 
 This worktree owns only:
 
@@ -35,8 +35,12 @@ all format, lint, test, build, CodeScene, and CodeRabbit commands.
 - HTTP-date `Retry-After` values influence the current retry decision only;
   they never become a retained provider floor for the next headerless retry.
 - Whole reset seconds use strict ASCII-digit grammar.
-- Error metadata has no provider body message, and Gemini explicitly maps no
-  Baseten-compatible quota headers while retaining generic `Retry-After`.
+- Header-only error metadata and all OpenAI quota paths exclude provider body
+  messages, including when the HTTP status selects an authentication error. The
+  shared OpenRouter 429 path retains its sanitized diagnostic as specified in
+  the [provider error plan](acp-pr103-provider-error-path-20260908.md). Gemini
+  explicitly maps no Baseten-compatible quota headers while retaining generic
+  `Retry-After`.
 - `RateLimitHeaderConfig` moves into a private sibling module, remains
   publicly re-exported through the existing configuration path, and derives
   field-dependent default, inheritance, and validation operations from one

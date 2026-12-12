@@ -52,6 +52,35 @@ fn rate_limited_template() -> ResponseTemplate {
         .set_body_string(r#"{"error":{"message":"customer-record=confidential-123","type":"rate_limit_error"}}"#)
 }
 
+fn forbidden_quota_template() -> ResponseTemplate {
+    ResponseTemplate::new(403)
+        .insert_header("retry-after", "15")
+        .insert_header("x-ratelimit-limit-requests", "60")
+        .set_body_string(
+            r#"{"error":{"message":"quota customer-record=confidential-123","type":"insufficient_quota"}}"#,
+        )
+}
+
+fn assert_forbidden_auth_metadata(error: &provider::LLMError, request_id: &str) {
+    let provider::LLMError::Authentication { metadata: Some(metadata), .. } = error else {
+        panic!("403 must remain an authentication error despite quota text: {error:?}");
+    };
+    assert_eq!(metadata.status, Some(403));
+    assert_eq!(metadata.retry_after.as_deref(), Some("15"));
+    assert_eq!(metadata.message, None);
+    assert_eq!(
+        metadata
+            .rate_limit
+            .as_ref()
+            .and_then(|rate_limit| rate_limit.requests_limit_per_minute),
+        Some(60)
+    );
+
+    let serialized = serde_json::to_value(metadata).expect("metadata should serialize");
+    assert_eq!(serialized.get("request_id").and_then(Value::as_str), Some(request_id));
+    assert!(!serialized.to_string().contains("customer-record=confidential-123"));
+}
+
 fn assert_header_metadata_without_provider_body(error: &provider::LLMError, request_id: &str) {
     let provider::LLMError::Provider { metadata: Some(metadata), .. } = error else {
         panic!("expected a provider error with header metadata: {error:?}");
@@ -288,6 +317,38 @@ async fn responses_rate_limit_errors_keep_mapped_quota_metadata() {
         .expect_err("responses rate limit should surface");
 
     assert_rate_limit_metadata(&error, "req_rate_limited");
+}
+
+#[tokio::test]
+async fn responses_buffered_forbidden_quota_text_stays_authentication() {
+    let Some(server) = start_mock_server_or_skip().await else {
+        return;
+    };
+    let provider = test_provider(&server.uri(), models::openai::GPT_5);
+    Mock::given(method("POST"))
+        .and(path("/responses"))
+        .respond_with(forbidden_quota_template().insert_header("x-request-id", "req_forbidden_buffered"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let error = provider
+        .generate(provider::LLMRequest {
+            messages: vec![provider::Message::user("Hello".to_string())].into(),
+            model: models::openai::GPT_5.to_string(),
+            ..Default::default()
+        })
+        .await
+        .expect_err("403 should surface");
+    assert_forbidden_auth_metadata(&error, "req_forbidden_buffered");
+}
+
+#[rstest]
+#[case::legacy(ResponsesStreamErrorPath::Legacy)]
+#[case::normalized(ResponsesStreamErrorPath::Normalized)]
+#[tokio::test]
+async fn responses_stream_forbidden_quota_text_stays_authentication(#[case] error_path: ResponsesStreamErrorPath) {
+    assert_responses_stream_error(error_path, forbidden_quota_template, assert_forbidden_auth_metadata).await;
 }
 
 #[rstest]

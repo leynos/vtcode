@@ -127,7 +127,9 @@ preserved, with saturation on overflow.
 
 In `diapason-acp`, `buffered_retry_records_bounded_perf_metrics` and
 `streaming_retry_records_bounded_perf_metrics` exercise the awaited retry
-recorder. The paused-clock test
+recorder. In `diapason-core`,
+`test_perf_recorder_records_and_drains_awaited_event` checks that an awaited
+event can be drained from the recorder. The paused-clock test
 `buffered_acp_retries_remember_server_floor_with_injected_time` verifies that a
 retry keeps its server floor without a wall-clock sleep.
 

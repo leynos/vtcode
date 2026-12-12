@@ -129,11 +129,11 @@ impl RetryPolicy {
         Self::new(max_retries.saturating_add(1), initial_delay, max_delay, multiplier)
     }
 
-    /// Millisecond-based constructor for wire clients.
+    /// Build a test policy from the base and maximum durations.
     ///
     /// Uses a 2.0 multiplier and no jitter, so
     /// [`Self::delay_for_attempt`] reproduces the classic
-    /// `base_ms << attempt` doubling curve capped at `max_delay_ms`.
+    /// doubling curve from `base_delay`, capped at `max_delay`.
     #[cfg(test)]
     fn simple(max_retries: u32, base_delay: Duration, max_delay: Duration) -> Self {
         Self::from_retries(max_retries, base_delay, max_delay, 2.0)

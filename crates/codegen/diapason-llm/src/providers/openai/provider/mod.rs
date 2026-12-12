@@ -215,7 +215,15 @@ impl OpenAIProvider {
         let mut error =
             parse_api_error(ProviderHttpError::new(failure, self.error_provider_name(), &rate_limit_headers));
         // Retain the classifier and retry headers without exporting the provider body.
-        if let provider::LLMError::RateLimit { metadata: Some(metadata) } = &mut error {
+        // A quota marker can reach this path with a non-429 status.
+        let metadata = match &mut error {
+            provider::LLMError::Authentication { metadata, .. }
+            | provider::LLMError::RateLimit { metadata }
+            | provider::LLMError::InvalidRequest { metadata, .. }
+            | provider::LLMError::Network { metadata, .. }
+            | provider::LLMError::Provider { metadata, .. } => metadata,
+        };
+        if let Some(metadata) = metadata {
             metadata.message = None;
         }
         error
