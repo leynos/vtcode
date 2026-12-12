@@ -122,8 +122,25 @@ and use the known-path/Leta fallback; Context Pack MCP handles handoffs.
 - [x] (2026-12-12) Replay the programme on `c800fb384` after #14 merged.
   Main already includes the serde_json update and the dependency baseline. The
   remaining patch contains the plan, debugging record and archive index.
-- [ ] (2026-12-12) Validate the independent read-result and provider capability
-  changes on that base. Keep #21 on #53 and verify its parent before replay.
+- [x] (2026-12-12) Publish the independent read-result change (#321 for #40)
+  and provider capability change (#317 for #41). Focused nextest passed seven
+  and six tests respectively. Verify #53 still follows #104 and exercise the
+  inherited tracker case for #21 in the 45-test planner selection.
+- [x] (2026-12-12) Publish the first application boundary (#318), canonical
+  invocations (#328), admission (#340), consumer ports (#341) and archive
+  checkpoints (#344) in dependency order. Keep P2 open until integration.
+- [x] (2026-12-12) Check the #49 projections against the combined prerequisites.
+  All 173 selected tests and four dependency checks passed. Recheck after #40
+  and #43 land.
+- [x] (2026-12-12) Publish the single-attempt timeout assertion in #328 and
+  isolate the eight-call recovery scenario from the default five-call burst
+  limit in #340. The focused timeout test, 169 turn tests and 79 ACP tests
+  passed locally. Retain the production limit.
+- [x] (2026-12-12) Exercise the provisional #46 and #50 integration with #47
+  and the ACP changes. The combined selection passed all 805 tests. Repeat on
+  the final parents before publishing each change.
+- [ ] Reconcile hosted coverage for #328 and #340 and the independent
+  dependency inventory correction in #325.
 - [ ] P1: Land #40 and #41 independently; complete #21 diagnostic/recovery
   criteria.
 - [ ] P2: Seed #42 boundary, then canonical contracts #43, admission #44
