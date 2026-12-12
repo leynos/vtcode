@@ -115,6 +115,9 @@ mod lody_rate_limits;
 mod lody_tests;
 mod lody_usage;
 mod prompt;
+#[cfg(test)]
+mod prompt_lifecycle_tests;
+mod prompt_telemetry;
 mod provider_telemetry;
 mod read_certification;
 mod session_state;
@@ -183,6 +186,10 @@ pub(crate) struct ZedAgent {
     usage_scope_source: Arc<dyn lody_usage::UsageScopeSource>,
     /// Clock source for the duration of an ACP publication send.
     publication_clock: Arc<dyn publication_clock::PublicationClock>,
+    /// Test-only pause point that lets a test interleave `session/cancel` with
+    /// an in-flight checkpoint write.
+    #[cfg(test)]
+    pub(crate) checkpoint_pause: test_support::CheckpointPause,
 }
 
 pub(crate) struct ZedAgentSetup<'a> {
@@ -267,6 +274,8 @@ impl ZedAgent {
             compaction_activity_source: compaction::compaction_activity_source(),
             usage_scope_source: lody_usage::usage_scope_source(),
             publication_clock: publication_clock::publication_clock(),
+            #[cfg(test)]
+            checkpoint_pause: test_support::CheckpointPause::default(),
         })
     }
 

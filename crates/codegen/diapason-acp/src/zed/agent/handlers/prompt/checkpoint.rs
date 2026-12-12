@@ -18,6 +18,8 @@ pub(in crate::zed::agent::handlers) async fn persist_session_checkpoint(
     session: &SessionHandle,
     boundary: &'static str,
 ) {
+    #[cfg(test)]
+    agent.checkpoint_pause.wait_at(boundary).await;
     if let Err(error) = agent.checkpoint_session(session).await {
         record_checkpoint_failure(agent, &error, boundary);
     }

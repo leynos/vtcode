@@ -3,11 +3,10 @@ use super::super::super::{warn_hook_block_reason, warn_hook_message};
 use super::*;
 use diapason_core::metrics::ToolRecoveryEvent;
 
-/// Resolves the target session and claims its turn for an incoming prompt.
+/// Resolves an incoming prompt and admits it to the session's turn guard.
 ///
-/// Returns early with a `Cancelled` stop reason when the session was closed or
-/// its cancellation token is still asserted, so no turn is started for a
-/// prompt that can no longer be answered.
+/// Cancellation observed while resolving returns `Cancelled` without running
+/// the turn.
 pub(super) async fn prepare_prompt_input(
     agent: Arc<ZedAgent>,
     args: PromptRequest,
@@ -18,10 +17,6 @@ pub(super) async fn prepare_prompt_input(
     else {
         return Err(SdkError::invalid_params().data(json!({ "reason": "unknown_session" })));
     };
-
-    if session.cancellation.is_closed() {
-        return Ok(PromptInputOutcome::Response(PromptResponse::new(acp::StopReason::Cancelled)));
-    }
 
     let thread = session.data.lock().map_err(|_err| SdkError::internal_error())?.thread.clone();
     let turn_guard = TurnGuard::begin(thread).inspect_err(|_| {
@@ -35,9 +30,6 @@ pub(super) async fn prepare_prompt_input(
     }
 
     start_prompt_safety_budget(&agent, &session, &args.session_id)?;
-    if !session.cancellation.reset() {
-        return Ok(PromptInputOutcome::Response(PromptResponse::new(acp::StopReason::Cancelled)));
-    }
 
     let user_message = tokio::select! {
         () = session.cancellation.cancelled() => {
@@ -55,6 +47,7 @@ pub(super) async fn prepare_prompt_input(
     }))
 }
 
+/// Restarts the tool safety budget for a new turn.
 fn start_prompt_safety_budget(
     agent: &ZedAgent,
     session: &SessionHandle,
@@ -71,6 +64,9 @@ fn start_prompt_safety_budget(
     Ok(())
 }
 
+/// Applies user-prompt hooks and records the accepted user message.
+///
+/// Returns `false` when a lifecycle hook blocks the prompt.
 pub(super) async fn accept_user_prompt(input: &PromptInput) -> Result<bool, SdkError> {
     let PromptInput { agent, args, session, user_message, .. } = input;
     if let Some(reason) = apply_user_prompt_hooks(input).await? {
@@ -86,6 +82,8 @@ pub(super) async fn accept_user_prompt(input: &PromptInput) -> Result<bool, SdkE
     Ok(true)
 }
 
+/// Runs UserPromptSubmit hooks, appending their context and reporting a block
+/// reason.
 async fn apply_user_prompt_hooks(input: &PromptInput) -> Result<Option<String>, SdkError> {
     let PromptInput { agent, args, session, user_message, .. } = input;
     let Some(hooks) = session
