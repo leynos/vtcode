@@ -300,7 +300,10 @@ async fn bounded_summary_reports_older_work_omitted_before_summarization() {
         "".into(),
         vec![ToolCall::function("early-call".into(), "read_file".into(), "{}".into())],
     ));
-    history.push(Message::tool_response("early-call".into(), "EARLY-RESULT-SENTINEL".into()));
+    history.push(Message::tool_response(
+        "early-call".into(),
+        format!("{} EARLY-RESULT-SENTINEL", "early result ".repeat(400)),
+    ));
     append_work(&mut history, 220);
     history.push(Message::assistant("LATE-WORK-SENTINEL".into()));
     let budget = compaction_history_budget(&provider, "test").expect("known budget");
@@ -343,7 +346,11 @@ async fn summary_request_includes_redacted_tool_identity_and_arguments_from_disc
     ));
     history.push(Message::tool_response("write-rare".into(), "ok".into()));
     history.push(task_message("Continue the work".into(), "latest"));
-    append_work(&mut history, 150);
+    // A single complete latest turn exceeds the 20k continuity target
+    // but still fits the model, so the preceding call is summary-only.
+    history.push(Message::assistant("recent progress ".repeat(16_000)));
+    assert!(history.last().expect("latest work").estimate_tokens() > super::CONTINUITY_TAIL_TARGET_TOKENS);
+
     let config = CompactionConfig { always_summarize: true, ..Default::default() };
     let compacted = compact_history_manual(&provider, "test", &history, &config, &Default::default())
         .await
