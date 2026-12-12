@@ -3,3 +3,9 @@ retries = 2
 fail-fast = false
 status-level = "fail"
 final-status-level = "flaky"
+
+# These binaries time supervised subprocesses against real production
+# deadlines. Keep concurrent tests off their CPU slots even under llvm-cov.
+[[profile.default.overrides]]
+filter = 'package(=diapason-policy) & (binary(=probe) | binary(=legacy))'
+threads-required = "num-test-threads"
