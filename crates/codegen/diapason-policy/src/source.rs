@@ -120,7 +120,7 @@ impl Source {
     }
 }
 
-fn open<Fd: AsFd>(root: Fd, path: &str, flags: OFlags) -> Result<rustix::fd::OwnedFd, SourceError> {
+pub(crate) fn open<Fd: AsFd>(root: Fd, path: &str, flags: OFlags) -> Result<rustix::fd::OwnedFd, SourceError> {
     openat2(root, path, flags | OFlags::CLOEXEC | OFlags::NOFOLLOW, Mode::empty(), RESOLVE)
         .map_err(|_error| SourceError::Io)
 }
