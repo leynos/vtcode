@@ -111,6 +111,10 @@ inconclusive allocator results.
   passed against VidaiMock 0.4.0. The host denied access to smaps_rollup. These
   debug runs establish correctness only. The preceding startup and feature
   tests passed in both configurations (16 default, 23 enabled).
+- [x] (2026-12-12 03:12Z) M4 and M5 trial guard. Measure a dedicated Linux
+  scope including children and enforce launch, memory and sustained CPU limits.
+  A live launch stopped at load 8.79. Test cancellation, incomplete evidence
+  and clean exit independently of current host capacity.
 - [ ] M4. Qualify forwarding budgets and cancellation under load.
 - [x] (2026-12-12 01:07Z) M5 historical report and paired analysis.
   Nine synthetic tests passed. The review identified two missing controls,
