@@ -282,7 +282,20 @@ async fn append_stream_delta(request: StreamDeltaRequest<'_>) {
         output.assistant_emitted = true;
         acp::SessionUpdate::AgentMessageChunk(text_chunk(delta))
     };
-    drop(turn.agent.send_update(&turn.args.session_id, update).await);
+    report_assistant_update_send(
+        turn.agent.send_update(&turn.args.session_id, update).await,
+        if reasoning { "reasoning" } else { "text" },
+        "delta",
+    );
+}
+
+/// Report transport submission failures without including the chunk or SDK error,
+/// either of which may contain conversation content. A failed notification does
+/// not abort the provider turn.
+fn report_assistant_update_send<E>(result: std::result::Result<(), E>, kind: &'static str, source: &'static str) {
+    if result.is_err() {
+        warn!(kind, source, "Failed to send ACP assistant update");
+    }
 }
 
 /// Sends completion content or reasoning the stream never delivered as deltas.
@@ -290,13 +303,15 @@ async fn emit_response_fallback(turn: &PromptExecution, output: &mut ProviderOut
     if output.assistant_message.is_empty()
         && let Some(content) = response.content.as_deref().filter(|content| !content.is_empty())
     {
-        drop(
+        report_assistant_update_send(
             turn.agent
                 .send_update(
                     &turn.args.session_id,
                     acp::SessionUpdate::AgentMessageChunk(text_chunk(content.to_string())),
                 )
                 .await,
+            "text",
+            "completion_fallback",
         );
         output.assistant_message.push_str(content);
         output.assistant_emitted = true;
@@ -304,14 +319,49 @@ async fn emit_response_fallback(turn: &PromptExecution, output: &mut ProviderOut
     if output.assistant_reasoning.is_empty()
         && let Some(reasoning) = response.reasoning.as_deref().filter(|reasoning| !reasoning.is_empty())
     {
-        drop(
+        report_assistant_update_send(
             turn.agent
                 .send_update(
                     &turn.args.session_id,
                     acp::SessionUpdate::AgentThoughtChunk(text_chunk(reasoning.to_string())),
                 )
                 .await,
+            "reasoning",
+            "completion_fallback",
         );
         output.assistant_reasoning.push_str(reasoning);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::report_assistant_update_send;
+    use crate::zed::agent::test_log_capture::capturing;
+
+    #[test]
+    fn assistant_update_send_failures_report_channel_without_content() {
+        let private_content = "private assistant content";
+        let private_error = "transport error containing private assistant content";
+        let (_, events) = capturing(|| {
+            for source in ["delta", "completion_fallback"] {
+                for kind in ["text", "reasoning"] {
+                    report_assistant_update_send(Err(private_error), kind, source);
+                }
+            }
+            report_assistant_update_send(Ok::<(), &str>(()), "text", "delta");
+        });
+
+        assert_eq!(events.len(), 4, "each failed send must be reported once");
+        for (event, (source, kind)) in events.iter().zip(
+            ["delta", "completion_fallback"]
+                .into_iter()
+                .flat_map(|source| ["text", "reasoning"].into_iter().map(move |kind| (source, kind))),
+        ) {
+            assert!(event.contains("Failed to send ACP assistant update"));
+            assert!(event.contains(&format!("kind=\"{kind}\"")));
+            assert!(event.contains(&format!("source=\"{source}\"")));
+            assert!(!event.contains(private_content));
+            assert!(!event.contains(private_error));
+        }
     }
 }
