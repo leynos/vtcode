@@ -468,8 +468,8 @@ proptest! {
             &[operand], workspace.path(), workspace.path(), None,
         ));
         match mode {
-            0 => prop_assert!(matches!(decision, DeletionDecision::Allowed { targets } if targets.len() == 1 && targets[0].starts_with(workspace.path()))),
-            _ => prop_assert!(matches!(decision, DeletionDecision::Denied { .. })),
+            0 => prop_assert!(matches!(decision, DeletionDecision::Allowed { targets } if targets.len() == 1 && targets[0].starts_with(workspace.path())), "expected a single workspace target"),
+            _ => prop_assert!(matches!(decision, DeletionDecision::Denied { .. }), "expected a denied target"),
         }
     }
 }
