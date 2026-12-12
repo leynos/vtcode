@@ -49,9 +49,8 @@ the official `copilot` binary.
 # Authenticate via the official copilot CLI
 copilot login
 
-# Or use Diapason's TUI
-diapason
-# Then use: /login copilot
+# Or use Diapason's CLI login command
+diapason login copilot
 ```
 
 **How it Works**:
@@ -87,7 +86,7 @@ export DIAPASON_COPILOT_COMMAND="/path/to/copilot"
 
 #### Device Flow Authentication
 
-When you run `/login copilot`:
+When you run `diapason login copilot`:
 
 1. Diapason invokes `copilot login`
 2. `copilot` outputs a user code (e.g., `ABCD-EFGH`)
@@ -173,8 +172,6 @@ export DIAPASON_OPENAI_OAUTH_ORIGINATOR="your-originator"
 
 ```bash
 # Option 1: In-process PKCE OAuth (full auto-refresh, no Codex CLI required)
-diapason
-# Then use /login openai in the TUI, or:
 diapason login openai
 
 # Option 2: Validate/reuse Codex CLI auth.json fallback (if you already ran `codex login`)
@@ -194,7 +191,7 @@ diapason login openai --from-codex
 
 Diapason implements an OAuth 2.0 PKCE authorization-code flow for OpenAI
 ChatGPT, using the Codex CLI's **public-client identifier** by default. You do
-**not** need the Codex CLI or app installed. When you run `/login openai` or
+**not** need the Codex CLI or app installed. When you run
 `diapason login openai`, Diapason:
 
 1. Generates a PKCE challenge

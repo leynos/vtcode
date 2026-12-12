@@ -5,18 +5,17 @@ availability and platform support across the Diapason ecosystem.
 
 ## Quick Reference
 
-| Feature               | Linux | macOS | Windows  | WASM    | Notes                                                                                                                                                 |
-| --------------------- | ----- | ----- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Core CLI              | Yes   | Yes   | Yes      | No      | Full terminal agent support                                                                                                                           |
-| TUI Interface         | Yes   | Yes   | Yes      | No      | Requires crossterm                                                                                                                                    |
-| Keyring Auth          | Yes   | Yes   | Yes      | No      | OS-specific backends                                                                                                                                  |
-| MCP Protocol          | Yes   | Yes   | Yes      | No      | Model Context Protocol                                                                                                                                |
-| ACP Client            | Yes   | Yes   | Yes      | Partial | Agent Client Protocol                                                                                                                                 |
-| WebMCP browser bridge | Yes   | Yes   | No       | No      | First-class authenticated bridge; filesystem access requires Unix directory-handle support and the browser client is a separate supported WebMCP page |
-| File Watching         | Yes   | Yes   | Yes      | No      | notify crate                                                                                                                                          |
-| Desktop Notifications | Yes   | Yes   | Yes      | No      | Optional feature                                                                                                                                      |
-| Bash Runner           | Yes   | Yes   | Improved | No      | Windows uses PowerShell with cross-platform process groups                                                                                            |
-| PTY Sessions          | Yes   | Yes   | Partial  | No      | Limited on Windows                                                                                                                                    |
+| Feature               | Linux | macOS | Windows  | WASM    | Notes                                                                                                                                            |
+| --------------------- | ----- | ----- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Core CLI              | Yes   | Yes   | Yes      | No      | Headless `ask` and `exec` agent commands                                                                                                         |
+| Keyring Auth          | Yes   | Yes   | Yes      | No      | OS-specific backends                                                                                                                             |
+| MCP Protocol          | Yes   | Yes   | Yes      | No      | Model Context Protocol                                                                                                                           |
+| ACP Server            | Yes   | Yes   | Yes      | Partial | Agent Client Protocol over stdio                                                                                                                 |
+| WebMCP browser bridge | Yes   | Yes   | No       | No      | Opt-in authenticated bridge; filesystem access requires Unix directory-handle support and the browser client is a separate supported WebMCP page |
+| File Watching         | Yes   | Yes   | Yes      | No      | notify crate                                                                                                                                     |
+| Desktop Notifications | Yes   | Yes   | Yes      | No      | Optional feature                                                                                                                                 |
+| Bash Runner           | Yes   | Yes   | Improved | No      | Windows uses PowerShell with cross-platform process groups                                                                                       |
+| PTY Sessions          | Yes   | Yes   | Partial  | No      | Limited on Windows                                                                                                                               |
 
 **Legend:** Yes = Fully Supported | Partial = Partial Support | No = Not
 Supported
@@ -25,39 +24,38 @@ ______________________________________________________________________
 
 ## Minimum Supported Rust Version (MSRV)
 
-**Current MSRV: Rust 1.88**
-
-All Diapason crates require Rust 1.88 or later due to dependencies (ratatui
-0.30, darling 0.23, sysinfo 0.37, zip 8.1).
+The [root manifest](../Cargo.toml) declares Rust 1.93.0. Use the
+[pinned compiler](../rust-toolchain.toml) and check the locked graph with
+`cargo check --locked`. The workspace defaults to the CLI and core library.
+Enable the native notification backend with `--features desktop-notifications`.
 
 ### Crate Version Matrix
 
 No crate is published to crates.io: every manifest says `publish = false`.
 
-| Crate                       | Version  | MSRV | Edition | Published | Notes                                                      |
-| --------------------------- | -------- | ---- | ------- | --------- | ---------------------------------------------------------- |
-| diapason                    | 0.133.21 | 1.88 | 2024    | No        | Binary crate                                               |
-| diapason-core               | 0.133.21 | 1.88 | 2024    | No        | Main runtime                                               |
-| diapason-config             | 0.133.21 | 1.88 | 2024    | No        | Configuration                                              |
-| diapason-commons            | 0.133.21 | 1.88 | 2024    | No        | Shared primitives                                          |
-| diapason-indexer            | 0.133.21 | 1.88 | 2024    | No        | File indexing + markdown storage                           |
-| diapason-bash-runner        | 0.133.21 | 1.88 | 2024    | No        | Shell execution                                            |
-| diapason-exec-events        | 0.133.21 | 1.88 | 2024    | No        | Event schemas                                              |
-| diapason-webmcp             | 0.147.4  | 1.93 | 2024    | No        | Authenticated browser bridge and bounded workspace adapter |
-| diapason-memory             | 0.133.21 | 1.88 | 2024    | No        | Internal                                                   |
-| diapason-eval               | 0.135.4  | 1.88 | 2024    | No        | Internal                                                   |
-| diapason-acp                | 0.133.21 | 1.88 | 2024    | No        | Agent Communication Protocol                               |
-| diapason-auth               | 0.133.21 | 1.88 | 2024    | No        | OAuth/PKCE                                                 |
-| diapason-macros             | 0.133.21 | 1.88 | 2024    | No        | Proc macros                                                |
-| diapason-ui                 | 0.133.21 | 1.88 | 2024    | No        | TUI framework                                              |
-| diapason-utility-tool-specs | 0.133.21 | 1.88 | 2024    | No        | Tool schemas                                               |
-| diapason-safety             | 0.133.21 | 1.88 | 2024    | No        | Internal                                                   |
-| diapason-a2a                | 0.133.21 | 1.88 | 2024    | No        | Internal                                                   |
-| diapason-mcp                | 0.133.21 | 1.88 | 2024    | No        | Internal                                                   |
-| diapason-llm                | 0.133.21 | 1.88 | 2024    | No        | Internal                                                   |
-| diapason-skills             | 0.133.21 | 1.88 | 2024    | No        | Internal                                                   |
-| diapason-agent-plugins      | 0.133.21 | 1.88 | 2024    | No        | Agent Plugins loader                                       |
-| xtask                       | 0.133.21 | 1.88 | 2024    | No        | Internal build tasks                                       |
+| Crate                       | Version | MSRV        | Edition |
+| --------------------------- | ------- | ----------- | ------- |
+| diapason                    | 0.156.1 | 1.93.0      | 2024    |
+| diapason-a2a                | 0.156.1 | 1.93.0      | 2024    |
+| diapason-acp                | 0.156.1 | 1.93.0      | 2024    |
+| diapason-auth               | 0.156.1 | 1.93.0      | 2024    |
+| diapason-bash-runner        | 0.156.1 | 1.93.0      | 2024    |
+| diapason-config             | 0.156.1 | 1.93.0      | 2024    |
+| diapason-core               | 0.156.1 | 1.93.0      | 2024    |
+| diapason-eval               | 0.156.1 | 1.93.0      | 2024    |
+| diapason-indexer            | 0.156.1 | 1.93.0      | 2024    |
+| diapason-llm                | 0.156.1 | 1.93.0      | 2024    |
+| diapason-mcp                | 0.156.1 | 1.93.0      | 2024    |
+| diapason-memory             | 0.156.1 | 1.93.0      | 2024    |
+| diapason-safety             | 0.156.1 | 1.93.0      | 2024    |
+| diapason-skills             | 0.156.1 | 1.93.0      | 2024    |
+| diapason-webmcp             | 0.156.1 | 1.93.0      | 2024    |
+| xtask                       | 0.156.1 | Unspecified | 2024    |
+| diapason-agent-plugins      | 0.156.1 | 1.93.0      | 2024    |
+| diapason-commons            | 0.156.1 | 1.93.0      | 2024    |
+| diapason-exec-events        | 0.156.1 | 1.93.0      | 2024    |
+| diapason-macros             | 0.156.1 | 1.93.0      | 2024    |
+| diapason-utility-tool-specs | 0.156.1 | 1.93.0      | 2024    |
 
 ______________________________________________________________________
 
@@ -97,14 +95,13 @@ ______________________________________________________________________
 
 ### WebAssembly (WASM)
 
-| Feature       | Status  | Notes                     |
-| ------------- | ------- | ------------------------- |
-| Core Logic    | Partial | Pure Rust logic may work  |
-| TUI Interface | No      | Requires terminal backend |
-| File System   | No      | No native FS access       |
-| Network       | Partial | Via WASI or web APIs      |
-| Keyring       | No      | No OS keyring access      |
-| PTY/Bash      | No      | No process spawning       |
+| Feature     | Status  | Notes                    |
+| ----------- | ------- | ------------------------ |
+| Core Logic  | Partial | Pure Rust logic may work |
+| File System | No      | No native FS access      |
+| Network     | Partial | Via WASI or web APIs     |
+| Keyring     | No      | No OS keyring access     |
+| PTY/Bash    | No      | No process spawning      |
 
 ______________________________________________________________________
 
@@ -146,6 +143,7 @@ ______________________________________________________________________
 | `a2a-server`            | Yes     | Agent-to-Agent protocol server | All platforms  |
 | `anthropic-api`         | No      | Anthropic API integration      | All platforms  |
 | `desktop-notifications` | No      | OS desktop notifications       | Not on WASM    |
+| `webmcp`                | No      | Authenticated browser bridge   | Unix platforms |
 | `schema`                | No      | JSON schema export             | All platforms  |
 | `telemetry-tracing`     | No      | Tracing instrumentation        | All platforms  |
 
@@ -155,15 +153,13 @@ ______________________________________________________________________
 
 ### Critical Dependencies
 
-| Dependency  | Version | MSRV | Platform Support      |
-| ----------- | ------- | ---- | --------------------- |
-| `tokio`     | 1.49    | 1.70 | All platforms         |
-| `crossterm` | 0.29    | 1.70 | All platforms         |
-| `ratatui`   | 0.30    | 1.70 | All platforms         |
-| `serde`     | 1.0     | 1.56 | All platforms         |
-| `reqwest`   | 0.12    | 1.63 | All platforms         |
-| `keyring`   | 3.x     | 1.70 | Linux, macOS, Windows |
-| `notify`    | 6.1     | 1.70 | All platforms         |
+| Dependency | Version | MSRV | Platform Support      |
+| ---------- | ------- | ---- | --------------------- |
+| `tokio`    | 1.49    | 1.70 | All platforms         |
+| `serde`    | 1.0     | 1.56 | All platforms         |
+| `reqwest`  | 0.12    | 1.63 | All platforms         |
+| `keyring`  | 3.x     | 1.70 | Linux, macOS, Windows |
+| `notify`   | 6.1     | 1.70 | All platforms         |
 
 ### Optional Dependencies
 

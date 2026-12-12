@@ -9,11 +9,9 @@ use super::super::ExecSessionOutputReader;
 use crate::config::PtyConfig;
 use crate::subagents::controller_exec_session_id;
 use crate::tools::exec_session::ExecSessionManager;
-#[cfg(feature = "tui")]
 use crate::tools::pty::PtySize;
 use crate::tools::registry::PtySessionManager;
 use crate::utils::session_archive::clear_sessions_dir_override_for_tests;
-#[cfg(feature = "tui")]
 use hashbrown::HashMap;
 use std::path::Path;
 use std::time::Duration;
@@ -110,7 +108,6 @@ impl Drop for SessionDirOverride {
 ///
 /// The session id is the one a launch would build for the task, so a record
 /// naming that task and this exec session agrees under the launch convention.
-#[cfg(feature = "tui")]
 pub(super) async fn close_pty_handle(
     manager: &ExecSessionManager,
     pty_sessions: &PtySessionManager,

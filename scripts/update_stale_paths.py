@@ -10,7 +10,6 @@ REPLACEMENTS = [
     ("crates/codegen/diapason-core/src/", "crates/codegen/diapason-core/src/"),
     ("crates/common/diapason-commons/src/", "crates/common/diapason-commons/src/"),
     ("crates/codegen/diapason-config/src/", "crates/codegen/diapason-config/src/"),
-    ("crates/codegen/diapason-ui/src/", "crates/codegen/diapason-ui/src/"),
     ("crates/codegen/diapason-indexer/src/", "crates/codegen/diapason-indexer/src/"),
     ("crates/codegen/diapason-bash-runner/src/", "crates/codegen/diapason-bash-runner/src/"),
     ("crates/common/diapason-exec-events/src/", "crates/common/diapason-exec-events/src/"),

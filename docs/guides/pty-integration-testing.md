@@ -1,7 +1,7 @@
 # PTY Integration Testing Guide
 
 This guide shows how to exercise the portable-pty powered terminal path so you
-can verify command execution, transcript capture, and TUI rendering end-to-end.
+can verify command execution and captured output in headless exec runs.
 
 ## Prerequisites
 
@@ -11,7 +11,7 @@ can verify command execution, transcript capture, and TUI rendering end-to-end.
    rustup show # ensures the pinned toolchain is active
    ```
 
-2. Export at least one supported API key before launching the TUI (Gemini,
+2. Export at least one supported API key before launching an exec task (Gemini,
    OpenAI, Anthropic). For example:
 
    ```bash
@@ -25,23 +25,12 @@ can verify command execution, transcript capture, and TUI rendering end-to-end.
 Run the focused PTY smoke tests directly:
 
 ```bash
-cargo nextest run --test pty_tests
+cargo nextest run --locked -p diapason-core --test pty_tests
 ```
 
 The regression surface includes ANSI and carriage-return output, large output,
-command errors, labelled stdout/stderr pipe results, callback pressure, and the
-complete session-local Transcript Review. Complete output remains available to
-the configured Transcript Review shortcut (default `Ctrl+T`) while the compact
-live view keeps only its bounded preview. Contiguous successful PTY calls may
-share one compact activity row, but failures, warnings, stderr, diffs, and
-artefacts remain visible inline. The review must preserve conversation order
-and must not show duplicate output aliases. When the live preview queue is
-full, tests should observe a bounded coalesced/drop notice instead of silent
-loss. Use the same environment workaround as CI-local iteration when needed:
-
-```bash
-RUSTC_WRAPPER= cargo nextest run --locked --test pty_tests
-```
+command errors, labelled stdout/stderr pipe results, and callback pressure. The
+automated checks work offline and use the host compiler cache.
 
 To execute the same checks plus external tool availability in one pass, use the
 helper script:
@@ -53,40 +42,17 @@ scripts/test_pty_tools.sh
 The script runs the PTY tests and prints the captured log if any PTY assertion
 fails.
 
-## Manual TUI Walkthrough
+## Manual Headless Walkthrough
 
-1. Build and launch the interactive client in debug mode (fast incremental
-   rebuilds):
+Run a task that exercises a PTY-backed command and inspect its event stream:
 
-   ```bash
-   scripts/run-debug.sh
-   ```
+```bash
+diapason exec --json "Run a short shell command that prints a progress line, then report its output and exit status"
+```
 
-   The script compiles the binary and starts `diapason chat` with debug flags
-   enabled. If you need to override the workspace directory, set
-   `WORKSPACE=/path/to/project` before running the script.
-
-2. Once the TUI loads, open the command palette by typing the slash command:
-
-   ```text
-   /command sh -c "printf 'hello from portable-pty' && sleep 1"
-   ```
-
-   The agent routes the request through `run_pty_cmd`, which now uses the shared
-   `PtyManager` backend.
-
-3. Watch the transcript pane: you should see the command summary, streamed PTY
-   output (including ANSI sequences), and the final exit status. Resize the
-   terminal window to confirm `portable-pty` propagates the new dimensions
-   without breaking the screen buffer.
-
-4. To inspect the preserved output after the command completes, press the
-   configured Transcript Review shortcut (default `Ctrl+T`) or click the
-   visible review hint on a compact activity row. Transcript Review includes
-   the complete multi-line PTY output in its original conversation position,
-   while the live transcript keeps only the configured bounded preview. Press
-   the configured render-mode shortcut (default `R`) to verify the ANSI-free
-   raw view, and use `v` or `[` to exercise complete-output handoffs.
+Inspect the JSONL events on stdout and diagnostics on stderr. The TUI
+transcript review and renderer-mode checks described in earlier versions of
+this guide are retired.
 
 ## Troubleshooting
 
@@ -98,6 +64,5 @@ fails.
 - **Windows hosts** – No additional setup is required; `portable-pty` selects
   the ConPTY backend automatically when available.
 
-Following these steps exercises the entire PTY stack—from command preparation
-through `portable-pty` execution and transcript rendering—so you can confirm
-the integration behaves as expected.
+The automated and manual checks exercise PTY command execution and captured
+output without a terminal renderer.

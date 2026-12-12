@@ -22,7 +22,7 @@ Options:
                      diapason-memory, diapason-macros, diapason-config,
                      diapason-indexer, diapason-bash-runner, diapason-utility-tool-specs,
                      diapason-eval, diapason-safety, diapason-webmcp, diapason-a2a, diapason-llm,
-                     diapason-skills, diapason-agent-plugins, diapason-ui, diapason-mcp, diapason-core,
+                     diapason-skills, diapason-agent-plugins, diapason-mcp, diapason-core,
                      diapason-acp, diapason.
   --skip-tests       Skip running the workspace fmt/clippy/test checks. Use with
                      caution; the release plan expects the validation suite to
@@ -110,7 +110,6 @@ CRATES=(
 	diapason-llm
 	diapason-skills
 	diapason-agent-plugins
-	diapason-ui
 	diapason-mcp
 	diapason-core
 	diapason-acp

@@ -1,10 +1,10 @@
 # `diapason-bash-runner`
 
-`diapason-bash-runner` exposes the safe shell helpers that originally lived in
-VT Code's TUI runtime as a reusable crate. It focuses on ergonomic filesystem
-and search operations (`cd`, `ls`, `mkdir`, `rm`, `cp`, `mv`, `grep`) and wraps
-them with workspace-aware safety checks so downstream projects can script
-workspaces without accidentally escaping the configured root.
+`diapason-bash-runner` exposes safe shell helpers as a reusable crate. It
+focuses on ergonomic filesystem and search operations (`cd`, `ls`, `mkdir`,
+`rm`, `cp`, `mv`, `grep`) and wraps them with workspace-aware safety checks so
+downstream projects can script workspaces without accidentally escaping the
+configured root.
 
 ## Core Concepts
 
@@ -113,6 +113,5 @@ telemetry.F:crates/codegen/diapason-bash-runner/src/executor.rs†L358-L470
 - Expand the command surface with additional helpers (`stat`, `find`, `run`)
     before publishing a 1.0 release.
 - Provide remote/RPC executor adapters for distributed runners.
-- Backfill integration docs illustrating how Diapason's TUI wires
-    `WorkspaceGuardPolicy` with the shared `WorkspacePaths` trait for
-    application-level security.
+- Document how headless consumers wire `WorkspaceGuardPolicy` with the shared
+    `WorkspacePaths` trait for application-level security.

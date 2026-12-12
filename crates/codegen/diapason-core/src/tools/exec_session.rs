@@ -1422,7 +1422,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[cfg(all(unix, feature = "tui"))]
+    #[cfg(unix)]
     async fn pty_session_limit_holds_until_exec_session_close() -> anyhow::Result<()> {
         let temp_dir = tempdir()?;
         let workspace_root = canonicalize_workspace(temp_dir.path());
@@ -1484,7 +1484,7 @@ mod tests {
     /// retry that stopped at the backend's typed not-found would report a fault
     /// for a session that is already closed and hold the PTY slot forever.
     #[tokio::test]
-    #[cfg(all(unix, feature = "tui"))]
+    #[cfg(unix)]
     async fn close_session_finishes_after_the_backend_released_its_handle() -> anyhow::Result<()> {
         let temp_dir = tempdir()?;
         let workspace_root = canonicalize_workspace(temp_dir.path());
@@ -1539,7 +1539,7 @@ mod tests {
     /// as an expected exit rather than logging an unobserved fault that quotes
     /// the session id.
     #[tokio::test]
-    #[cfg(all(unix, feature = "tui"))]
+    #[cfg(unix)]
     async fn snapshot_after_the_backend_dropped_the_handle_reports_a_missing_session() -> anyhow::Result<()> {
         let temp_dir = tempdir()?;
         let workspace_root = canonicalize_workspace(temp_dir.path());

@@ -26,7 +26,6 @@ static FILE_READ_CACHE_CONFIG: Lazy<RwLock<FileReadCacheConfig>> =
 /// no `.await`, so the cheaper sync mutex avoids async-mutex overhead on the
 /// hot get/put path.
 /// Stores `Arc<Value>` internally for zero-copy cache hits.
-/// See: <https://ratatui.rs/faq/>
 pub struct FileCache {
     file_cache: Arc<Cache<String, EnhancedCacheEntry<Arc<Value>>>>,
     directory_cache: Arc<Cache<String, EnhancedCacheEntry<Arc<Value>>>>,

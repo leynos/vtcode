@@ -418,16 +418,9 @@ properly:
 1. **Strip for Display**: Remove escape sequences when showing output to users
 2. **Preserve for Raw Output**: Keep sequences intact when writing to files or
    logs
-3. **Parse for Formatting**: Extract colour/style information for TUI rendering
-
-### TUI Rendering
-
-The TUI uses ANSI sequences for:
-
-- Cursor positioning during updates
-- Colour-coded output (errors in red, success in green)
-- Progress indicators and spinners
-- Status bar formatting
+3. **Parse for Formatting**: Extract colour/style information when a
+   terminal-facing client supports styled output. Diapason no longer includes
+   the Ratatui renderer.
 
 ### Common Patterns in Diapason
 

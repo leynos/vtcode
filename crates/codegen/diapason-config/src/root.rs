@@ -328,7 +328,7 @@ pub struct UiConfig {
 
     /// Default collapse state of agent thinking/reasoning blocks ("collapsed" or "extended")
     #[serde(default = "default_thinking_display")]
-    pub thinking_display: diapason_commons::ui_protocol::ThinkingBlockState,
+    pub thinking_display: crate::ThinkingBlockState,
 
     /// Enable Vim-style prompt editing in the interactive terminal UI.
     #[serde(default = "default_vim_mode")]
@@ -703,7 +703,7 @@ impl Default for AskQuestionsConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use diapason_commons::ui_protocol::ThinkingBlockState;
+    use crate::ThinkingBlockState;
     use serial_test::serial;
 
     fn with_env_var<F>(key: &str, value: Option<&str>, f: F)
@@ -1066,8 +1066,8 @@ fn default_reasoning_visible_default() -> bool {
     crate::constants::ui::DEFAULT_REASONING_VISIBLE
 }
 
-fn default_thinking_display() -> diapason_commons::ui_protocol::ThinkingBlockState {
-    diapason_commons::ui_protocol::ThinkingBlockState::Collapsed
+fn default_thinking_display() -> crate::ThinkingBlockState {
+    crate::ThinkingBlockState::Collapsed
 }
 
 /// Kitty keyboard protocol configuration
