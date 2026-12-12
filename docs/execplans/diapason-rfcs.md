@@ -95,11 +95,11 @@ inconclusive allocator results.
   still link the UI.
 - [x] (2026-12-12 03:08Z) M3 paired exec. Move the active bridge to the
   binary session owner. Require existing full-auto trust and explicit opt-in
-  before opening a listener. The enabled build passed 108 selected tests.
-  Six loopback trials each rejected an untrusted workspace, then delivered
-  eight matching events to the paired client and exec stdout. The single-agent
-  greeting fixture disables continuation because the harness otherwise asks
-  the fixed-response provider for an additional verification step.
+  before opening a listener. The enabled build passed 108 selected tests. Six
+  loopback trials each rejected an untrusted workspace, then delivered eight
+  matching events to the paired client and exec stdout. The single-agent
+  greeting fixture disables continuation because the harness otherwise asks the
+  fixed-response provider for an additional verification step.
 - [ ] M3. Deliver headless sessions and the WebMCP feature matrix.
 - [x] (2026-12-12 01:05Z) M4 worker selection. Capture the launcher value
   before dotenv and report the scheduler's own count. Binary Clippy passed. The
