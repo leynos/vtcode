@@ -46,24 +46,28 @@ class AnalysisError(ValueError):
 
 
 def _require_object(value: Any, name: str) -> dict[str, Any]:
+    """Require a JSON object before looking up any fields."""
     if not isinstance(value, dict):
         raise AnalysisError(f"{name} must be an object")
     return value
 
 
 def _require_string(value: Any, name: str) -> str:
+    """Require a non-empty text field."""
     if not isinstance(value, str) or not value.strip():
         raise AnalysisError(f"{name} must be a non-empty string")
     return value
 
 
 def _require_integer(value: Any, name: str, *, minimum: int = 0) -> int:
+    """Validate a whole count without accepting boolean values."""
     if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
         raise AnalysisError(f"{name} must be an integer >= {minimum}")
     return value
 
 
 def _require_number(value: Any, name: str, *, minimum: float = 0.0) -> float:
+    """Reject non-finite measurements and values below the lower limit."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise AnalysisError(f"{name} must be a number")
     number = float(value)
@@ -73,6 +77,7 @@ def _require_number(value: Any, name: str, *, minimum: float = 0.0) -> float:
 
 
 def _require_boolean(value: Any, name: str) -> bool:
+    """Require an explicit JSON boolean for a review decision."""
     if not isinstance(value, bool):
         raise AnalysisError(f"{name} must be true or false")
     return value
@@ -81,6 +86,7 @@ def _require_boolean(value: Any, name: str) -> bool:
 def _validate_document(
     document: Any,
 ) -> tuple[dict[str, Any], dict[int, list[dict[str, Any]]]]:
+    """Check experiment controls and group matched pairs by agent count."""
     root = _require_object(document, "document")
     if isinstance(root.get("schema_version"), bool) or root.get("schema_version") != 1:
         raise AnalysisError("schema_version must be 1")
@@ -254,6 +260,7 @@ def _validate_document(
 def _validate_measurements(
     measurements_value: Any, process_count: int, unavailable_value: Any, run_id: str
 ) -> None:
+    """Check metric types and preserve missing observations for review."""
     measurements = _require_object(measurements_value, f"run {run_id}.measurements")
     unavailable = _require_object(unavailable_value, f"run {run_id}.unavailable")
     memory = _require_object(
@@ -370,6 +377,7 @@ def _bootstrap_median_ci(values: list[float], metric_key: str) -> tuple[float, f
 
 
 def _measurement_value(run: dict[str, Any], metric: str) -> float | None:
+    """Extract a run-level value without imputing missing evidence."""
     measurements = run["measurements"]
     if metric.startswith(("pss_", "rss_", "private_")):
         memory_metric, checkpoint = metric.split("_", 1)
@@ -388,6 +396,7 @@ def _pair_values(
     metric: str,
     transform: str,
 ) -> tuple[list[float], list[str]]:
+    """Compare matched measurements within the same trial pair."""
     values: list[float] = []
     missing: list[str] = []
     for pair in pairs:
@@ -423,6 +432,7 @@ def _statistical_gate(
     direction: str,
     unit: str,
 ) -> dict[str, Any]:
+    """Apply the acceptance threshold to paired estimates and uncertainty."""
     values, missing = _pair_values(pairs, metric, transform)
     gate: dict[str, Any] = {
         "name": name,
@@ -461,6 +471,7 @@ def _statistical_gate(
 
 
 def _review_gates(experiment: dict[str, Any]) -> list[dict[str, Any]]:
+    """Convert the experiment review decisions into explicit gates."""
     review = experiment["operational_review"]
     gates = []
     for check in REVIEW_CHECKS:
@@ -487,6 +498,7 @@ def _review_gates(experiment: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _pair_check_gates(grouped: dict[int, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Report failed or absent paired correctness checks by density."""
     failures: list[dict[str, Any]] = []
     for process_count, pairs in sorted(grouped.items()):
         for pair in pairs:
@@ -508,6 +520,7 @@ def _pair_check_gates(grouped: dict[int, list[dict[str, Any]]]) -> list[dict[str
 
 
 def _group_summary(pairs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Summarize the runs for a single process density."""
     summary: dict[str, Any] = {"pair_count": len(pairs), "variants": {}}
     metrics = [
         *(
@@ -539,6 +552,7 @@ def _group_summary(pairs: list[dict[str, Any]]) -> dict[str, Any]:
 def _unavailable_report(
     grouped: dict[int, list[dict[str, Any]]],
 ) -> list[dict[str, Any]]:
+    """Describe the missing evidence without claiming a performance change."""
     unavailable: list[dict[str, Any]] = []
     for process_count, pairs in sorted(grouped.items()):
         for pair in pairs:
@@ -679,10 +693,12 @@ def analyse(document: Any) -> dict[str, Any]:
 
 
 def _reject_json_constant(value: str) -> None:
+    """Reject non-standard numeric tokens before measurement validation."""
     raise AnalysisError(f"non-finite JSON number is not permitted: {value}")
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Validate the input and emit the allocator decision as JSON."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path, help="paired measurement JSON document")
     parser.add_argument(
