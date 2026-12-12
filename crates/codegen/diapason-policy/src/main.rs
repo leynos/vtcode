@@ -66,11 +66,7 @@ fn probe() -> Result<&'static str, &'static str> {
 
 #[cfg(target_os = "linux")]
 fn sealed_output(mode: &str, expected: u8, deadline: u64) -> Result<std::fs::File, &'static str> {
-    use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
-    use std::io::Seek;
-    let mut graph = std::fs::File::from(
-        memfd_create("evidence", MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING).map_err(|_error| "fault:worker")?,
-    );
+    let graph = evidence_file()?;
     let output = graph.try_clone().map_err(|_error| "fault:worker")?;
     match supervise(mode, Stdio::inherit(), output.into(), deadline)? {
         code if code == expected => (),
@@ -78,6 +74,21 @@ fn sealed_output(mode: &str, expected: u8, deadline: u64) -> Result<std::fs::Fil
         worker::PARSE => return Err("fault:parse"),
         _ => return Err("fault:worker"),
     }
+    seal(graph)
+}
+
+#[cfg(target_os = "linux")]
+fn evidence_file() -> Result<std::fs::File, &'static str> {
+    use rustix::fs::{MemfdFlags, memfd_create};
+    memfd_create("evidence", MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING)
+        .map(std::fs::File::from)
+        .map_err(|_error| "fault:worker")
+}
+
+#[cfg(target_os = "linux")]
+fn seal(mut graph: std::fs::File) -> Result<std::fs::File, &'static str> {
+    use rustix::fs::{SealFlags, fcntl_add_seals};
+    use std::io::Seek;
     let seals = SealFlags::WRITE | SealFlags::GROW | SealFlags::SHRINK | SealFlags::SEAL;
     fcntl_add_seals(&graph, seals).map_err(|_error| "fault:worker")?;
     graph.rewind().map_err(|_error| "fault:worker")?;
@@ -108,12 +119,12 @@ fn probe() -> Result<&'static str, &'static str> {
 fn main() -> ExitCode {
     if let Some(mode) = std::env::args_os().nth(1) {
         #[cfg(target_os = "linux")]
-        if mode == "--check-unit" {
+        if mode == "--check-unit" || mode == "--check-root" {
             let result = std::env::args_os()
                 .nth(2)
                 .as_deref()
                 .ok_or("fault:source")
-                .and_then(fixtures::check);
+                .and_then(|path| fixtures::check(path, mode == "--check-root"));
             println!("{}", result.unwrap_or_else(|fault| fault));
             return ExitCode::from(if result.is_ok() { 2 } else { 1 });
         }

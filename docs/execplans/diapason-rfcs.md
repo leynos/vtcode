@@ -252,6 +252,9 @@ inconclusive allocator results.
 - [x] (2026-12-12 12:33Z) M1 checked offline discovery beneath host-selected
   Linux roots, including managed pins and workspace opt-in. All 159 policy
   tests passed. Host root selection and live activation remain open.
+- [x] (2026-12-12 13:01Z) M1 checked a complete offline policy directory with
+  isolated workers reading sealed snapshots. All 164 policy tests passed. This
+  validates fixtures without authorizing live requests.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries

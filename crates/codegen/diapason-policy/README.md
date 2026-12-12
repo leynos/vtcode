@@ -73,6 +73,16 @@ unit or mismatched managed inventory rejects the whole set. The returned
 `Candidates` exposes the resolved catalogue and a digest-based owner lookup for
 the same snapshots. No file becomes active through discovery.
 
+Run `target/debug/diapason-policy --check-root <policies.d>` to check a
+non-empty directory as one offline user candidate set. The probe resolves the
+entire inventory first. It sends each retained snapshot to a fresh worker in a
+sealed memory file, without reopening the source paths. Each worker has 500 ms
+to compile its unit and replay its fixtures. The probe reports
+`root_fixtures_valid` and exits with status 2 only when every unit passes. A
+bad root, dependency or fixture produces a fault and status 1. This command
+checks fixtures only. It cannot grant replacement authority or install the
+candidate set.
+
 Pass up to 64 snapshots to `catalogue::Catalogue::resolve`. Each dependency and
 replacement must name a supplied unit and its exact digest. Duplicate IDs,
 shared namespaces, cycles and competing replacements fail validation. The
