@@ -77,7 +77,7 @@ async fn retryable_rate_limit_publishes_a_notice_over_the_acp_transport() {
             );
             let session = cx.send_request(NewSessionRequest::new(client_workspace)).block_task().await?;
             let cancellation = SessionCancellation::default();
-            let notice_sink = RateLimitNoticeSink::new(notice_agent.as_ref(), &session.session_id);
+            let notice_sink = RateLimitNoticeSink::new(notice_agent.as_ref(), &session.session_id, "test-model");
             let request = RetryRequest::new(&provider, LLMRequest::default(), &runtime, &cancellation)
                 .with_failure_sink(&notice_sink);
             let response = generate_with_retry(request)

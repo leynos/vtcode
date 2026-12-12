@@ -1,4 +1,4 @@
-//! Parse `Retry-After` values into bounded retry floors.
+//! Parse `Retry-After` values into retry floors.
 //!
 //! Relative seconds and HTTP dates are accepted without I/O or an HTTP client,
 //! and the result is the minimum wait the retry policy applies to an attempt.
@@ -6,9 +6,6 @@
 use std::time::{Duration, SystemTime};
 
 use diapason_commons::llm::LLMErrorMetadata;
-
-/// Longest provider-supplied delta accepted for one retry wait.
-const MAX_RETRY_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 
 fn parse_retry_after_header_at(raw: &str, now: SystemTime) -> Option<Duration> {
     let raw = raw.trim();
@@ -22,12 +19,12 @@ fn parse_retry_after_header_at(raw: &str, now: SystemTime) -> Option<Duration> {
 
     let retry_at = httpdate::parse_http_date(raw).ok()?;
     let delay = retry_at.duration_since(now).unwrap_or(Duration::ZERO);
-    Some(delay.min(MAX_RETRY_AFTER))
+    Some(delay)
 }
 
 fn parse_delta_seconds(raw: &str) -> Option<Duration> {
     if !raw.is_empty() && raw.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Some(raw.parse::<u64>().map_or(MAX_RETRY_AFTER, saturating_seconds));
+        return Some(raw.parse::<u64>().map_or(Duration::MAX, Duration::from_secs));
     }
 
     let (whole, fraction) = raw.split_once('.')?;
@@ -38,10 +35,10 @@ fn parse_delta_seconds(raw: &str) -> Option<Duration> {
 
     let nanoseconds = decimal.nanoseconds()?;
     let Some((seconds, nanoseconds)) = carry_nanoseconds(decimal.seconds(), nanoseconds) else {
-        return Some(MAX_RETRY_AFTER);
+        return Some(Duration::MAX);
     };
 
-    Some(Duration::new(seconds, nanoseconds).min(MAX_RETRY_AFTER))
+    Some(Duration::new(seconds, nanoseconds))
 }
 
 /// A `whole.fraction` seconds pair split from a `Retry-After` delta.
@@ -61,9 +58,6 @@ impl DecimalSeconds<'_> {
     }
 
     /// Whole seconds, saturating when the integer part exceeds `u64`.
-    ///
-    /// Saturated values are clamped by [`MAX_RETRY_AFTER`] before they become
-    /// a wait, so they never escape as a real delay.
     fn seconds(&self) -> u64 {
         if self.whole.is_empty() {
             return 0;
@@ -88,10 +82,6 @@ impl DecimalSeconds<'_> {
             .is_some_and(|tail| tail.iter().any(|digit| *digit != b'0'));
         base.checked_mul(scale)?.checked_add(u32::from(rounds_up))
     }
-}
-
-fn saturating_seconds(seconds: u64) -> Duration {
-    Duration::from_secs(seconds).min(MAX_RETRY_AFTER)
 }
 
 /// Folds a full second of nanoseconds into the seconds field.
@@ -167,20 +157,22 @@ mod tests {
     }
 
     #[test]
-    fn retry_after_delta_seconds_cap_huge_values() {
-        assert_eq!(parse_retry_after_header_at("18446744073709551616", SystemTime::UNIX_EPOCH), Some(MAX_RETRY_AFTER));
+    fn retry_after_delta_seconds_preserve_long_waits_and_saturate_overflow() {
+        assert_eq!(parse_delta_seconds("172800"), Some(Duration::from_secs(172800)));
+        assert_eq!(parse_delta_seconds("172800.001"), Some(Duration::from_millis(172800001)));
+        assert_eq!(parse_retry_after_header_at("18446744073709551616", SystemTime::UNIX_EPOCH), Some(Duration::MAX));
         assert_eq!(
             parse_retry_after_header_at("18446744073709551615.9999999999", SystemTime::UNIX_EPOCH),
-            Some(MAX_RETRY_AFTER)
+            Some(Duration::MAX)
         );
     }
 
     #[test]
-    fn retry_after_http_date_cap_far_future_values() {
+    fn retry_after_http_date_preserves_far_future_values() {
         let now = SystemTime::UNIX_EPOCH;
         let far_future = "Fri, 01 Jan 2100 00:00:00 GMT";
 
-        assert_eq!(parse_retry_after_header_at(far_future, now), Some(MAX_RETRY_AFTER));
+        assert_eq!(parse_retry_after_header_at(far_future, now), Some(Duration::from_secs(4_102_444_800)));
     }
 
     #[test]

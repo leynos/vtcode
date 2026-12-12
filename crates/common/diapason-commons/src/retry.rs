@@ -149,7 +149,10 @@ impl RetryPolicy {
     /// of that floor and [`Self::initial_delay`] and grows without being
     /// reduced by the local cap. Jitter is additive, so it can never shorten
     /// either minimum.
-    #[expect(clippy::float_arithmetic, reason = "The policy scales delay jitter before duration conversion.")]
+    #[expect(
+        clippy::float_arithmetic,
+        reason = "The policy scales delay jitter before duration conversion."
+    )]
     pub fn delay_for_attempt_with_floor(
         &self,
         attempt_index: AttemptIndex,
@@ -197,10 +200,12 @@ impl RetryPolicy {
         }
 
         let delay = self.delay_for_attempt_with_floor(attempt_index, retry_after);
+        // An overflowing deadline must never turn into an earlier retry.
+        let schedulable = std::time::Instant::now().checked_add(delay).is_some();
         RetryDecision {
             category,
-            retryable: true,
-            delay: Some(delay),
+            retryable: schedulable,
+            delay: schedulable.then_some(delay),
             retry_after,
         }
     }
@@ -217,11 +222,8 @@ impl RetryPolicy {
         } = attempt;
         backoff.observe(retry_after);
 
-        let mut decision = self.decision_for_category(category, attempt_index, None);
+        let mut decision = self.decision_for_category(category, attempt_index, backoff.provider_floor);
         decision.retry_after = retry_after;
-        if decision.retryable {
-            decision.delay = Some(self.delay_for_attempt_with_floor(attempt_index, backoff.provider_floor));
-        }
         decision
     }
 
