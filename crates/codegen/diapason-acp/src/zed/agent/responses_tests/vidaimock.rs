@@ -300,13 +300,8 @@ async fn function_remap_gateway(State(state): State<ResponsesGatewayState>, body
     }
 }
 
-#[tokio::test]
-#[ignore = "requires pinned VidaiMock 0.3.1 and validates function-call remap physics"]
-async fn vidaimock_function_id_remap_executes_only_after_terminal_completion() {
-    const FINAL_CALL_ID: &str = "chatcmpl-tool-aec11d97912311ee";
-
-    let vidaimock = RunningVidaiMock::start("trickled-stream.toml", "responses-function-remap")
-        .expect("start function remap VidaiMock fixture");
+async fn run_tool_fixture(route: &str, prompt: &str, remap: bool) -> AcpRun {
+    let vidaimock = RunningVidaiMock::start("trickled-stream.toml", route).expect("start tool VidaiMock fixture");
     let paths = Arc::new(Mutex::new(Vec::new()));
     let attempts = Arc::new(AtomicUsize::new(0));
     let gateway = Router::new()
@@ -321,22 +316,48 @@ async fn vidaimock_function_id_remap_executes_only_after_terminal_completion() {
         });
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
-        .expect("bind function remap gateway");
-    let address = listener.local_addr().expect("function remap gateway address");
+        .expect("bind tool gateway");
+    let address = listener.local_addr().expect("tool gateway address");
     let gateway_task = tokio::spawn(async move {
-        axum::serve(listener, gateway).await.expect("serve function remap gateway");
+        axum::serve(listener, gateway).await.expect("serve tool gateway");
     });
     let mut config = provider_config(format!("http://{address}"));
     config.supports_tools = Some(true);
-    config.responses_allow_function_call_id_remap = Some(true);
+    config.responses_allow_function_call_id_remap = Some(remap);
 
-    let run = run_acp_prompts(config, &["List the workspace once"], Duration::from_secs(6)).await;
+    let run = run_acp_prompts(config, &[prompt], Duration::from_secs(6)).await;
     gateway_task.abort();
     drop(gateway_task.await);
 
     assert_eq!(attempts.load(Ordering::SeqCst), 2, "one tool response plus one final response");
-    assert_eq!(paths.lock().expect("function remap paths").len(), 2);
+    assert_eq!(paths.lock().expect("tool paths").len(), 2);
     assert_eq!(run.stop_reasons, [acp::StopReason::EndTurn]);
+    run
+}
+
+#[tokio::test]
+#[ignore = "requires pinned VidaiMock 0.3.1 and the GitHub CLI on PATH"]
+async fn vidaimock_acp_gh_version_reaches_dispatch_with_skip_confirmations() {
+    let run = run_tool_fixture("responses-gh-version", "Report the installed GitHub CLI version", false).await;
+    assert_eq!(super::remap::executable_tool_call_ids(&run.notifications), ["call_gh_version"]);
+    let result = run
+        .messages
+        .iter()
+        .find(|message| message.role == ProviderMessageRole::Tool)
+        .expect("the provider must receive the local command result");
+    assert!(
+        result.content.as_text().contains("gh version "),
+        "expected GitHub CLI version output, got {:?}",
+        result.content
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires pinned VidaiMock 0.3.1 and validates function-call remap physics"]
+async fn vidaimock_function_id_remap_executes_only_after_terminal_completion() {
+    const FINAL_CALL_ID: &str = "chatcmpl-tool-aec11d97912311ee";
+
+    let run = run_tool_fixture("responses-function-remap", "List the workspace once", true).await;
     assert_eq!(super::remap::executable_tool_call_ids(&run.notifications), [FINAL_CALL_ID]);
     assert_eq!(visible_text(&run.notifications).matches("safe tool completed").count(), 1);
     let durable_history = serde_json::to_string(&run.messages).expect("serialize VidaiMock tool history");
