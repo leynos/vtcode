@@ -580,17 +580,16 @@ fn reconcile_streamed_tool_calls(
         final_response,
         allow_function_call_id_remap,
     )
-    .map_err(|message| {
-        if message == "completed response omitted a streamed tool call" {
+    .map_err(|error| match error {
+        crate::providers::shared::ToolCallCorrelationError::IdentityMismatch => {
             crate::providers::shared::tool_call_identity_mismatch_error("OpenAI")
-        } else {
-            StreamAssemblyError::InvalidPayload(message.to_string()).into_llm_error("OpenAI")
         }
+        other => StreamAssemblyError::InvalidPayload(other.message().to_string()).into_llm_error("OpenAI"),
     })?;
     for correlation in correlations {
         let streamed_call = &streamed_calls[correlation.streamed_index];
         let final_call = &mut response_calls[correlation.final_index];
-        if final_call.id == streamed_call.id || fabricated_tool_call_ids.contains(streamed_call.id.as_str()) {
+        if correlation.apply_streamed_payload {
             reconcile_tool_call(final_call, streamed_call, received_arguments.contains(streamed_call.id.as_str()))?;
         }
     }

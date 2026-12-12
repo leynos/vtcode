@@ -196,6 +196,105 @@ async fn normalized_responses_stream_uses_provider_sink() {
 }
 
 #[tokio::test]
+async fn normalized_friendli_remap_obeys_exact_model_profile() {
+    let Some(server) = start_mock_server_or_skip().await else {
+        return;
+    };
+    let fixture = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tests/fixtures/friendli/issue35/function-response.sse"),
+    )
+    .expect("sanitized Friendli fixture");
+    Mock::given(method("POST"))
+        .and(path("/responses"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(fixture),
+        )
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    let profiled = "zai-org/GLM-5.3-Flash";
+    let unprofiled = "friendli-unprofiled";
+    let mut config = CustomProviderConfig {
+        name: "friendli-fixture".into(),
+        display_name: "Friendli fixture".into(),
+        base_url: server.uri(),
+        api_format: CustomProviderApiFormat::OpenAIResponses,
+        model: profiled.into(),
+        models: vec![profiled.into(), unprofiled.into()],
+        responses_allow_function_call_id_remap: Some(true),
+        ..Default::default()
+    };
+    config.profiles.insert(
+        profiled.into(),
+        CustomProviderProfileConfig {
+            responses_allow_function_call_id_remap: Some(false),
+            ..Default::default()
+        },
+    );
+    let provider = OpenAIProvider::from_custom_config(
+        config.name.clone(),
+        config.display_name.clone(),
+        Some("synthetic-key".into()),
+        Some(profiled.into()),
+        Some(config.base_url.clone()),
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(config.models.clone()),
+    )
+    .with_custom_provider_config(config)
+    .with_api_format_override(Some(CustomProviderApiFormat::OpenAIResponses));
+
+    assert!(!provider.allows_responses_function_call_id_remap(profiled));
+    assert!(provider.allows_responses_function_call_id_remap(unprofiled));
+    for (model, should_remap) in [(profiled, false), (unprofiled, true)] {
+        let mut stream = provider
+            .stream_normalized(provider::LLMRequest {
+                messages: vec![provider::Message::user("Call fixture_echo with text OK".into())].into(),
+                model: model.into(),
+                ..Default::default()
+            })
+            .await
+            .expect("normalized fixture stream starts");
+        let mut final_id = None;
+        let mut error = None;
+        while let Some(event) = stream.next().await {
+            match event {
+                Ok(NormalizedStreamEvent::Done { response }) => {
+                    final_id = response
+                        .tool_calls
+                        .as_deref()
+                        .and_then(|calls| calls.first())
+                        .map(|call| call.id.clone());
+                }
+                Ok(_) => {}
+                Err(failure) => {
+                    error = Some(failure.to_string());
+                    break;
+                }
+            }
+        }
+        if should_remap {
+            assert_eq!(final_id.as_deref(), Some("chatcmpl-tool-aec11d97912311ee"));
+            assert!(error.is_none());
+        } else {
+            assert!(final_id.is_none());
+            assert!(
+                error
+                    .as_deref()
+                    .is_some_and(|message| message.contains("completed response omitted a streamed tool call"))
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn chatgpt_responses_stream_accepts_empty_final_output_after_text_delta() {
     let Some(server) = start_mock_server_or_skip().await else {
         return;

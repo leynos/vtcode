@@ -290,6 +290,7 @@ model = "gpt-5.6-sol"
 # context_window = 256000   # Optional context window size in tokens (provider capability)
 # api_format = "auto"      # Optional provider-level API format hint: auto|openai-chat|openai-responses|anthropic-messages
 # supports_stream_usage = true # Opt in only when this OpenAI-chat endpoint emits a terminal usage chunk
+# responses_allow_function_call_id_remap = true # Only for verified custom Responses endpoints that rewrite function-call IDs
 
 # Optional explicit pricing for ACP usage cost reporting. Values are USD per
 # million tokens; costUSD is emitted only when both input and output rates are
@@ -393,6 +394,7 @@ supports_structured_output = true
 supports_parallel_tool_calls = true
 supports_context_caching = false
 supports_responses_compaction = true
+# responses_allow_function_call_id_remap = false # Exact-model override of a provider-level true
 supports_context_edits = false
 
 [custom_providers.profiles."corp-model".pricing]
@@ -407,6 +409,11 @@ cache_write_per_million_usd = 0.00
 `supports_stream_usage` applies only to OpenAI Chat Completions streams, so set
 it on an `api_format = "openai-chat"` profile (or provider entry) rather than
 on a Responses profile, where it has no effect.
+
+`responses_allow_function_call_id_remap` applies only to verified custom
+Responses endpoints that rewrite ordinary function-call IDs. It defaults to
+disabled; an explicit profile `false` overrides provider `true`. See the
+[compatibility contract](../development/responses-hardening.md#compatible-provider-function-call-ids).
 
 Precedence and semantics
 

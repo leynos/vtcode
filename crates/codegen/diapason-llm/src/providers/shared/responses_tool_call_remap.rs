@@ -10,6 +10,51 @@ use serde_json::Value;
 pub(crate) struct ToolCallCorrelation {
     pub(crate) streamed_index: usize,
     pub(crate) final_index: usize,
+    /// Whether completed-call metadata may be filled from streamed evidence.
+    pub(crate) apply_streamed_payload: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ToolCallCorrelationError {
+    IdentityMismatch,
+    NonBijective,
+    Contradictory,
+    MissingId,
+    DuplicateId,
+    NonFunction,
+    MissingName,
+    MissingArguments,
+    TruncatedArguments,
+    InvalidArgumentsSyntax,
+    InvalidArgumentsData,
+    ArgumentsIo,
+    AmbiguousRemap,
+}
+
+impl ToolCallCorrelationError {
+    pub(crate) const fn message(self) -> &'static str {
+        match self {
+            Self::IdentityMismatch => "completed response omitted a streamed tool call",
+            Self::NonBijective => "completed response tool calls do not map one-to-one to streamed calls",
+            Self::Contradictory => "completed response tool calls contradict streamed calls",
+            Self::MissingId => "tool call ID must not be empty",
+            Self::DuplicateId => "tool call IDs must be unique",
+            Self::NonFunction => "only ordinary function calls allow ID remapping",
+            Self::MissingName => "function call name must not be empty",
+            Self::MissingArguments => "function call arguments are missing",
+            Self::TruncatedArguments => "function call arguments contain truncated JSON",
+            Self::InvalidArgumentsSyntax => "function call arguments contain invalid JSON syntax",
+            Self::InvalidArgumentsData => "function call arguments contain invalid JSON data",
+            Self::ArgumentsIo => "function call arguments could not be read as JSON",
+            Self::AmbiguousRemap => "function-call ID remapping is ambiguous",
+        }
+    }
+}
+
+impl std::fmt::Display for ToolCallCorrelationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.message())
+    }
 }
 
 /// Correlate streamed calls with terminal calls without mutating either list.
@@ -21,7 +66,7 @@ pub(crate) fn correlate_streamed_function_calls(
     final_calls: &[ToolCall],
     streamed_calls: &[ToolCall],
     allow_function_call_id_remap: bool,
-) -> Result<Vec<ToolCallCorrelation>, &'static str> {
+) -> Result<Vec<ToolCallCorrelation>, ToolCallCorrelationError> {
     reject_duplicate_ids(final_calls)?;
     reject_duplicate_ids(streamed_calls)?;
 
@@ -52,7 +97,11 @@ fn match_exact_ids(
         {
             final_matched[final_index] = true;
             streamed_matched[streamed_index] = true;
-            correlations.push(ToolCallCorrelation { streamed_index, final_index });
+            correlations.push(ToolCallCorrelation {
+                streamed_index,
+                final_index,
+                apply_streamed_payload: true,
+            });
         }
     }
     (correlations, final_matched, streamed_matched)
@@ -64,7 +113,7 @@ fn match_semantic_calls(
     final_matched: &[bool],
     streamed_matched: &[bool],
     allow_function_call_id_remap: bool,
-) -> Result<Vec<ToolCallCorrelation>, &'static str> {
+) -> Result<Vec<ToolCallCorrelation>, ToolCallCorrelationError> {
     let unmatched_streamed = streamed_matched
         .iter()
         .enumerate()
@@ -74,7 +123,7 @@ fn match_semantic_calls(
         return Ok(Vec::new());
     }
     if !allow_function_call_id_remap {
-        return Err("completed response omitted a streamed tool call");
+        return Err(ToolCallCorrelationError::IdentityMismatch);
     }
 
     let unmatched_final = final_matched
@@ -83,7 +132,7 @@ fn match_semantic_calls(
         .filter_map(|(index, matched)| (!matched).then_some(index))
         .collect::<Vec<_>>();
     if unmatched_final.len() != unmatched_streamed.len() {
-        return Err("completed response tool calls do not map one-to-one to streamed calls");
+        return Err(ToolCallCorrelationError::NonBijective);
     }
 
     let streamed_keys = semantic_keys(streamed_calls, &unmatched_streamed)?;
@@ -94,24 +143,25 @@ fn match_semantic_calls(
     let mut correlations = Vec::with_capacity(unmatched_streamed.len());
     for (streamed_offset, streamed_key) in streamed_keys.iter().enumerate() {
         let Some(final_offset) = final_keys.iter().position(|final_key| final_key == streamed_key) else {
-            return Err("completed response tool calls contradict streamed calls");
+            return Err(ToolCallCorrelationError::Contradictory);
         };
         correlations.push(ToolCallCorrelation {
             streamed_index: unmatched_streamed[streamed_offset],
             final_index: unmatched_final[final_offset],
+            apply_streamed_payload: false,
         });
     }
 
     Ok(correlations)
 }
 
-fn reject_duplicate_ids(calls: &[ToolCall]) -> Result<(), &'static str> {
+fn reject_duplicate_ids(calls: &[ToolCall]) -> Result<(), ToolCallCorrelationError> {
     for (index, call) in calls.iter().enumerate() {
         if call.id.is_empty() {
-            return Err("tool call ID must not be empty");
+            return Err(ToolCallCorrelationError::MissingId);
         }
         if calls[..index].iter().any(|previous| previous.id == call.id) {
-            return Err("tool call IDs must be unique");
+            return Err(ToolCallCorrelationError::DuplicateId);
         }
     }
     Ok(())
@@ -120,36 +170,36 @@ fn reject_duplicate_ids(calls: &[ToolCall]) -> Result<(), &'static str> {
 fn semantic_keys<'a>(
     calls: &'a [ToolCall],
     unmatched_indices: &[usize],
-) -> Result<Vec<(&'a str, Value)>, &'static str> {
+) -> Result<Vec<(&'a str, Value)>, ToolCallCorrelationError> {
     unmatched_indices
         .iter()
         .map(|&index| {
             let call = &calls[index];
             if call.is_custom() || call.call_type != "function" {
-                return Err("only ordinary function calls allow ID remapping");
+                return Err(ToolCallCorrelationError::NonFunction);
             }
             let name = call
                 .tool_name()
                 .filter(|name| !name.is_empty())
-                .ok_or("function call name must not be empty")?;
-            let input = call.raw_input().ok_or("function call arguments are missing")?;
+                .ok_or(ToolCallCorrelationError::MissingName)?;
+            let input = call.raw_input().ok_or(ToolCallCorrelationError::MissingArguments)?;
             let arguments = serde_json::from_str(input).map_err(|error| match error.classify() {
                 // Preserve classification without echoing tool arguments in
                 // serde's potentially content-bearing diagnostic text.
-                serde_json::error::Category::Eof => "function call arguments contain truncated JSON",
-                serde_json::error::Category::Syntax => "function call arguments contain invalid JSON syntax",
-                serde_json::error::Category::Data => "function call arguments contain invalid JSON data",
-                serde_json::error::Category::Io => "function call arguments could not be read as JSON",
+                serde_json::error::Category::Eof => ToolCallCorrelationError::TruncatedArguments,
+                serde_json::error::Category::Syntax => ToolCallCorrelationError::InvalidArgumentsSyntax,
+                serde_json::error::Category::Data => ToolCallCorrelationError::InvalidArgumentsData,
+                serde_json::error::Category::Io => ToolCallCorrelationError::ArgumentsIo,
             })?;
             Ok((name, arguments))
         })
         .collect()
 }
 
-fn reject_duplicate_semantic_keys(keys: &[(&str, Value)]) -> Result<(), &'static str> {
+fn reject_duplicate_semantic_keys(keys: &[(&str, Value)]) -> Result<(), ToolCallCorrelationError> {
     for (index, key) in keys.iter().enumerate() {
         if keys[..index].iter().any(|previous| previous == key) {
-            return Err("function-call ID remapping is ambiguous");
+            return Err(ToolCallCorrelationError::AmbiguousRemap);
         }
     }
     Ok(())
@@ -157,7 +207,7 @@ fn reject_duplicate_semantic_keys(keys: &[(&str, Value)]) -> Result<(), &'static
 
 #[cfg(test)]
 mod tests {
-    use super::correlate_streamed_function_calls;
+    use super::{ToolCallCorrelationError, correlate_streamed_function_calls};
     use crate::provider::ToolCall;
     use proptest::prelude::*;
 
@@ -173,6 +223,7 @@ mod tests {
         let correlations = correlate_streamed_function_calls(&final_calls, &streamed, true).expect("unique match");
         assert_eq!(correlations[0].streamed_index, 0);
         assert_eq!(correlations[0].final_index, 0);
+        assert!(!correlations[0].apply_streamed_payload);
         assert_eq!(final_calls[correlations[0].final_index].id, "final-a");
     }
 
@@ -180,7 +231,10 @@ mod tests {
     fn strict_default_rejects_mismatched_ids() {
         let streamed = [function("stream-a", "alpha", "{}")];
         let final_calls = [function("final-a", "alpha", "{}")];
-        assert!(correlate_streamed_function_calls(&final_calls, &streamed, false).is_err());
+        assert_eq!(
+            correlate_streamed_function_calls(&final_calls, &streamed, false),
+            Err(ToolCallCorrelationError::IdentityMismatch)
+        );
     }
 
     #[test]
@@ -193,7 +247,7 @@ mod tests {
         let partial_final = [function("final", "alpha", r#"{"x":1}"#)];
         assert_eq!(
             correlate_streamed_function_calls(&partial_final, &partial, true),
-            Err("function call arguments contain truncated JSON")
+            Err(ToolCallCorrelationError::TruncatedArguments)
         );
 
         let duplicate_ids = [function("same", "alpha", "{}"), function("same", "beta", "{}")];
@@ -294,7 +348,7 @@ mod tests {
 
             let error = correlate_streamed_function_calls(&final_calls, &streamed, true)
                 .expect_err("changed semantic payload must not remap");
-            prop_assert_eq!(error, "completed response tool calls contradict streamed calls");
+            prop_assert_eq!(error, ToolCallCorrelationError::Contradictory);
         }
 
         #[test]
@@ -311,7 +365,7 @@ mod tests {
 
             let error = correlate_streamed_function_calls(&final_calls, &streamed, true)
                 .expect_err("duplicate semantic calls must be ambiguous");
-            prop_assert_eq!(error, "function-call ID remapping is ambiguous");
+            prop_assert_eq!(error, ToolCallCorrelationError::AmbiguousRemap);
         }
     }
 }

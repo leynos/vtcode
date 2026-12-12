@@ -24,6 +24,8 @@ The shared Responses implementation is split by responsibility:
 | `responses_adapter`                       | Maps wire payloads to `ResponsesStreamEvent` values.                                       |
 | `responses_reconciler`                    | Transport-independent item identity, lifecycle, and reasoning/tool-input state.            |
 | `responses_stream`                        | Per-stream orchestration: sequence admission, terminal handling, merge, and normalization. |
+| `responses_tool_call_remap`               | Unique semantic function-call ID correlation when explicitly enabled.                      |
+| `responses_tool_calls`                    | Shared strict and fabricated-ID pairing for both decoder paths.                            |
 | `responses_usage`, `responses_validation` | Checked usage conversion and completed-response validation.                                |
 
 Both the ACP legacy `provider.stream` path and the core normalized processor

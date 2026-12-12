@@ -36,6 +36,12 @@ completion. The shared `responses_stream` processor coordinates delivery. ACP
 can display up to 8,192 characters of tool input as a preview. Only a
 validated, completed call can run.
 
+`responses_tool_call_remap` owns `correlate_streamed_function_calls` and
+`ToolCallCorrelation`; both the normalized and legacy decoders use that policy
+through `responses_tool_calls`. The normalized path gates it with
+`ResponsesNormalizedStreamOptions.allow_function_call_id_remap`. See the
+[compatible-provider contract](./development/responses-hardening.md#compatible-provider-function-call-ids).
+
 Use `ResponsesTelemetrySink` for stream outcomes and
 `ResponsesRecoveryTelemetry` for WebSocket recovery. Production composition uses
 `MetricsCollector::new()` to include process-wide counts. See the
