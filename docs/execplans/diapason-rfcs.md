@@ -97,6 +97,12 @@ inconclusive allocator results.
   distinguish snapshot and event directories. The four ID and recency flows
   preserved history and event order. Verified rejection with disabled history,
   2606 binary and CLI tests and Clippy.
+- [x] (2026-12-12 07:50Z) M3 retire terminal chat. Remove the binary chat
+  loop, first-run wizard, interactive updater and Codex widgets. Route browser
+  pairing through exec. Locked binary Clippy passed for both builds. Nextest
+  passed 501 default tests (eight skipped) and all 13 selected WebMCP tests.
+  Replayed resume, fork, ACP cancellation and eight matching browser events.
+  Core still links the renderer.
 - [x] (2026-12-12 06:14Z) M3 CLI diagnostics. Retire transcript log
   capture and isolate terminal recovery. All 153 selected binary and CLI tests
   passed, including an isolated panic.

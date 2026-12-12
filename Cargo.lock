@@ -1666,7 +1666,6 @@ dependencies = [
  "clap",
  "colorchoice",
  "criterion",
- "crossterm",
  "dialoguer",
  "diapason-acp",
  "diapason-agent-plugins",
@@ -1676,7 +1675,6 @@ dependencies = [
  "diapason-core",
  "diapason-eval",
  "diapason-memory",
- "diapason-ui",
  "diapason-webmcp",
  "dirs",
  "flate2",
@@ -1688,13 +1686,11 @@ dependencies = [
  "itertools 0.15.0",
  "memchr",
  "mimalloc",
- "monotony",
  "nix 0.31.3",
  "once_cell",
  "predicates",
  "pretty_assertions",
  "rand 0.9.5",
- "ratatui",
  "regex",
  "reqwest 0.12.28",
  "rstest",
@@ -4400,12 +4396,6 @@ checksum = "536bfad37a309d62069485248eeaba1e8d9853aaf951caaeaed0585a95346f08"
 dependencies = [
  "windows-sys 0.61.2",
 ]
-
-[[package]]
-name = "monotony"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "239e59ecd6113a01bb9f9b2c85666af8f94d8b8e545d66d425ffc5fc75ffb874"
 
 [[package]]
 name = "moxcms"

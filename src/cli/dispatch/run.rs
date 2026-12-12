@@ -1,11 +1,9 @@
-use crate::startup::SessionResumeMode;
 use anyhow::Result;
 use diapason_core::cli::args::AskCommandOptions;
 use diapason_core::config::loader::DiapasonConfig;
 use diapason_core::config::types::AgentConfig as CoreAgentConfig;
-use diapason_core::core::interfaces::session::PlanningEntrySource;
 
-use crate::cli::{analyse, sessions};
+use crate::cli::analyse;
 
 pub(crate) async fn handle_ask_single_command(
     core_cfg: CoreAgentConfig,
@@ -19,26 +17,6 @@ pub(crate) async fn handle_ask_single_command(
     } else {
         diapason_core::commands::ask::handle_ask_command(core_cfg, prompt_vec, options).await
     }
-}
-
-pub(crate) async fn handle_chat_command(
-    core_cfg: CoreAgentConfig,
-    vt_cfg: DiapasonConfig,
-    skip_confirmations: bool,
-    full_auto_requested: bool,
-    primary_agent_explicitly_configured: bool,
-    planning_entry_source: PlanningEntrySource,
-) -> Result<()> {
-    crate::agent::agents::run_single_agent_loop(
-        &core_cfg,
-        Some(vt_cfg),
-        skip_confirmations,
-        full_auto_requested,
-        primary_agent_explicitly_configured,
-        planning_entry_source,
-        None,
-    )
-    .await
 }
 
 pub(super) async fn handle_analyse_command(
@@ -99,23 +77,4 @@ fn codex_analyse_prompt(analysis_type: &analyse::AnalysisType) -> String {
     format!(
         "Analyse the current workspace with read-only permissions. Focus on {focus}. Ground the answer in the repository, include concise file references when useful, and do not modify files or request additional user input."
     )
-}
-
-pub(crate) async fn handle_resume_session_command(
-    core_cfg: &CoreAgentConfig,
-    mode: SessionResumeMode,
-    show_all: bool,
-    custom_session_id: Option<String>,
-    summarize_fork: bool,
-    skip_confirmations: bool,
-) -> Result<()> {
-    sessions::handle_resume_session_command(
-        core_cfg,
-        mode,
-        show_all,
-        custom_session_id,
-        summarize_fork,
-        skip_confirmations,
-    )
-    .await
 }
