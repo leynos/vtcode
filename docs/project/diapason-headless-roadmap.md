@@ -134,7 +134,10 @@ from returning through a convenience import or a release script.
 
 ### 3.1. Ratchet and qualify the build
 
-- [ ] 3.1.1. Add source and resolved-dependency regression checks.
+- [x] 3.1.1. Add source and resolved-dependency regression checks.
+  - Run the
+    [product checks](../development/diapason-headless-migration.md#check-the-product-boundary)
+    with seeded import, default-member, desktop and transitive regressions.
   - Check the shipped root closure and explicit feature combinations, not just
     lockfile package names or `--no-default-features`.
   - Cover the retained WebMCP turn path: a `webmcp` build must still pair and
