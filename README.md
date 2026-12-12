@@ -124,10 +124,12 @@ diapason                         # offline command usage
 diapason ask "explain Rc vs Arc" # one-shot question
 diapason exec "refactor main.rs" # headless task
 diapason review                  # review uncommitted changes
+diapason telemetry status --json # offline telemetry settings
 ```
 
 See [Installation](./docs/installation/README.md) and
-[Getting Started](./docs/user-guide/getting-started.md).
+[Getting Started](./docs/user-guide/getting-started.md). See also the
+[telemetry diagnostics](./docs/config/telemetry-diagnostics.md).
 
 > [!CAUTION]
 > Never commit API keys or put them in `config.toml`.

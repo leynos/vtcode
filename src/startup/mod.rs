@@ -21,6 +21,8 @@ mod resume;
 
 pub(crate) mod runtime;
 
+pub(crate) mod telemetry;
+
 mod theme;
 
 mod validation;
@@ -128,7 +130,11 @@ impl StartupPolicy {
             match args.command.as_ref() {
                 Some(Commands::Ask { .. }) => StartupCommandKind::Ask,
                 Some(
-                    Commands::Check { .. } | Commands::Schema { .. } | Commands::Models { .. } | Commands::Man { .. },
+                    Commands::Telemetry { .. }
+                    | Commands::Check { .. }
+                    | Commands::Schema { .. }
+                    | Commands::Models { .. }
+                    | Commands::Man { .. },
                 ) => StartupCommandKind::Metadata,
                 Some(Commands::AppServer { .. }) => StartupCommandKind::AppServer,
                 Some(
