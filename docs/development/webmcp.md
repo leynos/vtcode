@@ -332,19 +332,40 @@ serves one root per process, reports `turns_available: false`, and rejects
 roots are rejected until an explicit root-selection flow is wired through
 terminal approval.
 
+## Pair a headless exec session
+
+Build with `--features webmcp`, enable both `[webmcp]` and
+`[automation.full_auto]`, and use a workspace with existing full-auto trust.
+Include the exact browser origin in any configured origin list and the
+workspace itself in any configured root list. Supply provider credentials
+through the launcher or trusted settings. Paired startup skips workspace dotenv
+loading.
+
+```sh
+diapason exec --json --webmcp-origin http://localhost:5173
+```
+
+Keep stderr private. Enter its loopback endpoint and single-use code in the
+browser settings. Submit one prompt before the pairing timeout. Omit positional
+prompts and subcommands. Exec ignores stdin, applies its normal tool policy and
+dry-run settings, and sends the browser the same runtime events emitted as JSON
+on stdout. Treat the paired browser as a recipient of task data. The bridge
+rejects further prompts and closes when the run ends. Start a fresh command for
+another turn.
+
 ## Runtime adapters
 
-`RuntimeAdapter` is the seam for an active TUI session. The active adapter
+`RuntimeAdapter` serves interactive and exec sessions. The active adapter
 routes proposals and reads through the bounded workspace adapter, queues agent
-turn prompts into the idle interaction loop, and publishes canonical runtime
-events through the existing harness emitter. Direct browser apply/check/revert
-operations remain denied so the model's normal terminal permission flow is the
-only write path. When a proposal is attached to a turn, the adapter sends its
-identity and authoritative unified diff through that prompt-only path; it does
-not call the apply operation. Bridge prompts use a prompt-only inline event, so
-text beginning with `/` is sent to the model and cannot invoke a TUI slash
-command. A headless adapter must keep the explicit full-auto policy,
-workspace-trust gate, and allowed-root restrictions.
+turn prompts for the session owner, and publishes canonical runtime events
+through the existing harness emitter. Direct browser apply/check/revert
+operations remain denied so the session's normal tool policy is the only write
+path. When a proposal is attached to a turn, the adapter sends its identity and
+authoritative unified diff through that prompt-only path; it does not call the
+apply operation. Bridge prompts use a prompt-only inline event, so text
+beginning with `/` is sent to the model and cannot invoke a TUI slash command.
+A headless adapter must keep the explicit full-auto policy, workspace-trust
+gate, and allowed-root restrictions.
 
 Do not add a parallel event enum. Wrap runtime `ThreadEvent` values in
 `VersionedThreadEvent` at the pipeline boundary, then publish the versioned

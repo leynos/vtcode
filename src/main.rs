@@ -44,6 +44,8 @@ mod main_helpers;
 mod process_hardening;
 mod startup;
 mod updater;
+#[cfg(feature = "webmcp")]
+mod webmcp_session;
 
 use main_helpers::{
     build_augmented_cli_command, configure_debug_session_routing, configure_runtime_relaunch_context,
@@ -209,7 +211,10 @@ fn bootstrap_main() -> Result<()> {
     }
     startup::ensure_webmcp_feature_available(matches!(
         args.command.as_ref(),
-        Some(diapason_core::cli::args::Commands::Webmcp { .. })
+        Some(
+            diapason_core::cli::args::Commands::Webmcp { .. }
+                | diapason_core::cli::args::Commands::Exec { webmcp_origin: Some(_), .. }
+        )
     ))?;
     diapason_commons::startup_trace::record_phase("cli_parsing", cli_phase);
     let observation = startup::observation::Launch::capture(no_otel);
@@ -235,8 +240,11 @@ fn run_command(
     let tui_log_capture_enabled = debug_runtime_flag_enabled(args.debug, "DIAPASON_TUI_LOGS");
     diapason_ui::tui::log::set_tui_log_capture_enabled(tui_log_capture_enabled);
 
-    // Load environment files only when the command needs provider credentials.
-    if startup_policy.load_dotenv() {
+    // A repository dotenv file must not redirect the trust store used to
+    // authorize a browser listener. Pairing requires launcher credentials.
+    let paired_exec =
+        matches!(args.command, Some(diapason_core::cli::args::Commands::Exec { webmcp_origin: Some(_), .. }));
+    if startup_policy.load_dotenv() && !paired_exec {
         let environment_phase = diapason_commons::startup_trace::phase_started();
         if startup_policy.load_dotenv()
             && let Err(_err) = load_dotenv()
