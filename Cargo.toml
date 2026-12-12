@@ -148,6 +148,7 @@ documentation = "https://docs.rs/diapason"
 [workspace]
 resolver = "3"
 members = [
+    "crates/codegen/diapason-policy",
     "crates/common/diapason-commons",
     "crates/common/diapason-exec-events",
     "crates/common/diapason-macros",
