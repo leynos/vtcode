@@ -198,6 +198,8 @@ does not yet grant workspace files authority. See design §7; RFC 0001 §§4–5
     duplicate IDs, namespaces, cycles and competing replacement requests.
   - [x] Discover Linux units beneath host-selected policy roots with explicit
     workspace opt-in, owner binding and exact managed inventories.
+  - [x] Pin the user and opted-in workspace layouts relative to host-provided
+    parent descriptors on Linux. Reject missing or linked directories.
   - Validate schema, declared files, path containment, symlinks, digests,
     duplicate IDs, namespace, parameters, and dependencies.
   - Success: unsafe paths, duplicate units, undeclared files, and unknown
