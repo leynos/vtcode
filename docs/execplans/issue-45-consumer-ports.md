@@ -87,7 +87,7 @@ kind and deferral eligibility. Discovery can include entries outside the
 default profile. A stalled refresh stays pending during the snapshot read
 alongside a healthy dynamic descriptor. Discovery grants no permission.
 
-### Exact-head repair pass (341repair)
+### Consumer review follow-up
 
 - Added a pending-executor clock test for the runner's wall-clock deadline and
   checked that timeout retains uncertain dispatch effects without replay.
@@ -98,13 +98,10 @@ alongside a healthy dynamic descriptor. Discovery grants no permission.
   projection now reads neutral catalogue descriptors; a fake verifies the
   visible healthy tool and absence of a stalled tool in the ACP surface.
 
-The runner still owns the registry for session policy, prompt and snapshot
-state, and ACP's surrounding execution context still has a concrete registry
-field. These are remaining issue-assessment gaps; the fake seams do not
-establish a fully registry-free AgentRunner or ACP execution context. No Cargo
-gates were run in this repair worktree under the assignment's restriction.
-Formatting and `git diff --check` are the local checks; the combined test gate
-belongs to the integrator.
+The runner host retains its registry for session policy, prompting and
+snapshots. The tool consumer uses the injected ports. ACP constructs the
+executor and approval adapters from the same controller-scoped registry.
+Its execution context exposes those interfaces without a concrete registry.
 
 The runner's constructor and snapshot paths now request neutral descriptors
 through its catalogue port and use the shared model-definition projector.

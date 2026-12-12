@@ -123,10 +123,7 @@ impl ZedAgent {
         self.execute_local_tool_with_port(&self.local_tool_registry, invocation).await
     }
 
-    pub(super) async fn execute_session_local_tool(
-        &self,
-        request: SessionLocalToolRequest<'_>,
-    ) -> ToolExecutionReport {
+    pub(super) async fn execute_session_local_tool(&self, request: SessionLocalToolRequest<'_>) -> ToolExecutionReport {
         self.execute_session_local_invocation(request.session, request.port, request.invocation)
             .await
     }
@@ -321,8 +318,8 @@ impl ZedAgent {
 
 #[cfg(test)]
 mod consumer_port_tests {
-    use diapason_core::tools::consumer_ports::ToolAdmission;
     use super::*;
+    use diapason_core::tools::consumer_ports::ToolAdmission;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[derive(Default)]

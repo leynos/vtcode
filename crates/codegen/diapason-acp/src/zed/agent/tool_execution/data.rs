@@ -1,4 +1,5 @@
 //! Data passed between ACP tool-execution stages.
+use super::super::tool_execution_local::LocalExecutor;
 use crate::acp;
 use crate::permissions::{AcpPermissionPrompter, PermissionToolContext};
 use crate::reports::ToolExecutionReport;
@@ -7,7 +8,6 @@ use crate::zed::connection::ConnectionHandle;
 use crate::zed::types::SessionHandle;
 use diapason_core::hooks::{PermissionDecisionBehaviour, PreToolHookDecision};
 use diapason_core::llm::provider::ToolCall as ProviderToolCall;
-use super::super::tool_execution_local::LocalExecutor;
 use serde_json::Value;
 
 #[derive(Clone, Copy)]
