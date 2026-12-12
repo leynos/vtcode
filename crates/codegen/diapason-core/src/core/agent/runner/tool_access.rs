@@ -12,7 +12,7 @@ use crate::permissions::{
     evaluate_effective_permissions, evaluate_permissions,
 };
 use crate::primary_agent::primary_agent_allows_tool;
-use crate::tools::consumer_ports::{ToolAdmission, ToolCatalogue, ToolDescriptor, ToolExecutor};
+use crate::tools::consumer_ports::{ToolCatalogue, ToolDescriptor, ToolExecutor};
 use crate::tools::file_ops::restore_exact_text_content;
 use crate::tools::handlers::SessionToolsConfig;
 use crate::tools::registry::{
@@ -136,7 +136,7 @@ async fn execute_with_harness_budget<E: ToolExecutor<Admitted = PreparedToolCall
 ) -> std::result::Result<ToolExecutionOutcome, ToolExecutionError> {
     execute_admitted_with_budget(executor, prepared, policy, wall_clock_secs)
         .await
-        .map_err(|_| wall_clock_timeout_error(&prepared.canonical_name, wall_clock_secs))
+        .map_err(|_elapsed| wall_clock_timeout_error(&prepared.canonical_name, wall_clock_secs))
 }
 
 fn wall_clock_timeout_error(tool_name: &str, wall_clock_secs: u64) -> ToolExecutionError {
