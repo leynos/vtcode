@@ -179,7 +179,11 @@ impl ChildRecord {
             Err(error) => {
                 self.status = SubagentStatus::Failed;
                 self.summary = None;
-                self.error = Some(error.to_string());
+                let safe_message = error
+                    .chain()
+                    .find_map(|cause| cause.downcast_ref::<crate::core::agent::runner::PlanningDiagnostic>())
+                    .map_or("child execution failed", |diagnostic| diagnostic.status_label());
+                self.error = Some(safe_message.to_string());
             }
         }
         let has_more_work = !self.queued_prompts.is_empty();
@@ -232,3 +236,6 @@ pub struct ChildRunResult {
     pub(crate) outcome: TaskOutcome,
     pub(crate) transcript_path: Option<PathBuf>,
 }
+
+// Child status is projected through ACP and persisted. Error chains can contain
+// arbitrary provider response bodies, so only allowlisted text crosses it.

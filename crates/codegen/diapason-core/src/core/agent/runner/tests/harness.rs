@@ -4,6 +4,71 @@
 )]
 
 use super::*;
+use crate::exec::events::{ThreadCompletionSubtype, ThreadItemDetails};
+
+fn assert_exact_terminal_setup_failure(events: &[ThreadEvent], error_fragment: &str) {
+    let failures = events
+        .iter()
+        .filter_map(|event| match event {
+            ThreadEvent::TurnFailed(failure) => Some(failure),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(failures.len(), 1, "setup failure must emit one TurnFailed");
+    assert!(failures[0].message.contains(error_fragment));
+
+    let completions = events
+        .iter()
+        .filter_map(|event| match event {
+            ThreadEvent::ThreadCompleted(completion) => Some(completion),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(completions.len(), 1, "setup failure must emit one ThreadCompleted");
+    assert_eq!(completions[0].subtype, ThreadCompletionSubtype::ErrorDuringExecution);
+    assert_eq!(completions[0].outcome_code, "error");
+    assert!(
+        completions[0]
+            .stop_reason
+            .as_deref()
+            .is_some_and(|stop_reason| stop_reason.contains(error_fragment))
+    );
+}
+
+fn persisted_thread_events(workspace: &Path, session_id: &str) -> Vec<ThreadEvent> {
+    let event_path = diapason_memory::session_directory(workspace, session_id)
+        .expect("canonical session event directory")
+        .join("events.jsonl");
+    fs::read_to_string(event_path)
+        .expect("planner failure event log must be drained before return")
+        .lines()
+        .map(|line| {
+            serde_json::from_str::<diapason_exec_events::VersionedThreadEvent>(line)
+                .expect("decode persisted planner event")
+                .into_event()
+        })
+        .collect()
+}
+
+fn assert_no_tool_activity(events: &[ThreadEvent]) {
+    assert!(!events.iter().any(|event| {
+        let details = match event {
+            ThreadEvent::ItemStarted(event) => &event.item.details,
+            ThreadEvent::ItemUpdated(event) => &event.item.details,
+            ThreadEvent::ItemCompleted(event) => &event.item.details,
+            _ => return false,
+        };
+        matches!(
+            details,
+            ThreadItemDetails::ToolInvocation(_)
+                | ThreadItemDetails::ToolOutput(_)
+                | ThreadItemDetails::CommandExecution(_)
+                | ThreadItemDetails::McpToolCall(_)
+                | ThreadItemDetails::FileChange(_)
+                | ThreadItemDetails::WebSearch(_)
+        )
+    }));
+}
 
 #[tokio::test]
 async fn exec_full_auto_continues_until_tracker_is_completed() {
@@ -46,6 +111,29 @@ async fn exec_full_auto_continues_until_tracker_is_completed() {
     assert!(tracker.contains("- [x] Finish tracker step"));
 }
 
+#[tokio::test]
+async fn primary_runner_with_runtime_permissions_still_creates_internal_tracker() {
+    let temp = TempDir::new().expect("tempdir");
+    let workspace = workspace_root(&temp);
+    let mut vt_cfg = DiapasonConfig::default();
+    vt_cfg.agent.harness.orchestration_mode = diapason_config::core::agent::HarnessOrchestrationMode::Single;
+    vt_cfg.runtime_agent_permissions = Some(AgentPermissionsConfig::new(PermissionDefault::Auto));
+    let mut runner = Box::pin(make_runner(&temp, vt_cfg, "primary-runtime-permissions")).await;
+    runner.enable_full_auto(&[]).await;
+
+    let _setup = runner
+        .prepare_task_execution(&task("Primary permissions", "exec-task"), &[])
+        .await
+        .expect("primary task setup");
+
+    assert!(
+        workspace
+            .join(diapason_commons::workspace_dir_name())
+            .join("tasks/current_task.md")
+            .exists(),
+        "runtime permission overrides must not be treated as a child-role marker"
+    );
+}
 #[tokio::test]
 async fn runner_keeps_openai_requests_stateless_and_reuses_session_cache_key() {
     let temp = TempDir::new().expect("tempdir");
@@ -449,6 +537,220 @@ async fn default_full_auto_exec_uses_plan_build_evaluate_harness() {
     assert!(events.contains(&HarnessEventKind::PlanningCompleted));
     assert!(events.contains(&HarnessEventKind::EvaluationStarted));
     assert!(events.contains(&HarnessEventKind::EvaluationPassed));
+}
+
+#[tokio::test]
+async fn identical_child_task_succeeds_directly_and_fails_when_planning_is_required() {
+    use diapason_config::core::agent::ChildPlanningPolicy;
+
+    let spec = diapason_config::builtin_subagents()
+        .into_iter()
+        .find(|spec| spec.name == "explorer")
+        .expect("built-in explorer");
+    let mut parent = DiapasonConfig::default();
+    parent.agent.harness.orchestration_mode = diapason_config::core::agent::HarnessOrchestrationMode::PlanBuildEvaluate;
+    let input = task("Inspect README", "same-child-task");
+    let same_response = text_response("The task is complete.");
+
+    let direct_temp = TempDir::new().expect("direct child workspace");
+    let direct_config = crate::subagents::build_child_config(&parent, &spec, "gpt-5-mini", Some(3), false);
+    let mut direct = Box::pin(make_runner(&direct_temp, direct_config, "child-direct")).await;
+    direct.set_subagent_mode(true);
+    direct.enable_full_auto(&[tools::TASK_TRACKER.to_string()]).await;
+    let direct_provider = RecordingQueuedProvider::new(vec![same_response.clone()]);
+    let direct_recorded = direct_provider.clone();
+    direct.provider_client = Box::new(direct_provider);
+    let direct_result = Box::pin(direct.execute_task(&input, &[]))
+        .await
+        .expect("direct child execution");
+    assert_eq!(direct_result.outcome, TaskOutcome::Success);
+    let direct_requests = direct_recorded.recorded_requests();
+    assert_eq!(direct_requests.len(), 1);
+    assert!(
+        direct_requests[0]
+            .system_prompt
+            .as_deref()
+            .is_none_or(|prompt| !prompt.contains("harness planner"))
+    );
+
+    parent.agent.harness.child_planning_policy = ChildPlanningPolicy::Required;
+    let required_temp = TempDir::new().expect("required child workspace");
+    let required_config = crate::subagents::build_child_config(&parent, &spec, "gpt-5-mini", Some(3), false);
+    let mut required = Box::pin(make_runner(&required_temp, required_config, "child-planning-required")).await;
+    required.set_subagent_mode(true);
+    required.enable_full_auto(&[tools::TASK_TRACKER.to_string()]).await;
+    let required_provider = RecordingQueuedProvider::new(vec![same_response]);
+    let required_recorded = required_provider.clone();
+    required.provider_client = Box::new(required_provider);
+    let error = Box::pin(required.execute_task(&input, &[]))
+        .await
+        .expect_err("required planner rejects non-JSON response");
+    assert!(error.to_string().contains("parse_class=syntax"));
+    assert_eq!(required_recorded.recorded_requests().len(), 1);
+}
+
+#[tokio::test]
+async fn malformed_planner_response_records_safe_terminal_turn_failure_without_tools() {
+    let temp = TempDir::new().expect("tempdir");
+    let workspace = workspace_root(&temp);
+    let mut vt_cfg = DiapasonConfig::default();
+    vt_cfg.agent.harness.orchestration_mode = diapason_config::core::agent::HarnessOrchestrationMode::PlanBuildEvaluate;
+    let mut runner = Box::pin(make_runner(&temp, vt_cfg, "thread-malformed-planner")).await;
+    runner.enable_full_auto(&[tools::TASK_TRACKER.to_string()]).await;
+    let mut malformed = text_response(r#"{"items":"PRIVATE_PLANNER_CONTENT"}"#);
+    malformed.request_id = Some("req-safe-123".to_string());
+    let provider = RecordingQueuedProvider::new(vec![malformed]);
+    let recorded = provider.clone();
+    runner.provider_client = Box::new(provider);
+    let thread_handle = runner.thread_handle();
+
+    let error = Box::pin(runner.execute_task(&task("Malformed planner", "exec-task"), &[]))
+        .await
+        .expect_err("schema-invalid planner response must fail");
+
+    let rendered = error.to_string();
+    assert!(rendered.contains("phase=parse planner response"));
+    assert!(rendered.contains("finish_reason=stop"));
+    assert!(rendered.contains("content_bytes="));
+    assert!(rendered.contains("request_id=req-safe-123"));
+    assert!(rendered.contains("parse_class=schema"));
+    assert!(!rendered.contains("PRIVATE_PLANNER_CONTENT"));
+
+    let events = thread_handle.recent_events();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(event, ThreadEvent::TurnStarted(_)))
+            .count(),
+        1
+    );
+    assert_exact_terminal_setup_failure(&events, "parse_class=schema");
+    assert_eq!(recorded.recorded_requests().len(), 1, "planner failure must not retry the provider request");
+    assert_no_tool_activity(&events);
+    let _submission = thread_handle
+        .begin_turn()
+        .expect("planner failure must close the in-flight turn");
+    thread_handle.finish_turn();
+
+    let persisted_events = persisted_thread_events(&workspace, "thread-malformed-planner");
+    assert_exact_terminal_setup_failure(&persisted_events, "parse_class=schema");
+}
+
+#[tokio::test]
+async fn planner_provider_failure_remains_distinct_from_parse_failure() {
+    let temp = TempDir::new().expect("tempdir");
+    let workspace = workspace_root(&temp);
+    let mut vt_cfg = DiapasonConfig::default();
+    vt_cfg.agent.harness.orchestration_mode = diapason_config::core::agent::HarnessOrchestrationMode::PlanBuildEvaluate;
+    let mut runner = Box::pin(make_runner(&temp, vt_cfg, "thread-planner-provider-failure")).await;
+    runner.enable_full_auto(&[tools::TASK_TRACKER.to_string()]).await;
+    let provider = RecordingQueuedProvider::new(Vec::new());
+    let recorded = provider.clone();
+    runner.provider_client = Box::new(provider);
+    let thread_handle = runner.thread_handle();
+
+    let error = Box::pin(runner.execute_task(&task("Provider failure", "exec-task"), &[]))
+        .await
+        .expect_err("provider failure must propagate");
+
+    let rendered = error.to_string();
+    assert!(rendered.contains("planner request failed"));
+    assert!(rendered.contains("parse_class=provider_transport"));
+    assert!(error.chain().any(|cause| {
+        cause
+            .downcast_ref::<crate::core::agent::runner::PlanningDiagnostic>()
+            .is_some_and(|diagnostic| {
+                diagnostic.kind == crate::core::agent::runner::PlanningFailureKind::ProviderTransport
+            })
+    }));
+    assert!(!rendered.contains("phase=parse planner response"));
+    let events = thread_handle.recent_events();
+    assert_exact_terminal_setup_failure(&events, "planner request failed");
+    assert_eq!(recorded.recorded_requests().len(), 1, "planner failure must not retry the provider request");
+    let _submission = thread_handle
+        .begin_turn()
+        .expect("planner provider failure must close the in-flight turn");
+    thread_handle.finish_turn();
+
+    let persisted_events = persisted_thread_events(&workspace, "thread-planner-provider-failure");
+    assert_exact_terminal_setup_failure(&persisted_events, "planner request failed");
+}
+
+#[tokio::test]
+async fn planner_artefact_failure_terminalizes_once() {
+    let temp = TempDir::new().expect("tempdir");
+    let workspace = workspace_root(&temp);
+    let mut vt_cfg = DiapasonConfig::default();
+    vt_cfg.agent.harness.orchestration_mode = diapason_config::core::agent::HarnessOrchestrationMode::PlanBuildEvaluate;
+    let mut runner = Box::pin(make_runner(&temp, vt_cfg, "thread-planner-artefact-failure")).await;
+    runner.enable_full_auto(&[tools::TASK_TRACKER.to_string()]).await;
+    let provider = RecordingQueuedProvider::new(vec![json_response(planner_response_json("pwd"))]);
+    let recorded = provider.clone();
+    runner.provider_client = Box::new(provider);
+    fs::create_dir_all(workspace.join(diapason_commons::workspace_dir_name())).expect("fixture metadata directory");
+    fs::write(
+        workspace.join(diapason_commons::workspace_dir_name()).join("tasks"),
+        "fixture blocks artefact directory",
+    )
+    .expect("artefact blocker");
+    let thread_handle = runner.thread_handle();
+
+    let error = Box::pin(runner.execute_task(&task("Artefact failure", "exec-task"), &[]))
+        .await
+        .expect_err("planner artefact write must fail");
+
+    assert!(error.to_string().contains("create current spec directory"));
+    let events = thread_handle.recent_events();
+    assert_exact_terminal_setup_failure(&events, "create current spec directory");
+    assert_eq!(
+        recorded.recorded_requests().len(),
+        1,
+        "planner artefact failure must not retry the provider request"
+    );
+    assert_no_tool_activity(&events);
+    let _submission = thread_handle
+        .begin_turn()
+        .expect("planner artefact failure must close the in-flight turn");
+    thread_handle.finish_turn();
+
+    let persisted_events = persisted_thread_events(&workspace, "thread-planner-artefact-failure");
+    assert_exact_terminal_setup_failure(&persisted_events, "create current spec directory");
+}
+
+#[tokio::test]
+async fn prompt_bundle_failure_retains_accepted_task() {
+    let temp = TempDir::new().expect("tempdir");
+    let workspace = workspace_root(&temp);
+    let mut runner = Box::pin(make_runner(&temp, DiapasonConfig::default(), "thread-prompt-bundle-failure")).await;
+    let accepted_task = task("Accepted prompt task", "retained-task");
+    let thread_handle = runner.thread_handle();
+
+    let error = match runner
+        .prepare_task_execution_with_prompt_bundle_builder(&accepted_task, &[], |_runner, _is_simple_task| {
+            Box::pin(async { Err(anyhow::anyhow!("injected prompt bundle failure")) })
+        })
+        .await
+    {
+        Ok(_) => panic!("injected prompt construction failure must propagate"),
+        Err(error) => error,
+    };
+
+    assert!(error.to_string().contains("injected prompt bundle failure"));
+    assert!(
+        runner
+            .session_messages()
+            .iter()
+            .any(|message| message.content.as_text().contains("Task: Accepted prompt task"))
+    );
+    let events = thread_handle.recent_events();
+    assert_exact_terminal_setup_failure(&events, "injected prompt bundle failure");
+    let _submission = thread_handle
+        .begin_turn()
+        .expect("prompt construction failure must close the in-flight turn");
+    thread_handle.finish_turn();
+
+    let persisted_events = persisted_thread_events(&workspace, "thread-prompt-bundle-failure");
+    assert_exact_terminal_setup_failure(&persisted_events, "injected prompt bundle failure");
 }
 
 #[tokio::test]
