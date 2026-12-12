@@ -11,7 +11,7 @@ use diapason_ui::tui::app::{
 use tokio::sync::Notify;
 
 use crate::agent::runloop::unified::overlay_prompt::{OverlayWaitOutcome, show_overlay_and_wait};
-use crate::agent::runloop::unified::state::CtrlCState;
+use crate::interrupt::CtrlCState;
 use crate::main_helpers::{RelaunchPreference, queue_runtime_relaunch};
 
 use super::{InstallOutcome, StartupUpdateNotice, UpdateExecutionStrategy, UpdateProgress, Updater};

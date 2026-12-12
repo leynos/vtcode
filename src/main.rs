@@ -37,9 +37,11 @@ use diapason_core::cli::args::Cli;
 use diapason_core::config::api_keys::load_dotenv;
 
 mod agent;
+mod browser;
 mod cli; // local CLI handlers in src/cli // agent runloops (single-agent only)
 mod codex_app_server;
 mod diagnostics;
+mod interrupt;
 mod main_helpers;
 mod process_hardening;
 mod session;
