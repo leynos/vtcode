@@ -40,3 +40,11 @@ Use `--cancel` for a separate cancellation and recovery trial. The client sends
 a cancellation notification 25 ms after submitting the first prompt and before
 reading output. It requires a cancelled result and a successful follow-up turn.
 An already completed first turn invalidates the trial.
+
+## One-shot telemetry check
+
+With VidaiMock on PATH, run
+`python3 -B scripts/acp-replay/verify_telemetry.py target/debug/diapason`
+from the repository root. The script starts a loopback collector, checks
+workspace and command vetoes, then inspects trusted export for prompt, path
+and credential canaries. It does not measure ACP throughput.
