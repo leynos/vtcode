@@ -11,6 +11,7 @@ import json
 import os
 import re
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +50,27 @@ FORBIDDEN_IMPORT = re.compile(
 )
 
 
+def _active_children(node: dict) -> Iterator[str]:
+    """Include normal and build dependencies, including unclassified edges."""
+    for edge in node["deps"]:
+        kinds = edge["dep_kinds"]
+        if not kinds or any(kind["kind"] != "dev" for kind in kinds):
+            yield edge["pkg"]
+
+
+def _reachable_packages(root: str, nodes: dict) -> Iterator[str]:
+    """Visit each reachable package once, even when the graph has cycles."""
+    seen = set()
+    pending = [root]
+    while pending:
+        package_id = pending.pop()
+        if package_id in seen:
+            continue
+        seen.add(package_id)
+        yield package_id
+        pending.extend(_active_children(nodes[package_id]))
+
+
 def graph_errors(metadata: dict) -> list[str]:
     """Walk active normal/build edges from the application package ID."""
     packages = {package["id"]: package for package in metadata["packages"]}
@@ -60,27 +82,14 @@ def graph_errors(metadata: dict) -> list[str]:
         return [f"expected one {APPLICATION} package, found {len(roots)}"]
     root = roots[0]
     errors = []
-    seen = set()
-    pending = [root]
-    while pending:
-        package_id = pending.pop()
-        if package_id in seen:
-            continue
-        seen.add(package_id)
-        package = packages[package_id]
-        if package_id != root and package["name"] in FORBIDDEN:
-            errors.append(f"{APPLICATION} reaches forbidden package {package['name']}")
-        for edge in nodes[package_id]["deps"]:
-            if edge["dep_kinds"] and all(
-                kind["kind"] == "dev" for kind in edge["dep_kinds"]
-            ):
-                continue
-            child = edge["pkg"]
-            if package_id == root and packages[child]["name"] not in ALLOWED_DIRECT:
-                errors.append(
-                    f"{APPLICATION} has unapproved direct dependency {packages[child]['name']}"
-                )
-            pending.append(child)
+    for child in _active_children(nodes[root]):
+        name = packages[child]["name"]
+        if name not in ALLOWED_DIRECT:
+            errors.append(f"{APPLICATION} has unapproved direct dependency {name}")
+    for package_id in _reachable_packages(root, nodes):
+        name = packages[package_id]["name"]
+        if package_id != root and name in FORBIDDEN:
+            errors.append(f"{APPLICATION} reaches forbidden package {name}")
     return sorted(set(errors))
 
 
