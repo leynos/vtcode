@@ -232,6 +232,9 @@ inconclusive allocator results.
 - [x] (2026-12-12 09:49Z) M1 resolved pinned candidate sets without activating
       units.
   Locked Clippy and all 123 policy tests passed, including seven new cases.
+- [x] (2026-12-12 09:59Z) M1 added offline unit fixture replay. All 135 policy
+      tests
+  passed. Activation and auditing unused builtins remain open.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
