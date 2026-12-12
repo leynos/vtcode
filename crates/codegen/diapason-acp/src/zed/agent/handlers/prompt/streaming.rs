@@ -20,6 +20,9 @@ enum StreamAttemptOutcome {
         error: LLMError,
         observed_at: SystemTime,
     },
+    /// The provider stream ended before a completion event and retries could
+    /// not recover it, without any assistant content ever reaching the client.
+    EmptyResponse,
     Cancelled,
 }
 
@@ -98,11 +101,7 @@ enum StreamingTurnOutcome {
     Finished(ProviderTurnOutcome),
 }
 
-/// Drive a streaming provider turn, including tool rounds and retries.
-///
-/// The attempt counter resets after a tool round because a fresh provider call
-/// follows tool output. Output is only stored back on the turn when the turn
-/// ends, so a retried attempt cannot leak a partial answer into history.
+/// Runs streaming provider attempts and tool rounds until the turn finishes.
 pub(super) async fn run_streaming_provider_turn(
     turn: &mut PromptExecution,
     retry_observed_at: &RetryObservationClock<'_>,
@@ -148,7 +147,7 @@ pub(super) async fn run_streaming_provider_turn(
     }
 }
 
-/// Store streamed output on the turn when the turn ends with a stop reason.
+/// Stores streaming output back into the turn when a stop reason ends it.
 fn preserve_streaming_output(
     turn: &mut PromptExecution,
     output: ProviderOutput,
@@ -160,10 +159,7 @@ fn preserve_streaming_output(
     outcome
 }
 
-/// Turn one collected stream attempt into the next loop step.
-///
-/// A completed attempt either starts a tool round, finishes the turn, or asks
-/// for a retry after publishing the provider's rate-limit notice.
+/// Dispatches one completed, retryable, failed or cancelled stream attempt.
 async fn handle_streaming_attempt(request: StreamHandleRequest<'_>) -> Result<StreamingTurnOutcome, SdkError> {
     let StreamHandleRequest {
         turn,
@@ -209,13 +205,18 @@ async fn handle_streaming_attempt(request: StreamHandleRequest<'_>) -> Result<St
                     provider_class: turn.provider_runtime.provider_class(),
                 })
                 .await;
-            let response = finish_failed_output(
-                turn,
-                std::mem::replace(output, ProviderOutput::empty()),
-                SafeProviderProjection::from_llm_error(&error),
-            )
-            .await?;
+            let response =
+                finish_failed_or_cancelled_output(turn, output, SafeProviderProjection::from_llm_error(&error)).await?;
             Ok(StreamingTurnOutcome::Finished(response))
+        }
+        StreamAttemptOutcome::EmptyResponse => {
+            // Cancellation can arrive after the retry budget is spent. ACP
+            // requires `Cancelled` for a cancelled turn, so it outranks the
+            // empty-response failure.
+            if turn.session.cancellation.is_cancelled() {
+                return Ok(StreamingTurnOutcome::Finished(ProviderTurnOutcome::StopReason(acp::StopReason::Cancelled)));
+            }
+            Err(empty_response_error())
         }
         StreamAttemptOutcome::Cancelled => {
             Ok(StreamingTurnOutcome::Finished(ProviderTurnOutcome::StopReason(acp::StopReason::Cancelled)))
@@ -223,10 +224,7 @@ async fn handle_streaming_attempt(request: StreamHandleRequest<'_>) -> Result<St
     }
 }
 
-/// Wait out the scheduled retry delay, honouring cancellation.
-///
-/// A cancelled backoff finishes the turn as cancelled; a failed backoff ends
-/// it with the partial output recorded so far.
+/// Waits a cancellable retry delay and reports the resulting step.
 async fn retry_stream_attempt(
     turn: &mut PromptExecution,
     output: &mut ProviderOutput,
@@ -248,14 +246,13 @@ async fn retry_stream_attempt(
             Ok(StreamingTurnOutcome::Finished(ProviderTurnOutcome::StopReason(acp::StopReason::Cancelled)))
         }
         Err(ProviderCallError::Failed(error)) => {
-            let response =
-                finish_failed_output(turn, std::mem::replace(output, ProviderOutput::empty()), error).await?;
+            let response = finish_failed_or_cancelled_output(turn, output, error).await?;
             Ok(StreamingTurnOutcome::Finished(response))
         }
     }
 }
 
-/// Build a streaming request from the turn's current state.
+/// Builds the streaming provider request from the current tool state.
 fn streaming_request(turn: &PromptExecution) -> LLMRequest {
     LLMRequest {
         messages: Arc::new(turn.tool_state.messages.clone()),
@@ -379,7 +376,7 @@ async fn collect_streaming_attempt(request: StreamAttemptRequest<'_>) -> Result<
     Ok(outcome)
 }
 
-/// Execute tool calls from a completed stream response, or finish the turn.
+/// Finishes a completed stream, executing tool calls when the provider asks.
 async fn process_stream_response(
     turn: &mut PromptExecution,
     output: &mut ProviderOutput,
@@ -407,7 +404,18 @@ async fn process_stream_response(
                 return Ok(StreamResponseOutcome::StopReason(acp::StopReason::Cancelled));
             }
             ToolRoundOutcome::LimitReached(message) => {
+                // Streaming has no final-chunk emission step, so send the
+                // synthesized limit notice here rather than ending silently.
+                drop(
+                    turn.agent
+                        .send_update(
+                            &turn.args.session_id,
+                            acp::SessionUpdate::AgentMessageChunk(text_chunk(message.clone())),
+                        )
+                        .await,
+                );
                 output.assistant_message = message;
+                output.assistant_emitted = true;
                 return Ok(StreamResponseOutcome::StopReason(acp::StopReason::EndTurn));
             }
             ToolRoundOutcome::Continue => {}
@@ -420,7 +428,7 @@ async fn process_stream_response(
     Ok(StreamResponseOutcome::StopReason(ZedAgent::stop_reason_from_finish(response.finish_reason)))
 }
 
-/// Refresh messages and tools after a streamed tool round, compacting if needed.
+/// Refreshes resolved tool state, compacting the session when configured.
 async fn refresh_stream_tool_state(turn: &mut PromptExecution) -> Result<(), SdkError> {
     refresh_resolved_tool_state(turn)?;
     if turn

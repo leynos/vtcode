@@ -7,6 +7,7 @@ pub(in crate::zed::agent::handlers) struct ProviderOutput {
     pub(super) assistant_message: String,
     pub(super) assistant_reasoning: String,
     pub(super) emitted_output: bool,
+    pub(super) assistant_emitted: bool,
 }
 
 impl ProviderOutput {
@@ -16,6 +17,7 @@ impl ProviderOutput {
             assistant_message: String::new(),
             assistant_reasoning: String::new(),
             emitted_output: false,
+            assistant_emitted: false,
         }
     }
 
@@ -28,6 +30,7 @@ impl ProviderOutput {
             assistant_message,
             assistant_reasoning,
             emitted_output,
+            assistant_emitted: turn.assistant_emitted,
         }
     }
 
@@ -42,5 +45,14 @@ impl ProviderOutput {
     pub(super) fn store_in(self, turn: &mut PromptExecution) {
         turn.assistant_message = self.assistant_message;
         turn.assistant_reasoning = self.assistant_reasoning;
+        turn.assistant_emitted |= self.assistant_emitted;
+    }
+    /// Exposes a buffered draft once during cancellation.
+    pub(super) fn take_unemitted_assistant_text(&mut self) -> Option<String> {
+        if self.assistant_emitted || self.assistant_message.is_empty() {
+            return None;
+        }
+        self.assistant_emitted = true;
+        Some(self.assistant_message.clone())
     }
 }

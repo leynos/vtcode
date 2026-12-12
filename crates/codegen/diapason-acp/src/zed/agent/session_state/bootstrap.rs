@@ -182,6 +182,8 @@ impl ZedAgent {
             })),
             cancellation: SessionCancellation::default(),
             activity: SessionActivity::default(),
+            prompt_gate: Arc::new(tokio::sync::Mutex::new(())),
+            prompt_gate_waiters: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
     }
 

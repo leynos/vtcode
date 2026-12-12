@@ -152,7 +152,10 @@ pub(in crate::zed::agent::handlers) async fn execute_tool_round(
                     "Tool execution failed"
                 );
                 persist_session_checkpoint(agent, session, "interrupted_tool_results").await;
-                return Err(error);
+                if session.cancellation.is_cancelled() {
+                    return Ok(ToolRoundOutcome::Cancelled);
+                }
+                return Err(tool_execution_failed_error());
             }
         };
 

@@ -1,10 +1,8 @@
 //! Collects provider stream events and records their user-visible outcomes.
 use super::*;
 
-/// Collect events from one stream attempt until it finishes or fails.
-///
-/// Cancellation and deadline expiry are classified here; an event error is
-/// passed to the retry policy so a transient failure can be retried.
+/// Collects provider stream events until the stream finishes, fails or is
+/// cancelled.
 pub(super) async fn collect_stream_events(
     stream: &mut LLMStream,
     request: StreamCollectionRequest<'_>,
@@ -37,7 +35,15 @@ pub(super) async fn collect_stream_events(
                     message: "provider stream ended before a completion event".to_string(),
                     metadata: None,
                 };
-                return classify_stream_poll_failure(&mut request, error).await;
+                let outcome = classify_stream_poll_failure(&mut request, error).await;
+                if is_empty_failed_stream(request.output, &outcome) {
+                    warn!(
+                        attempt_index = request.attempt_index,
+                        "ACP provider stream ended without content after exhausting retries"
+                    );
+                    return StreamAttemptOutcome::EmptyResponse;
+                }
+                return outcome;
             }
             StreamPollOutcome::Item(Some(Err(error))) => {
                 return classify_stream_poll_failure(&mut request, error).await;
@@ -51,13 +57,21 @@ pub(super) async fn collect_stream_events(
     }
 }
 
+/// A failed stream attempt that never showed the client any assistant text or
+/// reasoning. Truncated streams are retryable; once retries are exhausted,
+/// this shape must become `empty_response` rather than a generic failure
+/// notice. Visible output keeps the normal failure reporting path.
+fn is_empty_failed_stream(output: &ProviderOutput, outcome: &StreamAttemptOutcome) -> bool {
+    !output.assistant_emitted && !output.emitted_output && matches!(outcome, StreamAttemptOutcome::Failed { .. })
+}
+
 enum StreamPollOutcome {
     Cancelled,
     Deadline(StreamTimeoutPhase),
     Item(Option<Result<LLMStreamEvent, LLMError>>),
 }
 
-/// Poll the stream until an event, cancellation, or deadline wins.
+/// Races the next stream event against cancellation and the phase deadline.
 async fn poll_next_stream_event(stream: &mut LLMStream, request: &StreamCollectionRequest<'_>) -> StreamPollOutcome {
     let next_deadline = request.deadlines.next();
     tokio::select! {
@@ -67,7 +81,7 @@ async fn poll_next_stream_event(stream: &mut LLMStream, request: &StreamCollecti
     }
 }
 
-/// Record the failed attempt and classify it for retry or terminal failure.
+/// Completes tool previews and classifies a stream poll failure.
 async fn classify_stream_poll_failure(
     request: &mut StreamCollectionRequest<'_>,
     error: LLMError,
@@ -89,7 +103,8 @@ async fn classify_stream_poll_failure(
     .await
 }
 
-/// Apply one stream event, returning an outcome when the attempt finishes.
+/// Applies one stream event, returning a terminal attempt outcome when it
+/// completes or cancels the attempt.
 async fn process_stream_event(
     event: LLMStreamEvent,
     request: &mut StreamCollectionRequest<'_>,
@@ -151,7 +166,7 @@ async fn process_stream_event(
     }
 }
 
-/// Record completion, publish usage, and emit any missing final output.
+/// Records a completed stream and exposes any content the deltas missed.
 async fn complete_stream_response(
     request: &mut StreamCollectionRequest<'_>,
     response: LLMResponse,
@@ -179,7 +194,7 @@ async fn complete_stream_response(
     StreamAttemptOutcome::Completed(Box::new(response))
 }
 
-/// Observe final content and reasoning as output for telemetry.
+/// Records completion content when no streamed delta observed output.
 fn observe_response_output(request: &mut StreamCollectionRequest<'_>, response: &LLMResponse) {
     if let Some(content) = response.content.as_deref() {
         request
@@ -193,10 +208,8 @@ fn observe_response_output(request: &mut StreamCollectionRequest<'_>, response: 
     }
 }
 
-/// Decide whether a failed stream attempt may be retried.
-///
-/// Visible partial output makes the failure terminal regardless of the retry
-/// policy, because the user has already seen text that a retry would replace.
+/// Decides whether a stream failure is retryable, terminal, or already has
+/// visible output.
 pub(super) async fn classify_stream_failure(request: StreamFailureRequest<'_>) -> StreamAttemptOutcome {
     let StreamFailureRequest {
         turn,
@@ -243,7 +256,7 @@ pub(super) async fn classify_stream_failure(request: StreamFailureRequest<'_>) -
     }
 }
 
-/// Append a streamed text or reasoning delta and forward it to the client.
+/// Sends a streamed delta to the client and records it in the turn output.
 async fn append_stream_delta(request: StreamDeltaRequest<'_>) {
     let StreamDeltaRequest {
         turn,
@@ -265,12 +278,13 @@ async fn append_stream_delta(request: StreamDeltaRequest<'_>) {
         acp::SessionUpdate::AgentThoughtChunk(text_chunk(delta))
     } else {
         output.assistant_message.push_str(&delta);
+        output.assistant_emitted = true;
         acp::SessionUpdate::AgentMessageChunk(text_chunk(delta))
     };
     drop(turn.agent.send_update(&turn.args.session_id, update).await);
 }
 
-/// Emit content or reasoning the stream did not deliver as deltas.
+/// Sends completion content or reasoning the stream never delivered as deltas.
 async fn emit_response_fallback(turn: &PromptExecution, output: &mut ProviderOutput, response: &LLMResponse) {
     if output.assistant_message.is_empty()
         && let Some(content) = response.content.as_deref().filter(|content| !content.is_empty())
@@ -284,6 +298,7 @@ async fn emit_response_fallback(turn: &PromptExecution, output: &mut ProviderOut
                 .await,
         );
         output.assistant_message.push_str(content);
+        output.assistant_emitted = true;
     }
     if output.assistant_reasoning.is_empty()
         && let Some(reasoning) = response.reasoning.as_deref().filter(|reasoning| !reasoning.is_empty())

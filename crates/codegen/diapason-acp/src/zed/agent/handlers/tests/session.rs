@@ -1,5 +1,6 @@
-//! Checks ACP session capabilities, turn exclusion, recovery, and lifecycle-hook effects.
+//! Checks ACP session capabilities, turn serialization, recovery, and lifecycle-hook effects.
 use super::*;
+use crate::zed::agent::test_support::wait_for_gate_waiters;
 use agent_client_protocol::schema::v1::{CloseSessionRequest, InitializeRequest, NewSessionRequest};
 use std::time::Duration;
 
@@ -187,7 +188,7 @@ fn failed_turn_releases_session_and_preserves_gathered_context() {
 }
 
 #[test]
-fn concurrent_prompt_is_rejected_without_mutating_history() {
+fn turn_guard_still_rejects_an_overlapping_turn() {
     let thread = ThreadManager::new().start_thread_with_identifier("acp-serial", ThreadBootstrap::new(None));
     let _guard = TurnGuard::begin(thread.clone()).expect("first turn should begin");
 

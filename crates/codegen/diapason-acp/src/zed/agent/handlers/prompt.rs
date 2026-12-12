@@ -5,15 +5,21 @@ use super::*;
 use checkpoint::require_session_checkpoint;
 
 mod buffered;
-
+mod cancelled;
 mod checkpoint;
-
+mod entry;
+mod finish;
+#[cfg(test)]
+mod flush_tests;
+#[cfg(test)]
+mod gate_clock_tests;
 mod input;
 
 mod lifecycle;
-
+mod outcome;
 mod output;
-
+#[cfg(test)]
+mod prompt_outcome_tests;
 mod provider_context;
 
 mod rate_limit_sink;
@@ -25,61 +31,29 @@ mod tool_round;
 mod tool_state;
 
 pub(super) use buffered::response_reasoning_update;
+#[cfg(test)]
+pub(crate) use cancelled::commit_cancelled_draft_for_test;
+pub(super) use cancelled::{finish_cancelled_output, finish_failed_or_cancelled_output};
 pub(super) use checkpoint::{persist_session_checkpoint, persist_terminal_tool_results};
+#[cfg(test)]
+pub(super) use entry::run_prompt_with_metric_sink;
+pub(super) use entry::{gate_wait_ms, run_prompt, run_prompt_with_retry_observer};
+pub(super) use finish::{finish_failed_output, finish_failed_provider_turn};
+pub(super) use outcome::prompt_outcome;
+pub(super) use output::ProviderOutput;
+pub(super) use rate_limit_sink::RateLimitNoticeSink;
 pub(super) use tool_round::{
     SystemToolRoundTimer, ToolRoundOutcome, ToolRoundRequest, ToolRoundTimer, execute_tool_round,
     validate_tool_call_ids,
 };
-
-pub(super) use output::ProviderOutput;
-pub(super) use rate_limit_sink::RateLimitNoticeSink;
 pub(super) use tool_state::PromptToolState;
-
-/// Emit the partial answer and return an incomplete-turn response.
-pub(super) async fn finish_failed_provider_turn(
-    turn: &PromptExecution,
-    error: SafeProviderProjection,
-) -> Result<PromptResponse, SdkError> {
-    let IncompleteProviderTurn { message, visible_update, response } =
-        IncompleteProviderTurn::from_failure(&turn.assistant_message, &turn.assistant_reasoning, error);
-    drop(
-        turn.agent
-            .send_update(&turn.args.session_id, acp::SessionUpdate::AgentMessageChunk(text_chunk(visible_update)))
-            .await,
-    );
-    push_session_message(&turn.agent, &turn.session, &turn.args.session_id, message)?;
-    persist_session_checkpoint(&turn.agent, &turn.session, "incomplete_provider_turn").await;
-    warn!(
-        error_category = error.category(),
-        error_status = ?error.status(),
-        partial_text_bytes = turn.assistant_message.len(),
-        partial_reasoning_bytes = turn.assistant_reasoning.len(),
-        "ACP provider failed to complete the turn"
-    );
-    Ok(response)
-}
-
-/// Store partial provider output on the turn, then finish it as failed.
-pub(super) async fn finish_failed_output(
-    turn: &mut PromptExecution,
-    output: ProviderOutput,
-    error: SafeProviderProjection,
-) -> Result<ProviderTurnOutcome, SdkError> {
-    output.store_in(turn);
-    finish_failed_provider_turn(turn, error)
-        .await
-        .map(ProviderTurnOutcome::Response)
-}
 
 pub(super) struct TurnGuard {
     thread: ThreadRuntimeHandle,
 }
 
 impl TurnGuard {
-    /// Claims the thread's turn slot for this prompt.
-    ///
-    /// A concurrent prompt is rejected with `turn_in_progress` instead of
-    /// interleaving tool results with the turn that already owns the thread.
+    /// Starts the turn guard that rejects a concurrent turn on the thread.
     pub(super) fn begin(thread: ThreadRuntimeHandle) -> Result<Self, SdkError> {
         let _submission_id = thread.begin_turn().map_err(|error| {
             warn!(thread_id = %thread.thread_id(), prompt_outcome = "turn_in_progress_rejected", "Rejected concurrent ACP prompt");
@@ -138,6 +112,11 @@ pub(super) struct PromptExecution {
     tool_state: PromptToolState,
     assistant_message: String,
     assistant_reasoning: String,
+    /// Whether at least one assistant `AgentMessageChunk` reached the client
+    /// during this turn. Thought chunks and tool updates do not count: a turn
+    /// that ends without visible assistant content is a failure, not a silent
+    /// `EndTurn`.
+    assistant_emitted: bool,
     stop_hook_active: bool,
     stop_hook_checked: bool,
 }
@@ -169,6 +148,7 @@ async fn initialize_prompt_execution(input: PromptInput) -> Result<PromptExecuti
         tool_state,
         assistant_message: String::with_capacity(4096),
         assistant_reasoning: String::with_capacity(2048),
+        assistant_emitted: false,
         stop_hook_active: false,
         stop_hook_checked: false,
     })
@@ -186,66 +166,87 @@ pub(super) struct PromptProviderContext {
     supports_tools: bool,
 }
 
-/// Prepare input, accept the user prompt, and run the provider turn.
-pub(super) async fn run_prompt(agent: Arc<ZedAgent>, args: PromptRequest) -> Result<PromptResponse, SdkError> {
-    run_prompt_with_retry_observer(agent, args, SystemTime::now, ProviderMetricSink::production()).await
-}
-
-#[cfg(test)]
-pub(super) async fn run_prompt_with_metric_sink(
-    agent: Arc<ZedAgent>,
-    args: PromptRequest,
-    metric_sink: ProviderMetricSink,
-) -> Result<PromptResponse, SdkError> {
-    run_prompt_with_retry_observer(agent, args, SystemTime::now, metric_sink).await
-}
-
-pub(super) async fn run_prompt_with_retry_observer(
-    agent: Arc<ZedAgent>,
-    args: PromptRequest,
-    retry_observed_at: impl Fn() -> SystemTime + Send + Sync,
-    metric_sink: ProviderMetricSink,
-) -> Result<PromptResponse, SdkError> {
-    let input = match input::prepare_prompt_input(agent, args).await? {
-        PromptInputOutcome::Response(response) => return Ok(response),
-        PromptInputOutcome::Ready(input) => input,
-    };
-    if !input::accept_user_prompt(&input).await? {
-        return Ok(PromptResponse::new(acp::StopReason::Refusal));
-    }
-    let mut execution = initialize_prompt_execution(input).await?;
-    execution.metric_sink = metric_sink;
-    execution.run(&retry_observed_at).await
-}
-
 impl PromptExecution {
-    /// Run the streaming or buffered provider turn and finish it.
-    async fn run(
+    /// Executes the provider turn and records its bounded outcome.
+    ///
+    /// This is the only path that labels an outcome with the provider mode;
+    /// prompts that finish during admission are counted by the caller under
+    /// the fixed pre-initialization mode.
+    async fn run(self, retry_observed_at: &provider::RetryObservationClock<'_>) -> Result<PromptResponse, SdkError> {
+        let metric_sink = self.metric_sink.clone();
+        let mode = if self.allow_streaming {
+            ProviderMode::Stream
+        } else {
+            ProviderMode::Buffered
+        };
+        let result = self.run_turn(retry_observed_at).await;
+        metric_sink
+            .record_prompt(PromptMetricObservation::Outcome { mode, outcome: prompt_outcome(&result) })
+            .await;
+        result
+    }
+
+    /// Drives one provider turn and finalizes its outcome.
+    ///
+    /// Cancellation is re-checked after the last await so a cancel that lands
+    /// during finalization still answers `Cancelled`.
+    async fn run_turn(
         mut self,
         retry_observed_at: &provider::RetryObservationClock<'_>,
     ) -> Result<PromptResponse, SdkError> {
+        let cancellation = self.session.cancellation.clone();
         let outcome = if self.allow_streaming {
             streaming::run_streaming_provider_turn(&mut self, retry_observed_at).await
         } else {
             buffered::run_buffered_provider_turn(&mut self, retry_observed_at).await
         };
-        // Emit the process-wide Responses counters once per turn, including a
-        // failed attempt, so an operator can read them from the tracing log.
+        // Include failed attempts in the process-wide Responses counters.
         self.agent.recovery_metrics().emit_responses_stream_metrics();
         let outcome = outcome?;
-        match outcome {
+        let result = match outcome {
             ProviderTurnOutcome::StopReason(stop_reason) => self.finish(stop_reason).await,
             ProviderTurnOutcome::Response(response) => Ok(response),
+        };
+        // Finalizing a turn awaits checkpoint persistence. A `session/cancel`
+        // that arrives during that window must still win: ACP requires the
+        // prompt to answer `Cancelled` once cancellation has been observed, so
+        // re-check after the last await rather than returning a stale
+        // pre-cancel result to the client and the gate. This covers outcomes
+        // that never reached the cancelled path, including a failure whose
+        // notice and history were already committed.
+        if cancellation.is_cancelled() {
+            return Ok(PromptResponse::new(acp::StopReason::Cancelled));
         }
+        result
     }
 }
 
-/// Build an internal error naming the session operation that failed.
+/// Builds the sanitized internal error for a session-state access failure.
 pub(super) fn session_access_error(session_id: &acp::SessionId, operation: &str, error: impl Display) -> SdkError {
     SdkError::internal_error().data(format!("Failed to {operation} for ACP session {session_id}: {error}"))
 }
 
-/// Append a message to the session, mapping failures to a session error.
+/// A non-cancelled turn completed without ever sending the client assistant
+/// content. Returning `EndTurn` here would acknowledge a prompt with no
+/// response, so surface an explicit, sanitized failure instead.
+pub(super) fn empty_response_error() -> SdkError {
+    SdkError::internal_error().data(json!({
+        "reason": "empty_response",
+        "message": "The provider completed the turn without emitting assistant content.",
+    }))
+}
+
+/// Tool execution failed before producing results. The underlying error stays
+/// in logs; the client receives a stable, sanitized provider-failure shape.
+pub(super) fn tool_execution_failed_error() -> SdkError {
+    SdkError::internal_error().data(json!({
+        "reason": "tool_execution_failed",
+        "message": "Tool execution failed before producing results.",
+    }))
+}
+
+/// Appends a message to durable session history, mapping storage errors to a
+/// sanitized session-access failure.
 pub(super) fn push_session_message(
     agent: &ZedAgent,
     session: &SessionHandle,
@@ -263,7 +264,8 @@ pub(super) fn should_allow_streaming(supports_streaming: bool, _tools_allowed: b
     supports_streaming && !has_stop_hooks
 }
 
-/// Report whether the final chunk is emitted from the buffered path.
+/// Buffered turns emit the completed draft as one final chunk; streaming turns
+/// already sent it.
 pub(super) fn should_emit_buffered_final_chunk(allow_streaming: bool) -> bool {
     !allow_streaming
 }

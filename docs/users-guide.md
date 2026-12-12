@@ -2,7 +2,7 @@
 
 - [Getting started](./user-guide/getting-started.md)
 - [Configuration](./config/config.md)
-- [Zed ACP setup and sessions](./guides/zed-acp.md)
+- [Zed ACP setup, sessions, steering and cancellation](./guides/zed-acp.md)
 - [Patch safety: file versions and no-op guards](./guides/patch-safety.md)
 - [OpenAI Responses through ACP](./user-guide/acp-responses.md)
 - [Permissions](./guides/permissions.md)
