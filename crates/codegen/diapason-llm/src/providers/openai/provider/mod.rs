@@ -212,7 +212,13 @@ impl OpenAIProvider {
     /// Build a rate-limit error that retains mapped quota headers.
     fn rate_limit_error(&self, failure: ProviderFailure<'_>) -> provider::LLMError {
         let rate_limit_headers = self.rate_limit_headers();
-        parse_api_error(ProviderHttpError::new(failure, self.error_provider_name(), &rate_limit_headers))
+        let mut error =
+            parse_api_error(ProviderHttpError::new(failure, self.error_provider_name(), &rate_limit_headers));
+        // Retain the classifier and retry headers without exporting the provider body.
+        if let provider::LLMError::RateLimit { metadata: Some(metadata) } = &mut error {
+            metadata.message = None;
+        }
+        error
     }
 
     fn requires_streaming_responses(model: &str) -> bool {

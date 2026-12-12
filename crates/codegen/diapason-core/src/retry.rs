@@ -45,11 +45,15 @@ impl LlmRetryAttempt {
         Self::new(attempt_index, SystemTime::now())
     }
 
-    const fn index(self) -> AttemptIndex {
+    /// Return the zero-based attempt ordinal for this observation.
+    #[must_use]
+    pub const fn index(self) -> AttemptIndex {
         AttemptIndex::new(self.attempt_index)
     }
 
-    const fn observed_at(self) -> SystemTime {
+    /// Return the injected time at which this failure was observed.
+    #[must_use]
+    pub const fn observed_at(self) -> SystemTime {
         self.observed_at
     }
 }
@@ -73,8 +77,11 @@ pub trait RetryPolicyCoreExt {
     /// Retry eligibility is a property of the error category (and the remaining
     /// attempt budget); only the delay depends on the instant a failure was
     /// observed. This predicate mirrors [`Self::decision_for_anyhow`]'s typed
-    /// downcast chain but never extracts a provider `Retry-After` value.
-    fn is_retryable_anyhow(&self, error: &anyhow::Error, attempt_index: u32, tool_name: Option<&str>) -> bool;
+    /// downcast chain but never extracts a provider `Retry-After` value in the
+    /// built-in policy. Existing implementers inherit their own decision logic.
+    fn is_retryable_anyhow(&self, error: &anyhow::Error, attempt_index: u32, tool_name: Option<&str>) -> bool {
+        self.decision_for_anyhow(error, attempt_index, tool_name).retryable
+    }
 
     /// Classify an LLM error without reading the wall clock.
     ///
@@ -87,8 +94,8 @@ pub trait RetryPolicyCoreExt {
 
     /// Classify an LLM error against the time at which it was observed.
     ///
-    /// Existing implementers inherit a compatibility fallback that delegates
-    /// to [`Self::decision_for_llm_error`] and ignores `observed_at`.
+    /// Existing implementers inherit a compatibility fallback that retains
+    /// their retry decision and applies provider wait metadata at `observed_at`.
     /// [`RetryPolicy`] overrides this method to honour the supplied time.
     fn decision_for_llm_error_at(
         &self,
@@ -96,22 +103,55 @@ pub trait RetryPolicyCoreExt {
         attempt_index: u32,
         observed_at: SystemTime,
     ) -> RetryDecision {
-        let _ = observed_at;
-        self.decision_for_llm_error(error, attempt_index)
+        let mut decision = self.decision_for_llm_error(error, attempt_index);
+        if let Some(retry_after) =
+            llm_metadata(error).and_then(|metadata| retry_after_from_llm_metadata_at(metadata, observed_at))
+        {
+            decision.retry_after = Some(decision.retry_after.map_or(retry_after, |floor| floor.max(retry_after)));
+            if decision.retryable {
+                decision.delay = Some(decision.delay.unwrap_or(Duration::ZERO).max(retry_after));
+            }
+        }
+        decision
     }
 
     /// Classify an LLM error while retaining a provider retry floor across
     /// attempts in the current logical segment.
     ///
-    /// Implementers must honour the observation carried by
-    /// [`LlmRetryAttempt`]: an absolute `Retry-After` date is meaningless
-    /// without the instant the failure was observed.
+    /// Existing implementers inherit a floor-preserving fallback built from
+    /// their time-aware decision. The built-in policy overrides it to apply
+    /// its exact backoff curve and schedulability check.
     fn decision_for_llm_error_with_backoff_at(
         &self,
         error: &LLMError,
         attempt: LlmRetryAttempt,
         backoff: &mut RetryBackoff,
-    ) -> RetryDecision;
+    ) -> RetryDecision {
+        let mut decision = self.decision_for_llm_error_at(error, attempt.index().get(), attempt.observed_at());
+        // The shared policy owns RetryBackoff's state transition. Its decision
+        // is discarded: this implementer's decision remains authoritative.
+        let retained_floor = llm_metadata(error)
+            .filter(|metadata| retry_after_is_http_date(metadata))
+            .map_or(decision.retry_after, |metadata| {
+                metadata
+                    .rate_limit
+                    .as_ref()
+                    .and_then(|rate_limit| rate_limit.reset_after_millis)
+                    .map(Duration::from_millis)
+            });
+        let _ = RetryPolicy::DEFAULT.decision_for_category_with_backoff(RetryAttempt::new(
+            decision.category,
+            attempt.index(),
+            retained_floor,
+            backoff,
+        ));
+        if decision.retryable
+            && let Some(floor) = backoff.provider_floor()
+        {
+            decision.delay = Some(decision.delay.unwrap_or(Duration::ZERO).max(floor));
+        }
+        decision
+    }
 
     fn decision_for_tool_error(&self, error: &UnifiedToolError, attempt_index: u32) -> RetryDecision;
 

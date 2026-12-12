@@ -33,13 +33,14 @@ fn assert_rate_limit_metadata(error: &provider::LLMError, request_id: &str) {
     };
     assert_eq!(metadata.status, Some(429));
     assert_eq!(metadata.retry_after.as_deref(), Some("15"));
-    assert_eq!(metadata.message.as_deref(), Some("customer-record=confidential-123"));
+    assert_eq!(metadata.message, None);
     let rate_limit = metadata.rate_limit.as_ref().expect("quota metadata should be mapped");
     assert_eq!(rate_limit.requests_limit_per_minute, Some(60));
     assert_eq!(rate_limit.requests_remaining_per_minute, Some(2));
 
     let serialized = serde_json::to_value(metadata).expect("metadata should serialize");
     assert_eq!(serialized.get("request_id").and_then(Value::as_str), Some(request_id));
+    assert!(!serialized.to_string().contains("customer-record=confidential-123"));
     assert!(!serialized.to_string().contains("x-ratelimit-limit-requests"));
 }
 

@@ -1,7 +1,8 @@
 # Config Field Reference
 
-Generated from `diapason-config` schema (`DiapasonConfig`) for complete field
-coverage.
+Generated from the `diapason-config` schema (`DiapasonConfig`). See the
+[regeneration notes](../development/DEVELOPMENT_SETUP.md) for fields omitted
+from this snapshot.
 
 Regenerate:
 

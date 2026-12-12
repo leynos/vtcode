@@ -16,6 +16,23 @@ sys.path.insert(0, str(SCRIPTS))
 import generate_config_field_reference as generator  # noqa: E402 -- Import after adding scripts to sys.path.
 
 
+def test_required_header_depends_on_every_parent() -> None:
+    """A required child of an optional header mapping is still optional."""
+    mapping = {
+        "type": "object",
+        "properties": {"reset_after_seconds": {"type": "string"}},
+        "required": ["reset_after_seconds"],
+    }
+    schema = {
+        "type": "object",
+        "properties": {"rate_limit_headers": mapping, "mandatory": mapping},
+        "required": ["mandatory"],
+    }
+    required = {entry.path: entry.required for entry in generator.collect_fields(schema)}
+    assert not required["rate_limit_headers.reset_after_seconds"]
+    assert required["mandatory.reset_after_seconds"]
+
+
 def test_override_requires_every_configured_schema_field() -> None:
     """Check that overrides fail when a configured schema field is missing."""
     entries = [

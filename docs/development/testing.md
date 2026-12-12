@@ -122,8 +122,16 @@ only when the feature is on. The same dev-dependencies enable Tokio's
 `diapason-core` parses absolute `Retry-After` dates with `httpdate`, a normal
 dependency rather than a dev-dependency. The `retry_after_*` cases in
 `crates/codegen/diapason-core/src/retry_after.rs` cover integer, fractional,
-HTTP-date, capped, past-date, and malformed values. `proptest` is a
-dev-dependency of both `diapason-commons` and `diapason-acp`;
+HTTP-date, far-future, past-date and malformed values. Long provider floors are
+preserved, with saturation on overflow.
+
+In `diapason-acp`, `buffered_retry_records_bounded_perf_metrics` and
+`streaming_retry_records_bounded_perf_metrics` exercise the awaited retry
+recorder. The paused-clock test
+`buffered_acp_retries_remember_server_floor_with_injected_time` verifies that a
+retry keeps its server floor without a wall-clock sleep.
+
+`proptest` is a dev-dependency of both `diapason-commons` and `diapason-acp`;
 `provider_floor_curve_is_monotonic_and_never_undercut` in
 `crates/common/diapason-commons/src/retry/tests.rs` and
 `valid_counts_produce_bounded_finite_utilization` in
