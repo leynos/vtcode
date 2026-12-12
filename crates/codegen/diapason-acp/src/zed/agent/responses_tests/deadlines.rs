@@ -174,6 +174,8 @@ async fn custom_responses_enforces_first_token_deadline_without_replay_or_permit
     // phases; the client projection exposes only the bounded category.
     assert!(visible.contains("Provider failure category: Network error."));
     assert!(!visible.contains("time to first token"));
+    assert_eq!(run.provider_failures.len(), 1);
+    assert!(run.provider_failures[0].contains("time to first token"));
     assert!(!visible.contains("too late"));
 }
 
@@ -198,6 +200,8 @@ async fn custom_responses_enforces_idle_deadline_after_partial_output_without_re
     assert!(visible.contains("idle prefix"));
     assert!(visible.contains("Provider failure category: Network error."));
     assert!(!visible.contains("inter-token idle"));
+    assert_eq!(run.provider_failures.len(), 1);
+    assert!(run.provider_failures[0].contains("inter-token idle"));
     assert!(run.messages.iter().any(|message| {
         message.role == ProviderMessageRole::Assistant
             && message.content.as_text().contains("idle prefix")
@@ -227,6 +231,8 @@ async fn custom_responses_total_deadline_is_not_extended_by_paced_output() {
     assert!(visible.contains("one two"));
     assert!(visible.contains("Provider failure category: Network error."));
     assert!(!visible.contains("total generation"));
+    assert_eq!(run.provider_failures.len(), 1);
+    assert!(run.provider_failures[0].contains("total generation"));
     assert!(run.messages.iter().any(|message| {
         message.role == ProviderMessageRole::Assistant
             && message.content.as_text().contains("one two")

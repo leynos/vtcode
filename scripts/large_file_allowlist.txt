@@ -19,6 +19,9 @@ CHANGELOG.md=1_200_000
 # Vendored simdutf C++ port (patched dependency); pinned upstream source.
 patches/simdutf/cpp/simdutf.cpp=3_000_000
 
+# Published generated parser required by the vendored Bash grammar.
+patches/tree-sitter-bash/src/parser.c=9_912_254
+
 # Project branding assets required by README/docs.
 resources/provenance/gif/diapason.gif=2_000_000
 resources/logo/diapason_logo.png=1_200_000

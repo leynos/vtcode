@@ -61,10 +61,10 @@ files are user-controlled context, not a security boundary.
 
 ## Workspace
 
-Rust stable, MSRV 1.88, edition 2024. Cargo workspace; default members are the
-root binary, `diapason-core`, and `diapason-ui`. Put reusable logic in a small
-existing crate or a new crate; keep it out of `diapason-core` unless tightly
-coupled to the runtime.
+Rust stable, MSRV 1.93.0, edition 2024. Cargo workspace; default members are
+the root binary, `diapason-core`, and `diapason-ui`. Put reusable logic in a
+small existing crate or a new crate; keep it out of `diapason-core` unless
+tightly coupled to the runtime.
 
 Crate instructions:
 

@@ -550,7 +550,7 @@ pub(super) async fn generate_with_retry_with_observer_and_metric_sink(
             GenerateOutcome::Cancelled => return Err(ProviderCallError::Cancelled),
             GenerateOutcome::Completed(response) => {
                 observe_buffered_response(&mut telemetry, runtime, &response, attempt_index);
-                telemetry.complete(runtime, &response, attempt_index, true).await;
+                telemetry.complete(runtime, &response, attempt_index).await;
                 drop(permit);
                 return Ok(*response);
             }

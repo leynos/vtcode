@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import itertools
 import json
-from pathlib import Path
 import random
 import re
 import sys
+from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
@@ -391,6 +391,13 @@ def test_render_markdown_escapes_pipes_inside_backtick_safe_code_span() -> None:
     assert rows == expected_rows, "a pipe inside a backtick-safe span must stay escaped"
 
 
+def test_relative_home_preserves_ordinary_defaults() -> None:
+    """Only absolute paths below the supplied home are normalized."""
+    assert json.loads(generator.format_default("inline", home_dir=".")) == "inline"
+    absolute = str(Path.cwd() / ".state")
+    assert json.loads(generator.format_default(absolute, home_dir=".")) == "$HOME/.state"
+
+
 if __name__ == "__main__":
     # Run every test in this module. Calling a hand-picked subset silently
     # skipped the tests added later, so a direct run could report success
@@ -399,10 +406,3 @@ if __name__ == "__main__":
         if name.startswith("test_") and callable(test):
             test()
     print("all tests passed")
-
-
-def test_relative_home_preserves_ordinary_defaults() -> None:
-    """Only absolute paths below the supplied home are normalized."""
-    assert json.loads(generator.format_default("inline", home_dir=".")) == "inline"
-    absolute = str(Path.cwd() / ".state")
-    assert json.loads(generator.format_default(absolute, home_dir=".")) == "$HOME/.state"

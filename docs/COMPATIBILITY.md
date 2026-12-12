@@ -25,37 +25,15 @@ ______________________________________________________________________
 
 ## Minimum Supported Rust Version (MSRV)
 
-**Current MSRV: Rust 1.88**
+The workspace declares Rust 1.93.0 in [Cargo.toml](../Cargo.toml). CI checks
+all workspace targets and features on that toolchain with the committed
+lockfile. To inspect each member's current version, edition and minimum Rust
+version, run the following command at the repository root.
 
-All Diapason crates require Rust 1.88 or later due to dependencies (ratatui
-0.30, darling 0.23, sysinfo 0.37, zip 8.1).
-
-### Crate Version Matrix
-
-| Crate                       | Version  | MSRV | Edition | Published | Notes                                                      |
-| --------------------------- | -------- | ---- | ------- | --------- | ---------------------------------------------------------- |
-| diapason                    | 0.133.21 | 1.88 | 2024    | Yes       | Binary crate                                               |
-| diapason-core               | 0.133.21 | 1.88 | 2024    | Yes       | Main runtime                                               |
-| diapason-config             | 0.133.21 | 1.88 | 2024    | Yes       | Configuration                                              |
-| diapason-commons            | 0.133.21 | 1.88 | 2024    | Yes       | Shared primitives                                          |
-| diapason-indexer            | 0.133.21 | 1.88 | 2024    | Yes       | File indexing + markdown storage                           |
-| diapason-bash-runner        | 0.133.21 | 1.88 | 2024    | Yes       | Shell execution                                            |
-| diapason-exec-events        | 0.133.21 | 1.88 | 2024    | Yes       | Event schemas                                              |
-| diapason-webmcp             | 0.147.4  | 1.93 | 2024    | Yes       | Authenticated browser bridge and bounded workspace adapter |
-| diapason-memory             | 0.133.21 | 1.88 | 2024    | No        | Internal (publish=false)                                   |
-| diapason-eval               | 0.135.4  | 1.88 | 2024    | No        | Internal (publish=false)                                   |
-| diapason-acp                | 0.133.21 | 1.88 | 2024    | Yes       | Agent Communication Protocol                               |
-| diapason-auth               | 0.133.21 | 1.88 | 2024    | Yes       | OAuth/PKCE                                                 |
-| diapason-macros             | 0.133.21 | 1.88 | 2024    | Yes       | Proc macros                                                |
-| diapason-ui                 | 0.133.21 | 1.88 | 2024    | Yes       | TUI framework                                              |
-| diapason-utility-tool-specs | 0.133.21 | 1.88 | 2024    | Yes       | Tool schemas                                               |
-| diapason-safety             | 0.133.21 | 1.88 | 2024    | No        | Internal (publish=false)                                   |
-| diapason-a2a                | 0.133.21 | 1.88 | 2024    | No        | Internal (publish=false)                                   |
-| diapason-mcp                | 0.133.21 | 1.88 | 2024    | No        | Internal (publish=false)                                   |
-| diapason-llm                | 0.133.21 | 1.88 | 2024    | No        | Internal (publish=false)                                   |
-| diapason-skills             | 0.133.21 | 1.88 | 2024    | No        | Internal (publish=false)                                   |
-| diapason-agent-plugins      | 0.133.21 | 1.88 | 2024    | No        | Agent Plugins loader                                       |
-| xtask                       | 0.133.21 | 1.88 | 2024    | No        | Internal build tasks                                       |
+```sh
+cargo metadata --locked --no-deps --format-version 1 |
+    jq -r '.packages[] | [.name, .version, .edition, .rust_version] | @tsv'
+```
 
 ______________________________________________________________________
 

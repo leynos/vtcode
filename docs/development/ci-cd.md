@@ -59,12 +59,15 @@ installing the toolchain, `Swatinem/rust-cache` and
   does.
 - **Test job timeout:** the action does not archive `target`, so a cold
   `Cargo nextest` job compiles the workspace from scratch (about 10 minutes for
-  the nextest build plus another for the focused harness tests). Its
+  the nextest build plus another for `make test-harness`). Its
   `timeout-minutes` is 40 for that reason; the old 20 minutes relied on
   `Swatinem/rust-cache` restoring `target`.
 - **Pin:** bump the `setup-rust@<sha>` reference in all four jobs together.
 
 ### 2. Tool Eval Workflow (`tool-eval.yml`)
+
+Manual dispatch runs the workflow on a selected branch. Check the branch head
+before using the result as evidence for a pull request.
 
 **Triggers:**
 
