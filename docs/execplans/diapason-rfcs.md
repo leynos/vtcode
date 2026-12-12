@@ -75,6 +75,9 @@ inconclusive allocator results.
   debug runs establish correctness only. The preceding startup and feature
   tests passed in both configurations (16 default, 23 enabled).
 - [ ] M4. Qualify forwarding budgets and cancellation under load.
+- [x] (2026-12-12 06:14Z) M3 CLI diagnostics. Retire transcript log
+  capture and isolate terminal recovery. All 153 selected binary and CLI tests
+  passed, including an isolated panic.
 - [x] (2026-12-12 05:50Z) M3 exec failure recovery. VidaiMock's Responses
       failure
   previously left only two start events. Scope early returns to the attempt so

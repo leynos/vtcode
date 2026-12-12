@@ -35,7 +35,9 @@ approval overlay
 - `mimalloc` is the default allocator; `allocator-jemalloc` opts into
   `tikv-jemalloc`. Measure with `diapason bench-allocator` before changing it;
   see the [allocator guide](../ALLOCATOR_MEMORY.md).
-- Install `diapason_ui::tui::panic_hook` before producing output.
+- Keep headless errors and panic diagnostics on stderr. Install terminal
+  recovery only for interactive sessions. File tracing and session error
+  collection must work independently of terminal rendering.
 - `agent/runloop/` is the single-agent loop;
   `unified/turn/session_loop_runner/mod.rs` is its facade and
   `orchestration.rs` owns the loop body.
