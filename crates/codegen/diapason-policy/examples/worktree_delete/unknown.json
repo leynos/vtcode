@@ -1,0 +1,32 @@
+{
+  "input": {
+    "schema_version": 1,
+    "graph": {
+      "schema_version": 2,
+      "nodes": [
+        {
+          "id": 3,
+          "operation": "delete",
+          "recursive": true,
+          "force": true
+        }
+      ]
+    }
+  },
+  "effect_ids": [
+    3
+  ],
+  "expected": {
+    "schema_version": 1,
+    "findings": [
+      {
+        "rule_id": "recursive-delete-worktree",
+        "kind": "deny",
+        "node_ids": [
+          3
+        ],
+        "reason_code": "worktree_containment_unproven"
+      }
+    ]
+  }
+}

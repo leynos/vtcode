@@ -10,8 +10,8 @@ fn evaluate(graph: Value) -> Result<Value, Box<dyn std::error::Error + Send + Sy
     let mut engine = Engine::new();
     engine.set_rego_v0(false);
     engine.set_strict_builtin_errors(true);
-    let _package =
-        engine.add_policy("worktree_delete.rego".into(), include_str!("../examples/worktree_delete.rego").into())?;
+    let _package = engine
+        .add_policy("worktree_delete.rego".into(), include_str!("../examples/worktree_delete/policy.rego").into())?;
     engine.set_input_json(&json!({"graph":graph}).to_string())?;
     let output = engine.eval_rule("data.diapason.units.worktree_delete.result".into())?;
     Ok(serde_json::from_str(&output.to_string())?)
@@ -68,7 +68,22 @@ fn guide_inputs_match_the_comparison_and_worktree_examples() {
         .expect("fourth comparison case");
     pretty_assertions::assert_eq!(samples.next(), Some(serde_json::from_str(fixture).expect("valid case")));
     let input = samples.next().expect("worktree example");
+    let outside: Value =
+        serde_json::from_str(include_str!("../examples/worktree_delete/outside.json")).expect("fixture");
+    pretty_assertions::assert_eq!(input, outside["input"]);
     let result = evaluate(input["graph"].clone()).expect("defined worktree policy");
     assert_eq!(result["findings"][0]["kind"], "deny");
     assert_eq!(result["findings"][0]["node_ids"], json!([3]));
+}
+
+#[cfg(target_os = "linux")]
+#[rstest]
+fn supervised_worker_accepts_the_documented_unit() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_diapason-policy"))
+        .args(["--check-unit", "examples/worktree_delete"])
+        .output()
+        .expect("run the fixture checker");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert_eq!(output.stdout, b"fixtures_valid\n");
+    assert!(output.stderr.is_empty());
 }
