@@ -26,8 +26,8 @@ instead of model-generated content. A diagnostic includes:
   `provider_transport`; and
 - the parser line and column when available.
 
-Where available, the diagnostic includes a validated request identifier and
-a structural excerpt from the first 192 characters. The excerpt shows JSON
+Where available, the diagnostic includes a validated request identifier and a
+structural excerpt from the first 192 characters. The excerpt shows JSON
 punctuation and spacing with values redacted. A parser reason comes from a
 fixed vocabulary.
 
@@ -45,19 +45,19 @@ reported failure and the archive error is logged separately.
 
 The child checkpoints the accepted task before loading the memory appendix.
 This checkpoint adds the task to the saved snapshot only. Normal setup still
-receives the original bootstrap messages and appends the task once.
-A failed planner or provider request therefore cannot leave the
-archive containing only the earlier bootstrap messages.
+receives the original bootstrap messages and appends the task once. A failed
+planner or provider request therefore cannot leave the archive containing only
+the earlier bootstrap messages.
 
-`ChildRecord` records the terminal `Failed` status, completion timestamp, and
-a typed terminal classification. Status history and ACP child snapshots carry
-the optional classification separately from the display message.
-The record retains its archive
-path and effective child configuration for status and ACP projections.
+`ChildRecord` records the terminal `Failed` status, completion timestamp, and a
+typed terminal classification. Status history and ACP child snapshots carry the
+optional classification separately from the display message. The record retains
+its archive path and effective child configuration for status and ACP
+projections.
 
-The ACP prompt handler applies its own provider retry budget. The child
-planner calls the provider directly. The wire test configures one parent
-retry and observes one child request on a provider failure.
+The ACP prompt handler applies its own provider retry budget. The child planner
+calls the provider directly. The wire test configures one parent retry and
+observes one child request on a provider failure.
 
 ## Verify the contracts
 
