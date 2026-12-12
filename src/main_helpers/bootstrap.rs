@@ -54,7 +54,13 @@ pub(crate) fn resolve_runtime_colour_policy(args: &Cli) -> ColourOutputPolicy {
 }
 
 pub(crate) fn build_augmented_cli_command() -> clap::Command {
-    let mut cmd = Cli::command();
+    let mut cmd = Cli::command().arg(
+        clap::Arg::new("no_otel")
+            .long("no-otel")
+            .global(true)
+            .action(clap::ArgAction::SetTrue)
+            .help("Disable OpenTelemetry export for this invocation"),
+    );
     if !cfg!(feature = "webmcp") {
         cmd = cmd.mut_subcommand("webmcp", |command| command.hide(true));
     }

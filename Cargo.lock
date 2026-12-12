@@ -1914,6 +1914,7 @@ dependencies = [
  "diapason-core",
  "diapason-eval",
  "diapason-memory",
+ "diapason-telemetry",
  "diapason-ui",
  "diapason-webmcp",
  "dirs 6.0.0",
@@ -2204,6 +2205,7 @@ dependencies = [
  "diapason-memory",
  "diapason-safety",
  "diapason-skills",
+ "diapason-telemetry",
  "diapason-ui",
  "diapason-utility-tool-specs",
  "dirs 6.0.0",
@@ -2529,11 +2531,20 @@ dependencies = [
  "bytebudget",
  "chrono",
  "diapason-exec-events",
+ "opentelemetry",
+ "opentelemetry-proto",
+ "opentelemetry_sdk",
  "parking_lot",
  "proptest",
+ "prost",
+ "reqwest 0.12.28",
  "rstest",
  "serde_json",
+ "tokio",
+ "tracing",
+ "url",
  "uuid",
+ "wiremock",
 ]
 
 [[package]]
@@ -5496,6 +5507,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "opentelemetry-proto"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "56d658ba1faf63f7b9c492cfbe6e0ec365440a16132d3270c1065f7b33f1b638"
+dependencies = [
+ "opentelemetry",
+ "opentelemetry_sdk",
+ "prost",
+]
+
+[[package]]
+name = "opentelemetry_sdk"
+version = "0.32.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b59f80e1ac4d5ff7a2db8fb6c80badb7f0f3f858211fba08dd9aaec750894f9"
+dependencies = [
+ "futures-channel",
+ "futures-executor",
+ "futures-util",
+ "opentelemetry",
+ "percent-encoding",
+ "portable-atomic",
+ "rand 0.9.5",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6252,6 +6290,29 @@ dependencies = [
  "rusty-fork",
  "tempfile",
  "unarray",
+]
+
+[[package]]
+name = "prost"
+version = "0.14.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3ef0b569d1d907ab3a28596aee62cf1f61dacb0529a4bedcd8e7460e2d5228b4"
+dependencies = [
+ "bytes",
+ "prost-derive",
+]
+
+[[package]]
+name = "prost-derive"
+version = "0.14.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ad9c5423459fa2f729b8d9235fab810aa29628b171467744fc86d21460ad70d"
+dependencies = [
+ "anyhow",
+ "itertools 0.15.0",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

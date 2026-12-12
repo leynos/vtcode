@@ -21,6 +21,7 @@ mod resume;
 
 pub(crate) mod runtime;
 
+pub(crate) mod observation;
 pub(crate) mod telemetry;
 
 mod theme;
@@ -59,6 +60,7 @@ pub(crate) use workspace_trust::{
 /// Aggregated data required for CLI command execution after startup.
 #[derive(Debug, Clone)]
 pub(crate) struct StartupContext {
+    pub(crate) telemetry_settings: Option<observation::Settings>,
     pub(crate) workspace: PathBuf,
     pub(crate) config: DiapasonConfig,
     pub(crate) agent_config: CoreAgentConfig,
@@ -500,6 +502,7 @@ impl StartupContext {
         }
 
         Ok(StartupContext {
+            telemetry_settings: loaded.telemetry_settings,
             workspace: loaded.workspace,
             config,
             agent_config,

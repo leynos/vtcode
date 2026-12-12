@@ -69,6 +69,7 @@ async fn apply_exec_retention(workspace: &Path, session_id: &str) {
 }
 
 async fn emit_canonical_event(canonical: &SessionStoreSink, event: &ThreadEvent, label: &str) -> Result<()> {
+    diapason_telemetry::observe(event);
     if let Err(error) = canonical.emit(event) {
         let close_result = canonical.close().await;
         let error = error.context(format!("failed to enqueue {label} canonical session event"));
@@ -390,6 +391,7 @@ async fn handle_codex_exec_command_impl(
         }
         Err(error) => {
             let turn_failed = ThreadEvent::TurnFailed(TurnFailedEvent { message: error.to_string(), usage: None });
+            diapason_telemetry::observe(&turn_failed);
             if let Err(event_error) = canonical.emit(&turn_failed) {
                 tracing::error!(target: "diapason.exec", error = %event_error, "failed to enqueue turn.failed canonical session event");
             }
@@ -405,6 +407,7 @@ async fn handle_codex_exec_command_impl(
                 total_cost_usd: None,
                 num_turns: 1,
             });
+            diapason_telemetry::observe(&thread_completed);
             if let Err(event_error) = canonical.emit(&thread_completed) {
                 tracing::error!(target: "diapason.exec", error = %event_error, "failed to enqueue thread.completed canonical session event");
             }
