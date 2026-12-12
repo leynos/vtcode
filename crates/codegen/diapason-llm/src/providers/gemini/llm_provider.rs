@@ -5,6 +5,7 @@
 
 use super::helpers::InteractionStreamState;
 use super::*;
+use crate::providers::common::InferenceHttp as _;
 use crate::providers::shared::{StreamAssemblyError, extract_data_payload, find_sse_boundary_bytes};
 
 #[async_trait]
@@ -62,7 +63,7 @@ impl LLMProvider for GeminiProvider {
                 .post(&url)
                 .header("x-goog-api-key", self.api_key.as_ref())
                 .json(&interaction_request)
-                .send()
+                .send_inference()
                 .await
                 .map_err(|e| format_network_error("Gemini", &e))?;
 
@@ -83,7 +84,7 @@ impl LLMProvider for GeminiProvider {
             .post(&url)
             .header("x-goog-api-key", self.api_key.as_ref())
             .json(&gemini_request)
-            .send()
+            .send_inference()
             .await
             .map_err(|e| format_network_error("Gemini", &e))?;
 
@@ -105,7 +106,7 @@ impl LLMProvider for GeminiProvider {
                 .post(&url)
                 .header("x-goog-api-key", self.api_key.as_ref())
                 .json(&interaction_request)
-                .send()
+                .send_inference()
                 .await
                 .map_err(|e| format_network_error("Gemini", &e))?;
 
@@ -188,7 +189,7 @@ impl LLMProvider for GeminiProvider {
             .post(&url)
             .header("x-goog-api-key", self.api_key.as_ref())
             .json(&gemini_request)
-            .send()
+            .send_inference()
             .await
             .map_err(|e| format_network_error("Gemini", &e))?;
 

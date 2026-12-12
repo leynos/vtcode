@@ -11,6 +11,7 @@
 use crate::error_display;
 use crate::provider;
 use crate::provider::LLMProvider;
+use crate::providers::common::InferenceHttp as _;
 use crate::providers::error_handling::{
     ProviderFailure, ProviderHttpError, error_metadata_from_headers, is_rate_limit_error, parse_api_error,
 };
@@ -690,12 +691,15 @@ impl OpenAIProvider {
         F: Fn(&OpenAIRequestAuth) -> reqwest::RequestBuilder,
     {
         let auth = self.current_request_auth().await?;
-        let response = build_request(&auth).send().await.map_err(|e| self.format_network_error(&e))?;
+        let response = build_request(&auth)
+            .send_inference()
+            .await
+            .map_err(|e| self.format_network_error(&e))?;
 
         if self.uses_refreshable_auth() && Self::auth_retryable_status(response.status()) {
             let retry_auth = self.refresh_request_auth_for_retry().await?;
             return build_request(&retry_auth)
-                .send()
+                .send_inference()
                 .await
                 .map_err(|e| self.format_network_error(&e));
         }
