@@ -188,10 +188,9 @@
   the current-session viewer. User-facing progress prompts must announce the
   next phase before non-trivial tool work, update only at phase/next-action
   changes, and finish with a standalone evidence/verification recap without
-  narrating calls or hidden reasoning. Terminal OSC palette probes must wait
-  for all requested replies before their settle window; failure-like results
-  retain bounded evidence and attach deterministic or lightweight-model
-  `diagnosis` data before tool-free recovery; collapsed output uses one
-  provider-neutral typed turn-scoped marker after tool results, with Anthropic
-  `clear_at` only on eligible wires and ordinary system/history mapping
-  elsewhere; update prompt golden/compactness tests with changes.
+  narrating calls or hidden reasoning. Keep terminal palette queries out of
+  core. Failure-like results retain bounded evidence and attach deterministic
+  or lightweight-model `diagnosis` data before tool-free recovery; collapsed
+  output uses one provider-neutral typed turn-scoped marker after tool results,
+  with Anthropic `clear_at` only on eligible wires and ordinary system/history
+  mapping elsewhere; update prompt golden/compactness tests with changes.

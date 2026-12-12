@@ -24,14 +24,21 @@ own dispatch paths during migration. No implicit task inherits approval.
 | Gate at build and runtime       | webmcp                                                                                                                                              | Pair an origin inside an active session. Standalone serve cannot accept turns.                                                                       |
 | Retire presentation             | chat, chat-verbose, continue                                                                                                                        | Still available during extraction. Diagnose retirement explicitly. Ask and exec cannot resume a conversation.                                        |
 
-The migration keeps `--color` and `--no-colour` for ordinary CLI styling. Remove
-`--theme`, `--tick-rate`, `--frame-rate` and chat diff presentation with a
-migration error. Preserve saved sessions and move useful resume, fork and
-history selection to explicit identifiers. Never silently reinterpret an
-interactive picker as the latest session. Warn for one migration boundary on
-inert presentation settings. Reject explicit renderer activation and keep
-unknown-key validation. Preserve ordinary MCP and provider WebSockets in both
-WebMCP feature states.
+Use `--color` or `--no-colour` for ordinary CLI styling. Remove `--theme`,
+`--tick-rate` (`-t`), `--frame-rate` (`-f`) and `--show-file-diffs` from
+scripts. The binary rejects these retired options before loading configuration.
+Startup no longer activates a theme or writes a theme preference. Preserve
+saved sessions and move useful resume, fork and history selection to explicit
+identifiers. Never silently reinterpret an interactive picker as the latest
+session. Warn for one migration boundary on inert presentation settings. Reject
+explicit renderer activation and keep unknown-key validation. Preserve ordinary
+MCP and provider WebSockets in both WebMCP feature states.
+
+`init` and `init-project` work without provider credentials and print plain
+text. Initialization writes project scaffolding and can ask line-oriented setup
+questions. It never launches chat. Startup no longer queries the terminal
+palette or opens a raw-mode input window to receive colour replies. Ordinary
+CLI styling still respects the colour policy.
 
 ## Diagnostics
 

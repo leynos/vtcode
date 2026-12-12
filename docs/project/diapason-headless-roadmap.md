@@ -94,6 +94,8 @@ without creating a parallel runtime or a no-op renderer.
 ### 2.2. Delete the TUI and its exclusive dependency closure
 
 - [ ] 2.2.1. Delete the UI crate and all remaining TUI implementations.
+  - [x] Remove terminal palette queries, their startup task and the unused
+    chat launch path in `init`.
   - Remove screens, overlays, raw-mode input, rendering, themes, TUI-only
     clipboard/notifications, fixtures, examples, and benchmarks.
   - Remove the `tui` feature, public re-exports, and the LLM Ratatui edge.

@@ -61,6 +61,18 @@ pub(crate) fn build_augmented_cli_command() -> clap::Command {
             .action(clap::ArgAction::SetTrue)
             .help("Disable OpenTelemetry export for this invocation"),
     );
+    // Recognize obsolete spellings only to diagnose them before loading
+    // configuration. Keep short options local so subcommands retain their own.
+    for (name, short) in [("tick-rate", 't'), ("frame-rate", 'f')] {
+        cmd = cmd.arg(clap::Arg::new(name).long(name).short(short).hide(true));
+    }
+    cmd = cmd.arg(clap::Arg::new("theme").long("theme").global(true).hide(true)).arg(
+        clap::Arg::new("show-file-diffs")
+            .long("show-file-diffs")
+            .global(true)
+            .hide(true)
+            .action(clap::ArgAction::SetTrue),
+    );
     if !cfg!(feature = "webmcp") {
         cmd = cmd
             .mut_subcommand("webmcp", |command| command.hide(true))

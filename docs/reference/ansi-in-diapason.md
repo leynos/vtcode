@@ -50,8 +50,6 @@ redraw helpers, and terminal notification helpers.
 **Used in**:
 
 - Exit summary rendering (`src/agent/runloop/unified/postamble.rs`)
-- Terminal palette probing
-    (`crates/codegen/diapason-core/src/utils/terminal_colour_probe.rs`)
 - Tool risk colouring
     (`crates/codegen/diapason-core/src/tools/registry/risk_scorer.rs`)
 - Syntax highlight reset emission
@@ -491,7 +489,7 @@ For complete ANSI sequence reference, see:
 Diapason has comprehensive ANSI support:
 
 - Stripping for clean text processing
-- Shared builders/constants for notifications, palette probing, and summary
+- Shared builders/constants for notifications and summary
     output
 - Parsing for style extraction (including 3-byte ESC sequences per xterm spec)
 - Conversion to Ratatui styles

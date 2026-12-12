@@ -92,10 +92,6 @@ pub struct Cli {
     #[arg(long, global = true, default_value = "moderate")]
     pub security_level: String,
 
-    /// Show diffs for file changes in chat interface
-    #[arg(long, global = true)]
-    pub show_file_diffs: bool,
-
     /// Maximum concurrent async operations
     #[arg(long, global = true, default_value_t = 5)]
     pub max_concurrent_ops: usize,
@@ -137,18 +133,6 @@ pub struct Cli {
     /// Disable colour output (equivalent to `--color never`)
     #[arg(long = "no-colour", visible_alias = "no-color", global = true)]
     pub no_colour: bool,
-
-    /// Select UI theme (e.g., ciapre-dark, ciapre-blue)
-    #[arg(long, global = true, value_name = "THEME")]
-    pub theme: Option<String>,
-
-    /// App tick rate in milliseconds (default: 250)
-    #[arg(short = 't', long, default_value_t = 250)]
-    pub tick_rate: u64,
-
-    /// Frame rate in FPS (default: 60)
-    #[arg(short = 'f', long, default_value_t = 60)]
-    pub frame_rate: u64,
 
     /// Enable skills system
     #[arg(long, global = true)]
@@ -877,7 +861,6 @@ impl Default for Cli {
             workspace: None,
             research_preview: false,
             security_level: "moderate".to_owned(),
-            show_file_diffs: false,
             max_concurrent_ops: 5,
             api_rate_limit: 30,
             max_tool_calls: 10,
@@ -886,7 +869,6 @@ impl Default for Cli {
             config: Vec::new(),
             log_level: "info".to_owned(),
             no_colour: false,
-            theme: None,
             skip_confirmations: false,
             codex_experimental: false,
             no_codex_experimental: false,
@@ -900,8 +882,6 @@ impl Default for Cli {
             summarize: false,
             debug: false,
             enable_skills: false,
-            tick_rate: 250,
-            frame_rate: 60,
             agent: None,
             allowed_tools: Vec::new(),
             disallowed_tools: Vec::new(),

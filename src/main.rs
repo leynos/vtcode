@@ -180,6 +180,13 @@ fn bootstrap_main() -> Result<()> {
         }
     };
     tracing::debug!(target = "diapason.startup", elapsed_ms = cli_start.elapsed().as_millis() as u64, "cli parsed");
+    for option in ["theme", "tick-rate", "frame-rate", "show-file-diffs"] {
+        if matches.value_source(option) == Some(clap::parser::ValueSource::CommandLine) {
+            anyhow::bail!(
+                "--{option} was a terminal UI option and has been removed. Omit it. Use --color or --no-colour for CLI styling."
+            );
+        }
+    }
     let args = Cli::from_arg_matches(&matches)?;
     let no_otel = matches.get_flag("no_otel");
     if let Some(diapason_core::cli::args::Commands::Telemetry { command }) = &args.command {
@@ -280,37 +287,8 @@ fn run_command(
     #[cfg(feature = "profiling")]
     hotpath::tokio_runtime!(runtime.handle());
 
-    // Start the terminal palette probe early for interactive sessions.
-    // It runs on a blocking thread and overlaps with startup-context
-    // resolution (config loading, auth probing, theme determination), so
-    // its 15–200 ms cost is hidden from the user-visible critical path.
-    // The agent loop awaits the result before crossterm sets up the
-    // terminal to avoid a termios race.
-    //
-    // Only pre-start for commands that actually enter the agent run loop;
-    // one-shot commands (`ask`, `exec`, `schema`, `--print`, …) would
-    // otherwise pay ~200 ms at exit while the runtime drop waits for the
-    // unused blocking task to finish.
-    if startup_policy.run_terminal_probe() {
-        agent::probe::start_terminal_palette_probe(runtime.handle());
-    }
-
-    let startup = match runtime.block_on(resolve_startup_context(&args)).and_then(|startup| {
-        let _workspace_data_dir = diapason_commons::workspace_data_dir(&startup.workspace)?;
-        Ok(startup)
-    }) {
-        Ok(startup) => startup,
-        Err(error) => {
-            // The interactive palette probe runs concurrently with startup
-            // resolution. Finish it before returning an error so its raw-mode
-            // guard restores the TTY and no delayed terminal replies are
-            // printed by the user's shell after Diapason exits.
-            if startup_policy.run_terminal_probe() {
-                runtime.block_on(agent::probe::finish_terminal_palette_probe());
-            }
-            return Err(error);
-        }
-    };
+    let startup = runtime.block_on(resolve_startup_context(&args))?;
+    let _workspace_data_dir = diapason_commons::workspace_data_dir(&startup.workspace)?;
     diapason_commons::startup_trace::record_milestone("dispatch_ready");
     diapason_commons::startup_trace::record_phase("bootstrap", bootstrap_phase);
     // For one-shot commands this is the last startup boundary before dispatch;
