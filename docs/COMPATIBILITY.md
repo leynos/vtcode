@@ -57,6 +57,7 @@ No crate is published to crates.io: every manifest says `publish = false`.
 | diapason-llm                | 0.133.21 | 1.88 | 2024    | No        | Internal                                                   |
 | diapason-skills             | 0.133.21 | 1.88 | 2024    | No        | Internal                                                   |
 | diapason-agent-plugins      | 0.133.21 | 1.88 | 2024    | No        | Agent Plugins loader                                       |
+| diapason-policy             | 0.156.1  | 1.93 | 2024    | No        | Internal                                                   |
 | xtask                       | 0.133.21 | 1.88 | 2024    | No        | Internal build tasks                                       |
 
 ______________________________________________________________________
