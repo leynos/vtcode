@@ -32,16 +32,14 @@ mod allocator;
 use clap::FromArgMatches;
 use colorchoice::ColorChoice as GlobalColourChoice;
 use diapason_commons::colour_policy;
-use diapason_commons::{DiapasonPaths, env_lock};
+use diapason_commons::env_lock;
 use diapason_core::cli::args::Cli;
 use diapason_core::config::api_keys::load_dotenv;
 
-mod agent;
 mod browser;
-mod cli; // local CLI handlers in src/cli // agent runloops (single-agent only)
+mod cli;
 mod codex_app_server;
 mod diagnostics;
-mod interrupt;
 mod main_helpers;
 mod process_hardening;
 mod session;
@@ -51,9 +49,8 @@ mod updater;
 mod webmcp_session;
 
 use main_helpers::{
-    build_augmented_cli_command, configure_debug_session_routing, configure_runtime_relaunch_context,
-    initialize_default_error_tracing, initialize_tracing, initialize_tracing_from_config,
-    perform_queued_runtime_relaunch, resolve_runtime_colour_policy, resolve_startup_context, try_enhance_clap_error,
+    build_augmented_cli_command, configure_debug_session_routing, initialize_default_error_tracing, initialize_tracing,
+    initialize_tracing_from_config, resolve_runtime_colour_policy, resolve_startup_context, try_enhance_clap_error,
 };
 
 struct PreparedRun {
@@ -124,10 +121,6 @@ fn bootstrap_main() -> Result<()> {
     diapason_commons::startup_trace::initialize();
     let bootstrap_start = std::time::Instant::now();
     let bootstrap_phase = diapason_commons::startup_trace::phase_started();
-    let launch_argv = std::env::args_os().collect::<Vec<_>>();
-    let launch_cwd = std::env::current_dir().context("failed to resolve current directory")?;
-    configure_runtime_relaunch_context(launch_argv, launch_cwd);
-
     // Mark this process as Diapason for HuggingFace agent harness detection.
     // `huggingface_hub` reads this to attribute Hub traffic to Diapason in the
     // public agent usage dataset.  Set early via env_lock before worker threads
@@ -140,7 +133,6 @@ fn bootstrap_main() -> Result<()> {
     // Suppress macOS malloc warnings that appear as stderr output
     // IMPORTANT: Remove the variables rather than setting to "0"
     // Setting to "0" triggers macOS to output "can't turn off malloc stack logging"
-    // which corrupts the TUI display
     #[cfg(target_os = "macos")]
     {
         for key in [
@@ -196,15 +188,8 @@ fn bootstrap_main() -> Result<()> {
         startup::telemetry::inspect(&args, command, no_otel)?;
         return Ok(());
     }
-    // Usage is offline. Preserve explicit one-shot and session requests.
-    if args.command.is_none()
-        && !args.ide
-        && args.print.is_none()
-        && args.full_auto.is_none()
-        && args.resume_session.is_none()
-        && !args.continue_latest
-        && args.fork_session.is_none()
-    {
+    cli::reject_retired_session(&args)?;
+    if args.command.is_none() && !args.ide && args.print.is_none() && args.full_auto.is_none() {
         command.print_help().context("failed to write command usage")?;
         return Ok(());
     }
@@ -233,10 +218,6 @@ fn run_command(
     bootstrap_phase: Option<std::time::Instant>,
 ) -> Result<()> {
     let startup_policy = startup::command_startup_policy(&args);
-    let _terminal = startup_policy
-        .runs_interactive_session()
-        .then(|| agent::interactive_diagnostics::TerminalGuard::install(args.debug));
-
     // A repository dotenv file must not redirect the trust store used to
     // authorize a browser listener. Pairing requires launcher credentials.
     let paired_exec =
@@ -294,11 +275,7 @@ fn run_command(
     let _workspace_data_dir = diapason_commons::workspace_data_dir(&startup.workspace)?;
     diapason_commons::startup_trace::record_milestone("dispatch_ready");
     diapason_commons::startup_trace::record_phase("bootstrap", bootstrap_phase);
-    // For one-shot commands this is the last startup boundary before dispatch;
-    // interactive sessions publish the more useful first_ui_render milestone.
-    if !startup_policy.runs_interactive_session() {
-        diapason_commons::startup_trace::record_milestone("short_lived_command_ready");
-    }
+    diapason_commons::startup_trace::record_milestone("short_lived_command_ready");
     tracing::debug!(
         target = "diapason.startup",
         elapsed_ms = bootstrap_start.elapsed().as_millis() as u64,
@@ -324,8 +301,6 @@ async fn run(prepared: PreparedRun) -> Result<()> {
         runtime_worker_threads,
         runtime_worker_threads_source,
     } = prepared;
-    let startup_policy = startup::command_startup_policy(&args);
-
     configure_debug_session_routing(&args, &startup, &print_mode).await;
 
     // Initialize tracing based on both RUST_LOG env var and config
@@ -350,31 +325,6 @@ async fn run(prepared: PreparedRun) -> Result<()> {
         "Tokio runtime worker budget"
     );
 
-    // Preflight update check — always fetches from GitHub (force fetch).
-    // Spawned as a background task so network I/O never blocks startup.
-    // The result is consumed later (after dispatch) via get_preflight_notice().
-    // Updates are best-effort maintenance. Starting this only for interactive
-    // sessions avoids spawning work for metadata and one-shot commands.
-    if startup_policy.run_interactive_maintenance() {
-        tokio::spawn(updater::run_preflight_check());
-    }
-
-    // Clean up old spooled large output files (>24h) at startup to prevent
-    // unbounded growth. Deferred to a blocking task so a cold cache does not
-    // block first user I/O on the critical startup path.
-    if startup_policy.run_interactive_maintenance()
-        && let Ok(paths) = DiapasonPaths::resolve()
-        && let Ok(tmp_dir) = paths.cache_path("large-output")
-    {
-        tokio::task::spawn_blocking(move || {
-            if let Err(err) = agent::runloop::tool_output::large_output::cleanup_old_temp_spools(
-                &tmp_dir, 86400, // 24 hours
-            ) {
-                tracing::debug!(error = %err, "Failed to clean old temp spool dirs");
-            }
-        });
-    }
-
     use diapason_core::cli::args::Commands;
     let one_shot = print_mode.is_some()
         || startup.automation_prompt.is_some()
@@ -394,7 +344,6 @@ async fn run(prepared: PreparedRun) -> Result<()> {
         Some(runtime) => runtime.run(dispatch).await,
         None => dispatch.await,
     };
-    perform_queued_runtime_relaunch();
     diapason_core::utils::trace_writer::flush_trace_log();
     dispatch_result?;
 

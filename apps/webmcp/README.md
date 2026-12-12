@@ -26,10 +26,12 @@ verification guidance.
 
 The browser never writes to the local filesystem. With no bridge, the page
 starts in a deterministic `InMemoryBackend`; edits, proposals, checks, and
-reverts are confined to page memory. When paired with `diapason webmcp serve`,
-the same UI uses an authenticated WebSocket backend. Diapason verifies base
-digests, owns the authoritative diff, applies terminal or full-auto policy, and
-validates current files before reverts.
+reverts are confined to page memory. The standalone headless bridge uses an
+authenticated WebSocket backend for workspace access. Active browser tasks use
+`diapason exec --json --webmcp-origin http://localhost:5173`, one task per
+process. Diapason verifies base digests, owns the authoritative diff, applies
+the configured full-auto policy and workspace trust, and publishes the shared
+thread events.
 
 The interface is intentionally IDE-shaped. The explorer keeps directories
 collapsed, lists file metadata without loading every file, and reads content
@@ -67,11 +69,12 @@ Start a connected workflow with the same launcher:
 ./start.sh --active --workspace /absolute/path/to/project
 ```
 
-Use `--headless` for workspace-only access. Use `--active` for **DIAPASON
-TURN**; when the TUI is ready, run `/webmcp pair http://localhost:5173` and
-paste its WebSocket URL and pairing code into the browser. Add `--port 5174`
-when port `5173` is already occupied. See [GUIDE.md](GUIDE.md) for the complete
-workflow.
+Use `--headless` to start the standalone workspace bridge and `--active` to
+start one paired `exec` task. Both explicitly build with the `webmcp` feature.
+Active mode starts `diapason exec --json --webmcp-origin` for the selected
+workspace; pair the browser with the URL and code printed by that process, then
+submit one task before it exits. Add `--port 5174` when port `5173` is already
+occupied. See [GUIDE.md](GUIDE.md) for the complete workflow.
 
 Build and test the WebMCP app with:
 
@@ -117,51 +120,26 @@ production token for `localhost`; tokens are time-limited and origin-specific.
 
 ## Pair with Diapason
 
-Pairing is a two-step handoff:
+For an active task, start the paired exec process from the repository root:
 
-1. **Diapason TUI:** run `/webmcp pair http://localhost:5173` in the same
-   interactive session that should receive browser prompts.
-2. **Web app:** open **Settings → Connect or re-pair a Diapason bridge**, paste
-   the WebSocket URL and one-time pairing code printed by the TUI, and select
-   **Pair with Diapason**.
-
-In the TUI, `/webmcp` shows the current bridge details and available command
-arguments. Use `/webmcp help` to show only the command guide.
-
-The TUI prints the values in this order:
-
-```text
-WebSocket: ws://127.0.0.1:<port>/webmcp
-Browser origin: <exact-browser-origin>
-Pairing code: <one-time-code>
+```sh
+cargo run --locked -p diapason --bin diapason --features webmcp -- \
+  --workspace /absolute/path/to/project exec --json \
+  --webmcp-origin http://localhost:5173
 ```
 
-Keep the TUI running. Do not use a URL or code from an old session or from a
-separate headless `webmcp serve` process when you want **DIAPASON TURN**.
-
-If the TUI says WebMCP is already listening, it prints the active WebSocket
-URL, pairing code, and expiry. To disconnect that browser and issue a fresh
-pairing, run `/webmcp pair --replace http://localhost:5173`, then confirm
-**Disconnect and re-pair**. `/webmcp unpair` also asks for confirmation before
-disconnecting without starting a replacement bridge.
-
-When `[webmcp].allowed_origins` contains both published origins, running
-`/webmcp pair <the-other-origin>` while the bridge is already listening issues
-a new one-time code without revoking existing sessions. Use `--replace` only
-when the current browser sessions should be revoked.
+Enable `[webmcp]` and `[automation.full_auto]`, and use a workspace with
+explicit full-auto trust. The process prints a WebSocket URL and one-time code.
+Open **Settings → Connect or re-pair a Diapason bridge**, enter those values,
+and submit one task. Each process accepts one browser task and then exits;
+start a new process for another task. The browser receives the runtime's shared
+thread events.
 
 The app's **Settings** dialog contains the workspace path, browser origin,
-generated active-session and workspace-only setup commands, WebSocket URL, and
-pairing code. Enter the absolute workspace path there and copy the setup
-command you need. The browser cannot launch Diapason itself; run the copied
-command in a terminal, then enter the printed URL and code under **Connect or
-re-pair a Diapason bridge**.
-
-After pairing, the **Bridge status** section mirrors the terminal-owned
-workspace, runtime mode, listener, pairing lease, and request limits. The
-workspace path and WebSocket URL are remembered for the current Vite app
-instance, but pairing codes and session tokens are never persisted. Use the VT
-Code TUI to change origins, roots, or policy, then pair again.
+generated setup command, WebSocket URL, and pairing code. The browser cannot
+launch Diapason itself; run the command in a terminal, then enter the printed
+URL and code under **Connect or re-pair a Diapason bridge**. Pairing codes and
+session tokens are never persisted.
 
 ### Workspace-only pairing
 
@@ -170,7 +148,7 @@ the repository checkout with an explicit origin allowlist:
 
 ```sh
 cd /path/to/diapason
-cargo run --locked -- webmcp serve \
+cargo run --locked -p diapason --bin diapason --features webmcp -- webmcp serve \
   --origin http://localhost:5173 \
   --allowed-root /absolute/path/to/workspace
 ```
@@ -183,20 +161,18 @@ they are not put in query parameters, browser storage, or logs. The connected
 browser sends a small authenticated heartbeat so an open session can remain
 paired while it is idle. If the browser is suspended longer than the session
 lease, restart the standalone bridge and enter its new URL and code. In the
-active-session workflow, run `/webmcp pair ...` again in the TUI instead. The
-terminal remains the write authority. A default server started without explicit
-full-auto permission can inspect and stage proposals but rejects filesystem
-mutation requests; checks also require `exec_command` (or `*`) in the explicit
-full-auto allowlist.
+active exec workflow, start a new process and pair with its newly printed URL
+and code. The process remains the write authority. A server started without
+explicit full-auto permission can inspect and stage proposals but rejects
+filesystem mutation requests; checks also require `exec_command` (or `*`) in
+the explicit full-auto allowlist.
 
-If an installed `diapason` says `unrecognized subcommand 'serve'`, update it or
-run `cargo run --locked -- webmcp serve ...` from the source checkout. The
-configured origin must match the page exactly: `localhost:5173` and
-`127.0.0.1:5173` are different origins.
+If the installed `diapason` binary was built without the WebMCP feature, build
+or run it with `--features webmcp`. The configured origin must match the page
+exactly: `localhost:5173` and `127.0.0.1:5173` are different origins.
 
-The standalone `serve` command is headless: it does not open an interactive
-terminal approval prompt or execute agent turns. For the complete
-active-session workflow, see the
+The standalone `serve` command is headless: it does not execute agent tasks.
+For the active exec workflow, see the
 [WebMCP browser bridge user guide](../../docs/user-guide/webmcp.md).
 
 ## Editor workflow
@@ -208,22 +184,21 @@ active-session workflow, see the
 3. Use `Cmd/Ctrl+S` or **Review changes** to create a client-side unified diff.
 4. Select **CHANGES** in the bottom panel and review the diff. **Approve
    patch** sends structured changes with their `sha256:` base digests. In
-   fallback mode this is an in-memory approval; in connected mode it requests
-   Diapason/terminal approval.
+   fallback mode this is an in-memory approval; in connected mode Diapason
+   applies the configured policy.
 5. Apply only after the backend accepts the proposal. Stale files and
    external changes fail closed.
 6. Select **TERMINAL** to inspect activity and checks, or **DIAPASON** to
    compose an agent turn.
 
-After **Stage for Diapason turn**, the active-session editor opens the **VT
-CODE** panel and focuses the prompt. Press `Cmd/Ctrl+Enter` in the prompt to
-request the turn without clicking the button.
+After **Stage for Diapason turn**, the active exec editor opens the **VT CODE**
+panel and focuses the prompt. Press `Cmd/Ctrl+Enter` in the prompt to submit
+the task without clicking the button.
 
 The prompt composer attaches the reviewed diff to a Diapason turn request. The
 static fallback and the standalone headless bridge do not execute an agent
-turn: the editor reports that limitation in the response panel. The active TUI
-bridge started with `/webmcp pair <origin>` is the runtime path for a real
-model response.
+task: the editor reports that limitation in the response panel. The active
+`exec` bridge is the runtime path for a real model response.
 
 Reload compares a clean draft with the latest backend snapshot. A dirty buffer
 is marked as an external-change conflict instead of being silently overwritten.
@@ -240,7 +215,7 @@ it is not a full-content search.
 | `?`                | Open or close the help popup when you are not typing.    |
 | `Cmd/Ctrl+K`       | Focus the explorer file filter.                          |
 | `Cmd/Ctrl+S`       | Review the current draft instead of writing immediately. |
-| `Cmd/Ctrl+Enter`   | Request a Diapason turn from the prompt composer.        |
+| `Cmd/Ctrl+Enter`   | Submit one task from the prompt composer.                |
 | `Esc`              | Close the active popup.                                  |
 
 The **Actions** and **?** buttons in the header provide the same entry points.

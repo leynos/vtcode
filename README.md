@@ -50,20 +50,19 @@ preserved as provenance" width="60%" /> <em>Secure, open, universal.</em>
 
 </div>
 
-Diapason is an open-source Rust terminal coding agent for interactive and
-long-running autonomous work. It is a **harness, not just an LLM wrapper**: the
-model provides reasoning, while the runtime provides the tools, context,
-sandbox, state, evaluation, and verification needed to turn that reasoning into
-safe, reviewable progress.
+Diapason is an open-source Rust coding agent. Ask a question on the command
+line, run a task with tools, or connect an editor over the Agent Client
+Protocol (ACP). Diapason manages context, sandboxing, approvals and session
+history for each task.
 
 Diapason is a hard fork of [VTCode](https://github.com/vinhnx/vtcode),
 originally authored by Vinh Nguyen. DF12 Productions maintains this fork with a
 focus on ACP control and observability (o11y). Historical upstream references
 and original authorship are retained where they describe that provenance.
 
-A responsive TUI, multi-provider LLM support, durable sessions, open protocols,
-and extensible Skills take you from question to reviewed change without leaving
-the terminal.
+Moving from terminal chat? The
+[migration guide](./docs/development/diapason-headless-migration.md) covers
+headless commands, saved sessions and retired options.
 
 > [!NOTE]
 > **Status:** Active development. Local inference and some automation flows are
@@ -137,15 +136,17 @@ See [Installation](./docs/installation/README.md) and
 ### WebMCP browser bridge (opt-in)
 
 > [!NOTE]
-> Pair a running session from the TUI or serve a bounded workspace for
-> authenticated browser editing.
+> Build with `--features webmcp`. Active pairing requires an explicitly
+> enabled bridge, an authorized origin and a workspace already trusted for
+> full automation. See
+> [pairing instructions](./docs/development/webmcp.md#pair-a-headless-exec-session).
 
 ```bash
-# Inside the TUI:
-/webmcp pair <origin>
+# Pair one task with a browser.
+diapason exec --json --webmcp-origin http://localhost:5173
 
-# Or serve a bounded workspace:
-diapason webmcp serve --origin <origin> --allowed-root <dir>
+# Alternatively, serve workspace operations only.
+diapason webmcp serve --origin http://localhost:5173 --allowed-root "$PWD"
 ```
 
 | Host       | Link                                                      |
@@ -159,7 +160,7 @@ diapason webmcp serve --origin <origin> --allowed-root <dir>
 | Area    | Guides                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Start   | [Installation](./docs/installation/README.md) · [Getting started](./docs/user-guide/getting-started.md) · [Wiki](https://github.com/leynos/vtcode/wiki) · [Original VTCode blog: Building VT Code, a year in](https://huggingface.co/blog/vinhnx90/building-vtcode-a-year-in) · [Podcast companion](https://www.youtube.com/watch?v=XLoswcd5rH0) · [Video companion](https://www.youtube.com/watch?v=PvL_kPjgU6o)               |
-| Use     | [TUI](./docs/user-guide/interactive-mode.md) · [CLI](./docs/user-guide/commands.md) · [WebMCP](./docs/user-guide/webmcp.md) · [Automation](./docs/guides/full-automation.md) · [Planning](./docs/guides/planning-workflow.md) · [Configuration](./docs/config/CONFIG_FIELD_REFERENCE.md) · [Data directories](./docs/guides/user-data-directories.md) · [Stale exec sessions](./docs/users-guide.md#stale-write_stdin-sessions) |
+| Use     | [FAQ](./docs/user-guide/interactive-mode.md) · [CLI](./docs/user-guide/commands.md) · [WebMCP](./docs/user-guide/webmcp.md) · [Automation](./docs/guides/full-automation.md) · [Planning](./docs/guides/planning-workflow.md) · [Configuration](./docs/config/CONFIG_FIELD_REFERENCE.md) · [Data directories](./docs/guides/user-data-directories.md) · [Stale exec sessions](./docs/users-guide.md#stale-write_stdin-sessions) |
 | Extend  | [Skills](./docs/skills/SKILLS_GUIDE.md) · [Plugins](./docs/guides/agent-plugins.md) · [MCP](./docs/guides/mcp-integration.md) · [Editors](./docs/guides/zed-acp.md)                                                                                                                                                                                                                                                             |
 | Operate | [Safety](./docs/security/SECURITY_MODEL.md) · [Protocols](./docs/protocols/OPEN_RESPONSES.md) · [Loop engineering](./docs/project/PLAN-loop-engineering.md) · [Architecture](./docs/ARCHITECTURE.md)                                                                                                                                                                                                                            |
 
@@ -176,14 +177,14 @@ diapason models config
 
 > [!TIP]
 > Restrict providers per workspace with `providers_whitelist` in `config.toml`.
-> Local inference (experimental) via Ollama, LM Studio, and llama.cpp is managed
-> with `/local` in the TUI - see [Local Models](./docs/guides/local-models.md).
+> Local inference via Ollama, LM Studio and llama.cpp is experimental.
 
 ## Development
 
 ```mermaid
 graph LR
-    types --> config --> core --> tools --> agent --> TUI
+    types --> config --> core --> tools --> agent --> CLI
+    agent --> ACP
 ```
 
 1. Clone and run the fast gate:
@@ -197,7 +198,7 @@ cargo nextest run        # tests (never `cargo test`)
 ```
 
 Rust stable, edition 2024. ~30 crates layered as
-`types → config → core → tools → agent → TUI`, with `ThreadEvent` as the
+`types → config → core → tools → agent → CLI or ACP`, with `ThreadEvent` as the
 authoritative runtime contract.
 
 See [Development setup](./docs/development/DEVELOPMENT_SETUP.md) and

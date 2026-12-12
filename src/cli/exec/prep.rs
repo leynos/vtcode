@@ -1,3 +1,9 @@
+//! Agent Legibility: task preparation
+//! Entrypoint: prepare_exec_run
+//! Common changes: Select an archive and resolve the active primary agent.
+//! Constraints: Use the original workspace and preserve trust checks.
+//! Verify: cargo nextest run --locked -p diapason --bin diapason exec::prep::
+
 use anyhow::{Context, Result, bail};
 use diapason_core::cli::args::{ExecResumeArgs, ExecSubcommand};
 use diapason_core::cli::input_hardening::validate_agent_safe_text;

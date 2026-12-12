@@ -45,35 +45,6 @@ enum TrustOutcome {
     NonInteractive,
 }
 
-/// Non-interactive check: does this workspace already have full-auto trust
-/// (either persisted or via env-var override)?  Never prompts.
-pub(crate) async fn is_workspace_trusted(workspace: &Path) -> bool {
-    if let Ok(Some(WorkspaceTrustLevel::FullAuto)) = load_workspace_trust_level(workspace).await {
-        return true;
-    }
-    matches!(parse_env_trust_override().ok().flatten(), Some(EnvTrustOverride::FullAuto))
-}
-
-/// Grant full-auto trust for an already-running interactive TUI session.
-///
-/// The user is explicitly switching into an auto-permission agent, but the TUI
-/// cannot safely show the normal blocking trust prompt while crossterm owns the
-/// terminal. Persist the same trust bit the prompt would set so the switch can
-/// complete instead of stopping the session at an unrecoverable warning.
-pub(crate) async fn auto_grant_tui_full_auto_workspace_trust(workspace: &Path) -> Result<()> {
-    if !diapason_core::ui::is_tui_mode() || is_workspace_trusted(workspace).await {
-        return Ok(());
-    }
-
-    if matches!(parse_env_trust_override().ok().flatten(), Some(EnvTrustOverride::Deny)) {
-        bail!("Workspace trust denied via {TRUST_OVERRIDE_ENV}=deny; auto agent switch cannot continue.");
-    }
-
-    update_workspace_trust(workspace, WorkspaceTrustLevel::FullAuto)
-        .await
-        .context("Failed to persist full-auto workspace trust for auto agent switch")
-}
-
 /// Best-effort path used by `diapason benchmark`: prompt the user interactively,
 /// fall back to env-var overrides, otherwise return `Ok(false)` so the caller
 /// can exit gracefully without a hard error.
@@ -84,19 +55,19 @@ pub(crate) async fn ensure_full_auto_workspace_trust(workspace: &Path) -> Result
         TrustOutcome::Granted => Ok(true),
         TrustOutcome::UserDeclined => {
             let msg = "Workspace not trusted. Exiting benchmark command.";
-            tui_safe_println(&render_styled(msg, palette.warning, None));
+            eprintln!("{}", render_styled(msg, palette.warning, None));
             Ok(false)
         }
         TrustOutcome::EnvDenied => {
             let msg = format!("Workspace trust denied via {TRUST_OVERRIDE_ENV}=deny. Exiting benchmark command.");
-            tui_safe_println(&render_styled(&msg, palette.warning, None));
+            eprintln!("{}", render_styled(&msg, palette.warning, None));
             Ok(false)
         }
         TrustOutcome::NonInteractive => {
             let msg = format!(
                 "Workspace is not trusted and stdin is not a TTY. Re-run benchmark interactively or set {TRUST_OVERRIDE_ENV}=full-auto."
             );
-            tui_safe_println(&render_styled(&msg, palette.warning, None));
+            eprintln!("{}", render_styled(&msg, palette.warning, None));
             Ok(false)
         }
     }
@@ -123,7 +94,7 @@ pub(crate) async fn require_full_auto_workspace_trust(
         TrustOutcome::NonInteractive => {
             let workspace_display = workspace.display();
             bail!(
-                "Workspace '{workspace_display}' is not trusted; {denied_action} requires full-auto workspace trust.\nGrant trust by one of:\n  - Re-run {command_name} from a terminal (TTY) and accept the trust prompt\n  - Set {TRUST_OVERRIDE_ENV}=full-auto and re-run {command_name}\n  - Start Diapason interactively once and mark this workspace as full auto"
+                "Workspace '{workspace_display}' is not trusted; {denied_action} requires full-auto workspace trust.\nGrant trust by one of:\n  - Re-run {command_name} from a terminal (TTY) and accept the trust prompt\n  - Set {TRUST_OVERRIDE_ENV}=full-auto and re-run {command_name}"
             );
         }
     }
@@ -147,7 +118,7 @@ async fn resolve_full_auto_workspace_trust(workspace: &Path, command_name: &str)
                 if !quiet_env_overrides() {
                     let palette = ColourPalette::default();
                     let msg = format!("Workspace trusted via {TRUST_OVERRIDE_ENV}=full-auto for {command_name}.");
-                    println!("{}", render_styled(&msg, palette.success, None));
+                    eprintln!("{}", render_styled(&msg, palette.success, None));
                 }
                 Ok(TrustOutcome::Granted)
             }
@@ -177,25 +148,7 @@ async fn resolve_full_auto_workspace_trust(workspace: &Path, command_name: &str)
 }
 
 fn prompt_capable() -> bool {
-    // When the TUI is active, crossterm owns the terminal.  Using raw
-    // println! / stdin.read_line() would corrupt the display and block the
-    // event loop, so treat the session as non-interactive here.  The caller
-    // will surface the trust requirement through its own renderer.
-    if diapason_core::ui::is_tui_mode() {
-        return false;
-    }
     io::stdin().is_tty_ext() && io::stdout().is_tty_ext()
-}
-
-/// Print a line only when not in TUI mode.  In TUI mode crossterm owns the
-/// terminal and raw println! would corrupt the display; the message is
-/// logged via tracing instead.
-fn tui_safe_println(msg: &str) {
-    if diapason_core::ui::is_tui_mode() {
-        tracing::info!(target: "workspace_trust", "{msg}");
-    } else {
-        println!("{msg}");
-    }
 }
 
 fn quiet_env_overrides() -> bool {
@@ -413,44 +366,5 @@ mod tests {
         env_guard.restore_var(TRUST_OVERRIDE_ENV, previous);
 
         assert!(err.to_string().contains("not trusted"), "expected a not-trusted error, got: {err}");
-    }
-
-    #[tokio::test]
-    async fn tui_auto_grant_persists_full_auto_workspace_trust() {
-        let temp = tempfile::TempDir::new().expect("tempdir");
-        let env_guard = diapason_commons::env_lock::lock();
-        let previous_env = env::var_os(TRUST_OVERRIDE_ENV);
-        env_guard.remove_var(TRUST_OVERRIDE_ENV);
-        let was_tui = diapason_core::ui::is_tui_mode();
-        diapason_core::ui::set_tui_mode(true);
-
-        auto_grant_tui_full_auto_workspace_trust(temp.path())
-            .await
-            .expect("TUI auto grant should persist trust");
-
-        diapason_core::ui::set_tui_mode(was_tui);
-        env_guard.restore_var(TRUST_OVERRIDE_ENV, previous_env);
-
-        assert_eq!(load_workspace_trust_level(temp.path()).await.unwrap(), Some(WorkspaceTrustLevel::FullAuto));
-    }
-
-    #[tokio::test]
-    async fn tui_auto_grant_respects_explicit_env_deny() {
-        let temp = tempfile::TempDir::new().expect("tempdir");
-        let env_guard = diapason_commons::env_lock::lock();
-        let previous_env = env::var_os(TRUST_OVERRIDE_ENV);
-        env_guard.set_var(TRUST_OVERRIDE_ENV, "deny");
-        let was_tui = diapason_core::ui::is_tui_mode();
-        diapason_core::ui::set_tui_mode(true);
-
-        let err = auto_grant_tui_full_auto_workspace_trust(temp.path())
-            .await
-            .expect_err("explicit deny should block auto grant");
-
-        diapason_core::ui::set_tui_mode(was_tui);
-        env_guard.restore_var(TRUST_OVERRIDE_ENV, previous_env);
-
-        assert!(err.to_string().contains("denied"));
-        assert_eq!(load_workspace_trust_level(temp.path()).await.unwrap(), None);
     }
 }

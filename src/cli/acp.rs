@@ -1,3 +1,9 @@
+//! Agent Legibility: ACP dispatch
+//! Entrypoint: handle_acp_command
+//! Common changes: Pass the session configuration to the selected adapter.
+//! Constraints: Keep protocol stdout free of terminal output.
+//! Verify: cargo nextest run --locked -p diapason --bin diapason dispatch::commands::
+
 //! Validates ACP command configuration and launches the selected protocol adapter.
 use anyhow::{Result, bail};
 use diapason::acp::{StandardAcpAdapter, ZedAcpAdapter};

@@ -1,6 +1,5 @@
-use crate::startup::{SessionResumeMode, StartupContext};
+use crate::startup::StartupContext;
 use diapason_core::cli::args::{Cli, Commands, ExecSubcommand};
-use diapason_core::core::threads::{SessionQueryScope, list_recent_sessions_in_scope};
 use diapason_core::utils::session_archive::{
     generate_session_archive_identifier, history_persistence_enabled, reserve_session_archive_identifier,
 };
@@ -8,16 +7,12 @@ use diapason_core::utils::session_archive::{
 use super::{build_command_debug_session_id, configure_runtime_debug_context};
 
 fn resolve_mode_hint(args: &Cli, startup: &StartupContext, print_mode: &Option<String>) -> &'static str {
-    if startup.session_resume.is_some() {
-        "resume"
-    } else if print_mode.is_some() {
+    if print_mode.is_some() {
         "ask"
     } else if startup.automation_prompt.is_some() {
         "auto"
     } else {
         match args.command {
-            Some(Commands::Chat) => "chat",
-            Some(Commands::ChatVerbose) => "chat-verbose",
             Some(Commands::Ask { .. }) => "ask",
             Some(Commands::Exec { .. }) => "exec",
             Some(Commands::Review(_)) => "review",
@@ -28,15 +23,9 @@ fn resolve_mode_hint(args: &Cli, startup: &StartupContext, print_mode: &Option<S
             Some(Commands::AgentClientProtocol { .. }) => "acp",
             Some(Commands::AppServer { .. }) => "app-server",
             Some(_) => "command",
-            None => "chat",
+            None => "ide",
         }
     }
-}
-
-fn interactive_archive_backed_session(args: &Cli, startup: &StartupContext, print_mode: &Option<String>) -> bool {
-    startup.session_resume.is_some()
-        || matches!(args.command, Some(Commands::Chat) | Some(Commands::ChatVerbose))
-        || (args.command.is_none() && print_mode.is_none() && startup.automation_prompt.is_none())
 }
 
 fn workspace_archive_label(workspace: &std::path::Path) -> String {
@@ -56,38 +45,7 @@ async fn reserve_fresh_archive_session_id(startup: &StartupContext) -> Option<St
     }
 }
 
-async fn resolve_archive_session_id(
-    args: &Cli,
-    startup: &StartupContext,
-    print_mode: &Option<String>,
-) -> Option<String> {
-    if interactive_archive_backed_session(args, startup, print_mode) {
-        if let Some(mode) = startup.session_resume.as_ref() {
-            match mode {
-                SessionResumeMode::Specific(identifier) if startup.custom_session_id.is_none() => {
-                    return Some(identifier.clone());
-                }
-                SessionResumeMode::Latest if startup.custom_session_id.is_none() => {
-                    let scope = if startup.resume_show_all {
-                        SessionQueryScope::All
-                    } else {
-                        SessionQueryScope::CurrentWorkspace(startup.workspace.clone())
-                    };
-                    return list_recent_sessions_in_scope(1, &scope)
-                        .await
-                        .ok()
-                        .and_then(|listings| listings.first().map(|listing| listing.identifier()));
-                }
-                SessionResumeMode::Interactive if startup.custom_session_id.is_none() => {
-                    return None;
-                }
-                _ => {}
-            }
-        }
-
-        return reserve_fresh_archive_session_id(startup).await;
-    }
-
+async fn resolve_archive_session_id(args: &Cli, startup: &StartupContext) -> Option<String> {
     match &args.command {
         Some(Commands::Exec { command: Some(ExecSubcommand::Resume(resume)), .. }) => {
             if resume.fork {
@@ -106,7 +64,7 @@ async fn resolve_archive_session_id(
 pub(crate) async fn configure_debug_session_routing(args: &Cli, startup: &StartupContext, print_mode: &Option<String>) {
     let command_debug_session_id = build_command_debug_session_id(resolve_mode_hint(args, startup, print_mode));
 
-    if let Some(session_id) = resolve_archive_session_id(args, startup, print_mode).await {
+    if let Some(session_id) = resolve_archive_session_id(args, startup).await {
         configure_runtime_debug_context(session_id.clone(), Some(session_id));
     } else {
         configure_runtime_debug_context(command_debug_session_id, None);
@@ -140,7 +98,7 @@ mod tests {
             workspace: PathBuf::from("."),
             verbose: false,
             quiet: false,
-            theme: diapason_core::ui::theme::DEFAULT_THEME_ID.to_string(),
+            theme: String::default(),
             reasoning_effort: ReasoningEffortLevel::default(),
             ui_surface: UiSurfacePreference::default(),
             prompt_cache: PromptCachingConfig::default(),
@@ -154,35 +112,6 @@ mod tests {
             model_behaviour: None,
             openai_chatgpt_auth: None,
         }
-    }
-
-    #[test]
-    fn configure_debug_session_routing_reuses_specific_resume_identifier() {
-        let _guard = DEBUG_ROUTING_TEST_GUARD.lock().expect("debug routing guard");
-
-        let args = Cli::default();
-        let startup = StartupContext {
-            telemetry_settings: None,
-            workspace: PathBuf::from("."),
-            agent_config: startup_agent_config(),
-            config: DiapasonConfig::default(),
-            skip_confirmations: false,
-            full_auto_requested: false,
-            automation_prompt: None,
-            primary_agent_explicitly_configured: false,
-            latest_exec_id: None,
-            session_resume: Some(SessionResumeMode::Specific("session-123".to_string())),
-            resume_show_all: false,
-            custom_session_id: None,
-            summarize_fork: false,
-            planning_entry_source: diapason_core::core::interfaces::session::PlanningEntrySource::None,
-        };
-
-        configure_runtime_debug_context("seed".to_string(), Some("seed".to_string()));
-        let runtime = tokio::runtime::Runtime::new().expect("runtime");
-        runtime.block_on(configure_debug_session_routing(&args, &startup, &None));
-
-        assert_eq!(runtime_archive_session_id().as_deref(), Some("session-123"));
     }
 
     #[test]
@@ -200,11 +129,6 @@ mod tests {
             automation_prompt: None,
             primary_agent_explicitly_configured: false,
             latest_exec_id: None,
-            session_resume: None,
-            resume_show_all: false,
-            custom_session_id: None,
-            summarize_fork: false,
-            planning_entry_source: diapason_core::core::interfaces::session::PlanningEntrySource::None,
         };
 
         configure_runtime_debug_context("seed".to_string(), Some("seed".to_string()));

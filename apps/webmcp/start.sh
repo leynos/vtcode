@@ -18,7 +18,7 @@ Usage: ./start.sh [mode] [options]
 Modes:
   (default)       Start the browser in fallback mode.
   --headless      Start the browser and a standalone workspace bridge.
-  --active        Start the browser and an interactive Diapason session.
+  --active        Start the browser and one paired Diapason task.
 
 Options:
   --workspace DIR Workspace root exposed to Diapason (default: the repository root).
@@ -161,7 +161,7 @@ case "$mode" in
         status=0
         (
             cd "$repo_root"
-            cargo run --locked -- webmcp serve \
+            cargo run --locked -p diapason --bin diapason --features webmcp -- webmcp serve \
                 --origin "$origin" \
                 --allowed-root "$workspace"
         ) || status=$?
@@ -170,12 +170,12 @@ case "$mode" in
     active)
         start_vite
         echo "Open $origin in your browser."
-        echo "When the TUI is ready, run: /webmcp pair $origin"
+        echo "Pair with the URL and code printed by Diapason, then submit one turn."
         echo "Workspace: $workspace"
         status=0
         (
             cd "$repo_root"
-            cargo run --locked -- --workspace "$workspace" chat
+            cargo run --locked -p diapason --bin diapason --features webmcp -- --workspace "$workspace" exec --json --webmcp-origin "$origin"
         ) || status=$?
         exit "$status"
         ;;

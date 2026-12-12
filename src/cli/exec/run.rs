@@ -1,3 +1,9 @@
+//! Agent Legibility: task execution
+//! Entrypoint: handle_exec_command_impl
+//! Common changes: Start the runner and persist canonical events.
+//! Constraints: Emit a terminal outcome before closing the event sink.
+//! Verify: cargo nextest run --locked -p diapason --bin diapason exec::run::
+
 use anyhow::{Context, Result};
 use chrono::Utc;
 use diapason_core::config::DiapasonConfig;

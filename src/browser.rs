@@ -83,18 +83,6 @@ impl UrlGuardPrompt {
         lines.push(format!("Host: {}", self.host_label));
         lines
     }
-
-    pub(crate) fn insecure_transport(&self) -> bool {
-        self.insecure_transport
-    }
-
-    pub(crate) fn local_or_private(&self) -> bool {
-        self.local_or_private
-    }
-
-    pub(crate) fn trusted_host(&self) -> bool {
-        self.trusted_host
-    }
 }
 
 pub(crate) fn open_external_url(url: &str) -> Result<()> {
