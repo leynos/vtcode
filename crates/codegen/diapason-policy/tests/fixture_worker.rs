@@ -14,6 +14,22 @@ use std::process::Command;
 #[case::clock("input.schema_version == 1", "time.now_ns() > 0", 1)]
 #[case::builtin("input.schema_version == 1", r#"to_number("invalid") == 1"#, 1)]
 #[case::print("input.schema_version == 1", r#"print("private marker")"#, 1)]
+#[case::unused_helper("import rego.v1", "import rego.v1\nhelper(x) := x", 1)]
+#[case::unused_else("import rego.v1", "import rego.v1\nother := 1 if { true } else := upper(\"x\")", 1)]
+#[case::invalid_min("input.schema_version == 1", "min(true) == 1", 1)]
+#[case::unused("import rego.v1", "import rego.v1\nunused := upper(\"hidden\")", 1)]
+#[case::nested("import rego.v1", "import rego.v1\nunused := [x | x := count([upper(\"x\")])]", 1)]
+#[case::substitute(
+    "input.schema_version == 1",
+    "input.schema_version == 1 with input.schema_version as 1",
+    1
+)]
+#[case::allowed(
+    "input.schema_version == 1",
+    "is_array(input.ids); min(input.ids) == count(input.ids)",
+    2
+)]
+#[case::string("input.schema_version == 1", r#"count(["upper(x)"]) == 1"#, 2)]
 #[case::invalid_result("manual_review", "", 1)]
 #[case::unknown_effect("[1]", "[2]", 1)]
 #[case::undelegated("review", "grant", 1)]
