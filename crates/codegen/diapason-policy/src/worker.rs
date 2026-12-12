@@ -1,4 +1,4 @@
-//! Fixed, non-authorising feasibility workers. Source never enters Rego.
+//! Fixed, non-authorizing feasibility workers. Source never enters Rego.
 use brush_parser::{Parser, ParserOptions};
 use regorus::{Engine, Value};
 use std::io::{self, Read};
