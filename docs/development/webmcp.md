@@ -2,10 +2,12 @@
 
 Diapason's first-class WebMCP bridge lets a browser editor inspect a workspace
 and submit structured change proposals without giving the browser direct
-filesystem access. The bridge ships in the main `diapason` binary and the
-`diapason-webmcp` crate, is opt-in at runtime, and keeps the terminal as the
-authority for origins, roots, pairing, and writes. The repository's
-`apps/webmcp` project is the maintained WebMCP browser app.
+filesystem access. Default builds exclude the bridge. Build with
+`cargo build --locked -p diapason --features webmcp` to include it. The feature
+alone starts no listener. Without it, the CLI hides the command and rejects
+explicit activation through the command or configuration. The host controls
+origins, roots, pairing and writes. The repository's `apps/webmcp` project is
+the maintained WebMCP browser app.
 
 ## Self-hosting and exact origins
 
@@ -380,9 +382,9 @@ session_ttl_secs = 300
 Run the focused checks with:
 
 ```sh
-RUSTFLAGS='-D warnings' cargo check --locked -p diapason-webmcp -p diapason
-cargo nextest run -p diapason-webmcp -p diapason-config -p diapason-core -p diapason
-cargo clippy --locked -p diapason-webmcp -p diapason-config -p diapason --all-targets -- -D warnings
+RUSTFLAGS='-D warnings' cargo check --locked -p diapason-webmcp -p diapason --features webmcp
+cargo nextest run --locked --features webmcp -p diapason-webmcp -p diapason-config -p diapason-core -p diapason
+cargo clippy --locked -p diapason-webmcp -p diapason-config -p diapason --features webmcp --all-targets -- -D warnings
 cd apps/webmcp
 bun install --frozen-lockfile
 bun run typecheck

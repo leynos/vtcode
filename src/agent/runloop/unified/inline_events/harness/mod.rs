@@ -25,8 +25,9 @@ use diapason_core::exec::events::{
     ThreadItemDetails, ToolCallStatus, ToolOutcome, TurnBlockedEvent, TurnCompletedEvent, TurnFailedEvent,
     TurnStartedEvent, Usage, VersionedThreadEvent,
 };
-#[cfg(test)]
+#[cfg(all(test, feature = "webmcp"))]
 use diapason_webmcp::EventHubConfig;
+#[cfg(feature = "webmcp")]
 use diapason_webmcp::WebmcpEventHub;
 use uuid::Uuid;
 
@@ -58,6 +59,7 @@ struct HarnessEventEmitterInner {
     legacy: Mutex<Option<LegacyWriter>>,
     open_responses: Mutex<Option<OpenResponsesExporter>>,
     atif: Mutex<Option<AtifExporter>>,
+    #[cfg(feature = "webmcp")]
     webmcp_event_hub: Mutex<Option<WebmcpEventHub>>,
     dispatch_gate: Mutex<()>,
     finalized: AtomicBool,
@@ -79,6 +81,7 @@ impl HarnessEventEmitter {
                 legacy: Mutex::new(Some(legacy)),
                 open_responses: Mutex::new(None),
                 atif: Mutex::new(None),
+                #[cfg(feature = "webmcp")]
                 webmcp_event_hub: Mutex::new(None),
                 dispatch_gate: Mutex::new(()),
                 finalized: AtomicBool::new(false),
@@ -117,6 +120,7 @@ impl HarnessEventEmitter {
                 legacy: Mutex::new(legacy),
                 open_responses: Mutex::new(None),
                 atif: Mutex::new(None),
+                #[cfg(feature = "webmcp")]
                 webmcp_event_hub: Mutex::new(None),
                 dispatch_gate: Mutex::new(()),
                 finalized: AtomicBool::new(false),
@@ -206,6 +210,7 @@ impl HarnessEventEmitter {
             canonical.emit(&event)?;
         }
 
+        #[cfg(feature = "webmcp")]
         {
             match self.inner.webmcp_event_hub.lock() {
                 Ok(webmcp_hub) => {
@@ -285,6 +290,7 @@ impl HarnessEventEmitter {
     /// Attach the active WebMCP event hub to this session's canonical event
     /// fan-out. Runtime events remain `VersionedThreadEvent` values; the hub
     /// only adds transport sequencing for browser replay.
+    #[cfg(feature = "webmcp")]
     pub(crate) fn attach_webmcp_event_hub(&self, hub: WebmcpEventHub) -> Result<()> {
         let mut guard = self
             .inner
@@ -771,6 +777,7 @@ mod tests {
         assert_eq!(event_lines, 1);
     }
 
+    #[cfg(feature = "webmcp")]
     #[tokio::test]
     async fn webmcp_export_failure_does_not_disable_canonical_persistence() {
         let tmp = TempDir::new().expect("temp dir");
