@@ -165,6 +165,8 @@ in task 2.1.3. See design §§6 and 10; RFC 0001 §§4–5.
     fault, and unavailable enforcement.
 - [ ] 2.2.3. Document the compatible command-policy preview.
   - See [design §11][design-11].
+  - [x] Publish [tested examples](../guides/shell-policy-examples.md) of
+    legacy decisions, uncertainty and a proposed worktree confinement rule.
   - Update the safety guide and quick reference with the supported command
     route, migration diagnostics, and shadow-mode limits.
   - See design §11 and RFC 0001 §§5–6.
