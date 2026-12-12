@@ -156,22 +156,21 @@ notification events.
 
 During `initialize`, Diapason advertises version 1 of
 `result.agentCapabilities._meta.lody.usage` by default. Each update replaces
-the previous snapshot for this prompt. Its `outputTokens` includes reasoning.
-A client that sets `clientCapabilities._meta.lody.usage.version` to the number
-`2` receives version 2 response deltas instead. In these deltas,
-`outputTokens` counts visible completion tokens and `reasoningOutputTokens`
-counts reasoning tokens separately. If the launch workspace has a subagent
-controller, it also advertises version-1 subagent lifecycle and management
-capabilities under `result.agentCapabilities._meta.lody.subagents`: `lifecycle`,
-`list`, `cancel`, and `output`.
-`result.agentCapabilities._meta.lody.tasks.background` is advertised only when
-background subagents are enabled. These capabilities reflect the launch
-workspace configuration, not the workspace selected by an individual session.
-Diapason builds a session-scoped controller for the selected session workspace,
-and if that setup fails, Lody management requests for the session return
-`subagent_management_unavailable` even though the handshake advertised the
-capability. Clients should inspect the handshake before using any conditional
-extension and handle that error response.
+the previous snapshot for this prompt. Its `outputTokens` includes reasoning. A
+client that sets `clientCapabilities._meta.lody.usage.version` to the number
+`2` receives version 2 response deltas instead. In these deltas, `outputTokens`
+counts visible completion tokens and `reasoningOutputTokens` counts reasoning
+tokens separately. If the launch workspace has a subagent controller, it also
+advertises version-1 subagent lifecycle and management capabilities under
+`result.agentCapabilities._meta.lody.subagents`: `lifecycle`, `list`, `cancel`,
+and `output`. `result.agentCapabilities._meta.lody.tasks.background` is
+advertised only when background subagents are enabled. These capabilities
+reflect the launch workspace configuration, not the workspace selected by an
+individual session. Diapason builds a session-scoped controller for the
+selected session workspace, and if that setup fails, Lody management requests
+for the session return `subagent_management_unavailable` even though the
+handshake advertised the capability. Clients should inspect the handshake
+before using any conditional extension and handle that error response.
 
 Subagent and background-process lifecycle is represented with standard ACP
 `session/update` tool calls and tool-call updates. Their standard title, kind,
