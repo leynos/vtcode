@@ -13,7 +13,8 @@ visibility rules.
 - [x] Exercise complete, ranged, paged and oversized reads through runner
   history. Apply a patch with the retained hash and reject a stale version.
 - [x] Document continuation and version handling in the user and patch guides.
-- [ ] Verify the published candidate in CI.
+- [x] Verify the published candidate in CI. Revision `546350bef` passed 19
+  checks with two skips. Later edits require a fresh run.
 
 ## Decisions and discoveries
 

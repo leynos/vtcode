@@ -28,8 +28,10 @@
 
 `read_file` returns a whole-file `content_hash` when it can verify the returned
 text against the file on disk. A ranged read can include both `truncated: true`
-and a hash. Check for `content_hash` directly. The reader omits it if the
-returned window differs from disk or the file grows during the read.
+and a hash. Check for `content_hash` directly. If an editable file changes
+during the read, the reader returns an error. An append-only tool output spool
+can grow during the read. In that case the reader returns the chunk without a
+hash.
 
 Passing a returned hash back to `apply_patch` as `expected_content_hash` makes
 the edit conditional on the file still being the version the model read. The
