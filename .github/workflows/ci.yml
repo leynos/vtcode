@@ -156,6 +156,10 @@ jobs:
         with:
           version: "0.6.1"
       - run: make check-fmt
+      - name: Check inward application dependency boundary
+        run: |
+          python3 -m unittest scripts/tests/test_check_dependency_boundary.py
+          python3 scripts/check_dependency_boundary.py
 
   # Check for any disallowed dependencies in the codebase due to license / security issues.
   # See <https://github.com/EmbarkStudios/cargo-deny>

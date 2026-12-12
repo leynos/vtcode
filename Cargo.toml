@@ -114,6 +114,7 @@ axum = { version = "0.8", features = ["ws"] }
 
 
 # Internal workspace crates
+diapason-application = { path = "crates/codegen/diapason-application", version = "0.156.1" }
 diapason-commons = { path = "crates/common/diapason-commons", version = "0.156.1" }
 diapason-acp = { path = "crates/codegen/diapason-acp", version = "0.156.1" }
 diapason-auth = { path = "crates/codegen/diapason-auth", version = "0.156.1" }
@@ -148,6 +149,7 @@ documentation = "https://docs.rs/diapason"
 [workspace]
 resolver = "3"
 members = [
+    "crates/codegen/diapason-application",
     "crates/common/diapason-commons",
     "crates/common/diapason-exec-events",
     "crates/common/diapason-macros",

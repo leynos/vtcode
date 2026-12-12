@@ -1,0 +1,13 @@
+[package]
+name = "diapason-application"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Inward-facing application contracts for Diapason"
+
+[dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

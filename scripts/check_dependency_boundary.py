@@ -1,0 +1,120 @@
+"""Check scoped inward dependencies and Rust imports against the resolved graph.
+
+The same graph walker can be used by RFC 0003's executable-root check when that
+RFC is implemented. Cargo.lock alone includes inactive packages and is not a
+dependency-closure proof.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+APPLICATION = "diapason-application"
+ALLOWED_DIRECT = {"serde_json"}
+# One shared catalogue for scoped application checks and the future RFC 0003
+# executable-root check. PTY execution and ANSI sanitization are not renderers.
+FORBIDDEN = {
+    "diapason-core",
+    "diapason-ui",
+    "diapason-acp",
+    "diapason-mcp",
+    "diapason-webmcp",
+    "diapason-llm",
+    "diapason-bash-runner",
+    "agent-client-protocol",
+    "rmcp",
+    "reqwest",
+    "hyper",
+    "axum",
+    "ratatui",
+    "ratatui-cheese",
+    "crossterm",
+    "termion",
+    "arboard",
+    "async-process",
+    "portable-pty",
+    "tokio-process",
+}
+FORBIDDEN_IMPORT = re.compile(
+    r"\b(?:diapason_core|diapason_ui|diapason_acp|diapason_mcp|"
+    r"diapason_webmcp|diapason_llm|diapason_bash_runner|"
+    r"agent_client_protocol|rmcp|reqwest|hyper|axum|ratatui|"
+    r"crossterm|termion|arboard|async_process|portable_pty)\b"
+    r"|\b(?:std|tokio)\s*::\s*(?:fs|process)\b"
+)
+
+
+def graph_errors(metadata: dict) -> list[str]:
+    """Walk active normal/build edges from the application package ID."""
+    packages = {package["id"]: package for package in metadata["packages"]}
+    nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
+    roots = [
+        package["id"] for package in packages.values() if package["name"] == APPLICATION
+    ]
+    if len(roots) != 1:
+        return [f"expected one {APPLICATION} package, found {len(roots)}"]
+    root = roots[0]
+    errors = []
+    seen = set()
+    pending = [root]
+    while pending:
+        package_id = pending.pop()
+        if package_id in seen:
+            continue
+        seen.add(package_id)
+        package = packages[package_id]
+        if package_id != root and package["name"] in FORBIDDEN:
+            errors.append(f"{APPLICATION} reaches forbidden package {package['name']}")
+        for edge in nodes[package_id]["deps"]:
+            if edge["dep_kinds"] and all(
+                kind["kind"] == "dev" for kind in edge["dep_kinds"]
+            ):
+                continue
+            child = edge["pkg"]
+            if package_id == root and packages[child]["name"] not in ALLOWED_DIRECT:
+                errors.append(
+                    f"{APPLICATION} has unapproved direct dependency {packages[child]['name']}"
+                )
+            pending.append(child)
+    return sorted(set(errors))
+
+
+def import_errors(source: str, path: Path) -> list[str]:
+    """Check implementation imports; comments are not dependency edges."""
+    return [
+        f"{path}:{number}: forbidden outward import"
+        for number, line in enumerate(source.splitlines(), 1)
+        if not line.lstrip().startswith("//") and FORBIDDEN_IMPORT.search(line)
+    ]
+
+
+def main() -> None:
+    """Validate application imports and the locked dependency graph."""
+    metadata = json.loads(
+        subprocess.check_output(
+            [
+                os.environ.get("CARGO", "cargo"),
+                "metadata",
+                "--locked",
+                "--format-version=1",
+            ],
+            cwd=ROOT,
+        )
+    )
+    errors = graph_errors(metadata)
+    source_root = ROOT / "crates/codegen/diapason-application/src"
+    for path in source_root.rglob("*.rs"):
+        errors.extend(
+            import_errors(path.read_text(encoding="utf-8"), path.relative_to(ROOT))
+        )
+    if errors:
+        raise SystemExit("\n".join(errors))
+
+
+if __name__ == "__main__":
+    main()

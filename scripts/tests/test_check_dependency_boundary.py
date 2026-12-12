@@ -1,0 +1,60 @@
+"""Focused negative controls for the scoped application ratchet."""
+
+import unittest
+from pathlib import Path
+
+from scripts.check_dependency_boundary import graph_errors, import_errors
+
+
+class DependencyBoundaryTests(unittest.TestCase):
+    """Exercise the graph and source rules independently."""
+
+    def test_graph_rejects_new_direct_edge_and_transitive_adapter(self) -> None:
+        """Recognize a forbidden adapter through a permitted package."""
+        metadata = {
+            "packages": [
+                {"id": "app", "name": "diapason-application"},
+                {"id": "serde", "name": "serde_json"},
+                {"id": "http", "name": "reqwest"},
+            ],
+            "resolve": {
+                "nodes": [
+                    {
+                        "id": "app",
+                        "deps": [{"pkg": "serde", "dep_kinds": [{"kind": None}]}],
+                    },
+                    {
+                        "id": "serde",
+                        "deps": [{"pkg": "http", "dep_kinds": [{"kind": None}]}],
+                    },
+                    {"id": "http", "deps": []},
+                ]
+            },
+        }
+        self.assertEqual(
+            graph_errors(metadata),
+            ["diapason-application reaches forbidden package reqwest"],
+        )
+        metadata["resolve"]["nodes"][0]["deps"].append(
+            {"pkg": "http", "dep_kinds": [{"kind": None}]}
+        )
+        self.assertIn(
+            "diapason-application has unapproved direct dependency reqwest",
+            graph_errors(metadata),
+        )
+
+    def test_source_rejects_outward_import(self) -> None:
+        """Match filesystem imports while ignoring comments."""
+        self.assertEqual(
+            import_errors("use std::fs::File;", Path("src/lib.rs")),
+            ["src/lib.rs:1: forbidden outward import"],
+        )
+        self.assertEqual(
+            import_errors("use std::fs;", Path("src/lib.rs")),
+            ["src/lib.rs:1: forbidden outward import"],
+        )
+        self.assertEqual(import_errors("// use std::fs::File;", Path("src/lib.rs")), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

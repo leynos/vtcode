@@ -5,58 +5,10 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::tools::tool_intent::{command_session_action, command_session_action_is};
+pub(crate) use diapason_application::{WriteStdinDispatch, write_stdin_dispatch};
 
 const INDEXED_COMMAND_TYPE_ERROR: &str = "command array must contain only strings";
 const COMMAND_VALUE_TYPE_ERROR: &str = "command must be a string or array of strings";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WriteStdinDispatch {
-    Write,
-    Poll,
-    Wait,
-}
-
-impl WriteStdinDispatch {
-    #[must_use]
-    pub(crate) const fn command_session_action(self) -> &'static str {
-        match self {
-            Self::Write => "write",
-            Self::Poll => "poll",
-            Self::Wait => "wait",
-        }
-    }
-}
-
-pub(crate) fn write_stdin_dispatch(args: &Value) -> Result<WriteStdinDispatch, &'static str> {
-    let payload = args.as_object().ok_or("write_stdin requires a JSON object")?;
-    if let Some(action_value) = payload.get("action") {
-        let action = action_value.as_str().ok_or("write_stdin action must be a string")?;
-        if action.eq_ignore_ascii_case("poll") {
-            return Ok(WriteStdinDispatch::Poll);
-        }
-        if action.eq_ignore_ascii_case("wait") {
-            return Ok(WriteStdinDispatch::Wait);
-        }
-        if action.eq_ignore_ascii_case("write") {
-            payload
-                .get("chars")
-                .and_then(Value::as_str)
-                .ok_or("write_stdin action write requires string chars")?;
-            return Ok(WriteStdinDispatch::Write);
-        }
-        return Err("write_stdin action must be write, poll, or wait");
-    }
-    let chars = payload
-        .get("chars")
-        .and_then(Value::as_str)
-        .ok_or("write_stdin requires string chars")?;
-
-    if chars.is_empty() {
-        Ok(WriteStdinDispatch::Poll)
-    } else {
-        Ok(WriteStdinDispatch::Write)
-    }
-}
 
 fn collect_indexed_command_parts(
     payload: &serde_json::Map<String, Value>,

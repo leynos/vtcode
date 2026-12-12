@@ -24,6 +24,7 @@ include = [
     "templates/",
 ]
 [dependencies]
+diapason-application = { workspace = true }
 anyhow = { workspace = true }
 hashbrown = { workspace = true }
 clap = { workspace = true, features = ["derive"] }

@@ -1,0 +1,77 @@
+# Seed the inward application boundary for issue #42
+
+The seed passed the focused build, graph and dispatch checks.
+
+## Purpose / big picture
+
+Issue #42 seeds one application-owned contract before #43 migrates canonical
+tool invocations. Existing policy and execution paths now consume the same
+`write_stdin` operation selector from `diapason-application`. The larger
+headless turn scenario remains a later #42 acceptance milestone.
+
+## Conformance basis
+
+The seed follows P2 of
+[the programme plan](https://github.com/leynos/vtcode/blob/81a7cf6bb/docs/execplans/hexagonal-architecture-refactor.md)
+and prepares the first consumer for #43. Existing `ThreadEvent` and public
+tool shapes remain unchanged.
+
+## Constraints
+
+Keep the application crate independent of adapters. Preserve the public
+extension contract and the existing write, poll and wait behaviour.
+
+## Tolerances
+
+Limit the extraction to the selector and its dependency checks. Issue #43 owns
+the canonical request and outcome types.
+
+## Risks
+
+The existing core still transports JSON, so later policy and execution stages
+can interpret fields independently. #43 owns that migration.
+
+## Progress
+
+- [x] (2026-12-12) Read #42, #43, PR #125 plan, repository guidance and RFC
+  ratchet proposal; confirm clean assigned checkout.
+- [x] (2026-12-12) Move the `write_stdin` selector to a small application crate
+  and keep existing core consumers wired through a private re-export.
+- [x] (2026-12-12) Add resolved-graph and import ratchet, CI invocation,
+  negative controls, and documented temporary allowances.
+- [x] Run locked Clippy checks and six dispatch regressions.
+
+## Surprises & discoveries
+
+The product checks in #311 target the executable. The application crate needs a
+stricter boundary that also excludes provider and protocol adapters. The current
+`write_stdin` selector already has core regression tests covering poll, wait
+and explicit empty writes.
+
+## Decision log
+
+The seed migrates the existing selector because policy classification and
+execution both consume it today. `serde_json` remains the sole direct
+dependency while public JSON requests exist; #43 owns narrowing/removal.
+`command_args` privately re-exports the selector to keep the seed surgical; #43
+owns replacing it when canonical invocation is wired end to end.
+
+## Verification plan
+
+The boundary invariant is that the application crate has only its approved
+direct dependency and no forbidden adapter in its normal/build dependency
+closure or Rust imports. `python3 scripts/check_dependency_boundary.py` checks
+the locked resolved graph and source. The synthetic graph and import tests
+inject forbidden edges as negative controls, so a passing check is not vacuous.
+Cargo metadata is treated as the graph authority. Existing core tests are the
+behaviour checks for legacy write, poll and wait decoding. Run
+`cargo nextest run --locked -p diapason-core -E 'test(write_stdin_dispatch)'`.
+
+## Outcomes & retrospective
+
+Static verification passed:
+`cargo metadata --locked --format-version 1 --no-deps`,
+`python3 -m unittest scripts/tests/test_check_dependency_boundary.py`,
+`python3 scripts/check_dependency_boundary.py`, `cargo fmt --all -- --check` and
+`git diff --check`. #42 remains open until the later integrated headless
+slice, full dependency closure, and acceptance scenario are delivered.
