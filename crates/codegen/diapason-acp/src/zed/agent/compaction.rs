@@ -1,7 +1,10 @@
-//! Compact ACP session history to fit provider context limits.
+//! ACP automatic compaction and its provider admission boundary.
 //!
-//! The agent checks prompt size before provider requests and coordinates
-//! automatic, provider-native, and hook-assisted compaction.
+//! A core engine result is only a candidate: ACP validates its complete resolved
+//! prompt, including system/tool overhead and output reservation, before replacing
+//! live history. Refusal leaves history and checkpoint bytes untouched. Accepted
+//! history is published before checkpointing; aggregate admission metrics remain
+//! separate from the engine's compaction result and per-session activity updates.
 
 use super::super::types::SessionHandle;
 use super::redaction::{identifier_correlation, session_correlation};
@@ -11,20 +14,24 @@ use crate::zed::provider_runtime::{ProviderAdmissionError, ProviderRequestRuntim
 use anyhow::{Context, Result};
 use diapason_core::compaction::auto::{AutoCompactionInput, AutoCompactionOutcome, auto_compact_messages};
 use diapason_core::compaction::memory_envelope::{MemoryEnvelopePlacement, local_compaction_config};
-use diapason_core::compaction::{CompactionStrategy, ManualCompactionOptions, manual_compaction_strategy};
+use diapason_core::compaction::{
+    CompactionStrategy, ManualCompactionOptions, SYSTEM_CLOCK, manual_compaction_strategy,
+};
 use diapason_core::exec::events::{CompactionMode, CompactionTrigger};
-use diapason_core::llm::provider::{LLMProvider, ToolDefinition};
+use diapason_core::llm::provider::{LLMProvider, Message, ToolDefinition};
 use std::future::Future;
 use std::sync::Arc;
 use tokio::time::{Instant, sleep_until};
 use tracing::{Instrument, info, warn};
 
+mod admission;
 mod execution;
 mod failure;
 
 mod plan;
 
 mod report;
+use admission::{AdmissionCandidate, AdmissionMetricSink, admit_and_publish};
 use execution::verify_compaction_result;
 use failure::CompactionFailure;
 pub(super) use plan::{
@@ -78,6 +85,25 @@ pub(super) struct CompactionRequest<'a> {
     pub(super) runtime: &'a ProviderRequestRuntime,
     pub(super) model: &'a str,
     pub(super) tools: Option<&'a Arc<Vec<ToolDefinition>>>,
+}
+
+/// Validate the candidate, including resolved prompt and tool overhead, before
+/// the caller publishes live history or writes its checkpoint.
+fn admit_compacted_history(
+    history: &[Message],
+    prompt_tokens: usize,
+    original_history_tokens: usize,
+    admission_budget: Option<usize>,
+) -> Result<usize> {
+    let compacted_prompt_tokens = prompt_tokens
+        .saturating_sub(original_history_tokens)
+        .saturating_add(history.iter().map(Message::estimate_tokens).sum::<usize>());
+    if admission_budget.is_some_and(|budget| compacted_prompt_tokens >= budget) {
+        anyhow::bail!(
+            "ACP compaction reduced the prompt from an estimated {prompt_tokens} to {compacted_prompt_tokens} tokens, which still exceeds its safe provider admission budget"
+        );
+    }
+    Ok(compacted_prompt_tokens)
 }
 
 impl ZedAgent {
@@ -175,10 +201,9 @@ impl ZedAgent {
 
     /// Run one compaction attempt and report what it achieved.
     ///
-    /// A failure is carried in the result rather than returned because
-    /// [`Self::commit_compacted_history`] adopts the compacted history before
-    /// it can tell whether that history fits the admission budget. A caller
-    /// that only saw an error would report a committed history as uncompacted.
+    /// A failure is carried in the result rather than returned because an
+    /// estimate can fail after admission has published the history. Refusal at
+    /// admission remains uncommitted; a later failure reports the replacement.
     async fn run_compaction_attempt(
         &self,
         run: CompactionRun<'_>,
@@ -194,6 +219,28 @@ impl ZedAgent {
             Ok(attempt) => attempt,
             Err(error) => return CompactionAttemptResult::failed(error),
         };
+        if attempt.outcome.is_none() {
+            let unchanged = admit_and_publish(
+                AdmissionCandidate {
+                    thread: attempt.thread,
+                    history: attempt.history,
+                    prompt_tokens: decision.prompt_tokens,
+                    original_history_tokens: 0,
+                    configured_threshold: decision.configured_threshold,
+                    admission_budget: decision.admission_budget,
+                    changed: false,
+                },
+                &AdmissionMetricSink::Process,
+                &SYSTEM_CLOCK,
+            )
+            .await;
+            return match unchanged {
+                Ok(_) => CompactionAttemptResult::no_change(),
+                Err(error) => {
+                    CompactionAttemptResult::failed(CompactionFailure::admission_budget(error.to_string()).into_error())
+                }
+            };
+        }
         let outcome = match verify_compaction_result(attempt.outcome, decision) {
             Ok(Some(outcome)) => outcome,
             Ok(None) => return CompactionAttemptResult::no_change(),
@@ -210,12 +257,10 @@ impl ZedAgent {
             .await
         {
             Ok(adopted) => adopted,
-            // The history is replaced before the only fallible step, the
-            // prompt estimate, so this error still leaves a committed
-            // compaction. Reporting it as uncommitted would misstate the
-            // history installed in the session; keep the failure category and
-            // mark the replacement.
-            Err(error) => return committed_without_estimate(error),
+            // Admission refuses before publication. Only a later estimate
+            // failure can leave a committed replacement without a token count.
+            Err(CompactionCommitFailure::Refused(error)) => return CompactionAttemptResult::failed(error),
+            Err(CompactionCommitFailure::CommittedWithoutEstimate(error)) => return committed_without_estimate(error),
         };
         info!(
             provider_correlation = %identifier_correlation(provider.name()),
@@ -244,18 +289,34 @@ impl ZedAgent {
         CompactionAttemptResult::compacted(adopted.prompt_tokens)
     }
 
-    /// Adopt the compacted history and report its remaining prompt size.
+    /// Admit a candidate before publication, then checkpoint and estimate it.
     ///
-    /// The history is replaced before the estimate is taken, so the caller
-    /// must treat the returned [`AdoptedCompaction`] as committed even when
-    /// `over_budget` is set: retrying would duplicate the work and sending the
-    /// history would be rejected by the provider.
-    async fn commit_compacted_history(&self, commit: CompactionCommit<'_>) -> Result<AdoptedCompaction> {
+    /// Refusal leaves history and checkpoint unchanged. A later estimate
+    /// failure reports committed effects so the caller cannot replay them.
+    async fn commit_compacted_history(
+        &self,
+        commit: CompactionCommit<'_>,
+    ) -> std::result::Result<AdoptedCompaction, CompactionCommitFailure> {
         let CompactionCommit { session, thread, history, tools, decision } = commit;
-        thread.replace_messages(history);
+        let original_history_tokens = thread.messages().iter().map(Message::estimate_tokens).sum();
+        let admitted_tokens = admit_and_publish(
+            AdmissionCandidate {
+                thread,
+                history,
+                prompt_tokens: decision.prompt_tokens,
+                original_history_tokens,
+                configured_threshold: decision.configured_threshold,
+                admission_budget: decision.admission_budget,
+                changed: true,
+            },
+            &AdmissionMetricSink::Process,
+            &SYSTEM_CLOCK,
+        )
+        .await
+        .map_err(|error| {
+            CompactionCommitFailure::Refused(CompactionFailure::admission_budget(error.to_string()).into_error())
+        })?;
         if let Err(error) = self.checkpoint_session(session).await {
-            // The raw chain can name archive paths or storage detail, so only
-            // its bounded category and depth are logged.
             warn!(
                 operation = "session_checkpoint",
                 error_category = checkpoint_failure_label(&error),
@@ -263,12 +324,25 @@ impl ZedAgent {
                 "Failed to persist compacted ACP session checkpoint"
             );
         }
-        let prompt_tokens = estimated_prompt_tokens(&self.resolved_messages(session)?, tools);
+        let prompt_tokens = estimated_prompt_tokens(
+            &self
+                .resolved_messages(session)
+                .map_err(CompactionCommitFailure::CommittedWithoutEstimate)?,
+            tools,
+        );
         Ok(AdoptedCompaction {
             prompt_tokens,
-            over_budget: decision.is_over_admission_budget(prompt_tokens),
+            over_budget: decision.is_over_admission_budget(prompt_tokens)
+                || decision.is_over_admission_budget(admitted_tokens),
         })
     }
+}
+
+/// Preserve whether a failed commit changed live history. Admission refuses
+/// before publication; only a later estimate failure has committed effects.
+enum CompactionCommitFailure {
+    Refused(anyhow::Error),
+    CommittedWithoutEstimate(anyhow::Error),
 }
 
 /// Report an attempt that replaced the history but could not estimate it.

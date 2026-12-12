@@ -69,6 +69,8 @@ impl ZedAgent {
                     steering_update: None,
                 },
                 &mut history,
+                &diapason_core::telemetry::PROCESS_AUTO_COMPACTION_OBSERVER,
+                &SYSTEM_CLOCK,
             );
             tokio::pin!(compaction);
             await_compaction(session, total_deadline, compaction).await

@@ -108,9 +108,9 @@ impl LLMProvider for OverBudgetCompactionProvider {
         "wire-test"
     }
 
-    /// Report the smallest usable context window, so any history exceeds it.
+    /// Leave room for the complete protected turns before ACP reserves output space.
     fn effective_context_size(&self, _model: &str) -> usize {
-        1
+        4_096
     }
 
     /// Return the models this fixture serves.
