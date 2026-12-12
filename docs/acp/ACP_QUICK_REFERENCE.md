@@ -178,6 +178,11 @@ and duration; a failed attempt adds a closed-set `failureReason` category
 (`cancelled`, `timeout`, `admission_budget`, `pre_compact_hook`, `provider`)
 rather than a raw diagnostic.
 
+Compaction preserves the complete initial task prompt and latest user steering
+regardless of tool-message count. If those messages cannot fit the model's
+context budget, compaction reports an error and keeps the original history
+intact.
+
 HTTP 429 notices include configured provider quota headers, preserving
 per-minute, per-second, and per-request units. `Retry-After` and configured
 reset intervals set a minimum for exponential back-off; missing headers are

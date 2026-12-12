@@ -104,15 +104,11 @@ async fn failed_acp_compaction_publishes_a_provider_terminal_update(
     );
 }
 
-/// Assert a compaction that adopts history but stays over budget reports both.
-///
-/// The adopted history is committed before the admission check, so the
-/// terminal update must say `compacted: true` and carry the post-compaction
-/// estimate while still failing with the closed-set `admission_budget`
-/// category. Reporting only the failure would hide that the session changed.
+/// A candidate can fit the summary window but exceed ACP admission.
+/// Refusal must keep the live history and report no committed replacement.
 #[rstest]
 #[tokio::test]
-async fn over_budget_acp_compaction_reports_the_adopted_history_and_failure(
+async fn over_budget_acp_compaction_reports_refusal_without_replacing_history(
     #[future] compaction_failure_guards: CompactionFailureGuards,
 ) {
     let _guards = compaction_failure_guards.await;
@@ -121,7 +117,12 @@ async fn over_budget_acp_compaction_reports_the_adopted_history_and_failure(
     let config = compaction_config(true);
     let agent = Arc::new(build_wire_test_agent_with_options(workspace.path(), Some(&config), None).await);
     let session = large_compaction_session(&agent, workspace.path()).await;
-    let before_len = agent.resolved_messages(&session).expect("pre-compaction history").len();
+    // With a 4096-token window, ACP admits at most 1638 prompt tokens.
+    // The core summary request can preserve up to 3072 tokens.
+    let steering = Message::user("one ".repeat(1_850));
+    assert!((1_640..2_800).contains(&steering.estimate_tokens()));
+    agent.push_message(&session, steering).expect("append protected steering");
+    let before = agent.resolved_messages(&session).expect("pre-compaction history");
 
     let started = Arc::new(tokio::sync::Notify::new());
     let provider = Arc::new(OverBudgetCompactionProvider::new(Arc::clone(&started)));
@@ -139,15 +140,10 @@ async fn over_budget_acp_compaction_reports_the_adopted_history_and_failure(
     assert_eq!(started_update["toolCallId"], finished["toolCallId"]);
     let activity = &finished["_meta"]["lody"]["activity"];
     assert_eq!(activity["kind"], "context_compaction");
-    assert_eq!(activity["compacted"], true, "the adopted history must be reported as compacted");
+    assert_eq!(activity["compacted"], false);
     assert_eq!(activity["failureReason"], "admission_budget");
+    assert!(activity["usedTokensAfter"].is_null());
 
-    let adopted = agent.resolved_messages(&session).expect("adopted history");
-    assert!(adopted.len() < before_len, "compaction must replace the history: {before_len} -> {}", adopted.len());
-    let adopted_tokens: usize = adopted.iter().map(|message| message.estimate_tokens()).sum();
-    assert_eq!(
-        activity["usedTokensAfter"].as_u64(),
-        Some(u64::try_from(adopted_tokens).expect("token estimate fits u64")),
-        "the terminal estimate must describe the history the session now holds"
-    );
+    let after = agent.resolved_messages(&session).expect("unchanged history");
+    assert_eq!(serde_json::to_value(&after).expect("after"), serde_json::to_value(&before).expect("before"));
 }
