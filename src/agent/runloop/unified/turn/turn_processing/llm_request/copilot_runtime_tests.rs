@@ -1,3 +1,5 @@
+//! Tests Copilot request context used by the turn processor.
+
 use super::{
     CopilotRuntimeHost, auto_approve_builtin_permission, bounded_output_evidence,
     copilot_failure_response_with_diagnosis, copilot_tool_result_text, denied_tool_response, filter_copilot_tools,

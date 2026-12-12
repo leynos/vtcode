@@ -1,3 +1,5 @@
+//! Exercises file creation through the registry tool boundary.
+
 #![allow(
     missing_docs,
     reason = "Intentional compatibility, platform, or test-only suppression."

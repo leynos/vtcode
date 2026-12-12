@@ -1,3 +1,5 @@
+//! Exercises PTY tool execution and session behaviour through the registry.
+
 #![allow(
     missing_docs,
     clippy::expect_used,

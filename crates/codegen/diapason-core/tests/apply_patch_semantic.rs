@@ -1,3 +1,5 @@
+//! Checks apply_patch semantic validation through registry admission.
+
 #![allow(
     missing_docs,
     clippy::expect_used,

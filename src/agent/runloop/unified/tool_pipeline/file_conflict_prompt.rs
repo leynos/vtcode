@@ -1,3 +1,5 @@
+//! Handles file-conflict prompts before a runloop tool mutation.
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

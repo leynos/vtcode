@@ -684,10 +684,15 @@ pub(crate) async fn validate_tool_call<'a>(
         return Ok(ValidationResult::Blocked);
     }
 
-    let mut prepared = match ctx.tool_registry.admit_public_tool_call(tool_name, args_val) {
+    let mut prepared = match ctx
+        .tool_registry
+        .admit_public_tool_call_with_id(tool_name, args_val, Some(tool_call_id))
+    {
         Ok(prepared) => prepared,
         Err(err) => {
-            if let Some(recovered_prepared) = try_recover_preflight_with_fallback(ctx, tool_name, args_val, &err) {
+            if let Some(recovered_prepared) =
+                try_recover_preflight_with_fallback(ctx, tool_name, args_val, &err, tool_call_id)
+            {
                 tracing::info!(
                     tool = tool_name,
                     recovered_tool = %recovered_prepared.canonical_name(),
@@ -744,11 +749,17 @@ pub(crate) async fn validate_tool_call<'a>(
         return Ok(ValidationResult::Blocked);
     }
 
-    prepared.replace_effective_args(maybe_apply_spool_read_offset_hint(
-        ctx.tool_registry,
-        &canonical_tool_name,
-        prepared.effective_args(),
-    ));
+    let hinted_args =
+        maybe_apply_spool_read_offset_hint(ctx.tool_registry, &canonical_tool_name, prepared.effective_args());
+    if let Err(err) = ctx.tool_registry.reprepare_public_tool_call(&mut prepared, hinted_args) {
+        ctx.harness_state.record_denied_tool_call();
+        ctx.push_tool_response(
+            tool_call_id,
+            Some(&canonical_tool_name),
+            build_failure_error_content(format!("Tool preparation failed: {err}"), "policy"),
+        );
+        return Ok(ValidationResult::Blocked);
+    }
     let effective_args = prepared.effective_args();
 
     // PreToolUse hooks run before the argument-dependent guards, the safety
@@ -798,7 +809,15 @@ pub(crate) async fn validate_tool_call<'a>(
                 );
                 return Ok(ValidationResult::Blocked);
             }
-            prepared.replace_effective_args(rewritten);
+            if let Err(err) = ctx.tool_registry.reprepare_public_tool_call(&mut prepared, rewritten) {
+                ctx.harness_state.record_denied_tool_call();
+                ctx.push_tool_response(
+                    tool_call_id,
+                    Some(&canonical_tool_name),
+                    build_failure_error_content(format!("PreToolUse hook produced invalid arguments: {err}"), "policy"),
+                );
+                return Ok(ValidationResult::Blocked);
+            }
             Some(PreToolHookPhaseResult::Proceed { rewritten_args: None, requires_prompt })
         }
         Ok(phase) => phase,
@@ -938,7 +957,18 @@ pub(crate) async fn validate_tool_call<'a>(
                     return Ok(ValidationResult::Blocked);
                 }
                 let rewritten_differ = *effective_args != updated_args;
-                prepared.replace_effective_args(updated_args);
+                if let Err(err) = ctx.tool_registry.reprepare_public_tool_call(&mut prepared, updated_args) {
+                    ctx.harness_state.record_denied_tool_call();
+                    ctx.push_tool_response(
+                        tool_call_id,
+                        Some(&canonical_tool_name),
+                        build_failure_error_content(
+                            format!("PermissionRequest hook produced invalid arguments: {err}"),
+                            "policy",
+                        ),
+                    );
+                    return Ok(ValidationResult::Blocked);
+                }
                 if rewritten_differ
                     && let Some((outcome, _)) =
                         run_safety_validation_loop(ctx, tool_call_id, &canonical_tool_name, prepared.effective_args())

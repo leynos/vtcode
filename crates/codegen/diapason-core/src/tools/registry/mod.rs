@@ -2,6 +2,8 @@
 
 mod admission;
 pub(crate) use admission::PreparationBinding;
+mod approval_interaction;
+pub use diapason_application::approval::{ApprovalGrant, ApprovalInteraction, ApprovalRequest};
 mod approval_port;
 pub use approval_port::{ApprovalPort, PendingApproval};
 mod approval_recorder;

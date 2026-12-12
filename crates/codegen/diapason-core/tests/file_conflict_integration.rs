@@ -1,3 +1,5 @@
+//! Exercises conflict handling when file tools pass through registry execution.
+
 #![allow(
     missing_docs,
     reason = "Intentional compatibility, platform, or test-only suppression."

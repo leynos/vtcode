@@ -19,6 +19,7 @@ use crate::zed::constants::SESSION_WORKSPACE_RUNTIME_UNAVAILABLE_FAILURE;
 use crate::zed::types::{SessionHandle, ToolCallResult};
 use diapason_core::hooks::PreToolHookDecision;
 use diapason_core::llm::provider::ToolCall as ProviderToolCall;
+use diapason_core::tools::registry::{ApprovalGrant, ApprovalInteraction, ApprovalRequest};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -198,13 +199,26 @@ impl ZedAgent {
         // the prompt instead of refreshing it after the user responds.
         let pending = match (&resolved.descriptor, &authorization.effective_args) {
             (Some(ToolDescriptor::Local), Some(args)) => Some(
-                context
-                    .local_tool_registry
-                    .begin_approval(resolved.tool_name, args, &resolved.call_id.to_string())
+                crate::zed::agent::APPROVAL_PORT
+                    .request(
+                        context.local_tool_registry,
+                        ApprovalRequest {
+                            name: resolved.tool_name,
+                            args,
+                            call_id: &resolved.call_id.to_string(),
+                        },
+                    )
                     .await,
             ),
             _ => None,
         };
+        let safety_review_required = pending
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+            .map(|ticket| ticket.requires_safety_review())
+            .transpose()
+            .map_err(|error| SdkError::internal_error().data(error.to_string()))?
+            .unwrap_or(false);
         let permission_hook_decision = self
             .permission_hook_decision(context, resolved, was_cancelled_before_permission)
             .await?;
@@ -213,6 +227,7 @@ impl ZedAgent {
             .permission_override(
                 context,
                 resolved,
+                safety_review_required,
                 PermissionResolutionInput {
                     pre_tool_decision: input.pre_tool_decision,
                     hook_decision: permission_hook_decision,
@@ -254,6 +269,7 @@ impl ZedAgent {
         &self,
         context: &ToolExecutionContext<'_>,
         resolved: &ResolvedToolCall<'_>,
+        safety_review_required: bool,
         input: PermissionResolutionInput<'_>,
     ) -> Result<Option<ToolExecutionReport>, SdkError> {
         if let Some(decision) = input.hook_decision {
@@ -263,7 +279,9 @@ impl ZedAgent {
                 decision,
             ));
         }
-        if matches!(input.pre_tool_decision, PreToolHookDecision::Allow) || input.was_cancelled_before_permission {
+        if (matches!(input.pre_tool_decision, PreToolHookDecision::Allow) && !safety_review_required)
+            || input.was_cancelled_before_permission
+        {
             return Ok(None);
         }
         let (Some(descriptor), Some(args)) = (resolved.descriptor, input.authorization.effective_args.as_ref()) else {
@@ -275,7 +293,7 @@ impl ZedAgent {
             ToolPermissionPrompt {
                 descriptor,
                 args,
-                force_prompt: matches!(input.pre_tool_decision, PreToolHookDecision::Ask),
+                force_prompt: safety_review_required || matches!(input.pre_tool_decision, PreToolHookDecision::Ask),
             },
         )
         .await
@@ -314,34 +332,18 @@ impl ZedAgent {
             // ACP has already completed (or explicitly bypassed) its permission
             // flow. Authorize exactly this execution in the core registry so a
             // local `prompt` policy does not fail closed a second time.
-            let result = match authorization.effective_args.as_ref() {
-                Some(args) if resolved.parsed_args.as_ref() != Some(args) => {
-                    // A permission hook changed the invocation. Re-admission
-                    // has accepted these final args; the raw ticket cannot
-                    // authorize them, so bind a fresh ticket to this rewrite.
-                    match context
-                        .local_tool_registry
-                        .begin_approval(resolved.tool_name, args, &resolved.call_id.to_string())
-                        .await
-                    {
-                        Ok(ticket) => {
-                            crate::zed::agent::APPROVAL_PORT
-                                .approve(context.local_tool_registry, &ticket, args)
-                                .await
-                        }
-                        Err(error) => Err(error),
+            let result = match (authorization.effective_args.as_ref(), pending) {
+                (Some(args), Some(Ok(ticket))) => {
+                    let grant = ApprovalGrant { pending: &ticket, args };
+                    let owner = &crate::zed::agent::APPROVAL_PORT;
+                    if resolved.parsed_args.as_ref() == Some(args) {
+                        owner.grant(context.local_tool_registry, grant).await
+                    } else {
+                        owner.grant_rewrite(context.local_tool_registry, grant).await
                     }
                 }
-                Some(args) => match pending {
-                    Some(Ok(ticket)) => {
-                        crate::zed::agent::APPROVAL_PORT
-                            .approve(context.local_tool_registry, &ticket, args)
-                            .await
-                    }
-                    Some(Err(error)) => Err(error),
-                    None => Err(anyhow::anyhow!("missing approval request")),
-                },
-                None => Err(anyhow::anyhow!("missing approval request")),
+                (_, Some(Err(error))) => Err(error),
+                _ => Err(anyhow::anyhow!("missing approval request")),
             };
             if let Err(error) = result {
                 authorization.permission_override = Some(ToolExecutionReport::failure(

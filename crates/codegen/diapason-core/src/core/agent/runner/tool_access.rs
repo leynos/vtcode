@@ -1,3 +1,8 @@
+//! AgentRunner access to registry tools and deadline handling.
+//!
+//! Runner calls enter the registry admission path, and uncertain dispatch
+//! effects are preserved for the runner fallback policy.
+
 use super::AgentRunner;
 use crate::config::constants::tools;
 use crate::core::agent::harness_kernel::PreparedToolCall;

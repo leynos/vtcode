@@ -807,7 +807,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn prevalidated_execution_cannot_bypass_registry_admission() {
+    async fn harness_execution_cannot_bypass_registry_safety_limit() {
         let temp_dir = TempDir::new().expect("temp dir");
         // Canonicalize so the workspace root and file path share one prefix;
         // on macOS TempDir returns a /var/folders alias of /private/var/folders
@@ -849,7 +849,9 @@ mod tests {
         )
         .await;
 
-        assert!(!matches!(status, ToolExecutionStatus::Success { .. }));
+        let error = status.error().expect("second call must fail the safety limit");
+        assert!(error.message.contains("Per-turn tool limit reached"), "{error:?}");
+        assert!(!format!("{status:?}").contains("hello"), "rejected read must not return file contents");
         assert_eq!(gateway.get_stats().turn_count, 1);
     }
 }

@@ -1,3 +1,5 @@
+//! Applies planning workflow constraints before runloop tool execution.
+
 use std::sync::Arc;
 
 use diapason_core::config::constants::tools;

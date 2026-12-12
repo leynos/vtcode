@@ -1,3 +1,5 @@
+//! Handles batches of tool outcomes after registry execution.
+
 use anyhow::Result;
 use diapason_core::core::agent::harness_kernel::{PreparedToolBatch, PreparedToolBatchKind};
 use futures::stream::{FuturesUnordered, StreamExt};

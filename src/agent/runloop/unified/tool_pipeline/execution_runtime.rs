@@ -1,3 +1,5 @@
+//! Connects runloop execution context to admitted tool attempts.
+
 use super::execution_attempts::InvocationAdmission;
 use anstyle::Color;
 use diapason_core::config::loader::DiapasonConfig;

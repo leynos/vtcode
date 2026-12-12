@@ -52,10 +52,10 @@ pub(crate) struct PreparationBinding {
 }
 
 impl PreparationBinding {
-    pub(super) fn capture(registry: &ToolRegistry) -> Result<Self> {
+    pub(super) fn capture(registry: &ToolRegistry, call_id: Option<&str>) -> Result<Self> {
         Ok(Self {
             gateway: std::sync::Arc::downgrade(&registry.policy_gateway),
-            invocation_id: ToolInvocationId::default().to_string(),
+            invocation_id: call_id.map(ToolInvocationId::from_call_id).unwrap_or_default().to_string(),
             session: registry.harness_context_snapshot().session_id,
             workspace: registry.inventory.workspace_root().to_path_buf(),
             generation: policy_revision(registry.policy_gateway.as_ref())?,

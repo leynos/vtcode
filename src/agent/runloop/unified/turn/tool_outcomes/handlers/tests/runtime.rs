@@ -1,3 +1,5 @@
+//! Tests runtime handling of admitted tool outcomes in the turn loop.
+
 #![allow(
     missing_docs,
     reason = "Intentional compatibility, platform, or test-only suppression."

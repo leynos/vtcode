@@ -392,7 +392,22 @@ impl ToolRegistry {
             }
         };
         let mut policy = policy;
-        policy.invocation_id.get_or_insert_with(|| id.to_owned());
+        if policy
+            .invocation_id
+            .as_deref()
+            .is_some_and(|supplied| ToolInvocationId::from_call_id(supplied).to_string() != id)
+        {
+            return ToolExecutionOutcome::failure(
+                prepared.canonical_name.clone(),
+                0,
+                ToolExecutionError::new(
+                    prepared.canonical_name.clone(),
+                    ToolErrorType::InvalidParameters,
+                    "prepared invocation ID differs from execution request",
+                ),
+            );
+        }
+        policy.invocation_id = Some(id.to_owned());
         let request = ToolExecutionRequest::from_prepared(prepared).with_policy(policy);
         self.execute_tool_request_internal(request).await
     }
@@ -643,7 +658,26 @@ impl ToolRegistry {
     }
 
     pub fn admit_public_tool_call(&self, name: &str, args: &Value) -> Result<PreparedToolCall> {
-        let binding = super::PreparationBinding::capture(self)?;
+        self.admit_public_tool_call_with_id(name, args, None)
+    }
+
+    /// Prepare one model invocation under its real call ID when available.
+    /// Replace a model call by freshly preparing its final arguments under
+    /// the same captured invocation and current registry state.
+    pub fn reprepare_public_tool_call(&self, prepared: &mut PreparedToolCall, args: Value) -> Result<()> {
+        let id = self.prepared_id(prepared)?.to_owned();
+        let replacement = self.admit_public_tool_call_with_id(prepared.canonical_name(), &args, Some(&id))?;
+        *prepared = replacement;
+        Ok(())
+    }
+
+    pub fn admit_public_tool_call_with_id(
+        &self,
+        name: &str,
+        args: &Value,
+        call_id: Option<&str>,
+    ) -> Result<PreparedToolCall> {
+        let binding = super::PreparationBinding::capture(self, call_id)?;
         let preflight = self.preflight_validate_call(name, args)?;
         let mut prepared = PreparedToolCall::new(
             preflight.normalized_tool_name,

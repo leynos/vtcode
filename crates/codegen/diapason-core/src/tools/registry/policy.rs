@@ -1,3 +1,8 @@
+//! Mutable legacy policy state for registry execution admission.
+//!
+//! The gateway owns policy generations and reports policy faults to the private
+//! admission contract; it does not replace the safety gateway.
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -184,7 +189,9 @@ impl ToolPolicyGateway {
     }
 
     pub fn set_enforce_safe_mode_prompts(&self, enabled: bool) {
-        self.enforce_safe_mode_prompts.store(enabled, Ordering::Relaxed);
+        if self.enforce_safe_mode_prompts.swap(enabled, Ordering::AcqRel) != enabled {
+            self.note_policy_change();
+        }
     }
 
     fn requires_safe_mode_prompt(&self, safe_mode_prompt: bool) -> bool {
@@ -316,11 +323,10 @@ impl ToolPolicyGateway {
 
     pub async fn add_approval_cache_key(&self, approval_key: &str) -> Result<()> {
         if let Some(ref mut manager) = *self.tool_policy.lock().await {
-            let result = manager.add_approval_cache_key_with_segments(approval_key).await;
-            if result.is_ok() {
-                self.policy_generation.fetch_add(1, Ordering::AcqRel);
-            }
-            result
+            // Remembering a positive grant cannot revoke an outstanding
+            // decision. It changes future prompts only. Policy replacement
+            // and changes to enforcement still invalidate captured evidence.
+            manager.add_approval_cache_key_with_segments(approval_key).await
         } else {
             Err(anyhow!(ERR_POLICY_MANAGER_NOT_INITIALIZED))
         }
@@ -328,11 +334,10 @@ impl ToolPolicyGateway {
 
     pub async fn add_approval_cache_prefix(&self, prefix_entry: &str) -> Result<()> {
         if let Some(ref mut manager) = *self.tool_policy.lock().await {
-            let result = manager.add_approval_cache_prefix(prefix_entry).await;
-            if result.is_ok() {
-                self.policy_generation.fetch_add(1, Ordering::AcqRel);
-            }
-            result
+            // Remembering a positive grant cannot revoke an outstanding
+            // decision. It changes future prompts only. Policy replacement
+            // and changes to enforcement still invalidate captured evidence.
+            manager.add_approval_cache_prefix(prefix_entry).await
         } else {
             Err(anyhow!(ERR_POLICY_MANAGER_NOT_INITIALIZED))
         }
@@ -399,12 +404,19 @@ impl ToolPolicyGateway {
             }
         }
 
-        *self.full_auto_allowlist.lock().await = Some(normalized);
+        let mut allowlist = self.full_auto_allowlist.lock().await;
+        if allowlist.as_ref() != Some(&normalized) {
+            *allowlist = Some(normalized);
+            self.note_policy_change();
+        }
         *self.full_auto_catalogue_config.lock().await = wildcard.then_some(session_tools_config);
     }
 
     pub async fn disable_full_auto_permission(&self) {
-        *self.full_auto_allowlist.lock().await = None;
+        let mut allowlist = self.full_auto_allowlist.lock().await;
+        if allowlist.take().is_some() {
+            self.note_policy_change();
+        }
         *self.full_auto_catalogue_config.lock().await = None;
     }
 
@@ -655,6 +667,34 @@ impl super::admission::PolicyRevisionSource for ToolPolicyGateway {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn authorization_mode_changes_advance_policy_generation() {
+        let gateway = ToolPolicyGateway::without_persistence();
+        let initial = gateway.policy_generation();
+        gateway.set_enforce_safe_mode_prompts(true);
+        let safe_mode = gateway.policy_generation();
+        assert_ne!(safe_mode, initial);
+        gateway.set_enforce_safe_mode_prompts(true);
+        assert_eq!(gateway.policy_generation(), safe_mode);
+
+        gateway
+            .enable_full_auto_permission(
+                &["code_search".to_owned()],
+                &["code_search".to_owned()],
+                SessionToolsConfig::full_public(
+                    crate::tools::handlers::SessionSurface::Interactive,
+                    crate::config::types::CapabilityLevel::CodeSearch,
+                    crate::config::ToolDocumentationMode::Full,
+                    crate::tools::handlers::ToolModelCapabilities::default(),
+                ),
+            )
+            .await;
+        let full_auto = gateway.policy_generation();
+        assert_ne!(full_auto, safe_mode);
+        gateway.disable_full_auto_permission().await;
+        assert_ne!(gateway.policy_generation(), full_auto);
+    }
     use crate::tool_policy::{ToolConstraints, ToolPolicyConfig};
     use indexmap::IndexMap;
     use serde_json::json;

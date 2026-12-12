@@ -1,3 +1,5 @@
+//! Builds Copilot request context for the runloop turn processor.
+
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};

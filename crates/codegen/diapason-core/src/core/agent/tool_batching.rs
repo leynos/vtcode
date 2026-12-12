@@ -46,6 +46,12 @@ impl FallbackRecommendation {
 }
 
 /// A prepared tool call with its classification and effective arguments.
+///
+/// ```compile_fail
+/// # fn change(call: &mut diapason_core::core::agent::harness_kernel::PreparedToolCall) {
+/// call.replace_effective_args(serde_json::json!({"query":"other"}));
+/// # }
+/// ```
 /// Only the registry can construct it; consumers may request a rewrite, which
 /// invalidates earlier preflight evidence and forces dispatch-time validation.
 ///
@@ -57,6 +63,11 @@ impl FallbackRecommendation {
 /// ```compile_fail
 /// # fn change(call: &mut diapason_core::core::agent::harness_kernel::PreparedToolCall) {
 /// call.effective_args = serde_json::json!({"path":"other"});
+/// # }
+/// ```
+///
+/// ```compile_fail
+/// # fn change(call: &mut diapason_core::core::agent::harness_kernel::PreparedToolCall) {
 /// call.readonly_classification = false;
 /// # }
 /// ```
@@ -116,7 +127,7 @@ impl PreparedToolCall {
 
     /// A rewrite invalidates typed decoding and preflight evidence. The registry
     /// validates the final arguments again before dispatch.
-    pub fn replace_effective_args(&mut self, args: Value) {
+    pub(crate) fn replace_effective_args(&mut self, args: Value) {
         self.effective_args = args;
         self.canonical_builtin = None;
         let intent = crate::tools::tool_intent::classify_tool_intent(&self.canonical_name, &self.effective_args);

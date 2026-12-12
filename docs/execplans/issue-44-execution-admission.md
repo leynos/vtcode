@@ -147,3 +147,23 @@ retain their own obligations. Session grants remain separate.
 The legacy revision adapter reports policy read, schema, evaluation and lock
 failures. The runner preserves uncertainty after a mutating timeout and avoids
 sequential replay. This work does not replace the policy engine.
+
+## Review follow-up
+
+The application now owns the approval interaction contract. CLI and ACP
+translate a permission decision into a grant for the original request or a
+checked rewrite. The registry verifies the original state before it can
+consume either grant. Named safety reviews require their own decision.
+
+The live policy source is the installed policy manager. Install a replacement
+to activate valid external policy edits. File health checks can block dispatch
+but do not hot-reload the manager. Changes to enforcement, the full-auto
+allowlist and manager replacement invalidate evidence. Remembering an
+additional positive key or prefix only affects future prompts. It cannot
+revoke an existing decision. This lets the user persist the current approval
+without invalidating it. A regression distinguishes these writes from an
+intervening policy denial.
+
+Independent compile-fail cases cover prepared field mutations. The CLI
+mismatch and safety-limit regressions check rejection. Broader restructuring
+of the admission query and command is tracked in [#343](https://github.com/leynos/vtcode/issues/343).

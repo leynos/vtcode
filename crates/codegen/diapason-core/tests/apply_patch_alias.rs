@@ -1,3 +1,5 @@
+//! Checks apply_patch alias routing through the public registry execution path.
+
 #![allow(
     missing_docs,
     reason = "Intentional compatibility, platform, or test-only suppression."

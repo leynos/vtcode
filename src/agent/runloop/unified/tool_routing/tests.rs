@@ -1,3 +1,5 @@
+//! Tests runloop routing decisions and approval boundaries.
+
 use super::{
     AutoPermissionRuntimeContext, PreToolHookPhaseResult, SessionStats, ToolPermissionFlow, ToolPermissionsContext,
     approval_learning_target, approval_persistence::shell_command_has_persisted_approval_prefix,
@@ -2117,8 +2119,11 @@ async fn auto_permission_interactive_fallback_notice_is_emitted_once() {
     assert!(drain_appended_lines(&mut receiver).is_empty());
 }
 
+#[rstest::rstest]
+#[case::prompt(ToolPolicy::Prompt)]
+#[case::allow(ToolPolicy::Allow)]
 #[tokio::test]
-async fn skip_confirmations_does_not_bypass_safety_gateway_needs_approval() {
+async fn skip_confirmations_does_not_bypass_safety_gateway_needs_approval(#[case] policy: ToolPolicy) {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
     isolate_workspace_config(temp_dir.path());
     let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
@@ -2130,9 +2135,7 @@ async fn skip_confirmations_does_not_bypass_safety_gateway_needs_approval() {
     let permissions = PermissionsConfig { ..PermissionsConfig::default() };
     let agent_permissions = AgentPermissionsConfig::new(PermissionDefault::Deny);
 
-    // Set the tool policy to Prompt so that policy_decision != Allow,
-    // which is required for safety_requires_prompt to be true.
-    let _ = registry.set_tool_policy(tools::UNIFIED_EXEC, ToolPolicy::Prompt).await;
+    registry.set_tool_policy(tools::UNIFIED_EXEC, policy).await.expect("set policy");
 
     // When safety_approval_justification is Some, it means the safety gateway
     // flagged this tool call as requiring approval. Even with skip_confirmations

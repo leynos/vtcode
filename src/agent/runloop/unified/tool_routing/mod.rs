@@ -1,3 +1,5 @@
+//! Routes runloop tool calls through policy, approval and registry admission.
+
 #![allow(
     clippy::too_many_arguments,
     reason = "Intentional compatibility, platform, or test-only suppression."
@@ -39,7 +41,9 @@ use diapason_core::permissions::{
     evaluate_effective_permissions, evaluate_permissions,
 };
 use diapason_core::tool_policy::ToolPolicy;
-use diapason_core::tools::registry::{ToolPermissionDecision, ToolRegistry};
+use diapason_core::tools::registry::{
+    ApprovalGrant, ApprovalInteraction, ApprovalRequest, ToolPermissionDecision, ToolRegistry,
+};
 use diapason_core::tools::{JustificationExtractor, ToolRiskScorer};
 use diapason_core::utils::ansi::{AnsiRenderer, MessageStyle};
 use diapason_ui::tui::app::InlineHandle;
@@ -415,7 +419,13 @@ impl ApprovalInput<'_> {
             tracing::warn!(tool = %self.name, "Invocation-bound tool preapproval is missing arguments or call ID");
             return false;
         };
-        if let Err(error) = APPROVAL_PORT.approve(registry, pending, args).await {
+        let grant = ApprovalGrant { pending, args };
+        let result = if Some(args) == self.args {
+            APPROVAL_PORT.grant(registry, grant).await
+        } else {
+            APPROVAL_PORT.grant_rewrite(registry, grant).await
+        };
+        if let Err(error) = result {
             tracing::warn!(%error, "Invocation-bound tool preapproval failed");
             return false;
         }
@@ -1115,19 +1125,6 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
         (None, original) => original.cloned(),
     };
     let tool_args: Option<&Value> = effective_args.as_ref();
-    let inline_wizard = tool_name == tools::REQUEST_USER_INPUT && renderer.supports_inline_ui();
-    let pending = match (tool_args, tool_call_id) {
-        (Some(args), Some(id)) if !is_internal_permission_name(tool_name) && !inline_wizard => {
-            Some(tool_registry.begin_approval(tool_name, args, id).await?)
-        }
-        _ => None,
-    };
-    let approval = ApprovalInput {
-        name: tool_name,
-        args: tool_args,
-        pending: pending.as_ref(),
-    };
-
     let cache_key = cache_key(tool_name, tool_args);
 
     // Check tool permission cache for persisted denials up front.
@@ -1169,6 +1166,23 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
             return Ok(flow);
         }
     }
+
+    // Policy evaluation may establish a low-risk allow and advance the
+    // generation. Capture the ticket after that decision, before interaction.
+    let inline_wizard = tool_name == tools::REQUEST_USER_INPUT && renderer.supports_inline_ui();
+    let pending = match (tool_args, tool_call_id) {
+        (Some(args), Some(id)) if !is_internal_permission_name(tool_name) && !inline_wizard => Some(
+            APPROVAL_PORT
+                .request(tool_registry, ApprovalRequest { name: tool_name, args, call_id: id })
+                .await?,
+        ),
+        _ => None,
+    };
+    let approval = ApprovalInput {
+        name: tool_name,
+        args: tool_args,
+        pending: pending.as_ref(),
+    };
 
     let current_dir = tool_registry.workspace_root();
     let permission_request = build_permission_request(current_dir, current_dir, &normalized_tool_name, tool_args);
@@ -1223,11 +1237,8 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
             permission_decision
         };
     let requires_protected_write_prompt = permission_request.requires_protected_write_prompt();
-    // The safety gateway flagged this call as requiring approval (destructive,
-    // network access, etc.). Force a prompt unless the user explicitly set the
-    // tool to Allow — explicit Allow means the user already reviewed the risk.
-    let safety_requires_prompt =
-        safety_approval_justification.is_some() && policy_decision != ToolPermissionDecision::Allow;
+    // A policy Allow does not decide a named safety-review obligation.
+    let safety_requires_prompt = safety_approval_justification.is_some();
     let raw_requires_rule_prompt = hook_requires_prompt
         || permission_decision == ResolvedPermissionDecision::Ask
         || requires_protected_write_prompt
@@ -1277,7 +1288,7 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
     let policy_requires_prompt = policy_decision == ToolPermissionDecision::Prompt;
     let full_auto_promptable = full_auto_allowlist_active
         && (raw_requires_rule_prompt || raw_requires_sandbox_prompt || policy_requires_prompt);
-    let requires_rule_prompt = raw_requires_rule_prompt && !full_auto_allowlist_active;
+    let requires_rule_prompt = raw_requires_rule_prompt && (!full_auto_allowlist_active || safety_requires_prompt);
     let auto_permission_classifier_review = (effective_permission_decision == ResolvedPermissionDecision::Auto
         && !auto_permission_safe_builtin_allow(current_dir, &permission_request))
         || full_auto_promptable;
@@ -1431,7 +1442,7 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
                         }
                         // A changed invocation cannot prolong the original approval.
                         return Ok(
-                            approve_tool_permission_no_cache(tool_registry, tool_name, decision.updated_input).await
+                            approve_tool_permission_no_cache(tool_registry, approval, decision.updated_input).await
                         );
                     }
                     let update_messages = if let Some(permissions_state) = permissions_state {

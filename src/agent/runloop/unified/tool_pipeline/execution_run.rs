@@ -1,3 +1,5 @@
+//! Coordinates one runloop tool execution and its result projection.
+
 use std::path::Path;
 use std::sync::Arc;
 

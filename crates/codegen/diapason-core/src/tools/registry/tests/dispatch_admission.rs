@@ -17,6 +17,51 @@ async fn rewritten_prepared_payload_requires_fresh_preflight() -> Result<()> {
 }
 
 #[tokio::test]
+async fn reprepare_revalidates_before_replacing_the_prepared_value() -> Result<()> {
+    let temp_dir = TempDir::new()?;
+    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let mut prepared = registry.admit_public_tool_call_with_id(
+        tools::EXEC_COMMAND,
+        &json!({"cmd":"printf first"}),
+        Some("rewrite-call"),
+    )?;
+    registry.reprepare_public_tool_call(&mut prepared, json!({"cmd":"printf second"}))?;
+    assert_eq!(prepared.effective_args()["cmd"], "printf second");
+    assert!(registry.reprepare_public_tool_call(&mut prepared, json!({"cmd":17})).is_err());
+    assert_eq!(prepared.effective_args()["cmd"], "printf second");
+    registry.policy_gateway.set_enforce_safe_mode_prompts(true);
+    assert!(
+        registry
+            .reprepare_public_tool_call(&mut prepared, json!({"cmd":"printf third"}))
+            .is_err()
+    );
+    assert_eq!(prepared.effective_args()["cmd"], "printf second");
+    Ok(())
+}
+
+#[tokio::test]
+async fn prepared_dispatch_rejects_a_different_invocation_id() -> Result<()> {
+    let temp_dir = TempDir::new()?;
+    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    registry.allow_all_tools().await?;
+    let prepared = registry.admit_public_tool_call_with_id(
+        tools::EXEC_COMMAND,
+        &json!({"cmd":"printf original"}),
+        Some("original-call"),
+    )?;
+    let outcome = registry
+        .execute_prepared_public_tool_request(
+            &prepared,
+            ExecutionPolicySnapshot::default().with_invocation_id(Some("other-call".into())),
+        )
+        .await;
+    let error = outcome.result.expect_err("mismatched call ID must fail");
+    assert!(error.message.contains("prepared invocation ID differs"), "{error:?}");
+    assert_eq!(registry.safety_gateway().get_stats().turn_count, 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn one_shot_approval_binds_invocation_and_consumes_once() -> Result<()> {
     let temp_dir = TempDir::new()?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;

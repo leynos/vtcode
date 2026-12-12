@@ -1,3 +1,5 @@
+//! Exercises ANSI-containing file-tool results through the binary harness.
+
 #![allow(
     missing_docs,
     reason = "Intentional compatibility, platform, test, or API-shape suppression."

@@ -1,3 +1,5 @@
+//! Defines turn tool-outcome handler state shared with runloop execution.
+
 use crate::agent::runloop::unified::turn::context::{TurnHandlerOutcome, TurnProcessingContext};
 
 /// Result of a tool call validation phase.

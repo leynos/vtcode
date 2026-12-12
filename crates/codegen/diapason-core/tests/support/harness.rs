@@ -1,3 +1,5 @@
+//! Shared integration fixture for registry tool admission tests.
+
 #![allow(
     missing_docs,
     reason = "Intentional compatibility, platform, or test-only suppression."
