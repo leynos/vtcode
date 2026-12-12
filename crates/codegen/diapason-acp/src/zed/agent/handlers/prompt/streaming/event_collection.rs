@@ -292,7 +292,7 @@ async fn append_stream_delta(request: StreamDeltaRequest<'_>) {
 /// Report transport submission failures without including the chunk or SDK error,
 /// either of which may contain conversation content. A failed notification does
 /// not abort the provider turn.
-fn report_assistant_update_send<E>(result: std::result::Result<(), E>, kind: &'static str, source: &'static str) {
+fn report_assistant_update_send<E>(result: Result<(), E>, kind: &'static str, source: &'static str) {
     if result.is_err() {
         warn!(kind, source, "Failed to send ACP assistant update");
     }
