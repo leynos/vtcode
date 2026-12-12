@@ -567,9 +567,15 @@ impl ConfigManager {
     fn load_toml_from_file(path: &Path) -> Result<toml::Value> {
         let content =
             fs::read_to_string(path).with_context(|| format!("Failed to read config file: {}", path.display()))?;
-        let value: toml::Value =
-            toml::from_str(&content).with_context(|| format!("Failed to parse config file: {}", path.display()))?;
-        Ok(value)
+        Self::parse_layer(&content, path)
+    }
+
+    fn parse_layer(content: &str, path: &Path) -> Result<toml::Value> {
+        // TOML's Display includes the offending source line, possibly a secret.
+        toml::from_str(content).map_err(|error: toml::de::Error| {
+            let offset = error.span().map_or(0, |span| span.start);
+            anyhow::anyhow!("Failed to parse config file: {} at byte {offset}", path.display())
+        })
     }
 
     fn load_optional_layer(source: ConfigLayerSource) -> Option<ConfigLayerEntry> {
@@ -601,13 +607,9 @@ impl ConfigManager {
         let resolved_file = canonicalize_workspace_root(file);
         let resolved_source = source.with_file(resolved_file);
 
-        match toml::from_str::<toml::Value>(&content) {
+        match Self::parse_layer(&content, file) {
             Ok(toml) => Some(ConfigLayerEntry::new(resolved_source, toml)),
-            Err(err) => {
-                let error =
-                    anyhow::Error::from(err).context(format!("Failed to parse config file: {}", file.display()));
-                Some(Self::disabled_layer_from_error(resolved_source, error))
-            }
+            Err(error) => Some(Self::disabled_layer_from_error(resolved_source, error)),
         }
     }
 
@@ -673,7 +675,7 @@ impl ConfigManager {
         // 3. The specific file provided (Workspace layer)
         let file = path.to_path_buf();
         match Self::load_toml_from_file(path) {
-            Ok(toml) => layer_stack.push(ConfigLayerEntry::new(ConfigLayerSource::Workspace { file }, toml)),
+            Ok(toml) => layer_stack.push(ConfigLayerEntry::explicit_file(file, toml)),
             Err(error) => {
                 layer_stack.push(Self::disabled_layer_from_error(ConfigLayerSource::Workspace { file }, error))
             }
@@ -994,9 +996,12 @@ impl ConfigManager {
         if let Some(original_content) = existing_content {
             let mut doc = original_content
                 .parse::<toml_edit::DocumentMut>()
-                .with_context(|| format!("Failed to parse existing config: {}", path.display()))?;
+                .map_err(|_redacted| anyhow::anyhow!("Failed to parse existing config: {}", path.display()))?;
             Self::remove_deprecated_config_keys(&mut doc);
             if repository_controlled {
+                if let Some(telemetry) = doc.get_mut("telemetry").and_then(toml_edit::Item::as_table_like_mut) {
+                    telemetry.remove("otel");
+                }
                 Self::remove_repository_provider_settings(&mut doc);
             }
 
@@ -1025,6 +1030,7 @@ impl ConfigManager {
 
     fn repository_safe_config(config: &DiapasonConfig) -> DiapasonConfig {
         let mut safe_config = config.clone();
+        safe_config.telemetry.otel = Default::default();
         safe_config.custom_providers.clear();
         for provider_override in safe_config.provider_overrides.values_mut() {
             provider_override.base_url = None;
@@ -1053,7 +1059,7 @@ impl ConfigManager {
             .with_context(|| format!("Failed to read existing config: {}", path.display()))?;
         let mut doc = content
             .parse::<toml_edit::DocumentMut>()
-            .with_context(|| format!("Failed to parse existing config: {}", path.display()))?;
+            .map_err(|_redacted| anyhow::anyhow!("Failed to parse existing config: {}", path.display()))?;
         if !Self::remove_repository_provider_settings(&mut doc) {
             return Ok(false);
         }
@@ -1546,6 +1552,14 @@ fn migrate_custom_api_keys_if_needed(config: &mut DiapasonConfig) -> Result<()> 
 #[cfg(test)]
 mod sparse_config_tests {
     use super::*;
+
+    #[rstest::rstest]
+    #[case("[telemetry.otel.logs]\nendpoint = 'secret")]
+    #[case("[telemetry.otel]\nenabled = true\nenabled = 'secret'")]
+    fn malformed_layer_does_not_echo_source(#[case] content: &str) {
+        let error = ConfigManager::parse_layer(content, Path::new("config.toml")).unwrap_err();
+        assert!(!format!("{error:?}").contains("secret"));
+    }
 
     #[test]
     fn sparse_config_omits_default_primary_agent_when_unmodified() {

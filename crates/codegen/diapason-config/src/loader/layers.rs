@@ -111,7 +111,7 @@ fn normalize_config_aliases(config: &mut TomlValue) {
 }
 
 /// A single layer of configuration.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct ConfigLayerEntry {
     /// Source of this layer
     pub source: ConfigLayerSource,
@@ -125,9 +125,38 @@ pub struct ConfigLayerEntry {
     pub error: Option<ConfigLayerLoadError>,
 }
 
+// Raw layer values may contain credentials, including in rejected settings.
+impl std::fmt::Debug for ConfigLayerEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConfigLayerEntry")
+            .field("metadata", &self.metadata)
+            .field("disabled_reason", &self.disabled_reason)
+            .finish_non_exhaustive()
+    }
+}
+
 impl ConfigLayerEntry {
     /// Create a new configuration layer entry.
     pub(crate) fn new(source: ConfigLayerSource, mut config: TomlValue) -> Self {
+        // Filter before merging so a repository cannot replace even one
+        // leaf of a trusted signal, or appear as its origin.
+        if matches!(source, ConfigLayerSource::Workspace { .. } | ConfigLayerSource::Project { .. })
+            && let Some(root) = config.as_table_mut()
+            && let Some(telemetry) = root.get_mut("telemetry").and_then(TomlValue::as_table_mut)
+            && telemetry.remove("otel").is_some()
+            && telemetry.is_empty()
+        {
+            root.remove("telemetry");
+        }
+        Self::from_filtered(source, config)
+    }
+
+    /// Explicit session files use workspace precedence but are selected by the user.
+    pub(super) fn explicit_file(file: PathBuf, config: TomlValue) -> Self {
+        Self::from_filtered(ConfigLayerSource::Workspace { file }, config)
+    }
+
+    fn from_filtered(source: ConfigLayerSource, mut config: TomlValue) -> Self {
         normalize_config_aliases(&mut config);
         let metadata = ConfigLayerMetadata {
             name: source.label(),

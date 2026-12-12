@@ -1,5 +1,8 @@
-# Proposed configuration, not accepted by the current Diapason implementation.
-# Only trusted user or managed configuration can activate network export.
+# Trusted configuration only. Project and workspace files cannot set this table.
+# Configuration alone starts no network activity. For a traces-only configuration,
+# set enabled = true and only the traces exporter to "otlp".
+# Use HTTPS for remote collectors. HTTP is limited to explicit loopback hosts.
+# Signal endpoints include their complete path. Omit credentials and headers.
 [telemetry.otel]
 enabled = false
 service_name = "diapason"

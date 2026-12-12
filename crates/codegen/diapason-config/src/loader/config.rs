@@ -342,6 +342,8 @@ impl Default for DiapasonConfig {
 
 impl DiapasonConfig {
     pub fn validate(&self) -> Result<()> {
+        self.telemetry.otel.validate()?;
+
         self.syntax_highlighting
             .validate()
             .context("Invalid syntax_highlighting configuration")?;
@@ -1045,6 +1047,10 @@ preserve_in_compression = true
 [telemetry]
 # Enable trajectory logging for usage analysis
 trajectory_enabled = true
+
+# Trusted configuration only. Each signal also needs an explicit OTLP selector.
+[telemetry.otel]
+enabled = false
 
 # Syntax highlighting configuration
 [syntax_highlighting]
