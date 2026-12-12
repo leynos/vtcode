@@ -3,6 +3,10 @@
 pub mod manifest;
 mod precedence;
 mod reduction;
+#[cfg(target_os = "linux")]
+pub mod source;
+#[cfg(target_os = "linux")]
+mod strict_json;
 mod units;
 pub use units::{UnitResult, reduce_units};
 
