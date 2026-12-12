@@ -29,10 +29,10 @@ use crate::agent::runloop::unified::session_setup::IdeContextBridge;
 use crate::agent::runloop::unified::state::{CtrlCState, SessionStats};
 use crate::agent::runloop::unified::status_line::InputStatusState;
 use crate::agent::runloop::unified::tool_catalogue::ToolCatalogueState;
-#[cfg(feature = "webmcp")]
-use crate::agent::runloop::unified::webmcp::ActiveWebmcpBridge;
 use crate::agent::runloop::unified::workspace_links::LinkedDirectory;
 use crate::agent::runloop::welcome::SessionBootstrap;
+#[cfg(feature = "webmcp")]
+use crate::webmcp_session::ActiveWebmcpBridge;
 use diapason_core::utils::ansi::AnsiRenderer;
 
 mod handlers;

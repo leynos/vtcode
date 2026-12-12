@@ -40,3 +40,12 @@ Use `--cancel` for a separate cancellation and recovery trial. The client sends
 a cancellation notification 25 ms after submitting the first prompt and before
 reading output. It requires a cancelled result and a successful follow-up turn.
 An already completed first turn invalidates the trial.
+
+## Check a paired exec turn
+
+Build Diapason with the WebMCP feature and install VidaiMock 0.4.0. Run
+`uv run --script scripts/acp-replay/verify_webmcp.py target/debug/diapason`.
+The probe first requires rejection without prior workspace trust. It then
+pairs a loopback client and compares every event with exec JSON. The isolated
+Responses fixture uses single-agent mode with continuation off so a greeting
+can finish without a separate planning or verification conversation.

@@ -32,9 +32,9 @@ use crate::agent::runloop::unified::planning_workflow_state::PlanningWorkflowSes
 use crate::agent::runloop::unified::session_setup::IdeContextBridge;
 use crate::agent::runloop::unified::state::{CtrlCState, SessionStats};
 use crate::agent::runloop::unified::tool_catalogue::ToolCatalogueState;
-#[cfg(feature = "webmcp")]
-use crate::agent::runloop::unified::webmcp::ActiveWebmcpBridge;
 use crate::agent::runloop::welcome::SessionBootstrap;
+#[cfg(feature = "webmcp")]
+use crate::webmcp_session::ActiveWebmcpBridge;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 

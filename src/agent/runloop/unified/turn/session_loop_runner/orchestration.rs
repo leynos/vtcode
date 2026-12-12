@@ -492,7 +492,7 @@ pub(crate) async fn run_single_agent_loop_unified_impl(
         let mut queued_inputs: VecDeque<crate::agent::runloop::unified::inline_events::QueuedInput> =
             VecDeque::with_capacity(8);
         #[cfg(feature = "webmcp")]
-        let (webmcp_prompt_sender, webmcp_prompt_receiver) = crate::agent::runloop::unified::webmcp::prompt_channel();
+        let (webmcp_prompt_sender, webmcp_prompt_receiver) = crate::webmcp_session::prompt_channel();
         #[cfg(feature = "webmcp")]
         let mut webmcp_prompt_receiver = Some(webmcp_prompt_receiver);
         #[cfg(not(feature = "webmcp"))]

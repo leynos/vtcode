@@ -56,7 +56,9 @@ pub(crate) fn resolve_runtime_colour_policy(args: &Cli) -> ColourOutputPolicy {
 pub(crate) fn build_augmented_cli_command() -> clap::Command {
     let mut cmd = Cli::command();
     if !cfg!(feature = "webmcp") {
-        cmd = cmd.mut_subcommand("webmcp", |command| command.hide(true));
+        cmd = cmd
+            .mut_subcommand("webmcp", |command| command.hide(true))
+            .mut_subcommand("exec", |command| command.mut_arg("webmcp_origin", |arg| arg.hide(true)));
     }
     if let Some(choice) = requested_help_colour_choice() {
         cmd = cmd.color(choice);
