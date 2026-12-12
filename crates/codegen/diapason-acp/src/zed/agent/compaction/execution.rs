@@ -12,69 +12,26 @@ impl ZedAgent {
     /// Suppression is lifted before the attempt so tool-driven compaction is
     /// not blocked by an earlier suppression, and restored afterwards.
     pub(super) async fn run_compaction(&self, run: CompactionRun<'_>) -> Result<CompactionAttempt> {
-        let CompactionRun {
-            session,
-            provider,
-            runtime,
-            model,
-            vt_config,
-            decision,
-            snapshot,
-        } = run;
-        let CompactionSessionSnapshot {
-            thread,
-            session_id,
-            mut history,
-            mut auto_compact_suppressed,
-        } = snapshot;
-        let original_len = history.len();
+        let original_len = run.snapshot.history.len();
+        run_pre_compact_hooks(run.session, run.provider, run.model, original_len).await?;
 
-        run_pre_compact_hooks(session, provider, model, original_len).await?;
-
-        let permit = runtime.acquire(&session.cancellation).await.map_err(|error| match error {
-            ProviderAdmissionError::Cancelled => CompactionFailure::cancelled().into_error(),
-            ProviderAdmissionError::Closed { .. } | ProviderAdmissionError::QueueTimeout { .. } => {
-                CompactionFailure::provider_admission().into_error()
-            }
-        })?;
-        let total_deadline = runtime
+        let permit = run
+            .runtime
+            .acquire(&run.session.cancellation)
+            .await
+            .map_err(|error| match error {
+                ProviderAdmissionError::Cancelled => CompactionFailure::cancelled().into_error(),
+                ProviderAdmissionError::Closed { .. } | ProviderAdmissionError::QueueTimeout { .. } => {
+                    CompactionFailure::provider_admission().into_error()
+                }
+            })?;
+        let total_deadline = run
+            .runtime
             .deadline_policy()
             .total_generation
             .map(|timeout| Instant::now() + timeout);
-        let outcome_result = {
-            let workspace_runtime = session
-                .workspace_runtime()
-                .context("reading ACP session workspace runtime for compaction")?;
-            let workspace_root = workspace_runtime
-                .as_ref()
-                .map_or(self.config.workspace.as_path(), |runtime| runtime.workspace_root.as_path());
-            let compaction = auto_compact_messages(
-                AutoCompactionInput {
-                    provider,
-                    model,
-                    session_id: &session_id,
-                    workspace_root,
-                    vt_cfg: Some(vt_config),
-                    current_token_usage: decision.prompt_tokens,
-                    touched_files: &[],
-                    engine_cfg: local_compaction_config(Some(vt_config), false),
-                    manual_options: ManualCompactionOptions {
-                        max_output_tokens: Some(COMPACTION_SUMMARY_MAX_TOKENS),
-                        ..ManualCompactionOptions::default()
-                    },
-                    placement: MemoryEnvelopePlacement::BeforeLastUserOrSummary,
-                    prefire: None,
-                    auto_compact_suppressed: &mut auto_compact_suppressed,
-                    force_compaction: decision.force_compaction,
-                    steering_update: None,
-                },
-                &mut history,
-                &diapason_core::telemetry::PROCESS_AUTO_COMPACTION_OBSERVER,
-                &SYSTEM_CLOCK,
-            );
-            tokio::pin!(compaction);
-            await_compaction(session, total_deadline, compaction).await
-        };
+        let session = run.session;
+        let (outcome_result, snapshot) = execute_compaction_engine(self, run, total_deadline).await?;
         drop(permit);
 
         {
@@ -82,12 +39,82 @@ impl ZedAgent {
                 .data
                 .lock()
                 .map_err(|error| anyhow::anyhow!("ACP session lock poisoned: {error}"))?;
-            data.auto_compact_suppressed = auto_compact_suppressed;
+            data.auto_compact_suppressed = snapshot.auto_compact_suppressed;
         }
         let outcome = outcome_result?;
 
-        Ok(CompactionAttempt { outcome, thread, history })
+        Ok(CompactionAttempt {
+            outcome,
+            thread: snapshot.thread,
+            history: snapshot.history,
+        })
     }
+}
+
+/// Run compaction with resolved workspace state and return updated suppression state.
+async fn execute_compaction_engine(
+    agent: &ZedAgent,
+    run: CompactionRun<'_>,
+    total_deadline: Option<Instant>,
+) -> Result<(Result<Option<AutoCompactionOutcome>>, CompactionSessionSnapshot)> {
+    let CompactionRun {
+        session,
+        provider,
+        model,
+        vt_config,
+        decision,
+        snapshot,
+        ..
+    } = run;
+    let CompactionSessionSnapshot {
+        thread,
+        session_id,
+        mut history,
+        mut auto_compact_suppressed,
+    } = snapshot;
+    let workspace_runtime = session
+        .workspace_runtime()
+        .context("reading ACP session workspace runtime for compaction")?;
+    let workspace_root = workspace_runtime
+        .as_ref()
+        .map_or(agent.config.workspace.as_path(), |runtime| runtime.workspace_root.as_path());
+    let outcome_result = {
+        let compaction = auto_compact_messages(
+            AutoCompactionInput {
+                provider,
+                model,
+                session_id: &session_id,
+                workspace_root,
+                vt_cfg: Some(vt_config),
+                current_token_usage: decision.prompt_tokens,
+                touched_files: &[],
+                engine_cfg: local_compaction_config(Some(vt_config), false),
+                manual_options: ManualCompactionOptions {
+                    max_output_tokens: Some(COMPACTION_SUMMARY_MAX_TOKENS),
+                    ..ManualCompactionOptions::default()
+                },
+                placement: MemoryEnvelopePlacement::BeforeLastUserOrSummary,
+                prefire: None,
+                auto_compact_suppressed: &mut auto_compact_suppressed,
+                force_compaction: decision.force_compaction,
+                steering_update: None,
+            },
+            &mut history,
+            &diapason_core::telemetry::PROCESS_AUTO_COMPACTION_OBSERVER,
+            &SYSTEM_CLOCK,
+        );
+        tokio::pin!(compaction);
+        await_compaction(session, total_deadline, compaction).await
+    };
+    Ok((
+        outcome_result,
+        CompactionSessionSnapshot {
+            thread,
+            session_id,
+            history,
+            auto_compact_suppressed,
+        },
+    ))
 }
 
 /// Run the session's pre-compaction hooks for an automatic attempt.

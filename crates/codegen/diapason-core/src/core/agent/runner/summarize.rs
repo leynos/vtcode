@@ -1,6 +1,6 @@
 use super::AgentRunner;
 use crate::compaction::SYSTEM_CLOCK;
-use crate::compaction::auto::{AutoCompactionInput, auto_compact_messages};
+use crate::compaction::auto::{AutoCompactionInput, AutoCompactionOutcome, auto_compact_messages};
 use crate::compaction::memory_envelope::{MemoryEnvelopePlacement, local_compaction_config};
 use crate::core::agent::compaction_checkpoint::write_compaction_checkpoint_async;
 use crate::core::agent::context_reset::maybe_write_reset_after_compaction_async;
@@ -66,25 +66,35 @@ impl AgentRunner {
             }
         };
 
-        // Rebuild the Gemini `conversation` view from the compacted universal
-        // `messages` and keep the processed-message cursor consistent.
+        let original_len = outcome.original_len;
+        let compacted_len = outcome.compacted_len;
+        let mode = outcome.mode;
+        self.apply_auto_compaction_outcome(session_state, event_recorder, outcome).await;
+        info!(
+            provider = %self.provider_client.name(),
+            model = turn_model,
+            original_len,
+            compacted_len,
+            compaction_mode = %mode.as_str(),
+            "Applied automatic conversation compaction (core loop)"
+        );
+    }
+
+    /// Apply the compacted history and publish its persistent and event effects.
+    async fn apply_auto_compaction_outcome(
+        &mut self,
+        session_state: &mut AgentSessionState,
+        event_recorder: &mut crate::core::agent::events::ExecEventRecorder,
+        outcome: AutoCompactionOutcome,
+    ) {
         session_state.conversation = conversation_from_messages(&session_state.messages);
         session_state.normalize();
         session_state.last_processed_message_idx = session_state.conversation.len();
 
-        // Write compaction summary to persistent artefacts for later sessions.
-        // This follows the context engineering principle: "the summary should be
-        // written into a persistent artefact, such as progress.md, so that later
-        // sessions can read it."
         if let Some(ref envelope) = outcome.envelope {
             write_compaction_checkpoint_async(self._workspace.as_path(), envelope).await;
         }
 
-        // If context reset is configured for on_compaction, write a reset
-        // manifest so the next session starts from a clean context rather
-        // than the compacted summary. This is distinct from compaction:
-        // compaction preserves conversational continuity; context reset
-        // deliberately discards it to clear noise and bad assumptions.
         let reset_mode = self.config().agent.harness.context_reset_mode.as_str().to_owned();
         let workspace = self._workspace.clone();
         match maybe_write_reset_after_compaction_async(workspace.as_path(), &reset_mode).await {
@@ -99,15 +109,6 @@ impl AgentRunner {
             outcome.original_len,
             outcome.compacted_len,
             outcome.history_artefact_path.as_deref(),
-        );
-
-        info!(
-            provider = %self.provider_client.name(),
-            model = turn_model,
-            original_len = outcome.original_len,
-            compacted_len = outcome.compacted_len,
-            compaction_mode = %outcome.mode.as_str(),
-            "Applied automatic conversation compaction (core loop)"
         );
     }
 }
