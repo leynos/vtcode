@@ -22,12 +22,12 @@ Regorus 0.13.0 process. The handoff contains no command text. It is limited to
 10,000 nodes and 1 MiB. Malformed input or a failed seal blocks the probe.
 
 Every node remains potentially reachable and opaque. Compound commands,
-functions and substitutions have no nested model yet. Empty input produces
-one unresolved node. Adjacency does not establish control flow. No expansion,
-dialect detection or executable identity is claimed. The evaluator checks
-that every opaque ID is included in the review finding. It compiles one
-embedded Rego v1 module with strict built-in errors, then checks the complete
-result against the required review finding. User modules are unsupported.
+functions and substitutions have no nested model yet. Empty input produces one
+unresolved node. Adjacency does not establish control flow. No expansion,
+dialect detection or executable identity is claimed. The evaluator checks that
+every opaque ID is included in the review finding. It compiles one embedded
+Rego v1 module with strict built-in errors, then checks the complete result
+against the required review finding. User modules are unsupported.
 
 Regorus declares MIT AND Apache-2.0 AND BSD-3-Clause and no minimum Rust
 version. The workspace compiler is 1.93.0. The first local test build took
