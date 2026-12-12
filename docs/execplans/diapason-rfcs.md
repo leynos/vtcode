@@ -241,6 +241,9 @@ inconclusive allocator results.
 - [x] (2026-12-12 11:02Z) M1 made worktree confinement a runnable offline unit.
   All 144 policy tests passed, including inside, outside and unknown fixtures.
   The host still needs to establish actual containment before enforcement.
+- [x] (2026-12-12 11:14Z) M1 checked 150 policy tests including direct owner
+  replacement, stale or missing permissions and mandatory control boundaries.
+  The host trust store and atomic publication remain open.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
