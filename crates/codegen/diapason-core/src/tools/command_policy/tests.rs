@@ -39,13 +39,12 @@ proptest! {
     fn unmatched_command_is_allowed_and_deny_wins_over_allow(
         suffix in "[a-z]{1,16}",
     ) {
-        let mut config = CommandsConfig::default();
-        config.allow_list = vec!["blocked".into(), "known".into()];
-        config.allow_regex.clear();
-        config.allow_glob.clear();
-        config.deny_list = vec!["blocked".into()];
-        config.deny_regex.clear();
-        config.deny_glob.clear();
+        let config = CommandsConfig {
+            allow_list: vec!["blocked".into(), "known".into()],
+            deny_list: vec!["blocked".into()],
+            allow_regex: vec![], allow_glob: vec![], deny_regex: vec![], deny_glob: vec![],
+            ..CommandsConfig::default()
+        };
         let evaluator = CommandPolicyEvaluator::from_config(&config);
         prop_assert_eq!(evaluator.decision_text(&format!("harmless_{suffix}")), CommandPolicyDecision::AllowedWithoutAllowRuleMatch);
         prop_assert!(matches!(evaluator.decision_text(&format!("blocked {suffix}")), CommandPolicyDecision::DeniedByRule { .. }), "expected explicit denial");
