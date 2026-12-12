@@ -139,8 +139,10 @@ and use the known-path/Leta fallback; Context Pack MCP handles handoffs.
 - [x] (2026-12-12) Exercise the provisional #46 and #50 integration with #47
   and the ACP changes. The combined selection passed all 805 tests. Repeat on
   the final parents before publishing each change.
-- [ ] Reconcile hosted coverage for #328 and #340 and the independent
-  dependency inventory correction in #325.
+- [x] (2026-12-12) Merge #325 separately to restore dependency inventory
+  agreement. Exercise the iteration and session cleanup fixtures under #340
+  with test-specific burst budgets. All 11,347 workspace tests passed.
+- [ ] Reconcile hosted coverage for #328 and #340 after the seed changes.
 - [ ] P1: Land #40 and #41 independently; complete #21 diagnostic/recovery
   criteria.
 - [ ] P2: Seed #42 boundary, then canonical contracts #43, admission #44
@@ -322,6 +324,15 @@ residual gaps.
 P1–P5 above are programme stages; each issue receives its own detailed approved
 ExecPlan before implementation. The early #42 seed and #49 contract slice are
 separate from their later integration acceptance, avoiding circular blockers.
+
+Once their contracts agree, provider execution (#46) and session recovery (#47)
+can proceed in parallel. Keep provider configuration identity separate from
+quota-sharing identity. Two configurations can share a quota while requiring
+different tools or reasoning settings. The first shared turn in issue #50
+consumes both services and the agreed projection contract from #49. The
+completed projections and the integrated #42 scenario then exercise that turn
+through ACP and the headless CLI.
+
 After each major issue milestone, record conformance, pass all applicable
 deterministic gates, run `coderabbit review --agent`, address concerns and gate
 the commit. Recovery uses scoped reverts or backed-up, lease-protected rebases;
@@ -390,7 +401,11 @@ Source paths in the issues' pinned evidence use the `vtcode-*` crate names of
 their audit commits. Those links stay valid as dated evidence; new work uses the
 `diapason-*` names on main.
 
-## Active execution record
+## Historical execution record (September 2026)
+
+The December progress and milestones above supersede the branch and slot
+instructions in this record. Independent fixes and the application seed can
+proceed alongside the ACP stack.
 
 Issue40's corrected red run confirmed two reducer contract failures. Its runner
 fixture still denied read_file: the tool is deliberately hidden from
@@ -440,7 +455,10 @@ read before any mutation. Existing stacked PRs can show green evaluation
 without full CI, which currently targets main; require actual integration
 checks before merge.
 
-## ACP priority and stack integration update
+## Historical ACP priority and stack integration (September 2026)
+
+The following sequence describes the earlier integration checkpoint. The
+December schedule supersedes that order.
 
 The user escalated missing gh access, MCP tools and skills in the Lody ACP
 session, then requested verification that the installed release contains the
@@ -474,8 +492,8 @@ tracked separately. Expensive gates are paused. The user required ACP
 linearization first, then tool/MCP/skills resolution, then fast-forwarding main
 and origin/main to the latest merged Stack #37 PR and rebasing the ACP stack.
 The main fast-forward is complete at `dddd1352`; the ACP cascade is complete
-locally. Bring ACP to green checks, review equilibrium and merge before
-resuming hexagonal architecture work. Stack #16 is explicitly ours. All
+locally. At that checkpoint, the plan required the ACP stack to pass review and
+merge before hexagonal work resumed. Stack #16 is explicitly ours. All
 hexagonal worktrees remain parked with uncommitted work preserved. No paid
 provider calls, GitHub mutation from the release probe, or binary reinstall has
 been performed. Issue21's scaffold import error has been repaired, but its
