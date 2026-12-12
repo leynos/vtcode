@@ -13,6 +13,7 @@ use crate::client::LLMClient;
 use crate::provider::{
     ContentPart, LLMError, LLMProvider, LLMRequest, LLMResponse, LLMStream, Message, MessageContent, ToolDefinition,
 };
+use crate::providers::common::InferenceHttp as _;
 use diapason_config::TimeoutsConfig;
 use diapason_config::constants::{env_vars, models, urls};
 use diapason_config::core::{AnthropicConfig, AnthropicPromptCacheSettings, ModelConfig, PromptCachingConfig};
@@ -495,7 +496,7 @@ impl AnthropicProvider {
         };
 
         let response = send_once(self.current_api_key().await?)
-            .send()
+            .send_inference()
             .await
             .map_err(|e| format_network_error("Anthropic", &e))?;
 
@@ -503,7 +504,7 @@ impl AnthropicProvider {
             && matches!(response.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
         {
             send_once(self.refresh_api_key_for_retry().await?)
-                .send()
+                .send_inference()
                 .await
                 .map_err(|e| format_network_error("Anthropic", &e))?
         } else {

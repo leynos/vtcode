@@ -168,6 +168,9 @@ and workflow totals rely on them. See
 [design §§5-6](../design/diapason-observability-design.md).
 
 - [ ] 3.1.1. Instrument provider dispatch and each physical attempt.
+  - [x] Separate HTTP attempts and agent backoff in the single-response
+    collector and exec adapter. Verify concurrent calls, error classes and
+    retry dimensions. WebSocket and SDK adapters still need instrumentation.
   - Record provider/model, safe transport outcome and attempt duration at the
     actual adapter call site.
   - Success: an outer task retry and a provider retry produce distinct

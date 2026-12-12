@@ -88,6 +88,7 @@ impl AgentRunner {
                         "agent task attempt failed"
                     );
                     ctx.metrics.record_retry_attempt();
+                    diapason_telemetry::agent_retry();
                     ctx.runner.runner_println(format_args!(
                         "{} Task failed (attempt {}/{}), retrying in {}s...",
                         style("[Warning]").red().bold(),
@@ -120,7 +121,9 @@ impl AgentRunner {
                 let task = task.clone();
                 let contexts = contexts.to_vec();
                 let runner = &mut *ctx.runner;
-                Box::pin(async move { Box::pin(runner.execute_task(&task, &contexts)).await })
+                Box::pin(async move {
+                    diapason_telemetry::agent_attempt(Box::pin(runner.execute_task(&task, &contexts))).await
+                })
             },
             move |_policy| {
                 DiapasonError::execution(

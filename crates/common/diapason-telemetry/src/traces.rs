@@ -24,7 +24,8 @@ const MAX_SERVICE_NAME_BYTES: usize = 64;
 const MAX_ENCODED_REQUEST_BYTES: usize = 16 * 1024;
 const MAX_TURNS: u16 = 32;
 const MAX_INFERENCES: u16 = 16;
-const MAX_ATTRIBUTES_PER_SPAN: u32 = 6;
+const MAX_ATTEMPTS: u16 = 12;
+const MAX_ATTRIBUTES_PER_SPAN: u32 = 7;
 const MAX_EVENTS_PER_SPAN: u32 = 0;
 const MAX_LINKS_PER_SPAN: u32 = 0;
 const MAX_ATTRIBUTES_PER_EVENT: u32 = 0;
@@ -36,6 +37,7 @@ pub(crate) struct Interaction {
     turn: Option<SdkSpan>,
     turn_index: u16,
     inferences: u16,
+    attempts: u16,
     provider: SdkTracerProvider,
     finished: Arc<Mutex<Vec<SpanData>>>,
     resource: Resource,
@@ -48,7 +50,25 @@ pub(crate) struct InferenceSpan {
     started: SystemTime,
 }
 
+pub(crate) struct AttemptSpan {
+    span: SdkSpan,
+    started: SystemTime,
+}
+
+impl AttemptSpan {
+    pub(crate) fn finish(mut self, outcome: Outcome, elapsed: Duration, class: Option<&'static str>) {
+        if let Some(class) = class {
+            self.span.set_attribute(KeyValue::new("error.type", class));
+        }
+        finish_span(&mut self.span, outcome, self.started.checked_add(elapsed).unwrap_or(self.started));
+    }
+}
+
 impl InferenceSpan {
+    pub(crate) fn context(&self) -> opentelemetry::trace::SpanContext {
+        self.span.span_context().clone()
+    }
+
     pub(crate) fn finish(mut self, outcome: Outcome, elapsed: Duration, first: Option<Duration>) {
         if let Some(first) = first {
             self.span
@@ -59,6 +79,28 @@ impl InferenceSpan {
 }
 
 impl Interaction {
+    pub(crate) fn attempt(&mut self, parent: &opentelemetry::trace::SpanContext, index: u32) -> Option<AttemptSpan> {
+        if self.attempts >= MAX_ATTEMPTS || parent.trace_id() != self.span.span_context().trace_id() {
+            return None;
+        }
+        self.attempts += 1;
+        let context = Context::new().with_remote_span_context(parent.clone());
+        let started = self.timestamp();
+        let tracer = self.provider.tracer(INSTRUMENTATION_SCOPE);
+        let span = tracer.build_with_context(
+            tracer
+                .span_builder("diapason.provider.attempt")
+                .with_kind(SpanKind::Client)
+                .with_start_time(started)
+                .with_attributes([
+                    KeyValue::new("diapason.attempt.id", uuid::Uuid::new_v4().to_string()),
+                    KeyValue::new("diapason.attempt.index", i64::from(index)),
+                ]),
+            &context,
+        );
+        Some(AttemptSpan { span, started })
+    }
+
     pub(crate) fn inference(&mut self, identity: crate::inference::Identity) -> Option<InferenceSpan> {
         if !self.span.span_context().is_sampled() || self.inferences >= MAX_INFERENCES {
             return None;
@@ -80,7 +122,11 @@ impl Interaction {
                     identity
                         .attributes()
                         .into_iter()
-                        .chain([KeyValue::new("diapason.operation.id", uuid::Uuid::new_v4().to_string())]),
+                        .chain([KeyValue::new("diapason.operation.id", uuid::Uuid::new_v4().to_string())])
+                        .chain(
+                            crate::attempts::agent_id()
+                                .map(|id| KeyValue::new("diapason.agent.attempt.id", id.to_string())),
+                        ),
                 ),
             &context,
         );
@@ -129,6 +175,7 @@ impl Interaction {
             turn: None,
             turn_index: 0,
             inferences: 0,
+            attempts: 0,
             resource,
             started_at,
             start_time,
@@ -236,7 +283,7 @@ impl SpanProcessor for CaptureProcessor {
         let Ok(mut finished) = self.finished.lock() else {
             return;
         };
-        if finished.len() <= usize::from(MAX_TURNS + MAX_INFERENCES) {
+        if finished.len() <= usize::from(MAX_TURNS + MAX_INFERENCES + MAX_ATTEMPTS) {
             finished.push(span);
         }
     }
