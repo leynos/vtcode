@@ -55,6 +55,7 @@ No crate is published to crates.io: every manifest says `publish = false`.
 | diapason-commons            | 0.156.1 | 1.93.0      | 2024    |
 | diapason-exec-events        | 0.156.1 | 1.93.0      | 2024    |
 | diapason-macros             | 0.156.1 | 1.93.0      | 2024    |
+| diapason-telemetry          | 0.156.1 | 1.93.0      | 2024    |
 | diapason-utility-tool-specs | 0.156.1 | 1.93.0      | 2024    |
 
 ______________________________________________________________________
