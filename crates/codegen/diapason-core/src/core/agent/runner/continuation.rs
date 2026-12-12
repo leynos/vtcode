@@ -41,6 +41,8 @@ struct TrackerListResponse {
 #[derive(Debug, Clone, Deserialize)]
 struct TrackerChecklist {
     #[serde(default)]
+    title: String,
+    #[serde(default)]
     items: Vec<TrackerItem>,
     #[serde(default)]
     notes: Option<String>,
@@ -67,6 +69,9 @@ pub(super) struct ContinuationController {
     inferred_verify_commands: Vec<String>,
     manages_internal_scaffold: bool,
     allow_internal_scaffold: bool,
+    // The workspace tracker has no owner ID. Ignore the inherited plan even
+    // when the parent updates step progress while a delegated child runs.
+    inherited_tracker: Option<TrackerChecklist>,
     /// Optional durable progress ledger mirroring the task tracker, persisted
     /// across turns/compaction so long-horizon work can be resumed and stalled
     /// runs detected. `None` when progress tracking is disabled for the session.
@@ -100,6 +105,7 @@ impl ContinuationController {
             inferred_verify_commands,
             manages_internal_scaffold: false,
             allow_internal_scaffold: true,
+            inherited_tracker: None,
             progress: None,
             workspace_root,
             context_reset_mode,
@@ -134,12 +140,13 @@ impl ContinuationController {
             return Ok(());
         }
 
-        if let Some(checklist) = self.load_tracker().await? {
-            self.manages_internal_scaffold = is_internal_scaffold(&checklist);
+        if !self.allow_internal_scaffold {
+            self.inherited_tracker = self.load_tracker().await?;
             return Ok(());
         }
 
-        if !self.allow_internal_scaffold {
+        if let Some(checklist) = self.load_tracker().await? {
+            self.manages_internal_scaffold = is_internal_scaffold(&checklist);
             return Ok(());
         }
 
@@ -370,7 +377,16 @@ impl ContinuationController {
         if response.status == "empty" {
             return Ok(None);
         }
-        Ok(response.checklist)
+        Ok(response.checklist.filter(|current| {
+            !self.inherited_tracker.as_ref().is_some_and(|prior| {
+                prior.title == current.title
+                    && prior
+                        .items
+                        .iter()
+                        .map(|item| &item.description)
+                        .eq(current.items.iter().map(|item| &item.description))
+            })
+        }))
     }
 
     async fn create_internal_scaffold(&self, task: &Task) -> Result<()> {
@@ -662,6 +678,19 @@ mod tests {
             .await
             .expect("assessment");
         assert!(matches!(assessment, CompletionAssessment::SkipAccept { .. }));
+    }
+
+    #[tokio::test]
+    async fn delegated_child_does_not_continue_a_parent_tracker() {
+        let temp = TempDir::new().expect("tempdir");
+        let mut parent = make_controller(&temp, ContinuationPolicy::ExecOnly, false);
+        parent.prepare(&sample_task()).await.expect("prepare parent");
+        let mut child = make_controller(&temp, ContinuationPolicy::ExecOnly, false).without_internal_scaffold();
+        child.prepare(&sample_task()).await.expect("prepare child");
+        let state = AgentSessionState::new("child".to_string(), 5, 5, 10_000);
+        let assessment = child.assess_completion(&sample_task(), &state).await.expect("assess child");
+        assert!(matches!(assessment, CompletionAssessment::SkipAccept { .. }));
+        assert!(parent.load_tracker().await.expect("load parent").is_some());
     }
 
     #[tokio::test]
