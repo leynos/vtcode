@@ -79,9 +79,9 @@ terminal usage chunk instead.
 - Explicit boolean `false` is honoured and may override an implicit `true` from
   a lower-precedence layer.
 - `responses_allow_function_call_id_remap` uses profile-over-provider
-  precedence. An explicit profile `false` disables a provider opt-in. It
-  never applies to native OpenAI, OpenResponses, custom/freeform calls, partial
-  JSON, or ambiguous semantic matches.
+  precedence. An explicit profile `false` disables a provider opt-in. It never
+  applies to native OpenAI, OpenResponses, custom/freeform calls, partial JSON,
+  or ambiguous semantic matches.
 - `supports_stream_usage` uses the same profile-over-provider precedence. An
   omitted profile field inherits the provider's value, so a provider-level
   `true` still requests streamed usage; an explicit profile `false` disables
