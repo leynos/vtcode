@@ -51,3 +51,26 @@ fn assistant_updates_emit_each_non_empty_channel_in_order(
 fn empty_content_and_reasoning_emit_nothing() {
     assert!(assistant_updates("", "").is_empty());
 }
+
+proptest::proptest! {
+    #[test]
+    fn assistant_updates_keep_each_round_independent(
+        rounds in proptest::collection::vec((".{0,40}", ".{0,40}"), 1..9),
+    ) {
+        for (message, reasoning) in rounds {
+            let updates = assistant_updates(&message, &reasoning);
+            let mut actual = updates.iter();
+            for (expected, text) in [
+                (AssistantChunkKind::Reasoning, reasoning.as_str()),
+                (AssistantChunkKind::Commentary, message.as_str()),
+            ] {
+                if !text.is_empty() {
+                    let (kind, update) = actual.next().expect("nonempty channel");
+                    proptest::prop_assert_eq!(kind, &expected);
+                    proptest::prop_assert_eq!(text_of(update), text);
+                }
+            }
+            proptest::prop_assert!(actual.next().is_none());
+        }
+    }
+}

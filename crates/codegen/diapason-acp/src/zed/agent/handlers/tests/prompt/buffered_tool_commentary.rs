@@ -201,7 +201,7 @@ async fn run_buffered_wire_prompt(
     vt_config: Option<&DiapasonConfig>,
     configure: impl FnOnce(&mut ZedAgent),
 ) -> WirePromptRun {
-    run_wire_prompt(factory, calls, vt_config, configure, |cx, workspace_path| async move {
+    run_wire_prompt(factory, calls, vt_config, configure, |cx, workspace_path, _agent| async move {
         drop(
             cx.send_request(InitializeRequest::new(acp::ProtocolVersion::V1))
                 .block_task()
@@ -230,7 +230,7 @@ async fn run_wire_prompt<F, Fut>(
     client_flow: F,
 ) -> WirePromptRun
 where
-    F: FnOnce(ConnectionTo<Agent>, std::path::PathBuf) -> Fut,
+    F: FnOnce(ConnectionTo<Agent>, std::path::PathBuf, Arc<ZedAgent>) -> Fut,
     Fut: Future<Output = agent_client_protocol::Result<()>>,
 {
     let _history_test_guard = lock_history_test_guard().await;
@@ -268,7 +268,9 @@ where
             },
             on_receive_notification!(),
         )
-        .connect_with(client_channel, async move |cx: ConnectionTo<Agent>| client_flow(cx, workspace_path).await);
+        .connect_with(client_channel, async move |cx: ConnectionTo<Agent>| {
+            client_flow(cx, workspace_path, agent).await
+        });
 
     tokio::time::timeout(Duration::from_secs(5), client_connection)
         .await
@@ -418,10 +420,9 @@ async fn stop_hook_blocked_draft_reasoning_reaches_the_client_before_the_retry()
 }
 
 /// A buffered tool-bearing turn cancelled while the provider request is in
-/// flight must not relay stale reasoning or commentary, and must not start a
-/// tool lifecycle the client can no longer follow.
+/// flight sends no assistant updates and starts no tool lifecycle.
 #[tokio::test]
-async fn cancelled_buffered_tool_turn_sends_no_assistant_updates() {
+async fn cancellation_before_buffered_provider_response_sends_no_assistant_updates() {
     let calls = Arc::new(AtomicUsize::new(0));
     let started = Arc::new(Notify::new());
     let factory_calls = Arc::clone(&calls);
@@ -438,7 +439,7 @@ async fn cancelled_buffered_tool_turn_sends_no_assistant_updates() {
         Arc::clone(&calls),
         None,
         |_| {},
-        move |cx: ConnectionTo<Agent>, workspace_path: std::path::PathBuf| async move {
+        move |cx: ConnectionTo<Agent>, workspace_path: std::path::PathBuf, _agent| async move {
             drop(
                 cx.send_request(InitializeRequest::new(acp::ProtocolVersion::V1))
                     .block_task()
@@ -473,6 +474,56 @@ async fn cancelled_buffered_tool_turn_sends_no_assistant_updates() {
         "a cancelled buffered turn must not relay assistant updates or start the tool lifecycle"
     );
     assert_eq!(run.calls.load(Ordering::SeqCst), 1, "one provider request was cancelled in flight");
+}
+
+/// Cancellation after a tool-bearing response but before the checkpointed
+/// relay suppresses both buffered channels and the tool lifecycle.
+#[tokio::test]
+async fn cancellation_after_buffered_response_suppresses_tool_relay() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let factory_calls = Arc::clone(&calls);
+    let run = run_wire_prompt(
+        Arc::new(move || {
+            Box::new(ScriptedProvider {
+                calls: Arc::clone(&factory_calls),
+                respond: tool_then_answer,
+                held: None,
+            })
+        }),
+        Arc::clone(&calls),
+        None,
+        |agent| agent.checkpoint_pause.arm("assistant_tool_calls_write_ahead"),
+        |cx: ConnectionTo<Agent>, workspace_path: std::path::PathBuf, agent| async move {
+            drop(
+                cx.send_request(InitializeRequest::new(acp::ProtocolVersion::V1))
+                    .block_task()
+                    .await?,
+            );
+            let session = cx.send_request(NewSessionRequest::new(workspace_path)).block_task().await?;
+            let mut prompt = Box::pin(
+                cx.send_request(PromptRequest::new(
+                    session.session_id.clone(),
+                    vec![acp::ContentBlock::Text(acp::TextContent::new("Inspect the workspace"))],
+                ))
+                .block_task(),
+            );
+            let _first_poll = poll_once(prompt.as_mut()).await;
+            agent.checkpoint_pause.reached().await;
+            cx.send_notification(CancelNotification::new(session.session_id.clone()))?;
+            crate::zed::agent::test_support::wait_for_cancellation(&agent, &session.session_id).await;
+            agent.checkpoint_pause.release();
+            assert_eq!(prompt.await?.stop_reason, acp::StopReason::Cancelled);
+            Ok(())
+        },
+    )
+    .await;
+
+    assert_eq!(run.calls.load(Ordering::SeqCst), 1);
+    assert!(run.updates.iter().all(|notification| {
+        thought_text(&notification.update).is_none()
+            && message_text(&notification.update).is_none()
+            && !matches!(&notification.update, acp::SessionUpdate::ToolCall(_))
+    }));
 }
 
 /// Each executed tool round must relay its own response before the tool
