@@ -213,6 +213,8 @@ class Client:
                             raise RuntimeError("notification for another session")
                         self.updates.append(update["update"])
                     if "id" in message:
+                        if method != "session/prompt":
+                            raise RuntimeError("capability request outside a prompt")
                         await self.fixture_permission(message, params.get("sessionId"))
                     continue
                 if message.get("id") != request or "error" in message:
@@ -220,40 +222,55 @@ class Client:
                 return message["result"]
         raise RuntimeError("ACP response exceeded event budget")
 
-    async def exercise(self, workspace: Path, idle: bool, pause: float, cancel: bool):
-        """Run two turns in the same session and sample at the requested offsets."""
+    async def exercise(self, workspace: Path, args, previous: str | None) -> str:
+        """Run the requested turns with a fresh or restored ACP session."""
         await self.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
-        session = await self.call(
-            "session/new", {"cwd": str(workspace), "mcpServers": []}
-        )
-        for turn, text in enumerate(
-            ("Reply with a short greeting.", "Repeat the greeting.")
-        ):
+        params = {"cwd": str(workspace), "mcpServers": []}
+        if previous is None:
+            response = await self.call("session/new", params)
+            session = response.get("sessionId")
+            if not isinstance(session, str) or not session:
+                raise RuntimeError("missing session identity")
+        else:
+            session = previous
+            await self.call("session/load", {**params, "sessionId": session})
+            if any(
+                update["sessionUpdate"] in {"tool_call", "tool_call_update"}
+                for update in self.updates
+            ):
+                raise RuntimeError("unexpected tool activity while loading session")
+        prompts = ("Reply with a short greeting.", "Repeat the greeting.")
+        turns = range(2)
+        if args.restart:
+            turns = range(1) if previous is None else range(1, 2)
+        for turn in turns:
+            text = prompts[turn]
             result = await self.call(
                 "session/prompt",
                 {
-                    "sessionId": session["sessionId"],
+                    "sessionId": session,
                     "prompt": [{"type": "text", "text": text}],
                 },
-                pause=pause,
-                cancel=cancel and turn == 0,
+                pause=args.pause,
+                cancel=args.cancel and turn == 0,
             )
             completed = time.monotonic()
-            expected = "cancelled" if cancel and turn == 0 else "end_turn"
+            expected = "cancelled" if args.cancel and turn == 0 else "end_turn"
             if result.get("stopReason") != expected:
                 raise RuntimeError("ACP turn did not complete")
             if expected == "end_turn":
                 validate_turn(
                     self.updates,
-                    first=turn == 0 or cancel,
+                    first=turn == 0 or args.cancel,
                     permission=self.permission,
                     deny=self.deny,
                 )
-            for delay in (0, 1, 5, 30, 60) if idle and not turn else (0,):
+            for delay in (0, 1, 5, 30, 60) if args.idle and not turn else (0,):
                 await asyncio.sleep(max(0, completed + delay - time.monotonic()))
                 self.record(
                     "sample", turn=turn, delay=delay, **process_sample(self.process.pid)
                 )
+        return session
 
 
 async def run_agent(binary: Path, provider: Provider, output: Path, args):
@@ -276,42 +293,50 @@ async def run_agent(binary: Path, provider: Provider, output: Path, args):
         if args.workers:
             env["TOKIO_WORKER_THREADS"] = str(args.workers)
         start = time.monotonic_ns()
-        process = await asyncio.create_subprocess_exec(
-            str(binary),
-            "--provider",
-            "openai",
-            "--model",
-            "gpt-4",
-            "-c",
-            "acp.enabled=true",
-            "-c",
-            "acp.zed.enabled=true",
-            "acp",
-            "standard",
-            cwd=workspace,
-            env=env,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-            limit=1024 * 1024,
-            start_new_session=True,
-        )
-        client = Client(process, evidence, start, deny=args.deny)
-        try:
-            await client.exercise(workspace, args.idle, args.pause, args.cancel)
-            process.stdin.close()
+        session = await run_process(binary, workspace, env, evidence, start, args)
+        if args.restart:
+            await run_process(binary, workspace, env, evidence, start, args, session)
+
+
+async def run_process(binary, workspace, env, evidence, start, args, previous=None):
+    """Require a clean exit before a replacement process can access this archive."""
+    process = await asyncio.create_subprocess_exec(
+        str(binary),
+        "--provider",
+        "openai",
+        "--model",
+        "gpt-4",
+        "-c",
+        "acp.enabled=true",
+        "-c",
+        "acp.zed.enabled=true",
+        "acp",
+        "standard",
+        cwd=workspace,
+        env=env,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+        limit=1024 * 1024,
+        start_new_session=True,
+    )
+    client = Client(process, evidence, start, deny=args.deny)
+    try:
+        session = await client.exercise(workspace, args, previous)
+        process.stdin.close()
+        async with asyncio.timeout(5):
+            if await process.wait() != 0:
+                raise RuntimeError("unclean ACP exit")
+        client.record("restart" if args.restart and previous is None else "complete")
+    finally:
+        if process.returncode is None:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
             async with asyncio.timeout(5):
-                if await process.wait() != 0:
-                    raise RuntimeError("unclean ACP exit")
-            client.record("complete")
-        finally:
-            if process.returncode is None:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                async with asyncio.timeout(5):
-                    await process.communicate()
+                await process.communicate()
+    return session
 
 
 async def main():
@@ -322,6 +347,11 @@ async def main():
     parser.add_argument("--agents", type=int, choices=[1, 10, 50], default=1)
     parser.add_argument("--workers", type=int, choices=[1, 2])
     scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument(
+        "--restart",
+        action="store_true",
+        help="reload the archive in a fresh process before turn two",
+    )
     scenario.add_argument("--cancel", action="store_true")
     scenario.add_argument(
         "--deny", action="store_true", help="deny the fixture listing once"

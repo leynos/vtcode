@@ -37,6 +37,8 @@ presentation deletion without losing useful agent behaviour.
   - [x] Run the [ACP fixture](../../scripts/acp-replay/README.md) with
     one-time approval, one-time denial and cancellation. Require a second
     turn and clean exit in all three scenarios.
+  - [x] Reload the saved ACP session in a fresh process with `--restart`.
+    Require a second answer without repeating the tool call.
   - Success: the fixture records semantic traces and identifies existing
     failures separately from regressions; no test-only agent loop substitutes.
   - Requires 1.1.1.
