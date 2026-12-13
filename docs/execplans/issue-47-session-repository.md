@@ -124,5 +124,15 @@ the recorded history and loaded skills through the headless thread manager.
 Archive progress, checkpoints, and finalization bind writes to the revision
 captured with their source history. In-memory turn phases describe the live
 attempt. On restart, a retained terminal result resolves the call. Staged calls
-without terminal results remain uncertain. Moving the remaining turn
-orchestration is tracked by [#50](https://github.com/leynos/vtcode/issues/50).
+without terminal results remain uncertain.
+
+The application now sequences write-ahead, intermediate result, interruption
+and terminal checkpoints. The ACP adapter supplies the existing read-back,
+transcript and SDK projections. An in-memory fake covers required write
+failures, interruption, and the one-shot return of committed results.
+
+[#50](https://github.com/leynos/vtcode/issues/50) owns the outer model/tool
+continuation. Archive attachment still projects provider-shaped history into
+the existing repair and retention checks and gates background restore on
+the evidence checkpoint. The durability operation preserves that restart
+path and the repository contract.
