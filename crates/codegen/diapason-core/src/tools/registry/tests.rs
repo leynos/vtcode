@@ -826,15 +826,15 @@ async fn prepared_heredoc_keeps_canonical_source_through_dispatch() -> Result<()
 #[case::literal_argv(json!(["bash", "-c", "printf ok", ">", "result.txt"]), Some("ok"), None)]
 #[tokio::test]
 async fn prepared_shell_dispatch_preserves_outer_syntax_and_literal_argv(
-    #[future] command_session_fixture: Result<CommandSessionFixture>,
     #[case] command: Value,
     #[case] expected_output: Option<&str>,
     #[case] expected_file: Option<&str>,
 ) -> Result<()> {
     use diapason_application::{BuiltinInvocation, CommandSource};
 
-    let fixture = command_session_fixture.await?;
-    let registry = &fixture.registry;
+    let temp_dir = TempDir::new()?;
+    let approval = ApprovalPort::default();
+    let registry = approval.registry(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
 
     let mut config = command_session_fixture_commands_config();
@@ -843,23 +843,31 @@ async fn prepared_shell_dispatch_preserves_outer_syntax_and_literal_argv(
         .push(r"^bash -c printf ok (?:> result\.txt|\| sed s/ok/piped/)$".to_owned());
     registry.apply_commands_config(&config);
 
-    let prepared = registry.admit_public_tool_call(
+    let call_id = "prepared-shell-dispatch";
+    let prepared = registry.admit_public_tool_call_with_id(
         tools::EXEC_COMMAND,
         &json!({
             "command": command,
             "shell": "bash",
             "tty": false,
         }),
+        Some(call_id),
     )?;
     let expected_source = match command {
         Value::String(text) => CommandSource::Shell(text),
         words => CommandSource::Argv(serde_json::from_value(words)?),
     };
     assert_eq!(prepared.canonical_builtin.as_deref(), Some(&BuiltinInvocation::ExecCommand(expected_source)));
+    let pending = registry
+        .begin_approval(tools::EXEC_COMMAND, prepared.effective_args(), call_id)
+        .await?;
+    approval.approve(&registry, &pending, prepared.effective_args()).await?;
     let outcome = registry
         .execute_prepared_public_tool_request(
             &prepared,
-            ExecutionPolicySnapshot::default().with_exec_settlement_mode(ExecSettlementMode::SettleNonInteractive),
+            ExecutionPolicySnapshot::default()
+                .with_exec_settlement_mode(ExecSettlementMode::SettleNonInteractive)
+                .with_invocation_id(Some(call_id.into())),
         )
         .await;
     let result = outcome.result.context("dispatch admitted command")?;
@@ -867,7 +875,7 @@ async fn prepared_shell_dispatch_preserves_outer_syntax_and_literal_argv(
     if let Some(expected) = expected_output {
         assert_eq!(result["output"].as_str().map(str::trim), Some(expected));
     }
-    let result_file = fixture._temp_dir.path().join("result.txt");
+    let result_file = temp_dir.path().join("result.txt");
     if let Some(expected) = expected_file {
         assert_eq!(fs::read_to_string(result_file)?, expected);
     } else {
