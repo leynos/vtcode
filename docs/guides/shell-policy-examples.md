@@ -95,6 +95,16 @@ denies a missing, null or non-boolean containment assertion. With a boolean
 host still requests review. Ordinary deletions without both flags are outside
 this particular rule's scope.
 
+On Linux the
+[read-only observer](../../crates/codegen/diapason-policy/src/worktree.rs) can
+supply this fact in tests. It starts at an already assigned worktree descriptor
+with the command working directory at that root. Give it the complete list of
+expanded relative operands. It checks every target and descendant. Absolute
+paths, empty components, `.`, `..`, symlinks, mount crossings, special files
+and missing entries all leave containment unproven. This conservative subset
+also protects the root itself. A new check after a file becomes a symlink
+yields a denial. The observation does not keep a path from changing afterwards.
+
 A production host would need to perform the following steps before relying on
 such a rule.
 
