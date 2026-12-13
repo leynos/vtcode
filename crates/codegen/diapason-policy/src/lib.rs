@@ -2,6 +2,7 @@
 
 #[cfg(target_os = "linux")]
 pub mod catalogue;
+pub mod generation;
 pub mod manifest;
 mod precedence;
 mod reduction;

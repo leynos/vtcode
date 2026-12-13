@@ -244,6 +244,9 @@ inconclusive allocator results.
 - [x] (2026-12-12 11:14Z) M1 checked 150 policy tests including direct owner
   replacement, stale or missing permissions and mandatory control boundaries.
   The host trust store and atomic publication remain open.
+- [x] (2026-12-12 11:38Z) M1 serialized snapshot replacement, revocation and
+  one-use reservation under a shared barrier. All 154 policy tests passed. Host
+  activation and dispatch integration remain open.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
