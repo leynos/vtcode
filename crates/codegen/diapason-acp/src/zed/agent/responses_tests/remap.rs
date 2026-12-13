@@ -77,9 +77,9 @@ fn issue35_unconfirmed_function_empty_output_mutation() -> String {
     let incomplete = capture
         .split("\n\n")
         .filter(|frame| {
-            !frame.starts_with("event: response.function_call_arguments.done")
-                && !(frame.starts_with("event: response.output_item.done")
-                    && frame.contains(r#""type":"function_call""#))
+            !(frame.starts_with("event: response.function_call_arguments.done")
+                || (frame.starts_with("event: response.output_item.done")
+                    && frame.contains(r#""type":"function_call""#)))
         })
         .collect::<Vec<_>>()
         .join("\n\n");
