@@ -442,16 +442,18 @@ impl ToolPolicyGateway {
         session_tools_config: &SessionToolsConfig,
         available_tools: &[String],
     ) {
+        let mut allowlist = self.full_auto_allowlist.lock().await;
         if self.full_auto_catalogue_config.lock().await.as_ref() != Some(session_tools_config) {
             return;
         }
-
-        *self.full_auto_allowlist.lock().await = Some(
-            available_tools
-                .iter()
-                .map(|tool| canonical_tool_name(tool).to_owned())
-                .collect(),
-        );
+        let refreshed = available_tools
+            .iter()
+            .map(|tool| canonical_tool_name(tool).to_owned())
+            .collect();
+        if allowlist.as_ref() != Some(&refreshed) {
+            *allowlist = Some(refreshed);
+            self.note_policy_change();
+        }
     }
 
     pub async fn current_full_auto_allowlist(&self) -> Option<Vec<String>> {
@@ -486,7 +488,7 @@ impl ToolPolicyGateway {
         &self,
         name: &str,
         safe_mode_prompt: bool,
-        _default_permission: ToolPolicy,
+        promoted_from: &mut Option<u64>,
     ) -> Result<ToolPermissionDecision> {
         let canonical = canonical_tool_name(name);
         let normalized = canonical;
@@ -530,7 +532,7 @@ impl ToolPolicyGateway {
                         || ToolPolicyManager::is_auto_allow_tool(normalized)
                     {
                         policy_manager.set_policy(normalized, ToolPolicy::Allow).await?;
-                        self.note_policy_change();
+                        *promoted_from = Some(self.policy_generation.fetch_add(1, Ordering::AcqRel));
                         Ok(ToolPermissionDecision::Allow)
                     } else {
                         Ok(ToolPermissionDecision::Prompt)

@@ -6,9 +6,10 @@ use hashbrown::HashSet;
 use indexmap::IndexMap;
 use serde_json::Value;
 
-use super::admission::{ApprovalBinding, policy_revision};
+use super::admission::ApprovalBinding;
 use super::{ToolPermissionDecision, ToolRegistry};
 use crate::config::ToolsConfig;
+use crate::core::agent::harness_kernel::PreparedToolCall;
 use crate::tool_policy::{ToolPolicy, ToolPolicyManager};
 use crate::tools::invocation::ToolInvocationId;
 use crate::tools::mcp::{is_legacy_mcp_tool_name, legacy_mcp_tool_name, parse_canonical_mcp_tool_name};
@@ -267,6 +268,36 @@ impl ToolRegistry {
     }
 
     pub async fn evaluate_tool_policy(&self, name: &str) -> Result<ToolPermissionDecision> {
+        self.evaluate_tool_policy_with_promotion(name, &mut None).await
+    }
+
+    /// Evaluate the prepared invocation's policy before prompting. Only a
+    /// promotion performed by this evaluation may advance its preparation.
+    pub async fn evaluate_prepared_tool_policy(
+        &self,
+        prepared: &mut PreparedToolCall,
+    ) -> Result<ToolPermissionDecision> {
+        let name = crate::tools::tool_intent::action_qualified_policy_name(
+            prepared.canonical_name(),
+            Some(prepared.effective_args()),
+        )
+        .map_or_else(|| prepared.canonical_name().to_owned(), str::to_owned);
+        let binding = prepared.binding.as_mut().context("missing public preparation")?;
+        binding.validate(self)?;
+        let mut promoted_from = None;
+        let decision = self.evaluate_tool_policy_with_promotion(&name, &mut promoted_from).await?;
+        if let Some(previous) = promoted_from {
+            binding.accept_policy_promotion(previous)?;
+        }
+        binding.validate(self)?;
+        Ok(decision)
+    }
+
+    async fn evaluate_tool_policy_with_promotion(
+        &self,
+        name: &str,
+        promoted_from: &mut Option<u64>,
+    ) -> Result<ToolPermissionDecision> {
         if let Some(tool_name) = legacy_mcp_tool_name(name) {
             return self.evaluate_mcp_tool_policy(name, tool_name).await;
         }
@@ -318,7 +349,7 @@ impl ToolRegistry {
         }
 
         self.policy_gateway
-            .evaluate_tool_policy(&resolved_name, safe_mode_prompt, default_permission)
+            .evaluate_tool_policy(&resolved_name, safe_mode_prompt, promoted_from)
             .await
     }
 
@@ -356,9 +387,10 @@ impl ToolRegistry {
     }
 
     pub(super) fn approval_binding(&self, name: &str, args: &Value, call_id: &str) -> Result<ApprovalBinding> {
-        let preflight = self.preflight_validate_harness_call(name, args)?;
-        let generation = policy_revision(self.policy_gateway.as_ref())?
+        let generation = self
+            .admission_policy_revision()?
             .ok_or_else(|| anyhow!("policy revision unavailable for one-shot approval"))?;
+        let preflight = self.preflight_validate_harness_call(name, args)?;
         Ok(ApprovalBinding {
             review: None,
             name: preflight.normalized_tool_name,

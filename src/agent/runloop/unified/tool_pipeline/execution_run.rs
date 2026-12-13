@@ -282,6 +282,7 @@ pub(crate) async fn run_tool_call_with_args(
             vt_cfg,
             safety_approval_justification.as_deref(),
             hook_phase,
+            &mut prepared,
         )
         .await
         {
@@ -555,6 +556,7 @@ async fn check_tool_permission(
     vt_cfg: Option<&DiapasonConfig>,
     safety_approval_justification: Option<&str>,
     hook_phase: Option<PreToolHookPhaseResult>,
+    prepared: &mut PreparedToolCall,
 ) -> Result<Option<Value>, ToolExecutionStatus> {
     // PreToolUse hooks already ran upstream (see run_tool_call_with_args), so
     // the permission flow consumes the forwarded phase result instead of
@@ -571,8 +573,15 @@ async fn check_tool_permission(
         safety_approval_justification,
     );
 
-    match ensure_tool_permission_with_call_id(permissions_ctx, name, Some(args_val), Some(tool_call_id), hook_phase)
-        .await
+    match ensure_tool_permission_with_call_id(
+        permissions_ctx,
+        name,
+        Some(args_val),
+        Some(tool_call_id),
+        hook_phase,
+        Some(prepared),
+    )
+    .await
     {
         Ok(ToolPermissionFlow::Approved { updated_args }) => Ok(updated_args),
         Ok(ToolPermissionFlow::Denied) => Err(ToolExecutionStatus::Failure {

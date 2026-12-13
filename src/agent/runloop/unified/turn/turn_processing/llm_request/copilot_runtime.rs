@@ -554,6 +554,7 @@ impl<'a> CopilotRuntimeHost<'a> {
             Some(rewritten_arguments.as_ref().unwrap_or(arguments)),
             Some(tool_call_id),
             hook_phase,
+            None,
         )
         .await?
         {

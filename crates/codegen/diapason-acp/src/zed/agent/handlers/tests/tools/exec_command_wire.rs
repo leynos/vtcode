@@ -13,6 +13,7 @@ struct ExecCommandWireResult {
     requests: Vec<LLMRequest>,
     provider_calls: usize,
     review_count: usize,
+    review_text: Vec<String>,
 }
 
 async fn run_exec_command_wire_case(arguments: serde_json::Value) -> ExecCommandWireResult {
@@ -57,11 +58,17 @@ async fn run_exec_command_wire_case(arguments: serde_json::Value) -> ExecCommand
     let agent_task = tokio::spawn(agent_connection);
 
     let recorded_reviews = Arc::clone(&review_count);
+    let review_text = Arc::new(Mutex::new(Vec::new()));
+    let client_review_text = Arc::clone(&review_text);
     let client_connection = Client
         .builder()
         .on_receive_request(
             async move |request: acp::RequestPermissionRequest, responder, _cx| {
                 let _ = recorded_reviews.fetch_add(1, Ordering::SeqCst);
+                client_review_text
+                    .lock()
+                    .expect("capture review reason")
+                    .push(tool_update_text(&request.tool_call));
                 responder.respond(allow_once_review(request))
             },
             on_receive_request!(),
@@ -124,6 +131,8 @@ async fn run_exec_command_wire_case(arguments: serde_json::Value) -> ExecCommand
     let notifications = std::iter::from_fn(|| updates_rx.try_recv().ok()).collect();
     let requests = requests.lock().expect("read provider requests").clone();
 
+    let review_text = review_text.lock().expect("read review reason").clone();
+
     ExecCommandWireResult {
         launch_workspace,
         session_workspace,
@@ -132,6 +141,7 @@ async fn run_exec_command_wire_case(arguments: serde_json::Value) -> ExecCommand
         requests,
         provider_calls: calls.load(Ordering::SeqCst),
         review_count: review_count.load(Ordering::SeqCst),
+        review_text,
     }
 }
 
@@ -211,6 +221,14 @@ async fn model_exec_command_multiline_heredoc_flows_through_acp_without_justific
 
     assert_session_routing(&result, true);
     assert_eq!(result.review_count, 1, "a valid command needs one explicit named review");
+    assert!(
+        result
+            .review_text
+            .iter()
+            .any(|text| text.contains("Risk level:") || text.contains("is destructive")),
+        "the ACP permission request must carry the named safety review"
+    );
+
     let update = tool_update_for(&result.notifications);
     assert_eq!(update.fields.status, Some(acp::ToolCallStatus::Completed));
     let output = tool_update_text(update);

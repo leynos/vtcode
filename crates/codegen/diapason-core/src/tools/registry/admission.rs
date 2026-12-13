@@ -58,9 +58,15 @@ impl PreparationBinding {
             invocation_id: call_id.map(ToolInvocationId::from_call_id).unwrap_or_default().to_string(),
             session: registry.harness_context_snapshot().session_id,
             workspace: registry.inventory.workspace_root().to_path_buf(),
-            generation: policy_revision(registry.policy_gateway.as_ref())?,
+            generation: registry.admission_policy_revision()?,
             sandbox: serde_json::to_value(registry.sandbox_config()).context("serialize prepared sandbox")?,
         })
+    }
+
+    pub(super) fn accept_policy_promotion(&mut self, previous: u64) -> Result<()> {
+        anyhow::ensure!(self.generation == Some(previous), "prepared invocation is stale after policy promotion");
+        self.generation = Some(previous.wrapping_add(1));
+        Ok(())
     }
 
     pub(super) fn validate(&self, registry: &ToolRegistry) -> Result<&str> {
@@ -68,7 +74,7 @@ impl PreparationBinding {
             self.gateway.ptr_eq(&std::sync::Arc::downgrade(&registry.policy_gateway))
                 && self.session == registry.harness_context_snapshot().session_id
                 && &self.workspace == registry.inventory.workspace_root()
-                && self.generation == policy_revision(registry.policy_gateway.as_ref())?
+                && self.generation == registry.admission_policy_revision()?
                 && self.sandbox
                     == serde_json::to_value(registry.sandbox_config()).context("serialize current sandbox")?,
             "prepared invocation is stale or belongs to a different registry"
@@ -121,13 +127,20 @@ pub(super) struct InvocationPermission {
 }
 
 impl ToolRegistry {
+    pub(super) fn admission_policy_revision(&self) -> Result<Option<u64>> {
+        // Command configuration is published to several adapters before its
+        // revision advances. Take the matching read lock to capture settled state.
+        let _commands = self.shell_policy.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        policy_revision(self.policy_gateway.as_ref())
+    }
+
     pub(super) async fn check_invocation_permission(
         &self,
         tool_name: &str,
         args: &Value,
         call_id: Option<&str>,
     ) -> Result<InvocationPermission> {
-        let generation = policy_revision(self.policy_gateway.as_ref())?;
+        let generation = self.admission_policy_revision()?;
         // An approval only discharges a prompt. It never overrides an explicit
         // current denial, including an action-qualified denial.
         let qualified_policy_name = crate::tools::tool_intent::action_qualified_policy_name(tool_name, Some(args));
@@ -186,7 +199,7 @@ impl ToolRegistry {
                 invocation_id: invocation_id.clone(),
                 session: self.harness_context_snapshot().session_id,
                 workspace: self.inventory.workspace_root().display().to_string(),
-                policy_generation: policy_revision(self.policy_gateway.as_ref())?,
+                policy_generation: self.admission_policy_revision()?,
                 approval_consumed: permission.approved.is_some(),
                 sandbox_profile: serde_json::to_value(self.sandbox_config())
                     .context("serialize sandbox profile for admission")?,
@@ -197,6 +210,10 @@ impl ToolRegistry {
         let before = binding_now()?;
         if before.policy_generation != permission.generation {
             return Err(anyhow!("policy changed between permission check and dispatch"));
+        }
+        if self.policy_gateway.is_denied_in_full_auto(tool_name).await {
+            return Err(anyhow!("Tool '{tool_name}' is not permitted while full-auto permission review is active")
+                .context("tool denied by full-auto allowlist"));
         }
         if let Some(error) = self
             .check_safety_for_request(
@@ -239,6 +256,45 @@ mod tests {
         ] {
             assert!(policy_revision(&FaultingRevision(fault)).is_err(), "{fault:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn final_admission_rechecks_full_auto_after_early_allowlist_read() -> Result<()> {
+        use crate::config::constants::tools;
+        use crate::tools::handlers::SessionToolsConfig;
+        use tokio::sync::oneshot;
+
+        let directory = tempfile::tempdir()?;
+        let registry = ToolRegistry::new(directory.path().to_path_buf()).await;
+        registry.set_tool_policy(tools::CODE_SEARCH, ToolPolicy::Allow).await?;
+        let (checked_tx, checked_rx) = oneshot::channel();
+        let (changed_tx, changed_rx) = oneshot::channel();
+        let dispatch = async {
+            assert!(!registry.policy_gateway.is_denied_in_full_auto(tools::CODE_SEARCH).await);
+            checked_tx.send(()).expect("record the early dispatch check");
+            changed_rx
+                .await
+                .expect("let the policy update finish before permission capture");
+            let args = json!({"query": "needle"});
+            let permission = registry.check_invocation_permission(tools::CODE_SEARCH, &args, None).await?;
+            assert!(permission.decision.is_allowed(), "the ordinary tool policy still allows the call");
+            let error = registry
+                .admit_final_invocation(tools::CODE_SEARCH, &args, permission)
+                .await
+                .expect_err("the newly restricted allowlist must win at dispatch");
+            assert!(error.to_string().contains("tool denied by full-auto allowlist"));
+            Ok(())
+        };
+        let update = async {
+            checked_rx.await.expect("wait for dispatch's early check");
+            registry
+                .policy_gateway
+                .enable_full_auto_permission(&[tools::READ_FILE.to_owned()], &[], SessionToolsConfig::default())
+                .await;
+            changed_tx.send(()).expect("release dispatch after the policy update");
+        };
+        let (result, ()) = tokio::join!(dispatch, update);
+        result
     }
 
     fn binding() -> AdmissionBinding {

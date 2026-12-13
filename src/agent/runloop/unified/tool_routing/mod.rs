@@ -30,6 +30,7 @@ use diapason_core::command_safety::parse_bash_lc_commands;
 use diapason_core::config::PermissionsConfig;
 use diapason_core::config::constants::tools;
 use diapason_core::config::loader::ConfigManager;
+use diapason_core::core::agent::harness_kernel::PreparedToolCall;
 use diapason_core::core::interfaces::ui::UiSession;
 use diapason_core::exec::events::PermissionDecision;
 use diapason_core::exec_policy::AskForApproval;
@@ -992,7 +993,7 @@ pub(crate) fn ensure_tool_permission<'a, S: UiSession + ?Sized>(
     tool_name: &'a str,
     tool_args: Option<&'a Value>,
 ) -> impl Future<Output = Result<ToolPermissionFlow>> + 'a {
-    ensure_tool_permission_with_call_id(ctx, tool_name, tool_args, Some("test-permission-call"), None)
+    ensure_tool_permission_with_call_id(ctx, tool_name, tool_args, Some("test-permission-call"), None, None)
 }
 
 #[cfg(test)]
@@ -1005,7 +1006,7 @@ pub(crate) fn ensure_tool_permission_forwarded<'a, S: UiSession + ?Sized>(
     tool_call_id: Option<&'a str>,
     hook_phase: Option<PreToolHookPhaseResult>,
 ) -> impl Future<Output = Result<ToolPermissionFlow>> + 'a {
-    ensure_tool_permission_with_call_id(ctx, tool_name, tool_args, tool_call_id, hook_phase)
+    ensure_tool_permission_with_call_id(ctx, tool_name, tool_args, tool_call_id, hook_phase, None)
 }
 
 /// Outcome of the PreToolUse hook phase.
@@ -1080,6 +1081,7 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
     tool_args: Option<&Value>,
     tool_call_id: Option<&str>,
     pipeline_pre_tool_hook_result: Option<PreToolHookPhaseResult>,
+    prepared: Option<&mut PreparedToolCall>,
 ) -> Result<ToolPermissionFlow> {
     let ToolPermissionsContext {
         tool_registry,
@@ -1146,8 +1148,16 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
 
     // Evaluate the tool policy against the intent-qualified name where the
     // tool has distinct permission classes.
-    let policy_eval_name = policy_evaluation_name(tool_name, tool_args);
-    let policy_decision = tool_registry.evaluate_tool_policy(policy_eval_name.as_ref()).await?;
+    let policy_decision = if let Some(prepared) = prepared {
+        anyhow::ensure!(
+            prepared.canonical_name() == tool_name && Some(prepared.effective_args()) == tool_args,
+            "prepared invocation changed before permission evaluation"
+        );
+        tool_registry.evaluate_prepared_tool_policy(prepared).await?
+    } else {
+        let policy_eval_name = policy_evaluation_name(tool_name, tool_args);
+        tool_registry.evaluate_tool_policy(policy_eval_name.as_ref()).await?
+    };
     if policy_decision == ToolPermissionDecision::Deny {
         if let Some(flow) = handle_policy_denied(
             tool_registry,
@@ -1241,10 +1251,14 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
     // A policy Allow cannot discharge either safety-review signal.
     let pending_safety_review = pending
         .as_ref()
-        .map(|ticket| ticket.requires_safety_review())
+        .map(|ticket| ticket.safety_review_reason())
         .transpose()?
-        .unwrap_or(false);
-    let safety_requires_prompt = safety_approval_justification.is_some() || pending_safety_review;
+        .flatten();
+    let safety_review_reason = match (pending_safety_review.as_deref(), safety_approval_justification) {
+        (Some(captured), Some(earlier)) if captured != earlier => Some(Cow::Owned(format!("{captured}\n{earlier}"))),
+        (captured, earlier) => captured.or(earlier).map(Cow::Borrowed),
+    };
+    let safety_requires_prompt = safety_review_reason.is_some();
     let raw_requires_rule_prompt = hook_requires_prompt
         || permission_decision == ResolvedPermissionDecision::Ask
         || requires_protected_write_prompt
@@ -1529,6 +1543,7 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
         ctrl_c_notify,
         default_placeholder,
         shell_approval_reason.as_deref(),
+        safety_review_reason.as_deref(),
         final_justification,
         Some(&persistent_approval_target),
         approval_recorder,
@@ -1600,6 +1615,7 @@ pub(crate) async fn prompt_external_tool_permission<S: UiSession + ?Sized>(
         ctrl_c_notify,
         default_placeholder,
         approval_reason,
+        None,
         None,
         None,
         approval_recorder,

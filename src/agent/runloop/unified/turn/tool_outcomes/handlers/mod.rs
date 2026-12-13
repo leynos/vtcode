@@ -921,12 +921,14 @@ pub(crate) async fn validate_tool_call<'a>(
 
     // Ensure tool permission. The PreToolUse hook phase already ran above;
     // forwarding it here prevents a second hook invocation.
+    let effective_args = effective_args.clone();
     let permission_result = ensure_tool_permission_with_call_id(
         build_tool_permissions_context_with_safety(ctx, safety_approval_justification.as_deref()),
         &canonical_tool_name,
-        Some(effective_args),
+        Some(&effective_args),
         Some(tool_call_id),
         hook_phase,
+        Some(&mut prepared),
     )
     .await;
 
@@ -956,7 +958,7 @@ pub(crate) async fn validate_tool_call<'a>(
                     );
                     return Ok(ValidationResult::Blocked);
                 }
-                let rewritten_differ = *effective_args != updated_args;
+                let rewritten_differ = effective_args != updated_args;
                 if let Err(err) = ctx.tool_registry.reprepare_public_tool_call(&mut prepared, updated_args) {
                     ctx.harness_state.record_denied_tool_call();
                     ctx.push_tool_response(

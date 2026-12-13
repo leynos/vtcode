@@ -77,6 +77,55 @@ async fn test_run_tool_call_unknown_tool_failure() {
 }
 
 #[tokio::test]
+async fn low_risk_policy_promotion_keeps_the_prepared_call_dispatchable() -> anyhow::Result<()> {
+    use diapason_core::tool_policy::ToolPolicy;
+
+    let mut fixture = TestContext::new().await;
+    fixture.registry.set_tool_policy(tools::CODE_SEARCH, ToolPolicy::Prompt).await?;
+    std::fs::write(fixture.workspace.join("fixture.rs"), "fn promotion_fixture() {}\n")?;
+    let permission_cache = Arc::new(tokio::sync::RwLock::new(ToolPermissionCache::new()));
+    let result_cache = Arc::new(tokio::sync::RwLock::new(ToolResultCache::new(10)));
+    let decision_ledger = Arc::new(tokio::sync::RwLock::new(DecisionTracker::new()));
+    let mut session_stats = crate::agent::runloop::unified::state::SessionStats::default();
+    let mut plan_session =
+        crate::agent::runloop::unified::planning_workflow_state::PlanningWorkflowSessionState::default();
+    let mut mcp_panel = crate::agent::runloop::mcp_events::McpPanelState::new(10, true);
+    let trajectory = TrajectoryLogger::new(&fixture.workspace);
+    let tool_defs = Arc::new(tokio::sync::RwLock::new(Vec::new()));
+    let mut harness_state = build_harness_state();
+    let mut ctx = crate::agent::runloop::unified::run_loop_context::RunLoopContext::new(
+        &mut fixture.renderer,
+        &fixture.handle,
+        &mut fixture.registry,
+        &tool_defs,
+        &result_cache,
+        &permission_cache,
+        &fixture.permissions_state,
+        &decision_ledger,
+        &mut session_stats,
+        &mut plan_session,
+        &mut mcp_panel,
+        &fixture.approval_recorder,
+        &mut fixture.session,
+        None,
+        &trajectory,
+        &mut harness_state,
+        None,
+    );
+    let call = diapason_core::llm::provider::ToolCall::function(
+        "call_policy_promotion".to_string(),
+        tools::CODE_SEARCH.to_string(),
+        json!({"query": "promotion_fixture"}).to_string(),
+    );
+    let state = Arc::new(CtrlCState::new());
+    let notify = Arc::new(Notify::new());
+    let outcome = run_tool_call(&mut ctx, &call, &state, &notify, None, None, true, None, 0, false).await?;
+    assert!(matches!(outcome.status, ToolExecutionStatus::Success { .. }), "{:?}", outcome.status);
+    assert_eq!(ctx.tool_registry.get_tool_policy(tools::CODE_SEARCH).await, ToolPolicy::Allow);
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_run_tool_call_respects_max_tool_calls_budget() {
     let mut test_ctx = TestContext::new().await;
     test_ctx.session.set_skip_confirmations(false);

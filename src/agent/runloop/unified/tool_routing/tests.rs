@@ -1020,6 +1020,7 @@ async fn active_agent_ask_allows_skip_confirmations_auto_approval() {
         Some(&json!({"action": "write", "path": "docs/guide.md", "content": "hello"})),
         Some("call_agent_write"),
         None,
+        None,
     )
     .await
     .expect("permission flow");

@@ -21,12 +21,17 @@ pub struct PendingApproval {
 impl PendingApproval {
     /// A named gateway review needs an explicit permission decision.
     pub fn requires_safety_review(&self) -> Result<bool> {
+        Ok(self.safety_review_reason()?.is_some())
+    }
+
+    /// The gateway's named review obligation for the captured invocation.
+    pub fn safety_review_reason(&self) -> Result<Option<String>> {
         Ok(self
             .binding
             .lock()
             .map_err(|_poison| anyhow!("approval state unavailable"))?
             .as_ref()
-            .is_some_and(|binding| binding.review.is_some()))
+            .and_then(|binding| binding.review.clone()))
     }
 }
 
@@ -119,6 +124,43 @@ mod tests {
     use super::*;
     use crate::config::constants::tools;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn command_config_replacement_invalidates_preparation_and_pending_approval() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let owner = ApprovalPort::default();
+        let registry = owner.registry(directory.path().to_path_buf()).await;
+        let mut commands = registry.commands_config();
+        registry.apply_commands_config(&commands);
+
+        let args = json!({"cmd": "pwd"});
+        let prepared = registry.admit_public_tool_call_with_id(tools::EXEC_COMMAND, &args, Some("pwd-review"))?;
+        let pending = registry.begin_approval(tools::EXEC_COMMAND, &args, "pwd-review").await?;
+        let binding = prepared.binding.as_ref().expect("public preparation captures policy");
+        registry.apply_commands_config(&commands);
+        assert!(binding.validate(&registry).is_ok(), "reapplying the same config must preserve preparation");
+
+        commands.approval_prefixes.push("pwd".to_owned());
+        registry.apply_commands_config(&commands);
+        assert!(binding.validate(&registry).is_ok(), "remembering a positive prefix must preserve preparation");
+
+        // Change policy without denying the reviewed command itself.
+        commands.deny_list.push("fixture-only-command".to_owned());
+        registry.apply_commands_config(&commands);
+        assert!(
+            binding
+                .validate(&registry)
+                .expect_err("preparation is stale")
+                .to_string()
+                .contains("stale")
+        );
+        let error = owner
+            .approve(&registry, &pending, &args)
+            .await
+            .expect_err("pending approval is stale");
+        assert!(error.to_string().contains("invocation changed during approval"), "{error:#}");
+        Ok(())
+    }
 
     #[tokio::test]
     async fn rewritten_approval_retains_the_original_policy_generation() -> Result<()> {

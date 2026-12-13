@@ -212,13 +212,13 @@ impl ZedAgent {
             ),
             _ => None,
         };
-        let safety_review_required = pending
+        let safety_review_reason = pending
             .as_ref()
             .and_then(|result| result.as_ref().ok())
-            .map(|ticket| ticket.requires_safety_review())
+            .map(|ticket| ticket.safety_review_reason())
             .transpose()
             .map_err(|error| SdkError::internal_error().data(error.to_string()))?
-            .unwrap_or(false);
+            .flatten();
         let permission_hook_decision = self
             .permission_hook_decision(context, resolved, was_cancelled_before_permission)
             .await?;
@@ -227,7 +227,7 @@ impl ZedAgent {
             .permission_override(
                 context,
                 resolved,
-                safety_review_required,
+                safety_review_reason.as_deref(),
                 PermissionResolutionInput {
                     pre_tool_decision: input.pre_tool_decision,
                     hook_decision: permission_hook_decision,
@@ -269,7 +269,7 @@ impl ZedAgent {
         &self,
         context: &ToolExecutionContext<'_>,
         resolved: &ResolvedToolCall<'_>,
-        safety_review_required: bool,
+        safety_review_reason: Option<&str>,
         input: PermissionResolutionInput<'_>,
     ) -> Result<Option<ToolExecutionReport>, SdkError> {
         if let Some(decision) = input.hook_decision {
@@ -279,7 +279,7 @@ impl ZedAgent {
                 decision,
             ));
         }
-        if (matches!(input.pre_tool_decision, PreToolHookDecision::Allow) && !safety_review_required)
+        if (matches!(input.pre_tool_decision, PreToolHookDecision::Allow) && safety_review_reason.is_none())
             || input.was_cancelled_before_permission
         {
             return Ok(None);
@@ -293,7 +293,9 @@ impl ZedAgent {
             ToolPermissionPrompt {
                 descriptor,
                 args,
-                force_prompt: safety_review_required || matches!(input.pre_tool_decision, PreToolHookDecision::Ask),
+                force_prompt: safety_review_reason.is_some()
+                    || matches!(input.pre_tool_decision, PreToolHookDecision::Ask),
+                safety_review_reason,
             },
         )
         .await
