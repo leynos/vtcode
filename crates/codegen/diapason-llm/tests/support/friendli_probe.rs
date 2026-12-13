@@ -6,6 +6,8 @@ use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail, ensure};
+use diapason_commons::sanitizer::sanitize_provider_diagnostic;
+use diapason_llm::providers::{common::PROVIDER_ERROR_BODY_MAX_BYTES, shared::validate_probe_custom_call};
 use futures::StreamExt;
 use reqwest::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use serde::Serialize;
@@ -233,6 +235,11 @@ pub(crate) async fn capture_case_to(
         }
     };
     let status = Some(response.status().as_u16());
+    let capture_limit = if response.status().is_success() {
+        MAX_CAPTURE_BYTES
+    } else {
+        PROVIDER_ERROR_BODY_MAX_BYTES
+    };
     let safe_headers = [CONTENT_TYPE, CONTENT_LENGTH]
         .into_iter()
         .filter_map(|name| {
@@ -256,7 +263,7 @@ pub(crate) async fn capture_case_to(
     while let Some(chunk) = stream.next().await {
         match chunk {
             Ok(chunk) => {
-                let prefix_end = chunk.len().min(MAX_CAPTURE_BYTES.saturating_sub(body.len()));
+                let prefix_end = chunk.len().min(capture_limit.saturating_sub(body.len()));
                 let prefix = chunk.get(..prefix_end).context("invalid capture prefix")?;
                 sink.append(prefix).context("write captured response bytes")?;
                 body.extend_from_slice(prefix);
@@ -284,20 +291,20 @@ pub(crate) fn classify(case: ProbeCase, response: &CapturedResponse) -> ProbeOut
     if let Some(error) = &response.transport_error {
         return ProbeOutcome::TransportFailure { error: error.clone() };
     }
-    if response.capture_truncated {
-        return ProbeOutcome::DecodeFailure {
-            error: format!("response capture exceeded {MAX_CAPTURE_BYTES} bytes and was truncated"),
-        };
-    }
     let Some(status) = response.status else {
         return ProbeOutcome::TransportFailure { error: "request ended without HTTP status".into() };
     };
     if !(200..300).contains(&status) {
         return ProbeOutcome::HttpFailure {
             status,
-            body: std::str::from_utf8(&response.body)
-                .unwrap_or("<non-UTF-8 response body>")
-                .to_string(),
+            body: sanitize_provider_diagnostic(
+                response.body.get(..PROVIDER_ERROR_BODY_MAX_BYTES).unwrap_or(&response.body),
+            ),
+        };
+    }
+    if response.capture_truncated {
+        return ProbeOutcome::DecodeFailure {
+            error: format!("response capture exceeded {MAX_CAPTURE_BYTES} bytes and was truncated"),
         };
     }
     let body = match std::str::from_utf8(&response.body) {
@@ -333,6 +340,7 @@ fn decode_terminal(body: &str) -> Result<Value> {
     let normalized = body.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
     let mut data = Vec::new();
     let mut terminal = None;
+    let mut events = Vec::new();
     for line in normalized.split_terminator('\n') {
         if let Some(value) = line.strip_prefix("data:") {
             data.push(value.strip_prefix(' ').unwrap_or(value));
@@ -352,11 +360,17 @@ fn decode_terminal(body: &str) -> Result<Value> {
                 Some("response.failed" | "response.incomplete" | "response.cancelled" | "error") => {
                     bail!("stream reported an unsuccessful terminal event")
                 }
-                _ => {}
+                _ => events.push(event),
             }
         }
     }
-    terminal.context("stream ended without response.completed")
+    let terminal = terminal.context("stream ended without response.completed")?;
+    let outputs = terminal
+        .pointer("/response/output")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    validate_probe_custom_call(&events, outputs)?;
+    Ok(terminal)
 }
 
 fn classify_terminal(case: ProbeCase, terminal: Value) -> ProbeOutcome {
@@ -372,6 +386,9 @@ fn classify_terminal(case: ProbeCase, terminal: Value) -> ProbeOutcome {
             error: "terminal response output was missing or not an array".into(),
         };
     };
+    if let Err(error) = validate_output_items(outputs) {
+        return ProbeOutcome::DecodeFailure { error: error.to_string() };
+    }
     if let Some((expected_type, expected_name)) = case.expected_tool() {
         let calls = outputs
             .iter()
@@ -442,11 +459,36 @@ fn classify_terminal(case: ProbeCase, terminal: Value) -> ProbeOutcome {
     }
 }
 
+fn validate_output_items(outputs: &[Value]) -> Result<()> {
+    for item in outputs {
+        let kind = item["type"]
+            .as_str()
+            .filter(|kind| !kind.trim().is_empty())
+            .context("terminal output item must be an object with a type")?;
+        if kind == "message" {
+            let parts = item["content"]
+                .as_array()
+                .context("terminal message content was missing or not an array")?;
+            for part in parts {
+                let valid = match part["type"].as_str() {
+                    Some("output_text") => part["text"].is_string(),
+                    Some("refusal") => part["refusal"].is_string(),
+                    _ => false,
+                };
+                ensure!(valid, "terminal message contained a malformed output part");
+            }
+        }
+    }
+    Ok(())
+}
+
 fn output_text(outputs: &[Value]) -> String {
     outputs
         .iter()
+        .filter(|item| item["type"] == "message")
         .filter_map(|item| item["content"].as_array())
         .flatten()
+        .filter(|part| part["type"] == "output_text")
         .filter_map(|part| part["text"].as_str())
         .collect::<Vec<_>>()
         .join("")

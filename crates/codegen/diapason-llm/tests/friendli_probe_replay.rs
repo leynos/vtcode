@@ -5,6 +5,8 @@ mod support;
 use std::collections::BTreeMap;
 
 use anyhow::Context;
+use diapason_commons::sanitizer::PROVIDER_DIAGNOSTIC_MAX_BYTES;
+use diapason_llm::providers::common::PROVIDER_ERROR_BODY_MAX_BYTES;
 use proptest::prelude::*;
 use serde_json::Value;
 use support::friendli_probe::{
@@ -79,6 +81,94 @@ fn changed_function_identity_or_input_is_rejected() {
     }
 }
 
+#[rstest::rstest]
+#[case::consistent("K", "call-1", "item-1", "fixture_raw", true)]
+#[case::input_mismatch("X", "call-1", "item-1", "fixture_raw", false)]
+#[case::call_id_mismatch("K", "other-call", "item-1", "fixture_raw", false)]
+#[case::item_id_mismatch("K", "call-1", "other-item", "fixture_raw", false)]
+#[case::name_mismatch("K", "call-1", "item-1", "other-tool", false)]
+fn streamed_custom_call_must_match_terminal(
+    #[case] suffix: &str,
+    #[case] call_id: &str,
+    #[case] item_id: &str,
+    #[case] name: &str,
+    #[case] success: bool,
+) {
+    use serde_json::json;
+    let mut response = completed_response(json!([
+        {"type":"reasoning","id":"reasoning-1","summary":[],"content":null},
+        {"type":"custom_tool_call","id":"item-1","call_id":"call-1","name":"fixture_raw","input":"OK"}
+    ]));
+    // Match the item/index and event: + data: envelopes of the recorded SSE.
+    // A custom input delta may identify the call using only item_id.
+    let mut frames = Vec::new();
+    for event in [
+        json!({"type":"response.output_item.added","sequence_number":1,"output_index":1,
+            "item":{"type":"custom_tool_call","id":item_id,"call_id":call_id,"name":name,"input":""}}),
+        json!({"type":"response.custom_tool_call_input.delta","sequence_number":2,
+            "output_index":1,"item_id":item_id,"delta":"O"}),
+        json!({"type":"response.custom_tool_call_input.delta","sequence_number":3,
+            "output_index":1,"item_id":item_id,"delta":suffix}),
+        json!({"type":"response.custom_tool_call_input.done","sequence_number":4,
+            "output_index":1,"item_id":item_id,"input":format!("O{suffix}")}),
+        json!({"type":"response.output_item.done","sequence_number":5,"output_index":1,
+            "item":{"type":"custom_tool_call","id":item_id,"call_id":call_id,"name":name,"input":format!("O{suffix}")}}),
+    ] {
+        let kind = event["type"].as_str().expect("test event type");
+        frames.extend_from_slice(format!("event: {kind}\ndata: {event}\n\n").as_bytes());
+    }
+    frames.extend_from_slice(&response.body);
+    response.body = frames;
+    let outcome = classify(ProbeCase::CustomNamed, &response);
+    if success {
+        assert!(matches!(
+            outcome,
+            ProbeOutcome::ToolCallSuccess { call_id, input, .. } if call_id == "call-1" && input == "OK"
+        ));
+    } else {
+        assert!(matches!(outcome, ProbeOutcome::DecodeFailure { .. }));
+    }
+}
+
+#[rstest::rstest]
+#[case::matching_partial("O", true)]
+#[case::divergent_partial("X", false)]
+fn custom_delta_without_done_still_checks_the_terminal_input(#[case] delta: &str, #[case] success: bool) {
+    let mut response = completed_response(serde_json::json!([
+        {"type":"custom_tool_call","call_id":"call-1","name":"fixture_raw","input":"OK"}
+    ]));
+    let event = serde_json::json!({
+        "type":"response.custom_tool_call_input.delta","call_id":"call-1","delta":delta
+    });
+    let mut frames = format!("data: {event}\n\n").into_bytes();
+    frames.extend_from_slice(&response.body);
+    response.body = frames;
+    let outcome = classify(ProbeCase::CustomNamed, &response);
+    if success {
+        assert!(matches!(outcome, ProbeOutcome::ToolCallSuccess { .. }));
+    } else {
+        assert!(matches!(outcome, ProbeOutcome::DecodeFailure { .. }));
+    }
+}
+
+#[test]
+fn recorded_no_call_response_cannot_hide_streamed_custom_input() -> anyhow::Result<()> {
+    let mut response = captured_response("custom-named", 200, "sse")?;
+    let body = std::str::from_utf8(&response.body)?;
+    let (prefix, terminal) = body
+        .split_once("event: response.completed\n")
+        .context("recorded terminal event")?;
+    let event = serde_json::json!({
+        "type":"response.custom_tool_call_input.delta","call_id":"unaccounted-call","delta":"OK"
+    });
+    response.body = format!(
+        "{prefix}event: response.custom_tool_call_input.delta\ndata: {event}\n\nevent: response.completed\n{terminal}"
+    )
+    .into_bytes();
+    assert!(matches!(classify(ProbeCase::CustomNamed, &response), ProbeOutcome::DecodeFailure { .. }));
+    Ok(())
+}
+
 #[test]
 fn multiple_tool_calls_are_not_misreported_as_no_call() {
     let response = completed_response(serde_json::json!([
@@ -102,7 +192,18 @@ fn text_probe_requires_exact_trimmed_ok() {
 
 #[test]
 fn malformed_completed_output_is_not_a_no_call() {
-    for output in [None, Some(serde_json::json!({"unexpected": "object"}))] {
+    use serde_json::json;
+    for output in [
+        None,
+        Some(json!({"unexpected": "object"})),
+        Some(json!([null])),
+        Some(json!(["message"])),
+        Some(json!([{}])),
+        Some(json!([{"type":3}])),
+        Some(json!([{"type":""}])),
+        Some(json!([{"type":"message","content":[null]}])),
+        Some(json!([{"type":"message","content":[{"type":"output_text","text":42}]}])),
+    ] {
         let mut terminal_response = serde_json::json!({"status": "completed"});
         if let Some(output) = output {
             terminal_response["output"] = output;
@@ -190,7 +291,7 @@ fn captured_custom_failures_and_no_call_completions_stay_distinct() -> anyhow::R
         let response = captured_response(stem, 500, "sse")?;
         assert!(matches!(
             classify(ProbeCase::CustomRequired, &response),
-            ProbeOutcome::HttpFailure { status: 500, .. }
+            ProbeOutcome::HttpFailure { status: 500, body } if body.contains("Max retries reached")
         ));
     }
     for (stem, case) in [
@@ -409,6 +510,39 @@ async fn oversized_response_is_captured_as_a_bounded_prefix_and_rejected(capture
             .len(),
         MAX_CAPTURE_BYTES
     );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn oversized_http_failure_is_bounded_and_diagnostics_are_redacted(
+    capture: anyhow::Result<tempfile::TempDir>,
+) -> anyhow::Result<()> {
+    let capture = capture?;
+    let mut body = captured_response("custom", 500, "sse")?.body;
+    let secret = "synthetic-sensitive-marker";
+    body.extend_from_slice(format!("\nAuthorization: Bearer {secret}\n").as_bytes());
+    body.resize(PROVIDER_ERROR_BODY_MAX_BYTES + 64, b'x');
+    let mut bytes =
+        format!("HTTP/1.1 500 Internal Server Error\r\nContent-Length: {}\r\n\r\n", body.len()).into_bytes();
+    bytes.extend_from_slice(&body);
+    let response = capture_wire_response(capture.path(), bytes).await?;
+    assert!(response.capture_truncated);
+    assert_eq!(response.body.len(), 16 * 1024);
+    assert_eq!(std::fs::read(capture.path().join("streamed-text/response.body"))?, response.body);
+    let outcome = classify(ProbeCase::StreamedText, &response);
+    let ProbeOutcome::HttpFailure { status: 500, body } = &outcome else {
+        panic!("bounded provider error must retain its HTTP classification");
+    };
+    assert!(body.contains("Max retries reached"));
+    assert!(body.contains("[REDACTED_SECRET]"));
+    assert!(body.len() <= PROVIDER_DIAGNOSTIC_MAX_BYTES);
+    assert!(!serde_json::to_string(&outcome)?.contains(secret));
+    assert!(
+        !compatibility_failure(ProbeCase::StreamedText, &outcome)
+            .context("failed probe")?
+            .contains(secret)
+    );
+    Ok(())
 }
 
 #[rstest::rstest]

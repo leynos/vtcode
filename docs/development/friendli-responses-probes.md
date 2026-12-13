@@ -16,18 +16,19 @@ Set all four variables deliberately:
 
 The probe atomically creates the capture directory with mode `0700` on Unix.
 Before each request it writes the synthetic request body, then appends raw
-response bytes as they arrive, up to a hard 64 KiB cap per case. A connection
-or mid-stream read failure still leaves an empty or partial capture and an
-explicit `transport_failure` outcome. It also records HTTP status, content
-metadata, rate-limit response headers, reported usage, and the strict outcome.
-It never records the authorization header or key. Redirects are disabled so a
-redirect cannot forward credentials or create an additional paid request. Each
-selected case makes at most one HTTP request; the test configures zero retries
-and rejects duplicate cases, more than four cases, or a requested output budget
-above 10,000 tokens. A local capture error is reported for the affected case
-and later selected cases still run. The probe reports each classified outcome
-before writing its metadata, then reports aggregate compatibility and I/O
-failures.
+response bytes as they arrive. Successful HTTP responses have a 64 KiB capture
+cap, and HTTP error responses have a 16 KiB cap. Reported error diagnostics are
+redacted and limited to 8 KiB. A connection or mid-stream read failure still
+leaves an empty or partial capture and an explicit `transport_failure` outcome.
+It also records HTTP status, content metadata, rate-limit response headers,
+reported usage, and the strict outcome. The request authorization header is
+excluded from the capture. Redirects are disabled so a redirect cannot forward
+credentials or create an additional paid request. Each selected case makes at
+most one HTTP request; the test configures zero retries and rejects duplicate
+cases, more than four cases, or a requested output budget above 10,000 tokens.
+A local capture error is reported for the affected case and later selected
+cases still run. The probe reports each classified outcome before writing its
+metadata, then reports aggregate compatibility and I/O failures.
 
 Available cases are `buffered-text`, `streamed-text`, `function`,
 `custom-required`, `custom-required-text-format`, `custom-named`, and

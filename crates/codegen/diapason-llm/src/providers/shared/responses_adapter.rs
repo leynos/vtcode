@@ -7,7 +7,10 @@
 
 use crate::provider::LLMError;
 use crate::providers::shared::StreamAssemblyError;
-use crate::providers::shared::responses_reconciler::{ReasoningChannel, ResponsesItemIdentity};
+use crate::providers::shared::responses_reconciler::{
+    ReasoningChannel, ResponsesItemIdentity, ResponsesStreamReconciler,
+};
+use anyhow::Context;
 use rig::providers::openai::responses_api::Output as RigResponsesOutput;
 use rig::providers::openai::responses_api::streaming::{
     ItemChunkKind as RigResponsesItemChunkKind, ResponseChunkKind as RigResponsesChunkKind,
@@ -517,6 +520,77 @@ fn adapt_value_bearing_rig_gap(provider_name: &str, payload: Value) -> Result<Re
             sequence_number: payload.get("sequence_number").and_then(Value::as_u64),
         }),
     }
+}
+
+/// Reconcile custom-call events for a probe that requires a single terminal call.
+/// This does not recover executable calls from the streamed aggregate.
+pub fn validate_probe_custom_call(events: &[Value], outputs: &[Value]) -> anyhow::Result<()> {
+    const PROVIDER: &str = "Responses probe";
+    let terminal = outputs.iter().enumerate().find(|(_, item)| item["type"] == "custom_tool_call");
+    let terminal_name = terminal.and_then(|(_, item)| item["name"].as_str());
+    let mut reconciler = ResponsesStreamReconciler::default();
+
+    for event in events {
+        if !reconciler.admit(event["sequence_number"].as_u64()) {
+            continue;
+        }
+        let adapted = match event["type"].as_str() {
+            Some("response.output_item.added" | "response.output_item.done")
+                if event["item"]["type"] == "custom_tool_call" =>
+            {
+                adapt_rig_gap_output_item_envelope(event).context("invalid custom output item")?
+            }
+            Some("response.custom_tool_call_input.delta" | "response.custom_tool_call_input.done") => {
+                adapt_value_bearing_rig_gap(PROVIDER, event.clone())?
+            }
+            _ => continue,
+        };
+        match adapted {
+            ResponsesStreamEvent::CustomToolCall {
+                item_id,
+                call_id,
+                output_index,
+                name,
+                input,
+                input_complete,
+                ..
+            } => {
+                anyhow::ensure!(
+                    name.as_deref().is_none_or(|name| Some(name) == terminal_name),
+                    "completed custom tool name contradicts streamed metadata"
+                );
+                reconciler
+                    .capture_custom_call(
+                        ResponsesItemIdentity::new(item_id, call_id, output_index),
+                        name.as_deref(),
+                        input.as_deref(),
+                        input_complete,
+                    )
+                    .map_err(anyhow::Error::msg)?;
+            }
+            ResponsesStreamEvent::CustomToolCallInputDelta { item_id, call_id, output_index, delta, .. } => {
+                reconciler
+                    .custom_input_delta(ResponsesItemIdentity::new(item_id, call_id, output_index), &delta)
+                    .map_err(anyhow::Error::msg)?;
+            }
+            ResponsesStreamEvent::CustomToolCallInputDone { item_id, call_id, output_index, input, .. } => {
+                reconciler
+                    .custom_input_done(ResponsesItemIdentity::new(item_id, call_id, output_index), &input)
+                    .map_err(anyhow::Error::msg)?;
+            }
+            _ => anyhow::bail!("invalid custom tool event"),
+        }
+    }
+
+    let terminal = terminal.map(|(index, item)| {
+        let identity = ResponsesItemIdentity::new(
+            optional_owned_string(item, "id"),
+            optional_owned_string(item, "call_id"),
+            Some(index),
+        );
+        (identity, item["input"].as_str())
+    });
+    reconciler.validate_probe_custom_call(terminal).map_err(anyhow::Error::msg)
 }
 
 fn adapt_rig_supported_envelope_fallback(payload: &Value) -> Option<ResponsesStreamEvent> {
