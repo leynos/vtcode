@@ -16,6 +16,10 @@ a durable scheduled prompt fires, Diapason launches a fresh `diapason exec` run
 in the configured workspace and records the resulting status and artefacts. For
 reminders, see [Scheduled Tasks](./scheduled-tasks.md).
 
+A build with the optional `webmcp` feature can receive one browser prompt via
+`diapason exec --webmcp-origin http://localhost:5173`. See the
+[pairing and trust requirements](../development/webmcp.md#pair-a-headless-exec-session).
+
 ## Launching exec mode
 
 ```bash
