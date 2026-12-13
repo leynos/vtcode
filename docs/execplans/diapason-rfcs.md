@@ -247,6 +247,9 @@ inconclusive allocator results.
 - [x] (2026-12-12 11:38Z) M1 serialized snapshot replacement, revocation and
   one-use reservation under a shared barrier. All 154 policy tests passed. Host
   activation and dispatch integration remain open.
+- [x] (2026-12-12 12:33Z) M1 checked offline discovery beneath host-selected
+  Linux roots, including managed pins and workspace opt-in. All 159 policy
+  tests passed. Host root selection and live activation remain open.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries

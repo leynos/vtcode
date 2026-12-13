@@ -2,6 +2,8 @@
 
 #[cfg(target_os = "linux")]
 pub mod catalogue;
+#[cfg(target_os = "linux")]
+pub mod discovery;
 pub mod generation;
 pub mod manifest;
 mod precedence;
