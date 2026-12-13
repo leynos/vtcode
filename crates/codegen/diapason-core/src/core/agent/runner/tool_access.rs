@@ -233,16 +233,13 @@ impl AgentRunner {
 
     /// Check if a tool is allowed for this agent
     async fn is_tool_allowed(&self, tool_name: &str) -> bool {
-        let policy = self.tool_registry.get_tool_policy(tool_name).await;
+        let policy = self.tool_policy.get_tool_policy(tool_name).await;
         matches!(policy, crate::tool_policy::ToolPolicy::Allow | crate::tool_policy::ToolPolicy::Prompt)
     }
 
     /// Check if a tool is exposed to the active runtime after feature gating.
     pub(super) async fn is_tool_exposed(&self, tool_name: &str) -> bool {
-        if !self
-            .features()
-            .allows_tool_name(tool_name, self.tool_registry.is_planning_active(), false)
-        {
+        if !self.features().allows_tool_name(tool_name, self.planning.is_active(), false) {
             return false;
         }
 
@@ -303,7 +300,7 @@ impl AgentRunner {
             }
         }
 
-        if self.tool_registry.is_denied_in_full_auto(tool_name).await {
+        if self.tool_policy.is_denied_in_full_auto(tool_name).await {
             return false;
         }
 
@@ -339,7 +336,7 @@ impl AgentRunner {
             let deny_glob_patterns =
                 crate::utils::merge_env_patterns(&cfg.commands.deny_glob, &format!("{}{}", agent_prefix, "DENY_GLOB"));
 
-            self.tool_registry
+            self.tool_policy
                 .check_shell_policy(&cmd_text, &deny_regex_patterns, &deny_glob_patterns)
                 .map_err(|err| {
                     ToolExecutionError::policy_violation(

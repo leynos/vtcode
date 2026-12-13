@@ -21,6 +21,7 @@ pub struct RunnerSettings {
 }
 
 use self::tool_access::RunnerToolPorts;
+use self::tool_dependencies::RunnerToolDependencies;
 use crate::core::agent::types::AgentType;
 use crate::core::loop_detector::LoopDetector;
 use crate::exec::events::ThreadEvent;
@@ -31,7 +32,6 @@ use crate::llm::provider as uni_provider;
 use crate::primary_agent::ActivePrimaryAgent;
 use crate::prompts::PromptContext;
 use crate::tools::ToolRegistry;
-use crate::tools::consumer_ports::{ToolCatalogue, ToolExecutor};
 
 use anyhow::{Context, Result, anyhow};
 use diapason_config::auth::OpenAIChatGptAuthHandle;
@@ -64,6 +64,7 @@ mod task_setup;
 mod telemetry;
 mod tool_access;
 mod tool_args;
+mod tool_dependencies;
 mod tool_dispatch_common;
 mod tool_exec;
 mod tool_execution_guard;
@@ -78,6 +79,16 @@ mod tests;
 
 type ToolArgTransform = Arc<dyn Fn(&str, serde_json::Value) -> serde_json::Value + Send + Sync>;
 
+type RegistrationRegistry = Box<dyn Fn() -> ToolRegistry + Send + Sync>;
+
+struct RunnerAdapters {
+    client: AnyClient,
+    provider_client: Box<dyn uni_provider::LLMProvider>,
+    tools: RunnerToolDependencies,
+    // The production constructor supplies this for the legacy registration accessor.
+    registration_registry: RegistrationRegistry,
+}
+
 /// Individual agent runner for executing specialized agent tasks
 pub struct AgentRunner {
     /// Agent type and configuration
@@ -86,10 +97,15 @@ pub struct AgentRunner {
     client: AnyClient,
     /// Unified provider client (OpenAI/Anthropic/Gemini) for tool-calling
     provider_client: Box<dyn uni_provider::LLMProvider>,
-    /// Tool registry with restricted access
-    tool_registry: ToolRegistry,
-    /// Consumer contracts used by live admission and execution.
+    /// Compatibility handle for custom tool registration by embedders.
+    registration_registry: RegistrationRegistry,
     tool_ports: RunnerToolPorts,
+    tool_policy: Arc<dyn tool_dependencies::RunnerToolPolicy>,
+    tool_session: Arc<dyn tool_dependencies::RunnerToolSession>,
+    verification: Arc<dyn tool_dependencies::RunnerVerification>,
+    planning: crate::tools::handlers::PlanningWorkflowState,
+    tool_catalogue: Arc<crate::tools::registry::SessionToolCatalogueState>,
+    metrics: Arc<crate::metrics::MetricsCollector>,
     /// System prompt content
     system_prompt: String,
     /// Token-budget report for `system_prompt`, computed at session
@@ -171,6 +187,7 @@ impl AgentRunner {
             ThreadBootstrap::new(None),
             None,
             None,
+            None,
         ))
         .await
     }
@@ -203,6 +220,7 @@ impl AgentRunner {
             bootstrap,
             vt_cfg,
             openai_chatgpt_auth,
+            None,
         ))
         .await
     }
@@ -222,6 +240,7 @@ impl AgentRunner {
         bootstrap: ThreadBootstrap,
         vt_cfg: Option<DiapasonConfig>,
         openai_chatgpt_auth: Option<OpenAIChatGptAuthHandle>,
+        adapters: Option<RunnerAdapters>,
     ) -> Result<Self> {
         // Load configuration once to seed system prompt and runtime policies
         let session_config = if let Some(vt_cfg) = vt_cfg {
@@ -236,45 +255,35 @@ impl AgentRunner {
             }
         };
         let session_config = Arc::new(session_config);
-        let provider_name = {
-            let configured = session_config.effective().agent.provider.trim();
-            if configured.is_empty() {
-                infer_provider_from_model(&model.as_str())
-                    .map(|provider| provider.to_string())
-                    .ok_or_else(|| anyhow!("Failed to determine provider for model {model}"))?
-            } else {
-                configured.to_lowercase()
+        let RunnerAdapters {
+            client,
+            provider_client,
+            tools,
+            registration_registry,
+        } = match adapters {
+            Some(adapters) => adapters,
+            None => {
+                Self::production_adapters(
+                    &agent_type,
+                    &model,
+                    &api_key,
+                    &workspace,
+                    &session_id,
+                    session_config.effective(),
+                    openai_chatgpt_auth,
+                )
+                .await?
             }
         };
-        let provider_config = ProviderConfig {
-            api_key: Some(api_key.clone()),
-            openai_chatgpt_auth: openai_chatgpt_auth.clone(),
-            copilot_auth: Some(session_config.effective().auth.copilot.clone()),
-            base_url: None,
-            model: Some(model.to_string()),
-            prompt_cache: Some(session_config.effective().prompt_cache.clone()),
-            timeouts: None,
-            openai: Some(session_config.effective().provider.openai.clone()),
-            anthropic: Some(session_config.effective().provider.anthropic.clone()),
-            model_behaviour: Some(session_config.effective().model.clone()),
-            workspace_root: Some(workspace.clone()),
-        };
-
-        let client: AnyClient = Box::new(ProviderClientAdapter::new(
-            create_provider_with_config(&provider_name, provider_config.clone())
-                .with_context(|| "Failed to create client provider")?,
-            model.to_string(),
-        ));
-        let provider_client = create_provider_with_config(&provider_name, provider_config)
-            .with_context(|| "Failed to create provider client")?;
-        if std::env::var_os("DIAPASON_DEBUG_PROVIDER").is_some() {
-            eprintln!(
-                "diapason-debug: runner provider={} client_provider={} model={}",
-                provider_name,
-                provider_client.name(),
-                model
-            );
-        }
+        let RunnerToolDependencies {
+            ports: tool_ports,
+            policy: tool_policy,
+            session: tool_session,
+            verification,
+            planning,
+            catalogue: tool_catalogue,
+            metrics,
+        } = tools;
         let max_repeated_tool_calls = session_config.effective().tools.max_repeated_tool_calls.max(1);
         let deferred_tool_policy = crate::tools::handlers::deferred_tool_policy_for_runtime(
             crate::llm::factory::infer_provider(Some(&session_config.effective().agent.provider), &model.as_str()),
@@ -286,26 +295,6 @@ impl AgentRunner {
             &model.as_str(),
             Some(session_config.effective()),
         );
-        let tool_registry = ToolRegistry::new(workspace.clone()).await;
-        let tool_catalogue: Arc<dyn ToolCatalogue> = Arc::new(tool_registry.clone());
-        let tool_executor: Arc<dyn ToolExecutor<Admitted = crate::core::agent::harness_kernel::PreparedToolCall>> =
-            Arc::new(tool_registry.clone());
-        let tool_ports = RunnerToolPorts::new(tool_catalogue, tool_executor);
-        tool_registry.set_harness_session(session_id.clone());
-        tool_registry.set_agent_type(agent_type.to_string());
-        tool_registry.initialize_async().await?;
-        if let Err(err) = tool_registry
-            .apply_session_runtime_config(
-                &session_config.effective().commands,
-                &session_config.effective().permissions,
-                &session_config.effective().sandbox,
-                &session_config.effective().timeouts,
-                &session_config.effective().tools,
-            )
-            .await
-        {
-            warn!("Failed to apply tool policies from config: {}", err);
-        }
         if session_config.effective().mcp.enabled {
             if let Err(err) = crate::mcp::validate_mcp_config(&session_config.effective().mcp) {
                 warn!("MCP configuration validation error: {err}");
@@ -323,7 +312,7 @@ impl AgentRunner {
             surface: crate::tools::handlers::SessionSurface::AgentRunner,
             capability_level: crate::config::types::CapabilityLevel::CodeSearch,
             documentation_mode: session_config.effective().agent.tool_documentation_mode,
-            planning_active: tool_registry.is_planning_active(),
+            planning_active: planning.is_active(),
             request_user_input_enabled: false,
             model_capabilities: crate::tools::handlers::ToolModelCapabilities::for_model_name(&model.as_str()),
             deferred_tool_policy,
@@ -368,7 +357,13 @@ impl AgentRunner {
             tool_ports,
             client,
             provider_client,
-            tool_registry,
+            registration_registry,
+            tool_policy,
+            tool_session,
+            verification,
+            planning,
+            tool_catalogue,
+            metrics,
             system_prompt,
             system_prompt_report,
             session_id,
@@ -392,6 +387,78 @@ impl AgentRunner {
         })
     }
 
+    async fn production_adapters(
+        agent_type: &AgentType,
+        model: &ModelId,
+        api_key: &str,
+        workspace: &Path,
+        session_id: &str,
+        config: &DiapasonConfig,
+        openai_chatgpt_auth: Option<OpenAIChatGptAuthHandle>,
+    ) -> Result<RunnerAdapters> {
+        let provider_name = {
+            let configured = config.agent.provider.trim();
+            if configured.is_empty() {
+                infer_provider_from_model(&model.as_str())
+                    .map(|provider| provider.to_string())
+                    .ok_or_else(|| anyhow!("Failed to determine provider for model {model}"))?
+            } else {
+                configured.to_lowercase()
+            }
+        };
+        let provider_config = ProviderConfig {
+            api_key: Some(api_key.to_owned()),
+            openai_chatgpt_auth: openai_chatgpt_auth.clone(),
+            copilot_auth: Some(config.auth.copilot.clone()),
+            base_url: None,
+            model: Some(model.to_string()),
+            prompt_cache: Some(config.prompt_cache.clone()),
+            timeouts: None,
+            openai: Some(config.provider.openai.clone()),
+            anthropic: Some(config.provider.anthropic.clone()),
+            model_behaviour: Some(config.model.clone()),
+            workspace_root: Some(workspace.to_path_buf()),
+        };
+
+        let client: AnyClient = Box::new(ProviderClientAdapter::new(
+            create_provider_with_config(&provider_name, provider_config.clone())
+                .with_context(|| "Failed to create client provider")?,
+            model.to_string(),
+        ));
+        let provider_client = create_provider_with_config(&provider_name, provider_config)
+            .with_context(|| "Failed to create provider client")?;
+        if std::env::var_os("DIAPASON_DEBUG_PROVIDER").is_some() {
+            eprintln!(
+                "diapason-debug: runner provider={} client_provider={} model={}",
+                provider_name,
+                provider_client.name(),
+                model
+            );
+        }
+        let tool_registry = Arc::new(ToolRegistry::new(workspace.to_path_buf()).await);
+        tool_registry.set_harness_session(session_id);
+        tool_registry.set_agent_type(agent_type.to_string());
+        tool_registry.initialize_async().await?;
+        if let Err(err) = tool_registry
+            .apply_session_runtime_config(
+                &config.commands,
+                &config.permissions,
+                &config.sandbox,
+                &config.timeouts,
+                &config.tools,
+            )
+            .await
+        {
+            warn!("Failed to apply tool policies from config: {}", err);
+        }
+        Ok(RunnerAdapters {
+            client,
+            provider_client,
+            tools: RunnerToolDependencies::from_registry(&tool_registry),
+            registration_registry: Box::new(move || (*tool_registry).clone()),
+        })
+    }
+
     /// Enable or disable console output for this runner.
     pub fn set_quiet(&mut self, quiet: bool) {
         self.quiet = quiet;
@@ -409,7 +476,7 @@ impl AgentRunner {
     /// carries the child-scoped depth so the depth check in `spawn_with_spec`
     /// still governs grandchild spawns.
     pub fn set_subagent_controller(&self, controller: Arc<crate::subagents::SubagentController>) {
-        self.tool_registry.set_subagent_controller(controller);
+        self.tool_session.attach_subagents(controller);
     }
 
     /// Snapshot the runner-owned conversation messages for archive persistence.
@@ -429,12 +496,12 @@ impl AgentRunner {
 
     /// Enable read-only planning workflow for the underlying tool registry.
     pub fn enable_planning(&self) {
-        self.tool_registry.enable_planning();
+        self.tool_session.set_planning(true);
     }
 
     /// Disable read-only planning workflow for the underlying tool registry.
     pub fn disable_planning(&self) {
-        self.tool_registry.disable_planning();
+        self.tool_session.set_planning(false);
     }
 
     /// Attach a callback that will be invoked for each structured event as it is recorded.
@@ -465,7 +532,7 @@ impl AgentRunner {
 
     /// Clone the underlying tool registry so embedders can register custom tools.
     pub fn tool_registry(&self) -> ToolRegistry {
-        self.tool_registry.clone()
+        (self.registration_registry)()
     }
 
     /// Override the tool definitions used for LLM requests instead of the default registry projection.
@@ -499,7 +566,7 @@ impl AgentRunner {
         permission_catalogue_config.planning_active = allowed_tools
             .iter()
             .any(|tool_name| crate::tools::names::canonical_tool_name(tool_name) == tools::CODE_SEARCH);
-        self.tool_registry
+        self.tool_policy
             .enable_full_auto_permission_for_session(allowed_tools, permission_catalogue_config)
             .await;
     }
@@ -507,7 +574,7 @@ impl AgentRunner {
     /// Restrict an allow-list to tools suitable for strict review-only runs.
     pub async fn review_tool_allowlist(&self, allowed_tools: &[String]) -> Vec<String> {
         let review_candidates = if allowed_tools.iter().any(|tool| tool.trim() == tools::WILDCARD_ALL) {
-            let mut candidates = self.tool_registry.available_tools().await;
+            let mut candidates = self.tool_session.available_tools().await;
             if !candidates.iter().any(|tool| tool == tools::CODE_SEARCH) {
                 candidates.push(tools::CODE_SEARCH.to_string());
             }
@@ -522,7 +589,7 @@ impl AgentRunner {
                 let canonical = crate::tools::names::canonical_tool_name(tool_name);
 
                 !matches!(canonical, tools::REQUEST_USER_INPUT | tools::TASK_TRACKER | tools::START_PLANNING)
-                    && !self.tool_registry.is_mutating_tool(tool_name)
+                    && !self.tool_session.is_mutating_tool(tool_name)
             })
             .cloned()
             .collect()

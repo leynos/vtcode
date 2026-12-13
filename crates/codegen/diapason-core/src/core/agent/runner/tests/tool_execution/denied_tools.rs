@@ -35,7 +35,7 @@ async fn assert_sequential_denied_tools_are_rejected() {
     let session_id = "session-denied-tool";
     let mut runner = Box::pin(make_runner(&temp, DiapasonConfig::default(), thread_id)).await;
     runner
-        .tool_registry
+        .tool_registry()
         .register_tool(crate::tools::registry::ToolRegistration::new(
             tools::UNIFIED_EXEC,
             CapabilityLevel::Bash,

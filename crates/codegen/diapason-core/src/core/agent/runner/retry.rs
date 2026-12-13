@@ -30,7 +30,7 @@ impl AgentRunner {
         use std::time::Duration;
 
         let policy = RetryPolicy::from_retries(max_retries, Duration::from_secs(2), Duration::from_secs(30), 2.0);
-        let metrics = self.tool_registry.metrics_collector();
+        let metrics = self.metrics.clone();
         let task_id = task.id.clone();
         let mut ctx = AgentRetryContext {
             runner: self,

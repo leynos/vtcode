@@ -19,7 +19,7 @@ impl AgentRunner {
     /// workflow state. Extracted to avoid repeating construction in
     /// `apply_required_tracker_updates` and `replan_from_failure`.
     fn tracker_tool(&self) -> TaskTrackerTool {
-        TaskTrackerTool::new(self._workspace.clone(), self.tool_registry.planning_workflow_state())
+        TaskTrackerTool::new(self._workspace.clone(), self.planning.clone())
     }
 
     /// Re-plan from the current state after an evaluator rejection.

@@ -62,8 +62,7 @@ impl AgentRunner {
     /// This extracts the setup phase from `execute_task` into a testable unit.
     pub(super) async fn prepare_task_execution(&mut self, task: &Task, contexts: &[ContextItem]) -> Result<TaskSetup> {
         // Align harness context with runner session/task for structured telemetry
-        self.tool_registry.set_harness_session(self.session_id.clone());
-        self.tool_registry.set_harness_task(Some(task.id.clone()));
+        self.tool_session.begin_task(&self.session_id, &task.id);
 
         let steering_receiver = self.steering_receiver.lock().take();
 
@@ -119,7 +118,7 @@ impl AgentRunner {
         };
 
         let review_like = super::continuation::is_review_like_task(task);
-        let full_auto_active = self.tool_registry.current_full_auto_allowlist().await.is_some();
+        let full_auto_active = self.tool_policy.current_full_auto_allowlist().await.is_some();
 
         let mut conversation = crate::core::agent::conversation::conversation_from_messages(&self.bootstrap_messages);
         conversation.extend(crate::core::agent::conversation::build_conversation(task, contexts));
@@ -158,7 +157,7 @@ impl AgentRunner {
             ));
         }
 
-        if let Err(err) = self.tool_registry.initialize_async().await {
+        if let Err(err) = self.tool_session.initialize().await {
             tracing::warn!(
                 error = %err,
                 "Tool registry initialization failed at task start"
@@ -187,10 +186,10 @@ impl AgentRunner {
 
         let mut continuation_controller = ContinuationController::new(
             self._workspace.clone(),
-            self.tool_registry.planning_workflow_state(),
+            self.planning.clone(),
             self.config().agent.harness.continuation_policy.clone(),
             full_auto_active,
-            self.tool_registry.is_planning_active(),
+            self.planning.is_active(),
             review_like,
             self.config().agent.harness.context_reset_mode.clone(),
             self.config().agent.harness.context_reset_stall_threshold,

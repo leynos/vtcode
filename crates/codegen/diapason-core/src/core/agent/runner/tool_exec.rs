@@ -28,7 +28,7 @@ fn snapshot_circuit_diagnostics(
     tool_name: &str,
 ) -> Option<crate::tools::circuit_breaker::ToolCircuitDiagnostics> {
     runner
-        .tool_registry
+        .tool_session
         .shared_circuit_breaker()
         .map(|breaker| breaker.get_diagnostics(tool_name))
 }
@@ -42,7 +42,7 @@ fn record_circuit_transition(
     let Some(before) = before else {
         return;
     };
-    let Some(breaker) = runner.tool_registry.shared_circuit_breaker() else {
+    let Some(breaker) = runner.tool_session.shared_circuit_breaker() else {
         return;
     };
     error_recovery

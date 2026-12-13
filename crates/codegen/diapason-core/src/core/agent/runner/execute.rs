@@ -103,9 +103,9 @@ impl AgentRunner {
             self.compose_task_system_prompt(prompt_tools, is_simple_task).await?;
         self.append_active_primary_agent_context(&mut system_prompt);
 
-        let planning_active = self.tool_registry.is_planning_active();
+        let planning_active = self.planning.is_active();
         let request_user_input_enabled = self.features().request_user_input_enabled(planning_active, false);
-        let full_auto_active = self.tool_registry.current_full_auto_allowlist().await.is_some();
+        let full_auto_active = self.tool_policy.current_full_auto_allowlist().await.is_some();
 
         append_runtime_mode_sections(
             &mut system_prompt,
@@ -129,9 +129,7 @@ impl AgentRunner {
             .map(|tools| crate::llm::usage_cost::estimate_tool_definition_tokens(tools))
             .unwrap_or(0);
         let tool_count = request_tools.as_deref().map_or(0, Vec::len);
-        self.tool_registry
-            .metrics_collector()
-            .record_sdk_tool_definition_tokens(tool_def_tokens);
+        self.metrics.record_sdk_tool_definition_tokens(tool_def_tokens);
         debug!(tool_def_tokens, tool_count, "tool definition overhead");
 
         let system_instruction_prefix_hash = stable_system_prefix_hash(&system_prompt);
@@ -187,7 +185,7 @@ impl AgentRunner {
             bundle,
             |runner| Box::pin((*runner).build_runtime_prompt_bundle(is_simple_task)),
             |runner, bundle| {
-                let planning_active = runner.tool_registry.is_planning_active();
+                let planning_active = runner.planning.is_active();
                 let request_user_input_enabled = runner.features().request_user_input_enabled(planning_active, false);
                 prompt_alignment::validate_prompt_catalogue_alignment(
                     bundle.request_envelope.system_prompt().as_ref(),
@@ -209,7 +207,7 @@ impl AgentRunner {
         bundle: &mut RuntimePromptBundle,
         is_simple_task: bool,
     ) -> Result<bool> {
-        let current_version = self.tool_registry.tool_catalogue_state().current_version();
+        let current_version = self.tool_catalogue.current_version();
         if current_version == bundle.tool_snapshot.version {
             return Ok(false);
         }
@@ -358,7 +356,7 @@ impl AgentRunner {
                 "workdir": self._workspace.display().to_string(),
                 "yield_time_ms": 1000,
             });
-            let result = self.tool_registry.execute_harness_command_session(payload).await?;
+            let result = self.verification.verify(payload).await?;
             let exit_code = result
                 .get("exit_code")
                 .and_then(serde_json::Value::as_i64)
@@ -1327,7 +1325,7 @@ impl AgentRunner {
             Ok(())
         };
 
-        self.tool_registry.set_harness_task(None);
+        self.tool_session.clear_task();
         persistence_result?;
         result
     }

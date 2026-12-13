@@ -46,7 +46,7 @@ impl AgentRunner {
     /// planning and normal projections so definitions stay stable across mode
     /// transitions.
     async fn build_exposed_tool_snapshot(&self) -> Result<SessionToolCatalogueSnapshot> {
-        let planning_active = self.tool_registry.is_planning_active();
+        let planning_active = self.planning.is_active();
         let request_user_input_enabled = false;
         // Keep definitions stable across runtime mode transitions by retaining
         // both projections. Use the planning projection first so multi-action
@@ -80,7 +80,7 @@ impl AgentRunner {
         }
         let mut runtime_tool_names: HashSet<String> =
             runtime_tools.into_iter().map(|tool| tool.function_name().to_string()).collect();
-        if let Some(full_auto_allowlist) = self.tool_registry.current_full_auto_allowlist().await {
+        if let Some(full_auto_allowlist) = self.tool_policy.current_full_auto_allowlist().await {
             runtime_tool_names.extend(full_auto_allowlist);
         }
         let supports_active_name_restriction = self.provider_client.supports_native_allowed_tools(&self.model);
@@ -100,15 +100,12 @@ impl AgentRunner {
             }
         }
 
-        Ok(self
-            .tool_registry
-            .tool_catalogue_state()
-            .snapshot_for_stable_defs_with_active_names(
-                exposed_definitions,
-                active_tool_names,
-                planning_active,
-                request_user_input_enabled,
-            ))
+        Ok(self.tool_catalogue.snapshot_for_stable_defs_with_active_names(
+            exposed_definitions,
+            active_tool_names,
+            planning_active,
+            request_user_input_enabled,
+        ))
     }
 
     async fn build_exposed_tool_definitions(&self) -> Result<Vec<ToolDefinition>> {
@@ -138,11 +135,9 @@ impl AgentRunner {
     /// before falling back to the provider-exposed snapshot.
     pub(crate) async fn build_universal_tool_snapshot(&self) -> Result<SessionToolCatalogueSnapshot> {
         if let Some(definitions) = self.tool_definitions_override.read().clone() {
-            return Ok(self.tool_registry.tool_catalogue_state().snapshot_for_defs(
-                definitions,
-                self.tool_registry.is_planning_active(),
-                false,
-            ));
+            return Ok(self
+                .tool_catalogue
+                .snapshot_for_defs(definitions, self.planning.is_active(), false));
         }
         self.build_exposed_tool_snapshot().await
     }
