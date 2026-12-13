@@ -69,6 +69,7 @@ use crate::zed::provider_runtime::{ProviderAdmissionError, ProviderDeadlinePolic
 
 mod client;
 mod prompt;
+mod prompt_budget;
 mod provider;
 mod session;
 #[cfg(test)]
@@ -88,12 +89,14 @@ where
     let builder = register_client_handlers(builder, Arc::clone(&agent));
     let builder = register_session_handlers(builder, Arc::clone(&agent));
     let builder = register_session_config_handler(builder, Arc::clone(&agent));
-    register_prompt_handlers(builder, Arc::clone(&agent)).with_handler(LodySubagentManagementHandler { agent })
+    register_prompt_handlers(builder, Arc::clone(&agent), prompt_budget::PromptBudget::default())
+        .with_handler(LodySubagentManagementHandler { agent })
 }
 
 fn register_prompt_handlers<H, R>(
     builder: Builder<Agent, H, R>,
     agent: Arc<ZedAgent>,
+    prompts: prompt_budget::PromptBudget,
 ) -> Builder<Agent, impl HandleDispatchFrom<Client>, R>
 where
     H: HandleDispatchFrom<Client>,
@@ -104,7 +107,11 @@ where
     builder
         .on_receive_request(
             async move |req: PromptRequest, request_cx: Responder<PromptResponse>, cx: ConnectionTo<Client>| {
-                handle_prompt(Arc::clone(&prompt_agent), req, request_cx, cx).await
+                let permit = match prompts.try_admit(&req) {
+                    Ok(permit) => permit,
+                    Err(error) => return request_cx.respond_with_result(Err(error)),
+                };
+                handle_prompt(Arc::clone(&prompt_agent), req, request_cx, cx, permit).await
             },
             on_receive_request!(),
         )
@@ -125,8 +132,12 @@ async fn handle_prompt(
     req: PromptRequest,
     request_cx: Responder<PromptResponse>,
     cx: ConnectionTo<Client>,
+    permit: prompt_budget::PromptPermit,
 ) -> Result<(), SdkError> {
-    let prompt_guard = agent.begin_session_prompt(&req.session_id)?;
+    let prompt_guard = match agent.begin_session_prompt(&req.session_id) {
+        Ok(guard) => guard,
+        Err(error) => return request_cx.respond_with_result(Err(error)),
+    };
     // The prompt handler drives several SACP RPCs (`fs/read_text_file`,
     // `terminal/create`, `session/request_permission`) from inside the
     // prompt loop. Those would deadlock if called directly on the
@@ -138,6 +149,7 @@ async fn handle_prompt(
     cx.spawn({
         let agent = Arc::clone(&agent);
         async move {
+            let _permit = permit;
             let result = Box::pin(prompt::run_prompt(agent, req)).await;
             let result = if prompt_guard.is_closing() && result.is_err() {
                 Ok(PromptResponse::new(acp::StopReason::Cancelled))
