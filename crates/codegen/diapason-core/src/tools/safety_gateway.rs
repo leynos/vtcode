@@ -529,7 +529,7 @@ impl SafetyGateway {
         state.calls_per_minute.clear();
     }
 
-    /// Preapprove a name for fixtures that exercise post-approval behavior.
+    /// Preapprove a name for fixtures that exercise post-approval behaviour.
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn preapprove_for_test(&self, tool_name: &str) {
