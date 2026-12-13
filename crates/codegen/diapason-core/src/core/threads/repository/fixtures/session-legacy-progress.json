@@ -1,0 +1,29 @@
+{
+  "metadata": {
+    "workspace_label": "legacy",
+    "workspace_path": "/workspace/legacy",
+    "model": "legacy-model",
+    "provider": "legacy-provider",
+    "theme": "dark",
+    "reasoning_effort": "medium",
+    "loaded_skills": []
+  },
+  "started_at": "2025-10-07T08:00:00Z",
+  "ended_at": "2025-10-07T08:02:00Z",
+  "total_messages": 6,
+  "distinct_tools": [],
+  "transcript": ["user: What changed?", "assistant: The checks passed."],
+  "messages": [
+    {"role": "User", "content": "What changed?", "tool_call_id": null},
+    {"role": "Assistant", "content": "The checks passed.", "tool_call_id": null}
+  ],
+  "progress": {
+    "turn_number": 3,
+    "recent_messages": [
+      {"role": "User", "content": "What changed?", "tool_call_id": null},
+      {"role": "Assistant", "content": "The checks passed.", "tool_call_id": null}
+    ],
+    "tool_summaries": [],
+    "loaded_skills": ["review"]
+  }
+}

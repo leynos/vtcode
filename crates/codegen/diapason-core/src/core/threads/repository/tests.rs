@@ -1,102 +1,14 @@
 //! Shared discovery contract for memory and existing archive files.
+use super::test_support::MemorySessionRepository;
 use super::*;
 use crate::core::threads::{SessionQueryScope, ThreadBootstrap, ThreadManager};
 use crate::llm::provider::MessageRole;
 use crate::utils::session_archive::{
-    PreparedCheckpoint, SessionArchiveMetadata, SessionMessage, SessionProgressArgs, SessionSnapshot,
-    clear_sessions_dir_override_for_tests, generate_session_archive_identifier, override_sessions_dir_for_tests,
+    SessionMessage, SessionProgressArgs, clear_sessions_dir_override_for_tests, override_sessions_dir_for_tests,
 };
 use anyhow::Result;
 use chrono::Utc;
-use parking_lot::Mutex;
-use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-/// Ephemeral adapter: application tests need no process-global directory.
-#[derive(Default)]
-struct MemorySessionRepository {
-    state: Mutex<MemoryRepositoryState>,
-}
-
-#[derive(Default)]
-struct MemoryRepositoryState {
-    reserved: HashSet<PathBuf>,
-    listings: HashMap<PathBuf, SessionListing>,
-}
-
-#[async_trait]
-impl SessionRepository for MemorySessionRepository {
-    async fn create(&self, metadata: SessionArchiveMetadata, identifier: String) -> Result<SessionArchive> {
-        let path = PathBuf::from("/memory").join(format!("{identifier}.json"));
-        let mut state = self.state.lock();
-        anyhow::ensure!(
-            !state.reserved.contains(&path) && !state.listings.contains_key(&path),
-            "session identifier already exists"
-        );
-        state.reserved.insert(path.clone());
-        Ok(SessionArchive::from_path(path, metadata, Utc::now()))
-    }
-
-    fn resume(&self, listing: &SessionListing, metadata: SessionArchiveMetadata) -> SessionArchive {
-        SessionArchive::resume_from_repository_listing(listing, metadata)
-    }
-
-    async fn reserve_identifier(&self, workspace_label: &str, suffix: Option<String>) -> Result<String> {
-        Ok(generate_session_archive_identifier(workspace_label, suffix))
-    }
-
-    async fn find(&self, identifier: &str) -> Result<Option<SessionListing>> {
-        Ok(self
-            .state
-            .lock()
-            .listings
-            .values()
-            .find(|listing| listing.identifier() == identifier)
-            .cloned())
-    }
-
-    async fn list_recent(&self, limit: usize) -> Result<Vec<SessionListing>> {
-        let mut listings = self.state.lock().listings.values().cloned().collect::<Vec<_>>();
-        listings.sort_by(|left, right| right.snapshot.started_at.cmp(&left.snapshot.started_at));
-        listings.truncate(if limit == 0 { usize::MAX } else { limit });
-        Ok(listings)
-    }
-
-    async fn commit(&self, archive: &SessionArchive, checkpoint: PreparedCheckpoint) -> Result<PathBuf> {
-        let path = archive.path().to_path_buf();
-        anyhow::ensure!(checkpoint.archive_path() == path.as_path(), "checkpoint belongs to a different archive");
-        let mut state = self.state.lock();
-        let current = state.listings.get(&path).map(|listing| &listing.snapshot);
-        anyhow::ensure!(current == checkpoint.expected_revision(), "stale session revision");
-        anyhow::ensure!(current.is_some() || state.reserved.contains(&path), "missing memory session");
-        let expected = checkpoint.expected_revision().cloned();
-        let snapshot = checkpoint.into_snapshot();
-        if let Some(previous) = current {
-            anyhow::ensure!(
-                previous.metadata.workspace_path == snapshot.metadata.workspace_path,
-                "session workspace ownership changed"
-            );
-        }
-        archive.record_repository_revision(expected.as_ref(), snapshot.clone())?;
-        state
-            .listings
-            .insert(path.clone(), SessionListing { path: path.clone(), snapshot });
-        state.reserved.remove(&path);
-        Ok(path)
-    }
-
-    async fn read_committed(&self, path: &Path) -> Result<SessionSnapshot> {
-        Ok(self
-            .state
-            .lock()
-            .listings
-            .get(path)
-            .ok_or_else(|| anyhow::anyhow!("missing memory checkpoint"))?
-            .snapshot
-            .clone())
-    }
-}
 
 fn fixture(path: PathBuf, workspace: &Path) -> SessionListing {
     SessionListing {
@@ -288,8 +200,7 @@ async fn assert_repository_contract(repository: Arc<dyn SessionRepository>, know
 async fn memory_repository_contract_needs_no_session_dir_override() {
     let workspace = PathBuf::from("/workspace/issue-47");
     let known = fixture(PathBuf::from("/memory/session-known.json"), &workspace);
-    let memory = Arc::new(MemorySessionRepository::default());
-    memory.state.lock().listings.insert(known.path.clone(), known.clone());
+    let memory = Arc::new(MemorySessionRepository::with_listings([known.clone()]));
     let fork = crate::core::threads::prepare_archived_session_with_repository(
         memory.as_ref(),
         known.clone(),
@@ -335,4 +246,44 @@ async fn file_repository_contract_loads_existing_archive_format() {
     std::fs::write(&known.path, serde_json::to_vec(&known.snapshot).expect("serialize archive"))
         .expect("write archive");
     assert_repository_contract(Arc::new(FileSessionRepository), &known, &workspace).await;
+}
+
+// The file adapter resolves the real archive directory. This test shares the
+// serial override with the file contract, while thread tests use memory.
+#[serial_test::serial(session_dir_override)]
+#[tokio::test]
+async fn file_repository_resumes_historical_progress_archive_headlessly() {
+    let directory = tempfile::tempdir().expect("archive directory");
+    override_sessions_dir_for_tests(directory.path());
+    let _override_guard = SessionDirOverrideGuard;
+    let identifier = "session-legacy-progress";
+    let archive_path = directory.path().join(format!("{identifier}.json"));
+    // Recreate the progress payload written before b506f33a3 from fixed bytes.
+    std::fs::write(&archive_path, include_bytes!("fixtures/session-legacy-progress.json"))
+        .expect("write historical archive");
+
+    let manager = ThreadManager::with_repository(Arc::new(FileSessionRepository));
+    let listings = manager
+        .list_recent_sessions_in_scope(5, &SessionQueryScope::CurrentWorkspace(PathBuf::from("/workspace/legacy")))
+        .await
+        .expect("list historical archive");
+    assert_eq!(listings.len(), 1);
+    assert_eq!(listings[0].path, archive_path);
+    assert_eq!(listings[0].snapshot.total_messages, 6);
+
+    let thread = manager
+        .resume_thread(identifier)
+        .await
+        .expect("load history")
+        .expect("historical thread");
+    assert_eq!(thread.thread_id().as_str(), identifier);
+    let snapshot = thread.snapshot();
+    assert_eq!(snapshot.messages.len(), 2);
+    let user = &snapshot.messages[0];
+    let assistant = &snapshot.messages[1];
+    assert_eq!(user.role, MessageRole::User);
+    assert_eq!(user.content.as_text(), "What changed?");
+    assert_eq!(assistant.role, MessageRole::Assistant);
+    assert_eq!(assistant.content.as_text(), "The checks passed.");
+    assert_eq!(snapshot.loaded_skills, ["review"]);
 }

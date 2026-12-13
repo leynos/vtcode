@@ -63,4 +63,6 @@ impl SessionRepository for FileSessionRepository {
 }
 
 #[cfg(test)]
+pub(super) mod test_support;
+#[cfg(test)]
 mod tests;

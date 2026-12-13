@@ -58,7 +58,7 @@ the thread only after its predecessor completes.
 ## Risks
 
 A file lock covers revision comparison and replacement for one archive. The
-existing file-backed test uses an isolated session directory override. The
+file adapter tests use an isolated session directory override. The
 in-memory contract needs no global override. Revision comparison adds no field
 to persisted history. No exactly-once external effect guarantee is made.
 Process shutdown and admission draining remain part of the runtime lifecycle
@@ -113,9 +113,13 @@ repository; a test uses a repository with no backing file.
 
 The focused Clippy and Nextest run passed all 161 selected tests. The shared
 contract requests a positive listing limit and checks the session identifier in
-the other workspace. A zero limit truncates a scoped listing. The file adapter
-test alone uses the serial directory fixture. The memory contract and the
-injected ACP read-back test need no file-backed session directory.
+the other workspace. A zero limit truncates a scoped listing.
+
+Thread listing, resume, fork, and prompt-cache lineage tests use independent
+memory repositories, as do the memory contract and the injected ACP read-back
+test. The file repository tests use temporary archive directories and serialize
+access to the shared directory override. The legacy progress fixture restores
+the recorded history and loaded skills through the headless thread manager.
 
 Archive progress, checkpoints, and finalization bind writes to the revision
 captured with their source history. In-memory turn phases describe the live
