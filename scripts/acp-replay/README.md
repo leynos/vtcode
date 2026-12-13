@@ -68,6 +68,12 @@ a single provider send through exec. Only that subprocess receives full-auto
 trust for the disposable workspace, with the fixture's tool allowlist. These
 checks do not measure ACP throughput.
 
+The same script checks successful and failed Responses streams through
+`exec --json --events events.jsonl`. It compares the pipe and file byte for
+byte, then compares their events to the canonical log and checks the terminal
+manifest. The failed stream must exit with an error, emit one `turn.failed`
+before `thread.completed` and keep the fixture's error text on stderr.
+
 To verify the exact token values, run
 `uv run --script scripts/acp-replay/verify_telemetry.py target/debug/diapason --decode`.
 The script uses the pinned OpenTelemetry protobuf classes to check that the

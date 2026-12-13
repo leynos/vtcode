@@ -455,7 +455,9 @@ impl AgentRunner {
         let mut revision_rounds_used = 0usize;
         let mut should_write_blocked_handoff = false;
 
-        let result: Result<_> = {
+        // Keep early errors inside the attempt. Returning from execute_task
+        // here would bypass terminal events, persistence and steering recovery.
+        let result: Result<_> = async {
             for turn in 0..self.max_turns {
                 if matches!(runtime.poll_turn_control().await, RuntimeControl::StopRequested) {
                     self.runner_println(format_args!(
@@ -1300,7 +1302,8 @@ impl AgentRunner {
             );
 
             Ok((state.into_results(summary, thread_events, total_duration_ms), steering_receiver))
-        };
+        }
+        .await;
 
         let result = match result {
             Ok((task_results, steering_receiver)) => {
@@ -1310,7 +1313,9 @@ impl AgentRunner {
             Err(err) => {
                 event_recorder.thread_failed(
                     &self.session_id,
-                    &err.to_string(),
+                    // Provider diagnostics can contain untrusted response text.
+                    // Preserve the original error for the caller only.
+                    "Task execution failed",
                     runtime.state.stats.turns_executed.max(1),
                 );
                 *self.steering_receiver.lock() = runtime.take_steering_receiver();
