@@ -279,10 +279,7 @@ fn is_shell_command_option(argument: &str) -> bool {
 
 /// Locate the inline command operand of a supported POSIX interpreter.
 /// After option processing, further words are positional arguments or a file.
-pub(super) fn inline_shell_script_index(
-    words: &[String],
-    source_words: Option<&[String]>,
-) -> anyhow::Result<Option<usize>> {
+pub(super) fn inline_shell_script_index(words: &[String], source_words: Option<&[String]>) -> Result<Option<usize>> {
     let mut args = words.iter().enumerate().peekable();
     while let Some((_, word)) = args.peek() {
         let wrapper = base_command_name(word);
@@ -295,7 +292,7 @@ pub(super) fn inline_shell_script_index(
                 break;
             }
             ensure_static_shell_word(source_words, *index)?;
-            if option == "--" {
+            if option.as_str() == "--" {
                 let _ = args.next();
                 break;
             }
@@ -318,7 +315,7 @@ pub(super) fn inline_shell_script_index(
                     let _ = args.next();
                 }
                 ("command", "-v" | "-V") | ("env" | "nohup", "--help" | "--version") => return Ok(None),
-                _ if option.starts_with('-') && option != "-" => {
+                _ if option.starts_with('-') && option.as_str() != "-" => {
                     anyhow::bail!("Unsupported shell command wrapper option");
                 }
                 _ => break,
@@ -361,7 +358,7 @@ pub(super) fn inline_shell_script_index(
     Ok(None)
 }
 
-fn ensure_static_shell_word(source_words: Option<&[String]>, index: usize) -> anyhow::Result<()> {
+fn ensure_static_shell_word(source_words: Option<&[String]>, index: usize) -> Result<()> {
     anyhow::ensure!(
         !source_words
             .and_then(|words| words.get(index))
