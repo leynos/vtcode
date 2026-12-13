@@ -321,6 +321,43 @@ mod tests {
         )
     }
 
+    proptest::proptest! {
+        #[test]
+        fn catalogue_projection_preserves_the_selected_representation(
+            kind in 0u8..3,
+            deferred in proptest::bool::ANY,
+            namespaced in proptest::bool::ANY,
+            description in ".{0,80}",
+            field in "[a-z]{1,15}",
+        ) {
+            let name = match kind {
+                0 => "fixture_function",
+                1 => tools::MEMORY,
+                _ => tools::APPLY_PATCH,
+            };
+            let function = FunctionDefinition {
+                name: name.to_owned(),
+                description,
+                parameters: json!({"type":"object","required":[field]}),
+            };
+            let namespace = namespaced.then(|| ToolNamespace {
+                name: "fixture".into(),
+                description: "Fixture tools".into(),
+            });
+            let native = kind == 2;
+            let tool = project_catalogue_tool(function.clone(), native, deferred, namespace.clone());
+            proptest::prop_assert_eq!(tool.defer_loading, deferred.then_some(true));
+            proptest::prop_assert_eq!(tool.namespace, namespace.filter(|_| deferred && !native));
+            proptest::prop_assert_eq!(tool.function, (kind == 0).then_some(function));
+            let expected = match kind {
+                0 => "function",
+                1 => "memory_20250818",
+                _ => tools::APPLY_PATCH,
+            };
+            proptest::prop_assert_eq!(tool.tool_type, expected);
+        }
+    }
+
     #[test]
     fn catalogue_projection_preserves_native_tools_and_deferred_namespace() {
         let function = FunctionDefinition {
