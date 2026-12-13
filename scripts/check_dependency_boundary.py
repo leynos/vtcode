@@ -56,11 +56,11 @@ FORBIDDEN_IMPORT = re.compile(
 )
 
 
-def _active_children(node: dict) -> Iterator[str]:
-    """Include normal and build dependencies, including unclassified edges."""
+def _active_children(node: dict, *, include_dev: bool) -> Iterator[str]:
+    """Follow dev-only edges only for the application whose tests are built."""
     for edge in node["deps"]:
         kinds = edge["dep_kinds"]
-        if not kinds or any(kind["kind"] != "dev" for kind in kinds):
+        if include_dev or not kinds or any(kind["kind"] != "dev" for kind in kinds):
             yield edge["pkg"]
 
 
@@ -74,11 +74,13 @@ def _reachable_packages(root: str, nodes: dict) -> Iterator[str]:
             continue
         seen.add(package_id)
         yield package_id
-        pending.extend(_active_children(nodes[package_id]))
+        pending.extend(
+            _active_children(nodes[package_id], include_dev=package_id == root)
+        )
 
 
 def graph_errors(metadata: dict) -> list[str]:
-    """Walk active normal/build edges from the application package ID."""
+    """Walk active production and application-test edges from the package ID."""
     packages = {package["id"]: package for package in metadata["packages"]}
     nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
     roots = [
@@ -96,7 +98,9 @@ def graph_errors(metadata: dict) -> list[str]:
 
 def _check_dependencies(root: str, packages: dict, nodes: dict) -> list[str]:
     """Compare direct and transitive dependencies against separate policies."""
-    direct = {packages[key]["name"] for key in _active_children(nodes[root])}
+    direct = {
+        packages[key]["name"] for key in _active_children(nodes[root], include_dev=True)
+    }
     reachable = {packages[key]["name"] for key in _reachable_packages(root, nodes)}
     errors = [
         f"{APPLICATION} has unapproved direct dependency {name}"

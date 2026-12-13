@@ -12,52 +12,99 @@ from scripts.check_dependency_boundary import graph_errors, import_errors, sourc
 class DependencyBoundaryTests(unittest.TestCase):
     """Exercise the graph and source rules independently."""
 
+    def test_dev_dependency(self) -> None:
+        """A renamed HTTP client cannot enter through the application tests."""
+        self._check_renamed_client("dev-dependencies", "")
+
+    def test_transitive_dev_dependency(self) -> None:
+        """Find an adapter reached through an allowed, test-only helper."""
+        self._check_renamed_client("dev-dependencies", "", transitive=True)
+
     def test_disabled_optional_dependency(self) -> None:
-        """Resolve an unused, renamed optional dependency with Cargo itself."""
+        """Resolve an unused dependency with all features enabled."""
+        self._check_renamed_client("dependencies", ", optional = true")
+
+    def _check_renamed_client(
+        self, section: str, options: str, *, transitive: bool = False
+    ) -> None:
+        """Resolve local packages with Cargo itself."""
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for directory, name in [
-                (root, "diapason-application"),
-                (root / "dep", "reqwest"),
-            ]:
+            packages = [(root / "dep", "reqwest", "", [])]
+            if transitive:
+                packages.append(
+                    (
+                        root / "helper",
+                        "serde_json",
+                        '[dependencies]\nclient = { package = "reqwest", path = "../dep" }',
+                        ["reqwest"],
+                    )
+                )
+                application_dependency = (
+                    'helper = { package = "serde_json", path = "helper" }'
+                )
+                dependency_name = "serde_json"
+            else:
+                application_dependency = (
+                    f'client = {{ package = "reqwest", path = "dep"{options} }}'
+                )
+                dependency_name = "reqwest"
+            packages.append(
+                (
+                    root,
+                    "diapason-application",
+                    f"[workspace]\n[{section}]\n{application_dependency}",
+                    [dependency_name],
+                )
+            )
+
+            lockfile = ["version = 4\n"]
+            for directory, name, manifest, dependencies in packages:
                 (directory / "src").mkdir(parents=True)
                 (directory / "src/lib.rs").touch()
                 (directory / "Cargo.toml").write_text(
-                    f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2024"\n',
+                    f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2024"\n'
+                    f"{manifest}\n",
                     encoding="utf-8",
                 )
-            with (root / "Cargo.toml").open("a", encoding="utf-8") as manifest:
-                manifest.write(
-                    "[workspace]\n[dependencies]\n"
-                    'client = { package = "reqwest", path = "dep", optional = true }\n'
-                )
-            (root / "Cargo.lock").write_text(
-                'version = 4\n[[package]]\nname = "diapason-application"\n'
-                'version = "0.1.0"\ndependencies = ["reqwest"]\n'
-                '[[package]]\nname = "reqwest"\nversion = "0.1.0"\n',
-                encoding="utf-8",
-            )
+                entry = f'[[package]]\nname = "{name}"\nversion = "0.1.0"\n'
+                if dependencies:
+                    entries = ", ".join(
+                        f'"{dependency}"' for dependency in dependencies
+                    )
+                    entry += f"dependencies = [{entries}]\n"
+                lockfile.append(entry)
+            (root / "Cargo.lock").write_text("\n".join(lockfile), encoding="utf-8")
+
             with (
                 patch.object(check_dependency_boundary, "ROOT", root),
                 self.assertRaises(SystemExit) as failure,
             ):
                 check_dependency_boundary.main()
-            self.assertIn(
-                "unapproved direct dependency reqwest", str(failure.exception)
-            )
-            self.assertIn("reaches forbidden package reqwest", str(failure.exception))
+            errors = str(failure.exception).splitlines()
+            expected = ["diapason-application reaches forbidden package reqwest"]
+            if not transitive:
+                expected.insert(
+                    0, "diapason-application has unapproved direct dependency reqwest"
+                )
+            self.assertEqual(errors, expected)
 
     def test_build_cycles_and_dev_only_edges(self) -> None:
-        """Keep mixed edges visible without following dev-only cycles."""
+        """Ignore a dependency's own tests but follow normal and build edges."""
         edge = {"pkg": "http", "dep_kinds": [{"kind": "dev"}]}
         metadata = {
             "packages": [
                 {"id": "app", "name": "diapason-application"},
+                {"id": "helper", "name": "serde_json"},
                 {"id": "http", "name": "reqwest"},
             ],
             "resolve": {
                 "nodes": [
-                    {"id": "app", "deps": [edge]},
+                    {
+                        "id": "app",
+                        "deps": [{"pkg": "helper", "dep_kinds": [{"kind": "dev"}]}],
+                    },
+                    {"id": "helper", "deps": [edge]},
                     {"id": "http", "deps": [{"pkg": "app", "dep_kinds": []}]},
                 ]
             },
@@ -66,10 +113,7 @@ class DependencyBoundaryTests(unittest.TestCase):
         edge["dep_kinds"].append({"kind": "build"})
         self.assertEqual(
             graph_errors(metadata),
-            [
-                "diapason-application has unapproved direct dependency reqwest",
-                "diapason-application reaches forbidden package reqwest",
-            ],
+            ["diapason-application reaches forbidden package reqwest"],
         )
 
     def test_graph_rejects_new_direct_edge_and_transitive_adapter(self) -> None:
