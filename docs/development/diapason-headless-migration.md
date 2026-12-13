@@ -143,6 +143,11 @@ downstream feature lists. Both default and minimal builds include real PTY
 sessions for tools, with scrollback and output spooling. The browser adapter
 requires [the webmcp feature](webmcp.md).
 
+The inline chat preview renderer and its public re-export have been removed.
+For a running tool, use `PtyManager::list_sessions` to read the session's
+screen contents. The PTY backend maintains these snapshots independently of the
+retired chat display.
+
 The `notify` command and scheduler can use the native desktop backend in builds
 with `--features desktop-notifications`. The default build omits that backend.
 External notification hooks retain their existing authorization requirements.

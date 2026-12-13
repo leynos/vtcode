@@ -312,6 +312,9 @@ inconclusive allocator results.
 - [x] (2026-12-13 02:56Z) M2 endpoint diagnostics. Report the effective
   source for environment destinations while preserving file and CLI precedence.
   Seven offline CLI tests passed, including redaction and both export vetoes.
+- [x] (2026-12-13 03:05Z) M3 inline previews. Retire the chat-only PTY
+  preview renderer and its export. The headless source check and 77 selected
+  session, screen, Unicode and command tests passed.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
