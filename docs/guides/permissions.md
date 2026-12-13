@@ -66,7 +66,7 @@ while the short `-f` remains allowed. Relaxing that regex permits the blocked
 spellings; see the `deny_regex` guidance in
 [the command security model](../development/COMMAND_SECURITY_MODEL.md).
 
-Sessions launched as a recognised interactive shell reject input from
+Sessions launched as a recognized interactive shell reject input from
 `write_stdin`, `send_pty_input`, and command-session `write`/`continue`.
 Polling, waiting and PTY interrupts remain available. Use `exec_command` to
 request a deletion so it can pass confirmation and target assessment.

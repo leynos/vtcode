@@ -346,7 +346,7 @@ sequenceDiagram
     Executor->>RM: execute static workspace rm
 ```
 
-The shared exec-session writer rejects input to recognised interactive shell
+The shared exec-session writer rejects input to recognized interactive shell
 launches. This covers `write_stdin`, `send_pty_input`, and command-session
 `write`/`continue`. The restriction uses the requested launch before sandbox
 wrapping. It does not track descendants of other programs or fixed shell
