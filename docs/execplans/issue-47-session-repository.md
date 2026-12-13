@@ -133,6 +133,6 @@ failures, interruption, and the one-shot return of committed results.
 
 [#50](https://github.com/leynos/vtcode/issues/50) owns the outer model/tool
 continuation. Archive attachment still projects provider-shaped history into
-the existing repair and retention checks and gates background restore on
-the evidence checkpoint. The durability operation preserves that restart
-path and the repository contract.
+the existing repair and retention checks and gates background restore on the
+evidence checkpoint. The durability operation preserves that restart path and
+the repository contract.
