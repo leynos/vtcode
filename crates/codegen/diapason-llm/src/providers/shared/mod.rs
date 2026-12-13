@@ -12,6 +12,8 @@ mod responses_stream;
 mod cache_usage;
 mod tag_sanitizer;
 pub(crate) mod usage;
+#[cfg(test)]
+pub(crate) mod usage_test_support;
 use crate::providers::split_reasoning_from_text;
 pub(crate) use cache_usage::{parse_cache_write_tokens_from_usage, parse_cached_prompt_tokens_from_usage};
 pub(crate) use responses_stream::{ResponsesNormalizedStreamOptions, create_responses_normalized_stream};

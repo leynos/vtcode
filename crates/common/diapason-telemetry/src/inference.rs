@@ -122,24 +122,35 @@ impl<C: MonotonicClock> Inference<C> {
     }
 
     /// End once, after stream completion and final usage reconciliation.
-    pub fn finish(mut self, result: InferenceResult) {
-        self.end(match result {
-            InferenceResult::Complete => Outcome::Success,
-            InferenceResult::Cancelled => Outcome::Cancelled,
-            InferenceResult::Failed => Outcome::Failure,
-        });
+    pub fn finish(self, result: InferenceResult) {
+        self.finish_with_cost(result, crate::CostEvidence::default());
     }
 
-    fn end(&mut self, outcome: Outcome) {
+    /// End with reconciled monetary evidence for this whole operation.
+    pub fn finish_with_cost(mut self, result: InferenceResult, cost: crate::CostEvidence) {
+        self.end(
+            match result {
+                InferenceResult::Complete => Outcome::Success,
+                InferenceResult::Cancelled => Outcome::Cancelled,
+                InferenceResult::Failed => Outcome::Failure,
+            },
+            cost,
+        );
+    }
+
+    fn end(&mut self, outcome: Outcome, cost: crate::CostEvidence) {
         if let Some(active) = self.active.take() {
+            let selected = cost.select();
             let elapsed = active.clock.elapsed_since(active.start);
             let summary = std::mem::take(&mut active.usage.lock().ledger).finish();
             if let Some(metrics) = active.metrics {
                 metrics.tokens.record(active.identity, &summary);
+                metrics.tokens.record_cost(active.identity, selected);
                 metrics.finish_inference(active.identity, outcome, elapsed, active.first);
             }
             if let Some(mut span) = active.span {
                 span.usage(summary.status());
+                span.cost(selected);
                 span.finish(outcome, elapsed, active.first);
             }
         }
@@ -148,6 +159,6 @@ impl<C: MonotonicClock> Inference<C> {
 
 impl<C: MonotonicClock> Drop for Inference<C> {
     fn drop(&mut self) {
-        self.end(Outcome::Abandoned);
+        self.end(Outcome::Abandoned, crate::CostEvidence::default());
     }
 }

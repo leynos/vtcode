@@ -1,6 +1,7 @@
 //! Exercise the actual Messages dispatch through a loopback metrics collector.
 use super::*;
 use crate::provider::Message;
+use crate::providers::shared::usage_test_support::unknown_usage_reasons;
 use diapason_telemetry::{
     Inference, InferenceResult, MetricOptions, TelemetryRuntime,
     transport::{Signal, Transport},
@@ -129,6 +130,12 @@ async fn messages_counts_one_attempt_and_disjoint_cache(
         assert_eq!(sum.data_points.len(), 1);
         assert_eq!(sum.data_points[0].value, Some(number_data_point::Value::AsInt(expected)));
     }
-    assert_eq!(data("diapason.usage.unknown").is_some(), failed);
+    // The adapter supplies no price, so every inference also counts as unpriced.
+    let expected = if failed {
+        vec!["partial", "unpriced"]
+    } else {
+        vec!["unpriced"]
+    };
+    assert_eq!(unknown_usage_reasons(data("diapason.usage.unknown")), expected);
     Ok(())
 }
