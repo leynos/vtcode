@@ -1,9 +1,11 @@
 //! Native Merge Gateway HTTP generation and streaming transport.
 
 use crate::provider::{LLMError, LLMNormalizedStream, LLMProvider, LLMRequest, LLMResponse, NormalizedStreamEvent};
+use crate::providers::common::InferenceHttp;
 use crate::providers::error_handling::{format_network_error, format_parse_error};
-use crate::providers::shared::{Utf8StreamDecoder, extract_data_payload, find_sse_boundary_bytes};
+use crate::providers::shared::{Utf8StreamDecoder, extract_data_payload, find_sse_boundary_bytes, usage};
 use async_stream::try_stream;
+use diapason_telemetry::usage_recorder;
 use futures::StreamExt;
 use serde_json::Value;
 
@@ -32,17 +34,20 @@ impl MergeGatewayProvider {
             .post(self.responses_url())
             .bearer_auth(&self.native.api_key)
             .json(&payload)
-            .send()
+            .send_inference()
             .await
             .map_err(|e| format_network_error("Merge Gateway", &e))?;
 
         if !response.status().is_success() {
             let status = response.status();
-            let body = crate::providers::common::read_provider_error_body(response).await;
+            let body = usage::error_body_with_usage(response, usage::merge_native).await;
             return Err(provider_error(format!("HTTP {status}: {body}")));
         }
 
         let json: Value = response.json().await.map_err(|e| format_parse_error("Merge Gateway", &e))?;
+        if let Some(counts) = json.get("usage") {
+            usage::merge_native(counts);
+        }
         Self::parse_native_response_payload(json, request.model)
     }
 
@@ -61,23 +66,25 @@ impl MergeGatewayProvider {
             .post(self.responses_url())
             .bearer_auth(&self.native.api_key)
             .json(&payload)
-            .send()
+            .send_inference()
             .await
             .map_err(|e| format_network_error("Merge Gateway", &e))?;
 
         if !response.status().is_success() {
             let status = response.status();
-            let body = crate::providers::common::read_provider_error_body(response).await;
+            let body = usage::error_body_with_usage(response, usage::merge_native).await;
             return Err(provider_error(format!("HTTP {status}: {body}")));
         }
 
         let model = request.model.clone();
+        let recorder = usage_recorder();
         let stream = try_stream! {
             let mut body_stream = response.bytes_stream();
             let mut decoder = Utf8StreamDecoder::new();
             let mut buffer: Vec<u8> = Vec::new();
             let mut offset = 0usize;
             let mut state = MergeStreamState::new(model.clone());
+            let mut done_sentinel = false;
 
             while let Some(chunk_result) = body_stream.next().await {
                 let chunk = chunk_result.map_err(|e| format_network_error("Merge Gateway", &e))?;
@@ -101,11 +108,12 @@ impl MergeGatewayProvider {
                     };
 
                     if payload_text.trim() == "[DONE]" {
+                        done_sentinel = true;
                         state.done = true;
                         break;
                     }
 
-                    let events = Self::handle_native_stream_payload(raw_event, &payload_text, &mut state)?;
+                    let events = Self::handle_native_stream_payload(raw_event, &payload_text, &mut state, recorder.as_ref())?;
                     for event in events {
                         yield event;
                     }
@@ -129,13 +137,22 @@ impl MergeGatewayProvider {
                 Err(provider_error("Merge Gateway stream ended before a terminal response event"))?;
             }
 
-            if let Some(response) = state.native_snapshot.take() {
-                for event in state.apply_native_snapshot(response)? {
+            if let Some(snapshot) = state.native_snapshot.take() {
+                // An explicit terminal frame owns its own usage. Only a bare
+                // sentinel selects the buffered snapshot as evidence.
+                if done_sentinel {
+                    state.usage_frame = snapshot.usage_frame;
+                }
+                for event in state.apply_native_snapshot(snapshot.response)? {
                     yield event;
                 }
             }
 
+            let frame = state.usage_frame;
             let response = state.finish()?;
+            if let (Some(recorder), Some(frame)) = (recorder.as_ref(), frame) {
+                recorder.record(frame);
+            }
             if let Some(usage) = response.usage.clone() {
                 yield NormalizedStreamEvent::Usage { usage };
             }

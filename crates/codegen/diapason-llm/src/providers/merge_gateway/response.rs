@@ -1,11 +1,12 @@
 //! Parsing of native Merge Gateway response payloads into normalized responses.
 
 use crate::provider::{FinishReason, LLMError, LLMResponse, ToolCall, Usage};
-use crate::providers::shared::generate_tool_call_id;
+use crate::providers::shared::{generate_tool_call_id, usage};
 use serde_json::Value;
 
 use super::MergeGatewayProvider;
 use super::provider_error;
+use super::stream_state::MergeNativeSnapshot;
 
 impl MergeGatewayProvider {
     pub(super) fn value_to_arguments(value: &Value) -> Result<String, LLMError> {
@@ -14,6 +15,12 @@ impl MergeGatewayProvider {
             _ => serde_json::to_string(value)
                 .map_err(|e| provider_error(format!("Failed to serialize Merge Gateway tool arguments: {e}"))),
         }
+    }
+
+    pub(super) fn parse_native_snapshot(json: Value, model: String) -> Result<MergeNativeSnapshot, LLMError> {
+        let usage_frame = usage::merge_native_frame(json.get("usage"));
+        let response = Self::parse_native_response_payload(json, model)?;
+        Ok(MergeNativeSnapshot { response, usage_frame })
     }
 
     pub(super) fn parse_native_response_payload(json: Value, model: String) -> Result<LLMResponse, LLMError> {

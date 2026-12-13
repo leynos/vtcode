@@ -317,6 +317,11 @@ inconclusive allocator results.
 - [x] (2026-12-13 03:05Z) M3 inline previews. Retire the chat-only PTY
   preview renderer and its export. The headless source check and 77 selected
   session, screen, Unicode and command tests passed.
+- [x] (2026-12-13 07:14Z) M2 native Merge Gateway accounting. Exercise
+      buffered, streamed and
+  failed sends against loopback endpoints. Decode OTLP and verify that a
+  provisional response cannot inflate totals. Leave currency unspecified until
+  the response contract provides billing evidence.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
