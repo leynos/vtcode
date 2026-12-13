@@ -77,6 +77,10 @@ design §§9–10 and RFC 0001 §§2, 5–6.
     authorization callsite remains.
 - [ ] 1.2.2. Capture compatibility cases for each rule dialect and default.
   - See [design §9][design-9].
+  - [x] Replay the
+        [shared cases](../../crates/codegen/diapason-policy/tests/fixtures/migration.jsonl)
+    against inventory, agent and token matchers. See the
+    [approval fixtures](../design/diapason-policy-ledger.md#compatibility-cases).
   - Cover raw text versus argv prefixes, regex/glob matching, deny-first versus
     first-match ordering, malformed patterns, environment rules, approval
     scopes, and failure behaviour.
@@ -116,6 +120,9 @@ See design §§4, 6, and 9; RFC 0001 §§2, 5–6.
     finding set.
 - [ ] 2.1.2. Import legacy command rules as source-tagged policy data.
   - See [design §9][design-9].
+  - [x] Import explicit inventory and environment snapshots, agent regex
+    and glob lists and ordered token rules in the
+    [offline probe](../../crates/codegen/diapason-policy/README.md#compare-legacy-rules-offline).
   - Preserve raw-text and argv matchers, ordering, defaults, environment
     provenance, and exact regex/glob compatibility facts.
   - Keep compatibility matchers pure; they return facts and cannot authorize.
