@@ -110,6 +110,8 @@ without creating a parallel runtime or a no-op renderer.
     Route active browser pairing through headless exec.
   - [x] Remove terminal palette queries, their startup task and the unused
     chat launch path in `init`.
+  - [x] Retire the inline chat PTY preview and its public export. Keep the
+    session manager's plain screen snapshots.
   - Remove screens, overlays, raw-mode input, rendering, themes, TUI-only
     clipboard/notifications, fixtures, examples, and benchmarks.
   - [x] Remove the `tui` feature, UI crate, renderer exports and LLM Ratatui
