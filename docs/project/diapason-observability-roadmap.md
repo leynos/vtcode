@@ -111,7 +111,9 @@ local collection and managed deployment review. See
 
 - [ ] 2.1.3. Compose local and OTel layers in one owned runtime lifecycle.
   - Add proposed `diapason-telemetry` boundary and binary bootstrap/shutdown
-    ownership; retain the file, TUI and error-collector layers.
+    ownership. Retain file tracing and the session error collector.
+  - [x] Retire the TUI subscriber as required by
+    [RFC 0003](../rfcs/rfc-0003-diapason-headless-runtime.md).
   - Success: a second global subscriber is diagnosed and cannot panic or
     silently replace an embedding application's providers.
   - See [design §§2-3, 9](../design/diapason-observability-design.md).

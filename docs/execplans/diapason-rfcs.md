@@ -172,6 +172,10 @@ inconclusive allocator results.
   required review at 16 levels and faulted at 17. Generated lists matched the
   expected parent IDs. All 54 policy tests passed. Keep every node opaque
   pending expansion, control-flow and invocation evidence.
+- [x] (2026-12-12 06:14Z) M3 CLI diagnostics. Retire transcript log
+  capture and isolate terminal recovery. All 153 selected binary and CLI tests
+  passed, including an isolated panic. VidaiMock covered plain provider
+  diagnostics, telemetry and four ACP flows.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries

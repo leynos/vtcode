@@ -33,6 +33,19 @@ inert presentation settings. Reject explicit renderer activation and keep
 unknown-key validation. Preserve ordinary MCP and provider WebSockets in both
 WebMCP feature states.
 
+## Diagnostics
+
+Headless commands write errors to stderr with their cause chain and without
+terminal control sequences. A panic terminates the process with status 1 and a
+fixed diagnostic. The headless panic handler omits the panic payload and
+creates no crash report. Terminal recovery remains scoped to interactive
+sessions during migration.
+
+Use `RUST_LOG` or the existing debug tracing settings for session log files.
+The binary has retired `DIAPASON_TUI_LOGS` and the transcript log subscriber.
+The session error collector remains active. Exporting telemetry still requires
+the [trusted telemetry configuration](../config/telemetry-diagnostics.md).
+
 ## Reading failed exec attempts
 
 For a provider failure during a single-agent `exec --json` attempt, expect
@@ -48,9 +61,9 @@ to determine success.
 
 ## Ownership before deletion
 
-- The binary owns startup, panic reporting, logging and progress. Move
-  preflight errors to stderr. Keep approval on the existing authorized protocol
-  path and fail closed when it is unavailable.
+- The binary owns startup, panic reporting, logging and progress.
+  Keep approval on the existing authorized protocol path and fail closed when
+  it is unavailable.
 - The binary owns [active pairing](webmcp.md#pair-a-headless-exec-session).
   Exec accepts one prompt through the shared adapter and forwards its
   `ThreadEvent` stream. The slash command still serves interactive sessions.
