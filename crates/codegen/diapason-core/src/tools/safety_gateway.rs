@@ -507,7 +507,7 @@ impl SafetyGateway {
     }
 
     /// Create and set a dotfile guardian from configuration
-    pub async fn with_dotfile_protection(mut self, config: DotfileProtectionConfig) -> anyhow::Result<Self> {
+    pub async fn with_dotfile_protection(mut self, config: DotfileProtectionConfig) -> Result<Self> {
         let guardian = DotfileGuardian::new(config).await?;
         self.dotfile_guardian = Some(Arc::new(guardian));
         Ok(self)
@@ -1427,7 +1427,7 @@ mod tests {
         }
     }
 
-    async fn deletion_test_gateway(workspace: &Path) -> anyhow::Result<SafetyGateway> {
+    async fn deletion_test_gateway(workspace: &Path) -> Result<SafetyGateway> {
         let guardian = DotfileGuardian::new(DotfileProtectionConfig {
             audit_logging_enabled: false,
             create_backups: false,
@@ -1440,7 +1440,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_exec_command_dotfile_deletion_requires_approval() -> anyhow::Result<()> {
+    async fn test_exec_command_dotfile_deletion_requires_approval() -> Result<()> {
         let workspace = tempfile::tempdir()?;
         std::fs::create_dir(workspace.path().join(".vscode"))?;
         std::fs::write(workspace.path().join(".vscode/settings.json"), "{}")?;
@@ -1466,7 +1466,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn test_exec_command_deletion_resolves_symlink_targets() -> anyhow::Result<()> {
+    async fn test_exec_command_deletion_resolves_symlink_targets() -> Result<()> {
         let workspace = tempfile::tempdir()?;
         let protected = workspace.path().join(".vscode");
         std::fs::create_dir(&protected)?;
