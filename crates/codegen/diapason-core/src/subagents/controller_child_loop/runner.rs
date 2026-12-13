@@ -408,6 +408,10 @@ impl SubagentController {
         execution: &PreparedChildExecution,
     ) -> Result<ThreadRuntimeHandle> {
         let thread_handle = execution.runner.thread_handle();
+        // Publish the accepted prompt even if task setup cannot open the
+        // canonical store. This only seeds the live snapshot. Execution still
+        // builds the submitted conversation from the original bootstrap.
+        thread_handle.replace_messages(accepted_child_messages(&execution.bootstrap_messages, &execution.prompt));
         self.publish_child_runtime_guarded(
             child_id,
             ChildRuntimePublication {

@@ -221,6 +221,78 @@ async fn child_setup_failure_keeps_accepted_prompt_discoverable(
     Ok(())
 }
 
+#[tokio::test]
+#[serial_test::serial(session_dir_override)]
+async fn child_store_open_failure_preserves_accepted_prompt_without_starting_a_turn() -> Result<()> {
+    let workspace = TempDir::new()?;
+    let sessions = TempDir::new()?;
+    override_sessions_dir_for_tests(sessions.path());
+    let _reset = ResetSessions;
+
+    let mut config = test_controller_config(workspace.path().to_path_buf());
+    config.parent_model = config.vt_cfg.agent.default_model.clone();
+    let controller = SubagentController::new(config).await?;
+    let spec = explorer_spec();
+    let mut child = child_record("child", "parent-session", &spec, SubagentStatus::Running, 1);
+    child.stored_messages = vec![Message::user("earlier turn".to_owned())];
+
+    let store_path = diapason_memory::session_directory(workspace.path(), &child.session_id)?;
+    let sessions_root = store_path.parent().expect("canonical sessions root");
+    std::fs::create_dir_all(sessions_root)?;
+    let blocked_store = tempfile::Builder::new().prefix("store-open-").tempdir_in(sessions_root)?;
+    child.session_id = blocked_store
+        .path()
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("session name")
+        .to_owned();
+    // Block only the canonical event log. The child can still write its archive.
+    std::fs::create_dir(blocked_store.path().join("events.jsonl"))?;
+    controller.state.write().await.children.insert("child".to_owned(), child);
+
+    let result = controller
+        .run_child_once(
+            "child",
+            ChildRunRequest {
+                prompt: "accepted request".to_owned(),
+                max_turns: None,
+                model_override: None,
+                reasoning_override: None,
+            },
+        )
+        .await;
+    assert!(
+        result
+            .as_ref()
+            .is_err_and(|error| error.downcast_ref::<diapason_memory::SessionStoreError>().is_some())
+    );
+    assert_eq!(controller.apply_child_run_result("child", result).await, Some(false));
+
+    let live = controller.snapshot_for_thread(TaskOwner::Workspace, "child").await?;
+    assert_eq!(live.status, SubagentStatus::Failed);
+    assert!(!live.snapshot.turn_in_flight);
+    assert!(
+        !live
+            .recent_events
+            .iter()
+            .any(|event| matches!(event, crate::exec::events::ThreadEvent::TurnStarted(_)))
+    );
+    let live_texts: Vec<_> = live.snapshot.messages.iter().map(|message| message.content.as_text()).collect();
+    assert_eq!(live_texts, ["earlier turn", "accepted request"]);
+
+    let status = controller.status_for(TaskOwner::Workspace, "child").await?;
+    let archive = load_session_listing(&status.transcript_path.expect("failed child archive")).await?;
+    let archived_texts: Vec<_> = archive
+        .snapshot
+        .messages
+        .iter()
+        .map(|message| message.content.as_text())
+        .collect();
+    assert_eq!(archived_texts, live_texts);
+    assert_eq!(archive.snapshot.metadata.child_terminal_classification(), status.terminal_classification);
+    Ok(())
+}
+
 #[rstest::rstest]
 #[case::archive_written(false, "child planning failed: provider transport")]
 #[case::archive_write_failed(

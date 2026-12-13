@@ -50,9 +50,10 @@ required isolation checkout stops before runner construction.
 
 The child checkpoints the accepted task before loading the memory appendix.
 This checkpoint adds the task to the saved snapshot only. Normal setup still
-receives the original bootstrap messages and appends the task once. A failed
-planner or provider request therefore cannot leave the archive containing only
-the earlier bootstrap messages.
+receives the original bootstrap messages and appends the task once. The live
+snapshot also includes the accepted task before the canonical store opens, so a
+store-open failure retains it in the live snapshot and archive without starting
+a turn.
 
 `ChildRecord` records the terminal `Failed` status, completion timestamp, and a
 typed terminal classification. Status history and ACP child snapshots carry the
