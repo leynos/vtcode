@@ -473,6 +473,8 @@ async fn formatter_only_argument_loss_survives_repeated_compaction(#[case] hiera
     let config = CompactionConfig {
         hierarchical,
         always_summarize: true,
+        // Keep only protected instructions and the continuity tail after summarization.
+        retained_user_messages: 0,
         ..Default::default()
     };
     let compacted = compact_history_manual(&first_provider, "test", &history, &config, &Default::default())
