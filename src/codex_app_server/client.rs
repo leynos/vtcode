@@ -141,19 +141,6 @@ impl CodexAppServerClient {
         self.request("thread/resume", json!({ "threadId": thread_id }))
     }
 
-    pub(crate) fn thread_fork(
-        &self,
-        thread_id: &str,
-        params: CodexThreadRequest,
-        ephemeral: bool,
-    ) -> impl Future<Output = Result<CodexThreadEnvelope>> + '_ {
-        let mut request = params.thread_start_params(ephemeral);
-        if let Some(object) = request.as_object_mut() {
-            object.insert("threadId".to_string(), Value::String(thread_id.to_string()));
-        }
-        self.request("thread/fork", request)
-    }
-
     pub(crate) fn turn_start(
         &self,
         params: CodexTurnRequest,

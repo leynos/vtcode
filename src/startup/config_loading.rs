@@ -5,14 +5,12 @@ use diapason_core::cli::args::Cli;
 use diapason_core::config::loader::{ConfigBuilder, DiapasonConfig, set_explicit_config_path};
 use diapason_core::utils::validation::validate_path_exists;
 
-use super::first_run::maybe_run_first_run_setup;
 use super::validation::{parse_cli_config_entries, resolve_config_path, resolve_workspace_path};
 
 pub(super) struct LoadedStartupConfig {
     pub(super) telemetry_settings: Option<super::observation::Settings>,
     pub(super) workspace: PathBuf,
     pub(super) config: DiapasonConfig,
-    pub(super) first_run_occurred: bool,
     pub(super) full_auto_requested: bool,
     pub(super) automation_prompt: Option<String>,
     pub(super) primary_agent_explicitly_configured: bool,
@@ -75,7 +73,6 @@ pub(super) async fn load_startup_config(args: &Cli) -> Result<LoadedStartupConfi
                 telemetry_settings: None,
                 workspace,
                 config: DiapasonConfig::default(),
-                first_run_occurred: false,
                 full_auto_requested: false,
                 automation_prompt: None,
                 primary_agent_explicitly_configured: false,
@@ -107,7 +104,7 @@ pub(super) async fn load_startup_config(args: &Cli) -> Result<LoadedStartupConfi
     let effective = manager.effective_config();
     let telemetry_settings = super::observation::Settings::trusted(&effective);
     let primary_agent_explicitly_configured = has_explicit_default_primary_agent(&effective);
-    let mut config = manager.config().clone();
+    let config = manager.config().clone();
     super::ensure_webmcp_feature_available(config.webmcp.enabled || config.webmcp.remote_mcp.enabled)?;
 
     let (full_auto_requested, automation_prompt) = match args.full_auto.clone() {
@@ -115,8 +112,6 @@ pub(super) async fn load_startup_config(args: &Cli) -> Result<LoadedStartupConfi
         Some(value) => (true, Some(value)),
         None => (false, None),
     };
-
-    let first_run_occurred = maybe_run_first_run_setup(args, &workspace, &mut config).await?;
 
     if automation_prompt.is_some() && args.command.is_some() {
         bail!("--auto/--full-auto with a prompt cannot be combined with other commands. Provide only the prompt.");
@@ -126,7 +121,6 @@ pub(super) async fn load_startup_config(args: &Cli) -> Result<LoadedStartupConfi
         telemetry_settings,
         workspace,
         config,
-        first_run_occurred,
         full_auto_requested,
         automation_prompt,
         primary_agent_explicitly_configured,

@@ -1,7 +1,10 @@
 # Getting Started with Diapason
 
-Welcome to Diapason! This guide will help you get up and running with this
-Rust-based terminal coding agent that provides intelligent.
+Welcome to Diapason. This guide introduces the headless coding agent and its
+command-line workflows. The former interactive terminal interface, chat
+commands, first-run wizard, and slash commands have been removed. See the
+[headless migration guide](../development/diapason-headless-migration.md) if
+you are moving from an earlier release.
 
 ## What Makes Diapason Special
 
@@ -10,8 +13,8 @@ featuring:
 
 - **Multi-Provider LLM Support** - Gemini, OpenAI, Anthropic, Meta AI,
     DeepSeek, OpenRouter, Z.AI, Moonshot, StepFun, MiniMax, and more
-- **Enhanced Terminal Interface** - Modern TUI with mouse support and text
-    selection
+- **Headless workflows** - Use `ask` for tool-free prompts and `exec` for
+    workspace tasks with tools
 - **Advanced Code Intelligence** - Tree-sitter parsers for 6+ programming
     languages
 - **Enterprise-Grade Safety** - Comprehensive security controls and path
@@ -49,8 +52,8 @@ Choose one of the supported LLM providers:
 - **OpenAI**: `export OPENAI_API_KEY=your_key_here`
 
   - Get from [OpenAI Platform](https://platform.openai.com/api-keys)
-  - **ChatGPT subscription (no API key needed):** Run `diapason login openai` or
-    use `/login openai` in the TUI. Diapason performs an in-process PKCE browser
+  - **ChatGPT subscription (no API key needed):** Run `diapason login openai`.
+    Diapason performs an in-process PKCE browser
     login — the Codex CLI is **not** required. By default, Diapason reuses
     Codex's public OAuth client identity as an **unofficial compatibility
     mechanism** (OpenAI has not documented or guaranteed third-party reuse; a
@@ -168,47 +171,21 @@ diapason dependencies install search-tools
 
 ### 1. Set Your API Key (Recommended)
 
-Use Diapason's built-in secret management — keys are stored in your OS keyring,
-never in a workspace `.env`:
+Use Diapason's CLI secret management to store a key in your OS keyring:
 
 ```bash
-# From the TUI
-/secret add gemini
-
-# Or from the command line
 diapason secret add openai
 ```
 
 **ChatGPT subscription users:** No API key needed — run `diapason login openai`
 for in-process PKCE OAuth (full auto-refresh, no Codex CLI required) or
-`diapason login openai --from-codex` to reuse Codex CLI's existing login. In
-the TUI, use `/login openai`.
-
-The first-run wizard auto-discovers any key already in your shell environment
-(e.g. `~/.zshrc`) or in your OS keyring, and skips re-prompting. It tells you
-exactly which source it found — e.g. "Found OPENAI_API_KEY in environment" or
-"Found stored Gemini key in OS keyring."
+`diapason login openai --from-codex` to reuse Codex CLI's existing login.
 
 If you prefer env vars or `.env`, those still work — export them in your shell
 or add them to a workspace `.env` and the app reads them automatically.
 
-If no key is in your environment, the wizard lets you paste one now or skip and
-set it later via `/model`. The paste flow is built for safe input:
-
-- **Input is hidden** — terminal echo is disabled while you paste, so the key
-    never appears in your scrollback or terminal recordings (each character
-    shows as `*`). If stdin is not a terminal, the wizard warns you and falls
-    back to visible input.
-- **Masked preview + confirm** — before saving, the wizard shows a masked
-    preview (e.g. `sk-or-v1-…7Q2x`) and the key length, and asks you to
-    confirm. A paste mistake can be discarded and re-entered without restarting
-    the wizard.
-- **Stored in your OS keyring, not a workspace `.env`** — the secret is never
-    duplicated per project. If a key is already stored, the wizard offers to
-    use it or replace it (so you can rotate keys without leaving setup).
-
-If you have no provider key at all, the wizard still offers a path forward:
-local providers like Ollama, LM Studio, and llama.cpp need no key.
+The first-run wizard has been removed. Configure credentials explicitly with
+`diapason secret add`, `diapason login`, or provider environment variables.
 
 #### Restrict accessible providers (optional)
 
@@ -220,9 +197,8 @@ accidental use of public APIs:
 providers_whitelist = ["opencode-zen", "opencode-go", "gemini"]
 ```
 
-When set, the `/model` picker, first-run wizard, and config validator all
-respect the list. Leave it empty (the default) to allow every built-in and
-custom provider.
+When set, provider selection and configuration validation respect the list.
+Leave it empty (the default) to allow every built-in and custom provider.
 
 ### 2. Confirm Workspace Context
 
@@ -237,9 +213,8 @@ echo "Workspace: $WORKSPACE_DIR"
 # Override if you need to target a different project
 export WORKSPACE_DIR="/path/to/your/project"
 
-# One-off override when launching commands
-diapason chat --workspace-dir /path/to/your/project
-diapason /path/to/your/project
+# Run a one-off task in another workspace
+diapason exec --workspace-dir /path/to/your/project "Inspect this project"
 ```
 
 ### 3. Initialize Diapason in Your Project
@@ -252,79 +227,50 @@ cd /path/to/your/project
 ../diapason/target/release/diapason init
 ```
 
-### 4. Start Your First Session
+### 4. Run Your First Task
 
 ```bash
-# Start interactive chat
-../diapason/target/release/diapason chat
+# Run a task with workspace tools
+../diapason/target/release/diapason exec "Explain this codebase"
 ```
 
 ### Resume Previous Sessions
 
-- Run `diapason --resume` to open an interactive picker of recent sessions, or
-  `diapason --resume <SESSION_ID>` to jump directly to a known session.
-- Use `diapason --continue` to resume the most recent session automatically
-  without picking from the list.
-- These flags are global; do not append a subcommand (for example,
-  `diapason chat --resume` is rejected). Resume or continue first, then start a
-  new command if needed.
+Use `diapason exec resume SESSION_ID "Follow-up prompt"` to continue a saved
+headless task. Use `--last` instead of the ID for the most recent eligible
+session. Add `--fork` to continue in a separate session with copied history.
+See the [command reference](./commands.md#session-resume-and-forks).
 
 ## Enhanced Terminal Interface
 
-Diapason now features a completely revamped terminal user interface with
-numerous enhancements:
+The former interactive terminal interface has been removed. This section is
+retained as a link target for existing documentation; use headless commands
+such as `ask` and `exec` instead.
 
 ### Visual Improvements
 
-- Modern, clean interface with rounded borders and improved styling
-- Customizable colour themes with Catppuccin colour palette integration
-- Enhanced message formatting with distinct markers for different message types
-- Colour-coded tool banners highlight execution summaries, detailed output, and
-  MCP status updates
-- Real-time command output display with proper ANSI colour support
+TUI themes, message formatting, and terminal rendering are retired.
 
 ### Interaction Features
 
-- Full mouse support for scrolling and text selection
-- Interactive text selection with click-and-drag functionality
-- Improved input area with placeholder text ("Implement {feature}…")
-- Slash command auto-suggestions for quick access to built-in commands
+Chat input, mouse interaction, and slash-command suggestions are unavailable.
 
 ### Terminal Command Support
 
-- Real-time PTY (pseudo-terminal) integration for running shell commands
-- Dedicated terminal output panels with command summaries
-- Streaming output display for long-running processes
-- Proper handling of ANSI escape sequences and colours
+Use `diapason exec` for agent tasks that need tools. See the
+[command security model](../development/COMMAND_SECURITY_MODEL.md).
 
 ### Navigation & Controls
 
-- Smooth scrolling with mouse wheel and keyboard shortcuts
-- Page navigation with Page Up/Down keys
-- Dedicated status bar with contextual information
-- Clear exit and cancel controls (Esc key)
+Keyboard navigation and TUI controls no longer apply.
 
 ## Configuration
 
 ### Quick Slash Commands
 
-During chat you can lead with `/` to trigger built-in actions without leaving
-the session:
-
-- `/help` — list supported commands
-
-- `/theme <id>` — switch the active theme
-- `/command <program> [args...]` — run a shell command via `exec_command`
-- `/agents` — create, inspect, edit, or delete subagent definitions with VT
-    Code-native frontmatter
-- `/agent` — inspect delegated child threads in the current session
-
-Press **Tab** on an empty idle composer to cycle primary agents. The active
-primary agent appears in the session header badge and controls the session's
-instructions, model, granular permission policy, and tool access.
-
-Slash commands execute immediately and respect the same tool policies
-configured in `config.toml`.
+This legacy heading is retained as a link target. Slash commands and the
+interactive first-run wizard have been removed. Use explicit CLI subcommands
+such as `diapason config`, `diapason skills`, and `diapason secret`.
 
 For delegated child-agent workflows and primary agents, see the dedicated
 [Subagents guide](./subagents.md). Primary agents (`mode: primary` or
@@ -394,60 +340,24 @@ pre_tool_use = [
 
 ### Session Onboarding
 
-Diapason opens each chat with a workspace-specific orientation generated by the
-context engine. Configure it with the `[agent.onboarding]` section:
-
-```toml
-[agent.onboarding]
-enabled = true
-intro_text = "Welcome! I preloaded workspace context so you can focus on decisions."
-include_project_overview = true
-include_language_summary = true
-include_guideline_highlights = true
-guideline_highlight_limit = 4
-usage_tips = [
-    "Share the outcome you need or ask for a quick /status summary.",
-    "Reference AGENTS.md expectations before changing files.",
-    "Draft or refresh your TODOs with task_tracker before editing.",
-    "Prefer targeted shell reads, rg search, or advanced code_search before editing.",
-]
-recommended_actions = [
-    "Outline a 3-6 step TODO plan via task_tracker before coding.",
-    "Request a workspace orientation or describe the task you want to tackle.",
-    "Confirm priorities or blockers so I can suggest next steps.",
-]
-# chat_placeholder = "Describe the task you want to tackle next."
-```
-
-When enabled, Diapason prints the onboarding message before the first prompt
-and appends the same context block to the system prompt for the model. Provide
-`chat_placeholder` only if you want a custom hint above the initial `>` prompt;
-leaving it unset keeps the input empty by default.
+The first-run onboarding wizard and chat greeting have been removed. Configure
+the provider and credentials explicitly, then start a task with `ask` or `exec`.
 
 ### Terminal parity extras
 
-- Enable Vim-style prompt editing persistently with:
-
-```toml
-[ui]
-vim_mode = true
-```
-
-- Use `/vim` to toggle Vim mode for the current session only.
-- Use `/statusline` to generate a custom status-line command in either your
-  user config or the current workspace.
-- Use `hooks.lifecycle.notification` if you want shell hooks for
-  `permission_prompt` or `idle_prompt` notifications.
+Vim prompt editing, slash-command status-line generation, and interactive
+session notifications are retired.
 
 ## Usage Examples
 
 ### Basic Chat Session
 
 ```bash
-diapason chat
+diapason exec "Inspect the project and summarize its architecture"
 ```
 
-The agent will greet you and await your instructions. Try asking:
+`exec` runs a prompt as a headless task. For questions that need no tools, use
+`diapason ask`:
 
 - "Analyse this codebase"
 - "Add error handling to the user authentication"
@@ -462,21 +372,13 @@ For quick questions or piping to other tools, use the `ask` command:
 diapason ask "Write a Python function to calculate Fibonacci numbers" > fib.py
 ```
 
-**Note**: `diapason ask` sends the raw response code/text to **stdout**, while
-sending metadata (provider info, reasoning traces) to **stderr**. This makes it
-perfect for shell scripting and piping.
+`diapason ask` is tool-free and prints its response to stdout, making it
+suitable for shell scripting and piping.
 
 ### Project Analysis
 
 ```bash
-# Comprehensive project analysis
-diapason analyse
-
-# Get detailed information
-diapason info
-
-# Generate project summary
-diapason summary
+diapason exec "Analyse the project structure, security, and performance"
 ```
 
 ## Understanding the Agents

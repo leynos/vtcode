@@ -1,18 +1,11 @@
-//! Session selection and provider overrides shared by exec and interactive adapters.
+//! Session selection and provider overrides for saved exec tasks.
 pub(crate) mod primary;
 
 use anyhow::{Context, Result};
 use diapason_core::config::ReasoningEffortLevel;
-use diapason_core::config::loader::{ConfigManager, DiapasonConfig};
+use diapason_core::config::loader::DiapasonConfig;
 use diapason_core::config::types::{AgentConfig as CoreAgentConfig, ModelSelectionSource};
-use diapason_core::core::threads::{
-    ArchivedSessionIntent, ThreadBootstrap, loaded_skills_from_session_listing, messages_from_session_listing,
-};
-use diapason_core::llm::provider::Message as ProviderMessage;
 use diapason_core::utils::session_archive::SessionArchiveMetadata;
-use diapason_core::utils::session_archive::{SessionContinuationMetadata, SessionListing, SessionSnapshot};
-use std::path::PathBuf;
-
 /// Pin the requested archive before debug routing marks it as current.
 /// A later lookup by recency would exclude the selection itself.
 pub(crate) async fn latest_exec_id(
@@ -44,156 +37,12 @@ pub(crate) async fn latest_exec_id(
     Ok(Some(listing.identifier()))
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct SessionContinuation {
-    listing: SessionListing,
-    bootstrap: ThreadBootstrap,
-    history: Vec<ProviderMessage>,
-    loaded_skills: Vec<String>,
-    intent: ArchivedSessionIntent,
-    thread_label: String,
-    root_thread: bool,
-    vt_cfg_override: Option<DiapasonConfig>,
-}
-
-impl SessionContinuation {
-    pub(crate) fn listing(&self) -> &SessionListing {
-        &self.listing
-    }
-
-    pub(crate) fn identifier(&self) -> String {
-        self.listing.identifier()
-    }
-
-    pub(crate) fn snapshot(&self) -> &SessionSnapshot {
-        &self.listing.snapshot
-    }
-
-    pub(crate) fn path(&self) -> &PathBuf {
-        &self.listing.path
-    }
-
-    pub(crate) fn is_fork(&self) -> bool {
-        matches!(self.intent, ArchivedSessionIntent::ForkNewArchive { .. })
-    }
-
-    pub(crate) fn intent(&self) -> &ArchivedSessionIntent {
-        &self.intent
-    }
-
-    pub(crate) fn bootstrap(&self) -> &ThreadBootstrap {
-        &self.bootstrap
-    }
-
-    pub(crate) fn custom_suffix(&self) -> Option<&str> {
-        match &self.intent {
-            ArchivedSessionIntent::ForkNewArchive { custom_suffix, .. } => custom_suffix.as_deref(),
-            ArchivedSessionIntent::ResumeInPlace => None,
-        }
-    }
-
-    pub(crate) fn summarize_fork(&self) -> bool {
-        match &self.intent {
-            ArchivedSessionIntent::ForkNewArchive { summarize, .. } => *summarize,
-            ArchivedSessionIntent::ResumeInPlace => false,
-        }
-    }
-
-    pub(crate) fn history(&self) -> &[ProviderMessage] {
-        &self.history
-    }
-
-    pub(crate) fn loaded_skills(&self) -> &[String] {
-        &self.loaded_skills
-    }
-
-    pub(crate) fn message_count(&self) -> usize {
-        self.history.len()
-    }
-
-    pub(crate) fn thread_label(&self) -> &str {
-        &self.thread_label
-    }
-
-    pub(crate) fn is_root_thread(&self) -> bool {
-        self.root_thread
-    }
-
-    pub(crate) fn vt_cfg_override(&self) -> Option<&DiapasonConfig> {
-        self.vt_cfg_override.as_ref()
-    }
-
-    pub(crate) fn budget_limit_continuation(&self) -> Option<&SessionContinuationMetadata> {
-        self.snapshot().metadata.budget_limit_continuation()
-    }
-
-    pub(crate) fn from_listing(listing: &SessionListing, intent: ArchivedSessionIntent) -> Self {
-        Self {
-            listing: listing.clone(),
-            bootstrap: ThreadBootstrap::from_listing(listing.clone()),
-            history: messages_from_session_listing(listing),
-            loaded_skills: loaded_skills_from_session_listing(listing),
-            intent,
-            thread_label: "main".to_string(),
-            root_thread: true,
-            vt_cfg_override: None,
-        }
-    }
-}
-
-pub(crate) type ResumeSession = SessionContinuation;
-
-pub(crate) async fn load_resume_session(
-    identifier: &str,
-    intent: ArchivedSessionIntent,
-) -> Result<Option<SessionContinuation>> {
-    let Some(listing) = diapason_core::utils::session_archive::find_session_by_identifier(identifier).await? else {
-        return Ok(None);
-    };
-    Ok(Some(SessionContinuation::from_listing(&listing, intent)))
-}
-
-pub(crate) fn prepare_session_vt_config(
-    initial_vt_cfg: Option<DiapasonConfig>,
-    runtime_cfg: &CoreAgentConfig,
-    resume: Option<&SessionContinuation>,
-) -> Option<DiapasonConfig> {
-    let mut vt_cfg = resume
-        .and_then(|session| session.vt_cfg_override().cloned())
-        .or(initial_vt_cfg)
-        .or_else(|| {
-            ConfigManager::load_from_workspace(&runtime_cfg.workspace)
-                .ok()
-                .map(|manager| manager.config().clone())
-        });
-
-    apply_runtime_overrides(vt_cfg.as_mut(), runtime_cfg);
-    vt_cfg
-}
-
-pub(crate) fn apply_resume_runtime_overrides(runtime_cfg: &mut CoreAgentConfig, resume: &SessionContinuation) {
-    apply_persisted_resume_metadata(runtime_cfg, Some(&resume.snapshot().metadata));
-}
-
 pub(crate) fn apply_runtime_overrides(vt_cfg: Option<&mut DiapasonConfig>, runtime_cfg: &CoreAgentConfig) {
     if let Some(cfg) = vt_cfg {
         cfg.agent.provider = runtime_cfg.provider.clone();
         cfg.agent.reasoning_effort = runtime_cfg.reasoning_effort;
         cfg.agent.theme = runtime_cfg.theme.clone();
 
-        if matches!(runtime_cfg.model_source, ModelSelectionSource::CliOverride) {
-            cfg.agent.default_model = runtime_cfg.model.clone();
-        }
-    }
-}
-
-/// Apply only the runtime identity overrides that must remain stable while a
-/// session is alive. User-editable appearance, reasoning, and other safe
-/// settings remain sourced from the freshly loaded configuration so they can
-/// take effect without restarting the process.
-pub(crate) fn apply_live_reload_overrides(vt_cfg: Option<&mut DiapasonConfig>, runtime_cfg: &CoreAgentConfig) {
-    if let Some(cfg) = vt_cfg {
-        cfg.agent.provider = runtime_cfg.provider.clone();
         if matches!(runtime_cfg.model_source, ModelSelectionSource::CliOverride) {
             cfg.agent.default_model = runtime_cfg.model.clone();
         }
@@ -277,46 +126,6 @@ mod tests {
     }
 
     #[test]
-    fn live_reload_preserves_session_identity_but_keeps_safe_settings() {
-        let mut vt_cfg = DiapasonConfig::default();
-        vt_cfg.agent.provider = "file-provider".to_string();
-        vt_cfg.agent.default_model = "file-model".to_string();
-        vt_cfg.agent.theme = "file-theme".to_string();
-        vt_cfg.agent.reasoning_effort = ReasoningEffortLevel::High;
-
-        let current_dir = std::env::current_dir().unwrap();
-        let runtime_cfg = CoreAgentConfig {
-            model: "session-model".to_string(),
-            api_key: String::new(),
-            provider: "session-provider".to_string(),
-            api_key_env: Provider::Gemini.default_api_key_env().to_string(),
-            workspace: current_dir,
-            verbose: false,
-            quiet: false,
-            theme: "session-theme".to_string(),
-            reasoning_effort: ReasoningEffortLevel::Low,
-            ui_surface: UiSurfacePreference::default(),
-            prompt_cache: PromptCachingConfig::default(),
-            model_source: ModelSelectionSource::CliOverride,
-            custom_api_keys: BTreeMap::new(),
-            checkpointing_enabled: DEFAULT_CHECKPOINTS_ENABLED,
-            checkpointing_storage_dir: None,
-            checkpointing_max_snapshots: DEFAULT_MAX_SNAPSHOTS,
-            checkpointing_max_age_days: Some(DEFAULT_MAX_AGE_DAYS),
-            max_conversation_turns: 1000,
-            model_behaviour: None,
-            openai_chatgpt_auth: None,
-        };
-
-        apply_live_reload_overrides(Some(&mut vt_cfg), &runtime_cfg);
-
-        assert_eq!(vt_cfg.agent.provider, "session-provider");
-        assert_eq!(vt_cfg.agent.default_model, "session-model");
-        assert_eq!(vt_cfg.agent.theme, "file-theme");
-        assert_eq!(vt_cfg.agent.reasoning_effort, ReasoningEffortLevel::High);
-    }
-
-    #[test]
     fn workspace_config_preserves_default_model() {
         let mut vt_cfg = DiapasonConfig::default();
         vt_cfg.agent.default_model = "config-model".to_string();
@@ -350,43 +159,6 @@ mod tests {
 
         assert_eq!(vt_cfg.agent.default_model, "config-model");
         assert_eq!(vt_cfg.agent.provider, "config-provider");
-    }
-
-    #[test]
-    fn initial_session_config_is_preserved() {
-        let mut initial_vt_cfg = DiapasonConfig::default();
-        initial_vt_cfg.agent.default_model = "startup-model".to_string();
-        initial_vt_cfg.agent.provider = "startup-provider".to_string();
-
-        let current_dir = std::env::current_dir().unwrap();
-        let runtime_cfg = CoreAgentConfig {
-            model: "startup-model".to_string(),
-            api_key: String::new(),
-            provider: "startup-provider".to_string(),
-            api_key_env: Provider::Gemini.default_api_key_env().to_string(),
-            workspace: current_dir,
-            verbose: false,
-            quiet: false,
-            theme: String::new(),
-            reasoning_effort: ReasoningEffortLevel::default(),
-            ui_surface: UiSurfacePreference::default(),
-            prompt_cache: PromptCachingConfig::default(),
-            model_source: ModelSelectionSource::WorkspaceConfig,
-            custom_api_keys: BTreeMap::new(),
-            checkpointing_enabled: DEFAULT_CHECKPOINTS_ENABLED,
-            checkpointing_storage_dir: None,
-            checkpointing_max_snapshots: DEFAULT_MAX_SNAPSHOTS,
-            checkpointing_max_age_days: Some(DEFAULT_MAX_AGE_DAYS),
-            max_conversation_turns: 1000,
-            model_behaviour: None,
-            openai_chatgpt_auth: None,
-        };
-
-        let prepared = prepare_session_vt_config(Some(initial_vt_cfg), &runtime_cfg, None)
-            .expect("startup config should be preserved");
-
-        assert_eq!(prepared.agent.default_model, "startup-model");
-        assert_eq!(prepared.agent.provider, "startup-provider");
     }
 
     #[test]

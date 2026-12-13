@@ -10,9 +10,17 @@ It separates the current behaviour from the target in
 A bare invocation, a workspace path alone or ordinary global settings alone now
 print usage and exit successfully before provider setup. Choose
 `diapason ask "question"` or `--print` for tool-free output, `diapason exec`
-for a task with tools, or `diapason acp standard` for an editor session.
-Explicit `--ide`, full automation, resume and fork requests still reach their
-own dispatch paths during migration. No implicit task inherits approval.
+for a task with tools, or `diapason acp standard` for an editor session. The
+terminal chat loop and first-run wizard have been removed. Configure providers
+with `diapason login` or `diapason secret add`. Use `diapason update --check`
+to check for releases explicitly. No implicit task inherits approval.
+
+The CLI rejects `chat`, `chat-verbose`, `continue`, `--continue`,
+`--continue-session`, `--resume` (`-r`), `--fork-session`, `--session-id` and
+`--summarize` before loading workspace configuration. To continue or copy a
+saved exec task,
+[choose a session and supply a prompt](#resume-a-headless-task). There is no
+automatic conversion of chat histories.
 
 | Disposition                     | Commands                                                                                                                                            | Contract                                                                                                                                             |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -22,7 +30,7 @@ own dispatch paths during migration. No implicit task inherits approval.
 | Keep offline controls           | help, schema, man, check, bench-allocator                                                                                                           | Keep diagnostics separate from machine output.                                                                                                       |
 | Keep administration             | init, init-project, config, login, logout, auth, secret, tool-policy, models, mcp, pods, skills, list-skills, plugins, dependencies, update, notify | Retain line-based authentication and explicit administrative operations. Move any widget-only choice to explicit options before removing the picker. |
 | Gate at build and runtime       | webmcp                                                                                                                                              | Pair an origin inside an active session. Standalone serve cannot accept turns.                                                                       |
-| Retire presentation             | chat, chat-verbose, continue                                                                                                                        | Still available during extraction. Diagnose retirement explicitly. Ask and exec cannot resume a conversation.                                        |
+| Retire presentation             | chat, chat-verbose, continue                                                                                                                        | Retired. Use ACP for a conversation or exec for a saved task.                                                                                        |
 
 Use `--color` or `--no-colour` for ordinary CLI styling. Remove `--theme`,
 `--tick-rate` (`-t`), `--frame-rate` (`-f`) and `--show-file-diffs` from
@@ -69,10 +77,9 @@ Browser approval defaults to no. A known host still requires explicit approval.
 When either input or output is a pipe, open the displayed link manually. The
 login command never reads browser approval from a pipe.
 
-A first interrupt requests cancellation. A second interrupt within one second
-requests exit once cancellation has been handled. While cancellation is still
-pending, repeated signals less than 200 milliseconds apart count as one.
-Changing the system clock cannot extend this window.
+The terminal double-interrupt gesture has retired with chat. Editor clients use
+ACP cancellation. A non-interactive Codex approval request is declined when the
+CLI cannot prompt on a terminal.
 
 ## Administrative commands
 
@@ -92,8 +99,7 @@ error. Pressing Enter leaves the installed binary unchanged. Use
 Headless commands write errors to stderr with their cause chain and without
 terminal control sequences. A panic terminates the process with status 1 and a
 fixed diagnostic. The headless panic handler omits the panic payload and
-creates no crash report. Terminal recovery remains scoped to interactive
-sessions during migration.
+creates no crash report.
 
 Use `RUST_LOG` or the existing debug tracing settings for session log files.
 The binary has retired `DIAPASON_TUI_LOGS` and the transcript log subscriber.
@@ -120,7 +126,7 @@ to determine success.
   it is unavailable.
 - The binary owns [active pairing](webmcp.md#pair-a-headless-exec-session).
   Exec accepts one prompt through the shared adapter and forwards its
-  `ThreadEvent` stream. The slash command still serves interactive sessions.
+  `ThreadEvent` stream. Pair again for another turn.
 - Core owns PTY execution, ANSI sanitization and plain unified diffs.
   Separate these from terminal foreground takeover, keyboard enhancement, style
   conversion, highlighted Markdown, theme and compatibility exports. Keep image

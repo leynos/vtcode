@@ -175,16 +175,14 @@ pub(super) fn resolve_workspace_path(workspace_arg: Option<PathBuf>) -> Result<P
 }
 
 /// Validates the loaded configuration at startup, reporting catalogue problems
-/// as warnings without aborting. Also emits token-overhead warnings and, unless
-/// deferred, checks the system-prompt size.
+/// as warnings without aborting. Also emits token-overhead warnings and checks the system-prompt size.
 pub(super) async fn validate_startup_configuration(
     config: &DiapasonConfig,
     workspace: &Path,
     quiet: bool,
-    defer_system_prompt_size_check: bool,
 ) -> Result<()> {
     // Ripgrep availability is checked lazily when search tools are actually
-    // needed (session setup, first-run, `diapason dependencies`).  Checking it
+    // needed (`diapason dependencies`).  Checking it
     // here would fork a subprocess (`rg --version`) on every startup for
     // purely informational logging — not worth the 50-200ms cost.
 
@@ -217,9 +215,7 @@ pub(super) async fn validate_startup_configuration(
         for warning in collect_token_overhead_warnings(config) {
             tracing::warn!("{warning}");
         }
-        if !defer_system_prompt_size_check {
-            check_system_prompt_size(config, workspace).await;
-        }
+        check_system_prompt_size(config, workspace).await;
     }
 
     Ok(())

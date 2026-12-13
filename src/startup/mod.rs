@@ -1,3 +1,9 @@
+//! Agent Legibility: startup
+//! Entrypoint: StartupContext
+//! Common changes: Validate configuration and select the runtime.
+//! Constraints: Preserve tool initialization and workspace trust.
+//! Verify: cargo nextest run --locked -p diapason --bin diapason startup::
+
 //! Startup orchestration for the binary.
 //!
 //! Loads configuration, resolves resume state, checks workspace trust
@@ -11,14 +17,6 @@ use diapason_core::utils::validation::validate_path_exists;
 
 mod config_loading;
 
-mod dependency_advisories;
-
-mod first_run;
-
-mod first_run_prompts;
-
-mod resume;
-
 pub(crate) mod runtime;
 
 pub(crate) mod observation;
@@ -30,7 +28,6 @@ mod workspace_trust;
 
 pub(crate) use config_loading::has_explicit_default_primary_agent;
 use config_loading::load_startup_config;
-pub(crate) use dependency_advisories::{SearchToolsBundleNotice, take_search_tools_bundle_notice};
 use diapason_config::auth::{OpenAIChatGptAuthHandle, resolve_openai_auth};
 use diapason_config::workspace_env::read_workspace_env_value;
 use diapason_config::{OpenAIPreferredMethod, PromptCacheRetention};
@@ -43,16 +40,14 @@ use diapason_core::copilot::{CopilotAuthStatusKind, probe_auth_status};
 use diapason_core::core::agent::config::{
     RuntimeModelSelection, build_runtime_agent_config, provider_label, resolve_runtime_model_selection,
 };
-use diapason_core::core::interfaces::session::PlanningEntrySource;
+
 use diapason_core::{initialize_dot_folder, update_model_preference};
-use resume::{resolve_session_resume, validate_resume_all_usage};
+
 use validation::{
     apply_cli_permission_overrides, validate_full_auto_configuration, validate_runtime_provider,
     validate_startup_configuration,
 };
-pub(crate) use workspace_trust::{
-    auto_grant_tui_full_auto_workspace_trust, ensure_full_auto_workspace_trust, require_full_auto_workspace_trust,
-};
+pub(crate) use workspace_trust::{ensure_full_auto_workspace_trust, require_full_auto_workspace_trust};
 
 /// Aggregated data required for CLI command execution after startup.
 #[derive(Debug, Clone)]
@@ -66,27 +61,13 @@ pub(crate) struct StartupContext {
     pub(crate) automation_prompt: Option<String>,
     pub(crate) primary_agent_explicitly_configured: bool,
     pub(crate) latest_exec_id: Option<String>,
-    pub(crate) session_resume: Option<SessionResumeMode>,
-    pub(crate) resume_show_all: bool,
-    pub(crate) custom_session_id: Option<String>,
-    pub(crate) summarize_fork: bool,
-    pub(crate) planning_entry_source: PlanningEntrySource,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) enum SessionResumeMode {
-    Interactive,
-    Latest,
-    Specific(String),
-    Fork(String), // Fork from specific session ID
 }
 
 /// Startup work selected by the command being launched.
 ///
 /// The policy is intentionally centralized because startup has several
 /// independent side effects: environment loading, provider authentication,
-/// runtime security initialization,
-/// update checks, and spool cleanup. A command that does not need one of those
+/// and runtime security initialization. A command that does not need one of those
 /// services must not pay for it or accidentally create user state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StartupCommandKind {
@@ -94,8 +75,6 @@ pub(crate) enum StartupCommandKind {
     Offline,
     /// A provider-backed, tool-free one-shot request (`ask` or `--print`).
     Ask,
-    /// Interactive chat or session continuation.
-    Interactive,
     /// A path that can execute agent tools or otherwise needs the full runtime.
     ToolCapable,
     /// The Codex app-server proxy, which owns authentication but still executes tools.
@@ -140,26 +119,14 @@ impl StartupPolicy {
                 ) => StartupCommandKind::Offline,
                 Some(Commands::AppServer { .. }) => StartupCommandKind::AppServer,
                 Some(
-                    Commands::Chat
-                    | Commands::ChatVerbose
-                    | Commands::Continue
-                    | Commands::AgentClientProtocol { .. }
+                    Commands::AgentClientProtocol { .. }
                     | Commands::Exec { .. }
                     | Commands::Review(_)
                     | Commands::Analyse { .. }
                     | Commands::Benchmark { .. }
                     | Commands::BackgroundSubagent(_)
                     | Commands::AnthropicApi { .. },
-                ) => {
-                    if args.full_auto.as_ref().is_some_and(|prompt| !prompt.trim().is_empty()) {
-                        StartupCommandKind::ToolCapable
-                    } else if matches!(args.command, Some(Commands::Chat | Commands::ChatVerbose | Commands::Continue))
-                    {
-                        StartupCommandKind::Interactive
-                    } else {
-                        StartupCommandKind::ToolCapable
-                    }
-                }
+                ) => StartupCommandKind::ToolCapable,
                 Some(
                     Commands::BenchAllocator(_)
                     | Commands::ToolPolicy { .. }
@@ -177,7 +144,8 @@ impl StartupPolicy {
                 None if args.full_auto.as_ref().is_some_and(|prompt| !prompt.trim().is_empty()) => {
                     StartupCommandKind::ToolCapable
                 }
-                None => StartupCommandKind::Interactive,
+                None if args.ide => StartupCommandKind::ToolCapable,
+                None | Some(Commands::Chat | Commands::ChatVerbose | Commands::Continue) => StartupCommandKind::Offline,
                 Some(_) => StartupCommandKind::Conservative,
             }
         };
@@ -199,10 +167,7 @@ impl StartupPolicy {
     pub(crate) const fn resolve_provider_auth(self) -> bool {
         matches!(
             self.kind,
-            StartupCommandKind::Ask
-                | StartupCommandKind::Interactive
-                | StartupCommandKind::ToolCapable
-                | StartupCommandKind::Conservative
+            StartupCommandKind::Ask | StartupCommandKind::ToolCapable | StartupCommandKind::Conservative
         )
     }
 
@@ -215,10 +180,7 @@ impl StartupPolicy {
     /// Whether the selected provider must be known before dispatch.
     #[must_use]
     pub(crate) const fn validate_provider(self) -> bool {
-        matches!(
-            self.kind,
-            StartupCommandKind::Ask | StartupCommandKind::Interactive | StartupCommandKind::ToolCapable
-        )
+        matches!(self.kind, StartupCommandKind::Ask | StartupCommandKind::ToolCapable)
     }
 
     /// Whether provider/model startup diagnostics should run for this command.
@@ -237,18 +199,6 @@ impl StartupPolicy {
     #[must_use]
     pub(crate) const fn initialize_dot_folder(self) -> bool {
         !matches!(self.kind, StartupCommandKind::Offline)
-    }
-
-    /// Whether background update checks and spool cleanup belong to this launch.
-    #[must_use]
-    pub(crate) const fn run_interactive_maintenance(self) -> bool {
-        matches!(self.kind, StartupCommandKind::Interactive)
-    }
-
-    /// Whether this command enters the interactive agent session.
-    #[must_use]
-    pub(crate) const fn runs_interactive_session(self) -> bool {
-        matches!(self.kind, StartupCommandKind::Interactive)
     }
 }
 
@@ -311,26 +261,16 @@ impl StartupContext {
 
         let mut config = loaded.config;
         apply_codex_experimental_override(&mut config, args.codex_experimental_override());
-        let uses_interactive_ui = startup_policy.runs_interactive_session();
 
-        let planning_entry_source = PlanningEntrySource::None;
         apply_cli_permission_overrides(&mut config, &args.allowed_tools, &args.disallowed_tools);
 
         // Validate configuration against models database
         let validation_phase = diapason_commons::startup_trace::phase_started();
         if startup_policy.validate_startup_configuration() {
-            validate_startup_configuration(&config, &loaded.workspace, args.quiet, uses_interactive_ui).await?;
+            validate_startup_configuration(&config, &loaded.workspace, args.quiet).await?;
         }
 
-        let (custom_session_id, session_resume) = resolve_session_resume(args)?;
-        validate_resume_all_usage(args, session_resume.as_ref())?;
         diapason_commons::startup_trace::record_phase("validation", validation_phase);
-
-        if session_resume.is_some() && args.command.is_some() {
-            bail!(
-                "--resume/--continue/--fork-session cannot be combined with other commands. Run the operation without a subcommand."
-            );
-        }
 
         let mut selection = resolve_runtime_model_selection(args, &config);
         let auth_phase = if startup_policy.resolve_provider_auth() {
@@ -341,13 +281,7 @@ impl StartupContext {
         let codex_fallback_notice = if !startup_policy.resolve_provider_auth() {
             None
         } else {
-            maybe_apply_codex_sidecar_fallback(
-                &mut config,
-                &loaded.workspace,
-                &mut selection,
-                loaded.first_run_occurred,
-            )
-            .await?
+            maybe_apply_codex_sidecar_fallback(&mut config, &loaded.workspace, &mut selection).await?
         };
 
         // Fail fast on an unknown provider before the runtime
@@ -402,15 +336,7 @@ impl StartupContext {
             if skip_auth {
                 return Ok::<_, anyhow::Error>((String::new(), None));
             }
-            match resolve_runtime_provider_auth(
-                &config,
-                &loaded.workspace,
-                &selection,
-                loaded.first_run_occurred,
-                args.command.as_ref(),
-            )
-            .await
-            {
+            match resolve_runtime_provider_auth(&config, &loaded.workspace, &selection).await {
                 Ok(auth) => Ok(auth),
                 Err(err) if startup_policy.allow_missing_provider_auth() => {
                     tracing::warn!("starting Diapason without provider auth: {err}");
@@ -476,30 +402,8 @@ impl StartupContext {
             full_auto_requested: loaded.full_auto_requested,
             automation_prompt: loaded.automation_prompt,
             primary_agent_explicitly_configured: loaded.primary_agent_explicitly_configured,
-            session_resume,
-            resume_show_all: args.all,
-            custom_session_id,
-            summarize_fork: args.summarize,
-            planning_entry_source,
         })
     }
-}
-
-/// Defer the warning-only prompt-size calculation until the first interactive
-/// frame has been drawn. Non-interactive diagnostics call the same check
-/// synchronously during validation.
-pub(crate) fn defer_system_prompt_size_check(config: &DiapasonConfig, workspace: &Path) {
-    if !config.agent.system_prompt_budget_warning {
-        return;
-    }
-
-    let config = config.clone();
-    let workspace = workspace.to_path_buf();
-    diapason_commons::startup_trace::install_first_render_hook(move || {
-        tokio::spawn(async move {
-            validation::check_system_prompt_size(&config, &workspace).await;
-        });
-    });
 }
 
 fn apply_codex_experimental_override(config: &mut DiapasonConfig, override_value: Option<bool>) {
@@ -512,7 +416,6 @@ async fn maybe_apply_codex_sidecar_fallback(
     config: &mut DiapasonConfig,
     workspace: &Path,
     selection: &mut RuntimeModelSelection,
-    first_run_occurred: bool,
 ) -> Result<Option<String>> {
     if !selection.provider.eq_ignore_ascii_case(crate::codex_app_server::CODEX_PROVIDER) {
         return Ok(None);
@@ -523,7 +426,7 @@ async fn maybe_apply_codex_sidecar_fallback(
         Err(err) => err,
     };
 
-    let fallback = match resolve_codex_fallback_selection(config, workspace, selection, first_run_occurred).await {
+    let fallback = match resolve_codex_fallback_selection(config, workspace, selection).await {
         Ok(fallback) => fallback,
         Err(err) => return Err(anyhow!("{unavailable} {err}")),
     };
@@ -543,7 +446,6 @@ async fn resolve_codex_fallback_selection(
     config: &DiapasonConfig,
     workspace: &Path,
     selection: &RuntimeModelSelection,
-    first_run_occurred: bool,
 ) -> Result<RuntimeModelSelection> {
     let openai_candidate = RuntimeModelSelection {
         model: openai_fallback_model(&selection.model),
@@ -559,8 +461,8 @@ async fn resolve_codex_fallback_selection(
     };
 
     let (openai_result, copilot_result) = tokio::join!(
-        resolve_runtime_provider_auth(config, workspace, &openai_candidate, first_run_occurred, None),
-        resolve_runtime_provider_auth(config, workspace, &copilot_candidate, first_run_occurred, None)
+        resolve_runtime_provider_auth(config, workspace, &openai_candidate),
+        resolve_runtime_provider_auth(config, workspace, &copilot_candidate)
     );
 
     if openai_result.is_ok() {
@@ -607,8 +509,6 @@ async fn resolve_runtime_provider_auth(
     config: &DiapasonConfig,
     workspace: &Path,
     selection: &RuntimeModelSelection,
-    first_run_occurred: bool,
-    command: Option<&Commands>,
 ) -> Result<(String, Option<OpenAIChatGptAuthHandle>)> {
     if selection.provider.eq_ignore_ascii_case(crate::codex_app_server::CODEX_PROVIDER) {
         return Ok((String::new(), None));
@@ -625,9 +525,9 @@ async fn resolve_runtime_provider_auth(
                 Some(workspace),
                 config.agent.credential_storage_mode,
             )?;
-            let api_key = resolved.and_then(|credential| credential.secret).ok_or_else(|| {
-                anyhow!("{}", missing_api_key_message(config, selection, first_run_occurred, command, workspace))
-            })?;
+            let api_key = resolved
+                .and_then(|credential| credential.secret)
+                .ok_or_else(|| anyhow!("{}", missing_api_key_message(config, selection, workspace)))?;
             let mut auth_config = config.auth.openai.clone();
             auth_config.preferred_method = OpenAIPreferredMethod::ApiKey;
             let auth = resolve_openai_auth(&auth_config, config.agent.credential_storage_mode, Some(api_key))?;
@@ -648,7 +548,7 @@ async fn resolve_runtime_provider_auth(
             None => None,
         };
         let resolved = resolve_openai_auth(&config.auth.openai, config.agent.credential_storage_mode, api_key)
-            .with_context(|| missing_api_key_message(config, selection, first_run_occurred, command, workspace))?;
+            .with_context(|| missing_api_key_message(config, selection, workspace))?;
         return Ok((resolved.api_key().to_string(), resolved.handle()));
     }
 
@@ -658,7 +558,7 @@ async fn resolve_runtime_provider_auth(
             CopilotAuthStatusKind::Authenticated => Ok((String::new(), None)),
             CopilotAuthStatusKind::Unauthenticated | CopilotAuthStatusKind::AuthFlowFailed => {
                 Err(anyhow::anyhow!(status.message.unwrap_or_else(|| {
-                    missing_api_key_message(config, selection, first_run_occurred, command, workspace)
+                    missing_api_key_message(config, selection, workspace)
                 })))
             }
             CopilotAuthStatusKind::ServerUnavailable => Err(anyhow::anyhow!(
@@ -697,7 +597,7 @@ async fn resolve_runtime_provider_auth(
         config.agent.credential_storage_mode,
     )?
     .and_then(|credential| credential.secret)
-    .ok_or_else(|| anyhow!("{}", missing_api_key_message(config, selection, first_run_occurred, command, workspace)))?;
+    .ok_or_else(|| anyhow!("{}", missing_api_key_message(config, selection, workspace)))?;
     Ok((api_key, None))
 }
 
@@ -707,21 +607,9 @@ fn is_local_model_without_remote_auth(selection: &RuntimeModelSelection) -> bool
         && !selection.model.to_ascii_lowercase().contains("cloud")
 }
 
-fn missing_api_key_message(
-    config: &DiapasonConfig,
-    selection: &RuntimeModelSelection,
-    first_run_occurred: bool,
-    command: Option<&Commands>,
-    workspace: &Path,
-) -> String {
+fn missing_api_key_message(config: &DiapasonConfig, selection: &RuntimeModelSelection, workspace: &Path) -> String {
     let provider_name = provider_label(&selection.provider, Some(config));
-    let tui_hint = if command_launches_tui(command) {
-        format!(
-            "Run `/secret add {provider_name}` in the interactive session to store it in secure storage (recommended)."
-        )
-    } else {
-        format!("Run `diapason secret add {provider_name}` to store it in secure storage (recommended).")
-    };
+    let login_hint = format!("Run `diapason secret add {}` to store it in secure storage.", selection.provider);
 
     let env_var = selection.api_key_env.clone();
 
@@ -732,11 +620,7 @@ fn missing_api_key_message(
         .map(|v| v.is_some())
         .unwrap_or(false);
     let migrate_hint = if in_env {
-        if command_launches_tui(command) {
-            "Or run `/secret migrate` to move keys from workspace `.env` to secure storage."
-        } else {
-            "Or run `diapason secret migrate` to move keys from workspace `.env` to secure storage."
-        }
+        "Or run `diapason secret migrate` to move keys from workspace `.env` to secure storage."
     } else {
         ""
     };
@@ -757,15 +641,9 @@ fn missing_api_key_message(
         let custom_env_var = custom_provider.resolved_api_key_env();
         let custom_env_hint = format!("Set {custom_env_var} environment variable,");
         let custom_config_hint = "configure it in config.toml under [[custom_providers]]";
-        let base = if first_run_occurred {
-            format!(
-                "API key not found for {provider_name}. To fix:\n  1. {tui_hint}\n  2. {custom_env_hint} or\n  3. {custom_config_hint}\n\nRun `/init` anytime to reconfigure."
-            )
-        } else {
-            format!(
-                "API key not found for custom provider '{provider_name}'. {tui_hint} Or {custom_env_hint} {custom_config_hint}."
-            )
-        };
+        let base = format!(
+            "API key not found for custom provider '{provider_name}'. {login_hint} Or {custom_env_hint} {custom_config_hint}."
+        );
         let msg = if migrate_hint.is_empty() {
             base
         } else {
@@ -776,7 +654,7 @@ fn missing_api_key_message(
 
     if selection.provider.eq_ignore_ascii_case("openai") {
         let base = format!(
-            "Authentication not found for OpenAI. {tui_hint} Or {env_hint} {config_hint}, or run `diapason login openai`."
+            "Authentication not found for OpenAI. {login_hint} Or {env_hint} {config_hint}, or run `diapason login openai`."
         );
         if migrate_hint.is_empty() {
             return base;
@@ -785,42 +663,13 @@ fn missing_api_key_message(
         }
     }
 
-    if first_run_occurred {
-        let base = format!(
-            "API key not found for {provider_name}. To fix:\n  1. {tui_hint}\n  2. {env_hint} or\n  3. {config_hint}\n\nRun `/init` anytime to reconfigure."
-        );
-        if migrate_hint.is_empty() {
-            base
-        } else {
-            format!("{}\n{}", base, migrate_hint)
-        }
+    let base =
+        format!("API key not found for provider '{}'. {login_hint} Or {env_hint} {config_hint}", selection.provider);
+    if migrate_hint.is_empty() {
+        base
     } else {
-        let base =
-            format!("API key not found for provider '{}'. {tui_hint} Or {env_hint} {config_hint}", selection.provider,);
-        if migrate_hint.is_empty() {
-            base
-        } else {
-            format!("{} {}", base, migrate_hint)
-        }
+        format!("{base} {migrate_hint}")
     }
-}
-
-fn command_launches_tui(command: Option<&Commands>) -> bool {
-    matches!(
-        command,
-        None | Some(
-            Commands::Chat
-                | Commands::ChatVerbose
-                | Commands::Ask { .. }
-                | Commands::Exec { .. }
-                | Commands::Review(_)
-                | Commands::Benchmark { .. }
-                | Commands::Analyse { .. }
-                | Commands::Schema { .. }
-                | Commands::Continue
-                | Commands::BackgroundSubagent(_)
-        )
-    )
 }
 
 #[cfg(test)]
@@ -887,8 +736,6 @@ mod validation_tests {
         loads_dotenv: bool,
         resolves_auth: bool,
         initializes_runtime: bool,
-        interactive: bool,
-        maintains: bool,
     ) {
         let policy = command_startup_policy(&args);
         assert_eq!(policy.kind, kind, "unexpected policy for {args:?}");
@@ -905,17 +752,13 @@ mod validation_tests {
             kind != StartupCommandKind::Offline,
             "dot folder policy for {args:?}"
         );
-        assert_eq!(policy.runs_interactive_session(), interactive, "interactive policy for {args:?}");
-        assert_eq!(policy.run_interactive_maintenance(), maintains, "maintenance policy for {args:?}");
     }
 
     #[test]
-    fn startup_policy_matrix_covers_metadata_ask_interactive_and_tool_paths() {
+    fn startup_policy_matrix_covers_metadata_ask_and_tool_paths() {
         assert_policy(
             Cli::parse_from(["diapason", "schema", "tools"]),
             StartupCommandKind::Offline,
-            false,
-            false,
             false,
             false,
             false,
@@ -926,63 +769,25 @@ mod validation_tests {
             false,
             false,
             false,
-            false,
-            false,
         );
-        assert_policy(
-            Cli::parse_from(["diapason", "man"]),
-            StartupCommandKind::Offline,
-            false,
-            false,
-            false,
-            false,
-            false,
-        );
+        assert_policy(Cli::parse_from(["diapason", "man"]), StartupCommandKind::Offline, false, false, false);
         assert_policy(
             Cli::parse_from(["diapason", "check", "ast-grep"]),
             StartupCommandKind::Offline,
             false,
             false,
             false,
-            false,
-            false,
         );
-        assert_policy(
-            Cli::parse_from(["diapason", "ask", "hello"]),
-            StartupCommandKind::Ask,
-            true,
-            true,
-            false,
-            false,
-            false,
-        );
-        assert_policy(
-            Cli::parse_from(["diapason", "--print", "hello"]),
-            StartupCommandKind::Ask,
-            true,
-            true,
-            false,
-            false,
-            false,
-        );
-        assert_policy(Cli::parse_from(["diapason"]), StartupCommandKind::Interactive, true, true, true, true, true);
-        assert_policy(
-            Cli::parse_from(["diapason", "--continue"]),
-            StartupCommandKind::Interactive,
-            true,
-            true,
-            true,
-            true,
-            true,
-        );
+        assert_policy(Cli::parse_from(["diapason", "ask", "hello"]), StartupCommandKind::Ask, true, true, false);
+        assert_policy(Cli::parse_from(["diapason", "--print", "hello"]), StartupCommandKind::Ask, true, true, false);
+        assert_policy(Cli::parse_from(["diapason"]), StartupCommandKind::Offline, false, false, false);
+        assert_policy(Cli::parse_from(["diapason", "--continue"]), StartupCommandKind::Offline, false, false, false);
         assert_policy(
             Cli::parse_from(["diapason", "exec", "inspect the workspace"]),
             StartupCommandKind::ToolCapable,
             true,
             true,
             true,
-            false,
-            false,
         );
         assert_policy(
             Cli::parse_from(["diapason", "exec", "--print", "inspect the workspace"]),
@@ -990,8 +795,6 @@ mod validation_tests {
             true,
             true,
             true,
-            false,
-            false,
         );
         assert_policy(
             Cli::parse_from(["diapason", "review", "--print"]),
@@ -999,31 +802,13 @@ mod validation_tests {
             true,
             true,
             true,
-            false,
-            false,
         );
-        assert_policy(
-            Cli::parse_from(["diapason", "acp", "zed"]),
-            StartupCommandKind::ToolCapable,
-            true,
-            true,
-            true,
-            false,
-            false,
-        );
+        assert_policy(Cli::parse_from(["diapason", "acp", "zed"]), StartupCommandKind::ToolCapable, true, true, true);
     }
 
     #[test]
     fn startup_policy_preserves_app_server_auth_exception_and_runtime_security() {
-        assert_policy(
-            Cli::parse_from(["diapason", "app-server"]),
-            StartupCommandKind::AppServer,
-            true,
-            false,
-            true,
-            false,
-            false,
-        );
+        assert_policy(Cli::parse_from(["diapason", "app-server"]), StartupCommandKind::AppServer, true, false, true);
     }
 
     #[test]
@@ -1034,8 +819,6 @@ mod validation_tests {
             true,
             false,
             false,
-            false,
-            false,
         );
         assert_policy(
             Cli::parse_from(["diapason", "config", "reset"]),
@@ -1043,28 +826,18 @@ mod validation_tests {
             true,
             false,
             false,
-            false,
-            false,
         );
     }
 
     #[test]
     fn startup_policy_leaves_unclassified_commands_conservative() {
-        assert_policy(
-            Cli::parse_from(["diapason", "config"]),
-            StartupCommandKind::Conservative,
-            true,
-            true,
-            true,
-            false,
-            false,
-        );
+        assert_policy(Cli::parse_from(["diapason", "config"]), StartupCommandKind::Conservative, true, true, true);
     }
 
     #[test]
-    fn startup_policy_allows_interactive_and_acp_auth_to_be_resolved_later() {
-        let interactive = command_startup_policy(&Cli::parse_from(["diapason"]));
-        assert!(interactive.allow_missing_provider_auth());
+    fn startup_policy_allows_ide_and_acp_auth_to_be_resolved_later() {
+        let ide = command_startup_policy(&Cli::parse_from(["diapason", "--ide"]));
+        assert!(ide.allow_missing_provider_auth());
 
         let acp = command_startup_policy(&Cli::parse_from(["diapason", "acp", "zed"]));
         assert!(acp.allow_missing_provider_auth());
@@ -1095,7 +868,7 @@ mod validation_tests {
             model_source: diapason_core::config::types::ModelSelectionSource::WorkspaceConfig,
         };
 
-        let message = missing_api_key_message(&cfg, &selection, true, None, Path::new("/tmp"));
+        let message = missing_api_key_message(&cfg, &selection, Path::new("/tmp"));
 
         assert!(message.contains("MyCorporateName"));
         assert!(message.contains("MYCORP_API_KEY"));
@@ -1112,7 +885,7 @@ mod validation_tests {
             model_source: diapason_core::config::types::ModelSelectionSource::WorkspaceConfig,
         };
 
-        let message = missing_api_key_message(&cfg, &selection, true, None, Path::new("/tmp"));
+        let message = missing_api_key_message(&cfg, &selection, Path::new("/tmp"));
 
         assert!(message.contains("codex app-server"));
         assert!(message.contains("diapason auth codex"));
@@ -1134,7 +907,7 @@ mod validation_tests {
             model_source: diapason_core::config::types::ModelSelectionSource::WorkspaceConfig,
         };
 
-        let message = missing_api_key_message(&cfg, &selection, true, None, &tmp);
+        let message = missing_api_key_message(&cfg, &selection, &tmp);
         eprintln!("MESSAGE: {}", message);
 
         assert!(message.contains("secret migrate"));
@@ -1147,65 +920,6 @@ mod validation_tests {
 
         let msg = check_openai_hosted_shell_compat(&cfg, "gpt-oss-20b", "openai");
         assert!(msg.is_some());
-    }
-
-    #[test]
-    fn resolve_session_resume_treats_resume_with_session_suffix_as_fork() {
-        let args = Cli::parse_from(["diapason", "--resume", "session-123", "--session-id", "fork-copy"]);
-
-        let (custom_session_id, session_resume) = resolve_session_resume(&args).expect("session resume should resolve");
-
-        assert_eq!(custom_session_id.as_deref(), Some("fork-copy"));
-        assert!(matches!(
-            session_resume,
-            Some(SessionResumeMode::Fork(ref id)) if id == "session-123"
-        ));
-    }
-
-    #[test]
-    fn resolve_session_resume_treats_continue_with_session_suffix_as_latest_fork() {
-        let args = Cli::parse_from(["diapason", "--continue", "--session-id", "fork-copy"]);
-
-        let (custom_session_id, session_resume) = resolve_session_resume(&args).expect("continue should resolve");
-
-        assert_eq!(custom_session_id.as_deref(), Some("fork-copy"));
-        assert!(matches!(
-            session_resume,
-            Some(SessionResumeMode::Fork(ref id)) if id == "__latest__"
-        ));
-    }
-
-    #[test]
-    fn validate_resume_all_usage_accepts_resume_and_continue_modes() {
-        for args in [
-            Cli::parse_from(["diapason", "--resume", "session-123", "--all"]),
-            Cli::parse_from(["diapason", "--continue", "--all"]),
-        ] {
-            let (_, session_resume) = resolve_session_resume(&args).expect("session resume should resolve");
-            validate_resume_all_usage(&args, session_resume.as_ref()).unwrap();
-        }
-    }
-
-    #[test]
-    fn validate_resume_all_usage_rejects_unscoped_all_flag() {
-        let args = Cli::parse_from(["diapason", "--all"]);
-        let (_, session_resume) = resolve_session_resume(&args).expect("session resume");
-        let err = validate_resume_all_usage(&args, session_resume.as_ref()).expect_err("all flag should be rejected");
-
-        assert!(
-            err.to_string()
-                .contains("--all can only be used with resume, continue, fork-session, or exec resume")
-        );
-    }
-
-    #[test]
-    fn validate_resume_all_usage_accepts_summarized_interactive_fork_via_session_suffix() {
-        let args = Cli::parse_from(["diapason", "--resume", "--session-id", "fork-copy", "--summarize"]);
-
-        let (_, session_resume) = resolve_session_resume(&args).expect("session resume");
-
-        assert!(matches!(session_resume, Some(SessionResumeMode::Interactive)));
-        validate_resume_all_usage(&args, session_resume.as_ref()).unwrap();
     }
 
     #[tokio::test]
@@ -1393,7 +1107,7 @@ mod validation_tests {
                     .build()
                     .context("build isolated fallback runtime")?
                     .block_on(async {
-                        let args = Cli::try_parse_from(["diapason", "--workspace", workspace_str])
+                        let args = Cli::try_parse_from(["diapason", "--workspace", workspace_str, "ask", "hello"])
                             .context("parse isolated fallback startup arguments")?;
                         let ctx = StartupContext::from_cli_args(&args)
                             .await
@@ -1510,7 +1224,13 @@ mod validation_tests {
 
         env_guard.remove_var("OPENAI_API_KEY");
         env_guard.set_var("GITHUB_TOKEN", "test-github-token");
-        let args = Cli::parse_from(["diapason", "--workspace", workspace.to_str().expect("workspace path")]);
+        let args = Cli::parse_from([
+            "diapason",
+            "--workspace",
+            workspace.to_str().expect("workspace path"),
+            "ask",
+            "hello",
+        ]);
 
         let ctx = StartupContext::from_cli_args(&args)
             .await
@@ -1543,7 +1263,13 @@ mod validation_tests {
 
         env_guard.remove_var("OPENAI_API_KEY");
         env_guard.remove_var("GITHUB_TOKEN");
-        let args = Cli::parse_from(["diapason", "--workspace", workspace.to_str().expect("workspace path")]);
+        let args = Cli::parse_from([
+            "diapason",
+            "--workspace",
+            workspace.to_str().expect("workspace path"),
+            "ask",
+            "hello",
+        ]);
 
         let err = StartupContext::from_cli_args(&args)
             .await
