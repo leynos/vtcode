@@ -80,7 +80,10 @@ impl ToolExecutionStatus {
     /// A running or unconfirmed process has no terminal verdict yet.
     pub(crate) fn completion_verdict(&self) -> Option<bool> {
         match self {
-            Self::Success { output, command_success, .. } => {
+            // The mapper already distinguished ordinary data from process
+            // results. Only a negative command result may still be pending.
+            Self::Success { command_success: true, .. } => Some(true),
+            Self::Success { output, .. } => {
                 if output.get("is_exited") == Some(&Value::Bool(false)) {
                     None
                 } else if let Some(code) = output.get("exit_code").and_then(Value::as_i64) {
@@ -91,7 +94,7 @@ impl ToolExecutionStatus {
                 {
                     None
                 } else {
-                    Some(*command_success)
+                    Some(false)
                 }
             }
             Self::Failure { .. } | Self::Timeout { .. } => Some(false),

@@ -129,11 +129,16 @@ the combined Cargo gates remain with the integration owner.
 The assessment's appended-argument case now also reaches the retry classifier
 through the application decoder; invalid command aliases fail closed as
 mutating. A registry regression checks that adding `sed -i` changes a read-only
-source into a retry-unsafe invocation. Successful tool payloads may carry an
-ordinary `error` string without a `success` flag; normalization now defaults
-those payloads to success, while an explicit failure flag or typed legacy
-envelope remains an in-band failure. Registry and runloop regressions cover
-those paths.
+source into a retry-unsafe invocation. Successful tool payloads may carry
+string or structured diagnostics under `error`. Registry normalization
+preserves both forms and checks the explicit failure flag before truncation.
+Patch precondition failures set that flag at the producer.
+
+The permission hook rechecks protected writes and shell approvals against the
+replacement. A successful poll completes both invocation events while leaving
+the process verdict pending. Use the operation to distinguish process results
+from arbitrary payload fields on fresh and cached responses. The wider skill
+and web adapter follow-up is tracked in #376.
 
 The suggested MCP call-site test needs a provider test seam or local protocol
 fixture because `McpClient` owns concrete `McpProvider` instances. A new seam

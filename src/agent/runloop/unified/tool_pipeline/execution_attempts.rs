@@ -468,7 +468,7 @@ async fn run_single_tool_attempt(
                     Ok(output) => {
                         progress_reporter.set_message(format!("{name} completed")).await;
                         progress_reporter.set_progress(100).await;
-                        process_typed_tool_success(output)
+                        process_typed_tool_success(name, args, output)
                     }
                     Err(error) => {
                         progress_reporter.set_message(format!("{name} failed")).await;

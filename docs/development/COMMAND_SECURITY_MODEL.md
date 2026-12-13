@@ -647,6 +647,17 @@ A successful command response can still report a nonzero process exit. A
 failure after dispatch of a mutating tool has unknown effects and is not
 automatically retried, even if its transport category is retryable.
 
+When a permission hook changes the arguments, the replacement must
+independently satisfy the permission rules. Protected writes still require a
+prompt. An outstanding shell approval must also be resolved before dispatch.
+
+A successful poll completes its own invocation and output events. The command
+can still be running, so the event omits the exit code and the process verdict
+remains pending. Fields named `command`, `session_id` or `exit_code` in an
+ordinary data result do not establish process state. A structured diagnostic
+under `error` can also be successful data. Producers reporting an in-band
+failure must explicitly set `success` to `false`.
+
 ## See Also
 
 - [docs/development/EXECUTION_POLICY.md](./EXECUTION_POLICY.md) - Overall

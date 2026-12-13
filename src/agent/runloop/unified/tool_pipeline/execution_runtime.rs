@@ -489,12 +489,7 @@ async fn lookup_cached_status(
                     name,
                     workspace_path
                 );
-                return Some(ToolExecutionStatus::Success {
-                    output: cached_json,
-                    stdout: None,
-                    modified_files: vec![],
-                    command_success: true,
-                });
+                return Some(super::execution_helpers::process_typed_tool_success(name, args_val, cached_json));
             }
             Err(error) => {
                 warn!(

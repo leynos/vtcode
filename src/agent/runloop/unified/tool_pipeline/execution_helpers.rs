@@ -40,15 +40,26 @@ fn is_command_tool(tool_name: &str, args: &Value) -> bool {
 
 #[cfg(test)]
 pub(crate) fn process_llm_tool_output(output: Value) -> ToolExecutionStatus {
-    process_tool_output(output, true)
+    process_tool_output(output, true, true)
 }
 
 /// Registry outcomes already carry transport failures as typed errors.
-pub(super) fn process_typed_tool_success(output: Value) -> ToolExecutionStatus {
-    process_tool_output(output, false)
+pub(super) fn process_typed_tool_success(name: &str, args: &Value, output: Value) -> ToolExecutionStatus {
+    process_tool_output(output, false, reports_process_status(name, args))
 }
 
-fn process_tool_output(output: Value, decode_legacy_error: bool) -> ToolExecutionStatus {
+/// Session management operations can carry IDs without reporting process state.
+pub(super) fn reports_process_status(name: &str, args: &Value) -> bool {
+    match name {
+        tools::LIST_PTY_SESSIONS | tools::CLOSE_PTY_SESSION => false,
+        tools::UNIFIED_EXEC | tools::EXEC_PTY_CMD | "exec" | "container.exec" => {
+            tool_intent::command_session_action_in(args, &["run", "code", "write", "poll", "wait", "read"])
+        }
+        _ => tool_intent::canonical_command_session_tool_name(name).is_some(),
+    }
+}
+
+fn process_tool_output(output: Value, decode_legacy_error: bool, process: bool) -> ToolExecutionStatus {
     // Treat loop_detected as Success (not Failure) so it does not increment the
     // consecutive_blocked_tool_calls fuse.  The model receives the loop metadata
     // (loop_detected, reused_recent_result, etc.) and can adjust its approach,
@@ -96,7 +107,9 @@ fn process_tool_output(output: Value, decode_legacy_error: bool) -> ToolExecutio
         };
     }
 
-    let command_success = if output.get("is_exited").and_then(Value::as_bool) == Some(false) {
+    let command_success = if !process {
+        true
+    } else if output.get("is_exited").and_then(Value::as_bool) == Some(false) {
         false
     } else {
         match output.get("exit_code").and_then(Value::as_i64) {
@@ -107,7 +120,7 @@ fn process_tool_output(output: Value, decode_legacy_error: bool) -> ToolExecutio
     let stdout = output
         .get("stdout")
         .or_else(|| {
-            if is_command_like_output(&output) {
+            if process && is_command_like_output(&output) {
                 output.get("output")
             } else {
                 None
@@ -212,7 +225,7 @@ mod tests {
 
     #[test]
     fn typed_transport_success_keeps_diagnostic_error_field() {
-        let status = process_typed_tool_success(json!({"error": "diagnostic", "value": 1}));
+        let status = process_typed_tool_success("example", &Value::Null, json!({"error": "diagnostic", "value": 1}));
         assert!(matches!(status, ToolExecutionStatus::Success { command_success: true, .. }));
     }
 
@@ -224,10 +237,10 @@ mod tests {
             json!({"command": "long task", "output": "started"}),
             json!({"is_exited": true, "output": "exit status unavailable"}),
         ] {
-            let status = process_typed_tool_success(output);
+            let status = process_typed_tool_success(tools::EXEC_COMMAND, &json!({"cmd":"task"}), output);
             assert!(matches!(status, ToolExecutionStatus::Success { command_success: false, .. }));
         }
-        let status = process_typed_tool_success(json!({"success": true, "applied": 1}));
+        let status = process_typed_tool_success("example", &Value::Null, json!({"success": true, "applied": 1}));
         assert!(matches!(status, ToolExecutionStatus::Success { command_success: true, .. }));
     }
 }
