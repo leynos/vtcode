@@ -1927,6 +1927,7 @@ dependencies = [
  "itertools 0.15.0",
  "memchr",
  "mimalloc",
+ "monotony",
  "nix 0.31.3",
  "once_cell",
  "predicates",
