@@ -169,7 +169,7 @@ struct AcpDurableToolRound<'a> {
     tool_calls: &'a [LLMToolCall],
     tool_loop_count: usize,
     timer: &'a dyn ToolRoundTimer,
-    execution_span: tracing::Span,
+    execution_span: Span,
     started: Option<std::time::Instant>,
 }
 
