@@ -210,6 +210,10 @@ inconclusive allocator results.
   failed sends against loopback endpoints. Decode OTLP and verify that a
   provisional response cannot inflate totals. Leave currency unspecified until
   the response contract provides billing evidence.
+- [x] (2026-12-13 07:31Z) M2 cost evidence. Test selection of reported or
+  revision-backed estimated subtotals, unpriced operations and bounded trace
+  export. All 99 telemetry tests passed. Keep adapters unpriced until they
+  supply verified billing evidence.
 - [x] (2026-12-13 08:04Z) M4 prompt admission. Reserve slots and compact JSON
       bytes before
   spawning work. Exercise a saturated connection over the official duplex

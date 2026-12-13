@@ -223,6 +223,7 @@ pub(crate) struct TokenMetrics {
     inputs: Histogram<u64>,
     outputs: Histogram<u64>,
     unknown: Counter<u64>,
+    cost: Counter<f64>,
 }
 
 impl TokenMetrics {
@@ -250,12 +251,42 @@ impl TokenMetrics {
             reasoning: counter("reasoning.output_tokens", "Reasoning subset of output"),
             inputs: histogram("input"),
             outputs: histogram("output"),
+            cost: meter
+                .f64_counter("diapason.usage.cost")
+                .with_description("Known inference cost by selected basis")
+                .with_unit("USD")
+                .build(),
             unknown: meter
                 .u64_counter("diapason.usage.unknown")
                 .with_unit("{operation}")
-                .with_description("Inferences with missing or invalid usage")
+                .with_description("Inferences with missing usage or pricing by reason")
                 .build(),
         }
+    }
+
+    pub(crate) fn record_cost(&self, identity: Identity, selected: Option<crate::cost::Selected>) {
+        let [operation, provider, model] = identity.attributes();
+        let reason = match selected {
+            Some(crate::cost::Selected { charge, basis }) if charge.currency == crate::Currency::USD => {
+                self.cost.add(
+                    charge.nanos as f64 / 1_000_000_000.0,
+                    &[
+                        operation.clone(),
+                        provider.clone(),
+                        model.clone(),
+                        KeyValue::new("basis", basis),
+                    ],
+                );
+                if charge.complete {
+                    return;
+                }
+                "partial_cost"
+            }
+            Some(_) => "non_usd",
+            None => "unpriced",
+        };
+        self.unknown
+            .add(1, &[operation, provider, model, KeyValue::new("reason", reason)]);
     }
 
     pub(crate) fn record(&self, identity: Identity, summary: &Summary) {
