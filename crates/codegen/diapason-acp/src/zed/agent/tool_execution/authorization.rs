@@ -17,7 +17,7 @@ use crate::tooling::{AcpToolRegistry, ToolDescriptor};
 use crate::zed::agent::log_suppressed_error;
 use crate::zed::constants::SESSION_WORKSPACE_RUNTIME_UNAVAILABLE_FAILURE;
 use crate::zed::types::{SessionHandle, ToolCallResult};
-use diapason_core::hooks::PreToolHookDecision;
+use diapason_core::hooks::{PermissionDecisionBehaviour, PreToolHookDecision};
 use diapason_core::llm::provider::ToolCall as ProviderToolCall;
 use diapason_core::tools::registry::{ApprovalGrant, ApprovalInteraction, ApprovalRequest};
 use serde_json::Value;
@@ -272,7 +272,13 @@ impl ZedAgent {
         safety_review_reason: Option<&str>,
         input: PermissionResolutionInput<'_>,
     ) -> Result<Option<ToolExecutionReport>, SdkError> {
-        if let Some(decision) = input.hook_decision {
+        // The hook saw a generic permission request, so only the named
+        // review can approve this invocation. Preserve hook vetoes.
+        if let Some(decision) = input.hook_decision.filter(|decision| {
+            safety_review_reason.is_none()
+                || decision.behaviour == PermissionDecisionBehaviour::Deny
+                || decision.interrupt
+        }) {
             return Ok(input.authorization.apply_permission_hook_decision(
                 resolved.tool_name,
                 resolved.raw_arguments,

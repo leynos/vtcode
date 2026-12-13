@@ -10,7 +10,10 @@ async fn run_approved_patch_flow(
     patch: &str,
     calls: Arc<AtomicUsize>,
     requests: Arc<Mutex<Vec<LLMRequest>>>,
+    hook_behaviour: Option<&str>,
 ) -> Vec<acp::SessionNotification> {
+    use diapason_core::config::{HookCommandConfig, HookGroupConfig};
+
     let patch_arguments = serde_json::json!({ "patch": patch }).to_string();
     let factory_calls = Arc::clone(&calls);
     let factory_requests = Arc::clone(&requests);
@@ -27,7 +30,24 @@ async fn run_approved_patch_flow(
             })
         }),
     );
-    let agent = Arc::new(build_wire_test_agent(workspace_path).await);
+    let hook_config = hook_behaviour.map(|behaviour| {
+        let mut config = DiapasonConfig::default();
+        let output = serde_json::json!({
+            "hookSpecificOutput": {
+                "hookEventName": "PermissionRequest",
+                "decision": {"behavior": behaviour}
+            }
+        });
+        config.hooks.lifecycle.permission_request = vec![HookGroupConfig {
+            matcher: Some("apply_patch".to_string()),
+            hooks: vec![HookCommandConfig {
+                command: format!("cat >/dev/null; printf 'ran' > permission-hook-fixture; printf '%s' '{output}'"),
+                ..Default::default()
+            }],
+        }];
+        config
+    });
+    let agent = Arc::new(build_wire_test_agent_with_options(workspace_path, hook_config.as_ref(), None).await);
     let review_count = Arc::new(AtomicUsize::new(0));
     let (agent_channel, client_channel) = Channel::duplex();
     let (updates_tx, mut updates_rx) = mpsc::unbounded_channel();
@@ -49,6 +69,18 @@ async fn run_approved_patch_flow(
         .on_receive_request(
             async move |request: acp::RequestPermissionRequest, responder, _cx| {
                 let _ = recorded_reviews.fetch_add(1, Ordering::SeqCst);
+                assert!(
+                    request.tool_call.fields.content.as_ref().is_some_and(|content| {
+                        content.iter().any(|entry| matches!(
+                        entry,
+                        acp::ToolCallContent::Content(block)
+                            if matches!(&block.content, acp::ContentBlock::Text(text)
+                                if text.text.contains("apply_patch")
+                                    && (text.text.contains("Risk level:") || text.text.contains("is destructive")))
+                    ))
+                    }),
+                    "client must receive the named safety reason"
+                );
                 responder.respond(allow_once_review(request))
             },
             on_receive_request!(),
@@ -84,7 +116,11 @@ async fn run_approved_patch_flow(
         .expect("apply_patch protocol flow should succeed");
     agent_task.abort();
     drop(agent_task.await);
-    assert_eq!(review_count.load(Ordering::SeqCst), 1, "the patch needs one explicit named review");
+    let expected_reviews = usize::from(hook_behaviour != Some("deny"));
+    assert_eq!(review_count.load(Ordering::SeqCst), expected_reviews);
+    if hook_behaviour.is_some() {
+        assert_eq!(std::fs::read_to_string(workspace_path.join("permission-hook-fixture")).expect("hook ran"), "ran");
+    }
     std::iter::from_fn(|| updates_rx.try_recv().ok()).collect()
 }
 
@@ -138,8 +174,12 @@ fn assert_completed_diff(updates: &[acp::SessionNotification], expected_path: &s
 }
 
 /// Executes an approved patch and emits its preview and native diff over ACP.
+#[rstest::rstest]
+#[case::without_hook(None)]
+#[case::generic_allow(Some("allow"))]
+#[case::hook_veto(Some("deny"))]
 #[tokio::test]
-async fn approved_apply_patch_executes_and_emits_preview_and_diff_over_acp() {
+async fn approved_apply_patch_executes_and_emits_preview_and_diff_over_acp(#[case] hook_behaviour: Option<&str>) {
     let _history_test_guard = lock_history_test_guard().await;
     let session_dir = TempDir::new().expect("temporary ACP session archive directory");
     let _session_dir_guard = EnvGuard::set(SESSION_DIR_ENV, session_dir.path());
@@ -149,7 +189,23 @@ async fn approved_apply_patch_executes_and_emits_preview_and_diff_over_acp() {
     let patch = "*** Begin Patch\n*** Add File: patched.txt\n+created over ACP\n*** End Patch\n";
     let workspace = TempDir::new().expect("wire test workspace");
 
-    let updates = run_approved_patch_flow(workspace.path(), patch, Arc::clone(&calls), Arc::clone(&requests)).await;
+    let updates =
+        run_approved_patch_flow(workspace.path(), patch, Arc::clone(&calls), Arc::clone(&requests), hook_behaviour)
+            .await;
+    if hook_behaviour == Some("deny") {
+        assert!(!workspace.path().join("patched.txt").exists());
+        assert!(!updates.iter().any(|notification| matches!(
+            &notification.update,
+            acp::SessionUpdate::ToolCallUpdate(update)
+                if update.fields.status == Some(acp::ToolCallStatus::InProgress)
+        )));
+        assert!(updates.iter().any(|notification| matches!(
+            &notification.update,
+            acp::SessionUpdate::ToolCallUpdate(update)
+                if update.fields.status == Some(acp::ToolCallStatus::Failed)
+        )));
+        return;
+    }
 
     assert_eq!(
         std::fs::read_to_string(workspace.path().join("patched.txt")).expect("read patched file"),

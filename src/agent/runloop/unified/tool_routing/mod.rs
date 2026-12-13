@@ -1445,7 +1445,11 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
         {
             Ok(outcome) => {
                 render_hook_messages(renderer, &outcome.messages)?;
-                if let Some(decision) = outcome.decision {
+                // The hook did not receive the named concern. Let it veto the
+                // invocation, but leave approval and any rewrite to the review path.
+                if let Some(decision) = outcome.decision.filter(|decision| {
+                    !safety_requires_prompt || decision.behaviour == PermissionDecisionBehaviour::Deny
+                }) {
                     if matches!(decision.behaviour, PermissionDecisionBehaviour::Allow)
                         && let Some(replacement) = decision.updated_input.as_ref()
                         && Some(replacement) != tool_args

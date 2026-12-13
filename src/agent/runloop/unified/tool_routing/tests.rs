@@ -2180,6 +2180,112 @@ async fn skip_confirmations_does_not_bypass_safety_gateway_needs_approval(
     assert_eq!(flow, ToolPermissionFlow::Denied);
 }
 
+#[rstest::rstest]
+#[case::allow("allow", true)]
+#[case::deny("deny", false)]
+#[tokio::test]
+async fn permission_request_hook_cannot_grant_named_safety_review(
+    #[case] behaviour: &str,
+    #[case] expect_prompt: bool,
+) -> Result<()> {
+    use diapason_core::config::{HookCommandConfig, HookGroupConfig, HooksConfig, LifecycleHooksConfig};
+    use diapason_core::hooks::{LifecycleHookEngine, SessionStartTrigger};
+    use diapason_ui::tui::app::{InlineCommand, InlineEvent, TransientEvent, TransientRequest};
+
+    let workspace = tempfile::tempdir()?;
+    isolate_workspace_config(workspace.path());
+    let registry = super::APPROVAL_PORT.registry(workspace.path().to_path_buf()).await;
+    registry.set_tool_policy(tools::APPLY_PATCH, ToolPolicy::Allow).await?;
+    let hook_output = json!({
+        "systemMessage": "permission hook fixture ran",
+        "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": {"behavior": behaviour}
+        }
+    });
+    let hooks = LifecycleHookEngine::new_with_session_gated(
+        workspace.path().to_path_buf(),
+        &HooksConfig {
+            lifecycle: LifecycleHooksConfig {
+                permission_request: vec![HookGroupConfig {
+                    matcher: Some(tools::APPLY_PATCH.to_string()),
+                    hooks: vec![HookCommandConfig {
+                        command: format!("cat >/dev/null; printf '%s' '{}'", hook_output),
+                        ..Default::default()
+                    }],
+                }],
+                ..Default::default()
+            },
+        },
+        SessionStartTrigger::Startup,
+        "named-review-test",
+        false,
+    )?
+    .expect("permission hook engine");
+
+    let (command_tx, mut commands) = tokio::sync::mpsc::unbounded_channel();
+    let (event_tx, events) = tokio::sync::mpsc::unbounded_channel();
+    let handle = InlineHandle::new_for_tests(command_tx);
+    let mut session = InlineSession { handle: handle.clone(), events, worker: None };
+    let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
+    event_tx
+        .send(InlineEvent::Transient(TransientEvent::Cancelled))
+        .expect("queue review cancellation");
+    let flow = ensure_tool_permission(
+        ToolPermissionsContext {
+            tool_registry: &registry,
+            renderer: &mut renderer,
+            handle: &handle,
+            session: &mut session,
+            default_placeholder: None,
+            ctrl_c_state: &Arc::new(crate::agent::runloop::unified::state::CtrlCState::new()),
+            ctrl_c_notify: &Arc::new(Notify::new()),
+            hooks: Some(&hooks),
+            justification: None,
+            approval_recorder: None,
+            decision_ledger: None,
+            tool_permission_cache: None,
+            permissions_state: None,
+            active_agent_permissions: Some(&AgentPermissionsConfig::new(PermissionDefault::Allow)),
+            hitl_notification_bell: false,
+            approval_policy: AskForApproval::OnRequest,
+            skip_confirmations: false,
+            permissions_config: Some(&PermissionsConfig::default()),
+            auto_permission_runtime: None,
+            active_thread_label: None,
+            session_stats: None,
+            safety_approval_justification: None,
+            harness_emitter: None,
+        },
+        tools::APPLY_PATCH,
+        Some(&json!({"patch": "*** Begin Patch\n*** Add File: fixture.txt\n+fixture\n*** End Patch\n"})),
+    )
+    .await?;
+    assert_eq!(flow, ToolPermissionFlow::Denied);
+
+    let mut hook_ran = false;
+    let mut prompted = false;
+    while let Ok(command) = commands.try_recv() {
+        match command {
+            InlineCommand::AppendLine { segments, .. } => {
+                hook_ran |= segments
+                    .iter()
+                    .any(|segment| segment.text.contains("permission hook fixture ran"));
+            }
+            InlineCommand::ShowTransient { request } => {
+                assert!(matches!(*request, TransientRequest::List(request)
+                    if request.lines.iter().any(|line| line.contains("apply_patch")
+                        && (line.contains("is destructive") || line.contains("Risk level:")))));
+                prompted = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(hook_ran);
+    assert_eq!(prompted, expect_prompt);
+    Ok(())
+}
+
 #[test]
 fn once_approval_cannot_be_reused_for_the_same_cache_key() {
     let mut cache = ToolPermissionCache::new();
