@@ -154,6 +154,7 @@ fn custom_delta_without_done_still_checks_the_terminal_input(#[case] delta: &str
 #[test]
 fn recorded_no_call_response_cannot_hide_streamed_custom_input() -> anyhow::Result<()> {
     let mut response = captured_response("custom-named", 200, "sse")?;
+    let usage = reported_usage(&response)?.context("recorded usage")?;
     let body = std::str::from_utf8(&response.body)?;
     let (prefix, terminal) = body
         .split_once("event: response.completed\n")
@@ -166,6 +167,7 @@ fn recorded_no_call_response_cannot_hide_streamed_custom_input() -> anyhow::Resu
     )
     .into_bytes();
     assert!(matches!(classify(ProbeCase::CustomNamed, &response), ProbeOutcome::DecodeFailure { .. }));
+    assert_eq!(reported_usage(&response)?, Some(usage));
     Ok(())
 }
 
@@ -201,6 +203,7 @@ fn malformed_completed_output_is_not_a_no_call() {
         Some(json!([{}])),
         Some(json!([{"type":3}])),
         Some(json!([{"type":""}])),
+        Some(json!([{"type":"not_a_real_type"}])),
         Some(json!([{"type":"message","content":[null]}])),
         Some(json!([{"type":"message","content":[{"type":"output_text","text":42}]}])),
     ] {

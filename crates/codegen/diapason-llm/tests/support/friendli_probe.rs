@@ -328,14 +328,32 @@ pub(crate) fn reported_usage(response: &CapturedResponse) -> Result<Option<Value
     {
         return Ok(None);
     }
-    let terminal = decode_terminal(std::str::from_utf8(&response.body)?)?;
+    let terminal = decode_envelope(std::str::from_utf8(&response.body)?)?.terminal;
     let response = terminal.get("response").unwrap_or(&terminal);
     Ok(response.get("usage").cloned().filter(|usage| !usage.is_null()))
 }
 
 fn decode_terminal(body: &str) -> Result<Value> {
+    let ProbeEnvelope { terminal, events } = decode_envelope(body)?;
+    let outputs = terminal
+        .get("response")
+        .unwrap_or(&terminal)
+        .get("output")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    validate_probe_custom_call(&events, outputs)?;
+    Ok(terminal)
+}
+
+/// Framing determines whether usage is available independently of call validity.
+struct ProbeEnvelope {
+    terminal: Value,
+    events: Vec<Value>,
+}
+
+fn decode_envelope(body: &str) -> Result<ProbeEnvelope> {
     if let Ok(value) = serde_json::from_str::<Value>(body) {
-        return Ok(value);
+        return Ok(ProbeEnvelope { terminal: value, events: Vec::new() });
     }
     let normalized = body.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
     let mut data = Vec::new();
@@ -365,12 +383,7 @@ fn decode_terminal(body: &str) -> Result<Value> {
         }
     }
     let terminal = terminal.context("stream ended without response.completed")?;
-    let outputs = terminal
-        .pointer("/response/output")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    validate_probe_custom_call(&events, outputs)?;
-    Ok(terminal)
+    Ok(ProbeEnvelope { terminal, events })
 }
 
 fn classify_terminal(case: ProbeCase, terminal: Value) -> ProbeOutcome {
@@ -465,6 +478,10 @@ fn validate_output_items(outputs: &[Value]) -> Result<()> {
             .as_str()
             .filter(|kind| !kind.trim().is_empty())
             .context("terminal output item must be an object with a type")?;
+        ensure!(
+            matches!(kind, "message" | "reasoning" | "function_call" | "custom_tool_call"),
+            "unrecognized terminal output item type"
+        );
         if kind == "message" {
             let parts = item["content"]
                 .as_array()
