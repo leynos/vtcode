@@ -199,6 +199,9 @@ inconclusive allocator results.
   HTTP attempt for direct generation and streaming fallback. Decode metrics
   from a failed request with partial input and disjoint cache evidence. All 56
   focused tests passed. Per-attempt price provenance remains open.
+- [x] (2026-12-13 02:56Z) M2 endpoint diagnostics. Report the effective
+  source for environment destinations while preserving file and CLI precedence.
+  Seven offline CLI tests passed, including redaction and both export vetoes.
 - [x] (2026-12-13 03:05Z) M3 inline previews. Retire the chat-only PTY
   preview renderer and its export. The headless source check and 77 selected
   session, screen, Unicode and command tests passed.
