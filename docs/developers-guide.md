@@ -233,6 +233,23 @@ surface behind the Zed integration:
 - `_lody/session/usage_update` publication; and
 - the `supports_stream_usage` custom-provider opt-in.
 
+The [runtime guide](./development/acp-runtime.md#retry-notices) documents the
+internal boundaries used by these features. Provider retries report through
+`AttemptFailureSink`, with ACP notices adapted by `RateLimitNoticeSink`.
+[Compaction activity](./development/acp-runtime.md#compaction-activity-and-failure-reporting)
+uses an injected `CompactionActivitySource` for identifiers and timestamps, and
+`CompactionRecorder` for metrics.
+[`PublicationClock`](./development/acp-runtime.md#usage-publication) supplies
+monotonic instants for send timing; `PublicationRecorder` records send attempts
+and failures. The prompt handler injects the per-prompt `UsageScopeSource` used
+to identify cumulative usage snapshots. These seams let tests supply fixed
+identifiers and times or isolated recorders.
+
+`InputTokenSemantics` and the cache-rate helpers are documented in the
+[`diapason-commons` module guidance](./development/module-guidance/diapason-commons.md).
+`Usage::cache_hit_rate` uses inclusive counts; use `Usage::cache_hit_rate_for`
+when the provider reports cache tokens separately.
+
 The user-facing capability and extension contract is in the
 [Zed ACP guide](./guides/zed-acp.md#acp-capability-negotiation-and-lody-extensions).
 

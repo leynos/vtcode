@@ -20,6 +20,16 @@ const WIRE_MODEL: &str = "wire-model";
 
 const OTHER_MODEL: &str = "wire-other";
 
+const FIXED_USAGE_SCOPE: &str = "829cfeeb-bc4f-4e91-b524-d69ffdf86794";
+
+struct FixedUsageScopeSource;
+
+impl crate::zed::agent::lody_usage::UsageScopeSource for FixedUsageScopeSource {
+    fn scope_id(&self) -> String {
+        FIXED_USAGE_SCOPE.to_string()
+    }
+}
+
 /// Provider with provider-default pricing and context that a model profile can
 /// override for `WIRE_MODEL`.
 fn wire_provider() -> CustomProviderConfig {
@@ -125,6 +135,20 @@ struct UsageConnection {
     _history_test_guard: tokio::sync::MutexGuard<'static, ()>,
 }
 
+/// Configure deterministic publication inputs and the negotiated wire version.
+fn configure_usage_agent(agent: &mut ZedAgent, clock_step: Option<Duration>, usage_version: Option<u8>) {
+    agent.set_usage_scope_source(Arc::new(FixedUsageScopeSource));
+    if let Some(step) = clock_step {
+        agent.set_publication_clock(Arc::new(SteppedPublicationClock::new(step)));
+    }
+    if let Some(version) = usage_version {
+        *agent.client_capabilities.lock().expect("client capabilities") = Some(
+            serde_json::from_value(serde_json::json!({"_meta": {"lody": {"usage": {"version": version}}}}))
+                .expect("negotiated client capabilities"),
+        );
+    }
+}
+
 /// Attach a client to a fresh wire-provider agent and wait for the handshake.
 ///
 /// The harness future is boxed because it trips `clippy::large_futures`.
@@ -153,15 +177,8 @@ fn connect_usage_connection(
         let mut agent = crate::zed::session::create_acp_agent(startup)
             .await
             .expect("create ACP wire usage agent");
-        if let Some(step) = clock_step {
-            agent.set_publication_clock(Arc::new(SteppedPublicationClock::new(step)));
-        }
-        if let Some(version) = usage_version {
-            *agent.client_capabilities.lock().expect("client capabilities") = Some(
-                serde_json::from_value(serde_json::json!({"_meta": {"lody": {"usage": {"version": version}}}}))
-                    .expect("negotiated client capabilities"),
-            );
-        }
+        configure_usage_agent(&mut agent, clock_step, usage_version);
+        let accumulated = crate::zed::agent::lody_usage::LodyPromptUsage::new(agent.usage_scope_source.scope_id());
         let agent = Arc::new(agent);
 
         let (agent_channel, client_channel) = Channel::duplex();
@@ -202,7 +219,7 @@ fn connect_usage_connection(
 
         UsageConnection {
             agent,
-            accumulated: std::cell::RefCell::new(crate::zed::agent::lody_usage::LodyPromptUsage::default()),
+            accumulated: std::cell::RefCell::new(accumulated),
             notifications_rx,
             release_client,
             client_task,
@@ -358,6 +375,7 @@ async fn clocked_publication_reports_the_injected_elapsed_on_success() {
     let update = usage_update(&notifications);
 
     assert_eq!(update["usage"]["inputTokens"], 7);
+    assert_eq!(update["_meta"]["lody"]["usageScopeId"], FIXED_USAGE_SCOPE);
     assert!(captured.contains("outcome=\"sent\""), "the sent outcome must be recorded on the span: {captured}");
     assert!(
         captured.contains(&format!("elapsed_ms={USAGE_CLOCK_STEP_MS}")),

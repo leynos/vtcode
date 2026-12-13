@@ -6,6 +6,7 @@
 
 use super::ZedAgent;
 use super::compaction::CompactionActivitySource;
+use super::lody_usage::UsageScopeSource;
 use super::publication_clock::PublicationClock;
 use std::sync::Arc;
 
@@ -43,6 +44,11 @@ impl ZedAgent {
     /// randomly generated identifier.
     pub(in crate::zed::agent) fn set_compaction_activity_source(&mut self, source: Arc<dyn CompactionActivitySource>) {
         self.compaction_activity_source = source;
+    }
+
+    /// Install a fixed prompt scope source for exact usage notification tests.
+    pub(in crate::zed::agent) fn set_usage_scope_source(&mut self, source: Arc<dyn UsageScopeSource>) {
+        self.usage_scope_source = source;
     }
 
     /// Install a controlled publication clock, for tests that assert the

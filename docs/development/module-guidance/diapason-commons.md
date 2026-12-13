@@ -80,3 +80,13 @@ business logic — pure infrastructure.
   and out of `ThreadEvent`. `MessageMetadata.intent_id` is optional wire
   metadata for durable steering recovery; preserve it through message
   serialization.
+
+## LLM Usage Semantics
+
+`llm::usage::InputTokenSemantics` describes whether provider-reported
+`prompt_tokens` includes cache-read and cache-write tokens. Use
+`Usage::cache_hit_rate_for` when that distinction is known. Inclusive semantics
+divides cache reads by the prompt count, with cache counts as a fallback when
+the prompt count is zero. Exclusive semantics adds cache reads and writes to
+the reported prompt count for the denominator. The convenience
+`Usage::cache_hit_rate` retains inclusive semantics.

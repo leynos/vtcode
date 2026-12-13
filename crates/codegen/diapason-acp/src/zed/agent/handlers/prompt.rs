@@ -150,6 +150,7 @@ async fn initialize_prompt_execution(input: PromptInput) -> Result<PromptExecuti
         .map_err(|error| session_access_error(&input.args.session_id, "checking Stop hooks", error))?;
     let allow_streaming = should_allow_streaming(provider.supports_streaming, tool_state.tools_allowed, has_stop_hooks);
     let PromptInput { agent, args, session, _turn_guard, user_message: _ } = input;
+    let lody_usage = super::super::lody_usage::LodyPromptUsage::new(agent.usage_scope_source.scope_id());
 
     Ok(PromptExecution {
         agent,
@@ -160,7 +161,7 @@ async fn initialize_prompt_execution(input: PromptInput) -> Result<PromptExecuti
         provider_runtime: provider.runtime,
         provider_key: provider.provider_key,
         session_model: provider.model,
-        lody_usage: super::super::lody_usage::LodyPromptUsage::default(),
+        lody_usage,
         reasoning_effort: provider.reasoning_effort,
         provider_supports_tools: provider.supports_tools,
         allow_streaming,

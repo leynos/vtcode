@@ -417,6 +417,14 @@ client can request version 2 by setting
 `clientCapabilities._meta.lody.usage.version` to the number `2` during
 `initialize`. Read the returned version before processing updates.
 
+`PublicationClock` supplies monotonic instants used to time ACP transport sends.
+`PublicationRecorder` records send attempts and failures for a publication
+boundary. Production wiring uses the process clock and recorder; tests inject a
+stepped clock and an isolated recorder to assert exact durations and counter
+changes. Prompt usage snapshots share a per-prompt scope identifier;
+`UsageScopeSource` creates it at prompt initialization, allowing tests to
+assert a fixed identifier without changing the wire contract.
+
 For version 1, keep the latest snapshot for each prompt. It includes all
 reported responses so far, with per-model totals in `modelUsage`. For example,
 if two calls report 10 and 7 input tokens, the snapshots contain 10 and 17.
@@ -490,6 +498,11 @@ a failure category is present; otherwise it reports `completed`, with
 contract, including its compaction boundary events. The ACP activity is a
 client projection of that runtime outcome, not a parallel event type: keep new
 compaction facts in the core event contract and translate them at the adapter.
+
+`CompactionActivitySource` supplies activity identifiers and timestamps.
+`CompactionRecorder` records bounded process-local counters. The runtime
+injects both so activity tests can use fixed identifiers and times, and metric
+tests can use isolated recorders.
 
 `compaction::failure::CompactionFailure` keeps the closed-set category separate
 from any untrusted provider or hook detail, and deliberately does not retain

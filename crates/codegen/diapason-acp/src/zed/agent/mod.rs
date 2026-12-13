@@ -177,6 +177,8 @@ pub(crate) struct ZedAgent {
     compaction_recorder: Arc<dyn crate::metrics::CompactionRecorder>,
     /// Identity and clock source for published compaction activities.
     compaction_activity_source: Arc<dyn compaction::CompactionActivitySource>,
+    /// Identity source for each prompt's cumulative Lody usage scope.
+    usage_scope_source: Arc<dyn lody_usage::UsageScopeSource>,
     /// Clock source for the duration of an ACP publication send.
     publication_clock: Arc<dyn publication_clock::PublicationClock>,
 }
@@ -261,6 +263,7 @@ impl ZedAgent {
             compaction_update_recorder: crate::metrics::compaction_update_recorder(),
             compaction_recorder: crate::metrics::compaction_recorder(),
             compaction_activity_source: compaction::compaction_activity_source(),
+            usage_scope_source: lody_usage::usage_scope_source(),
             publication_clock: publication_clock::publication_clock(),
         })
     }

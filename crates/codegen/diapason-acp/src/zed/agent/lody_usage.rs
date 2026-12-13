@@ -47,12 +47,28 @@ struct LodySessionUsageUpdate<'a> {
 
 /// Usage accumulated only for the current ACP prompt. Lody v1 replaces staged
 /// updates before flush, so each v1 notification is a cumulative snapshot.
-#[derive(Default)]
 pub(super) struct LodyPromptUsage {
     // Scope the cumulative baseline to one prompt, including across restarts.
-    scope_id: Option<String>,
+    scope_id: String,
     total: Option<LodyUsage>,
     by_model: BTreeMap<String, LodyUsage>,
+}
+
+/// Supplies a new identity when an ACP prompt starts.
+pub(super) trait UsageScopeSource: Send + Sync {
+    fn scope_id(&self) -> String;
+}
+
+struct SystemUsageScopeSource;
+
+impl UsageScopeSource for SystemUsageScopeSource {
+    fn scope_id(&self) -> String {
+        uuid::Uuid::new_v4().to_string()
+    }
+}
+
+pub(super) fn usage_scope_source() -> Arc<dyn UsageScopeSource> {
+    Arc::new(SystemUsageScopeSource)
 }
 
 impl LodyUsage {
@@ -97,6 +113,10 @@ fn sum_optional_count(previous: Option<u32>, next: Option<u32>) -> Option<u32> {
 }
 
 impl LodyPromptUsage {
+    pub(super) fn new(scope_id: String) -> Self {
+        Self { scope_id, total: None, by_model: BTreeMap::new() }
+    }
+
     fn observe<'a>(&'a mut self, session_id: &'a str, model: &str, usage: TurnUsage) -> LodySessionUsageUpdate<'a> {
         let next = LodyUsage::from_turn(usage, 1);
         let total = match &mut self.total {
@@ -114,10 +134,9 @@ impl LodyPromptUsage {
             .entry(model.to_string())
             .and_modify(|total| total.add(&next))
             .or_insert(next);
-        let scope_id = self.scope_id.get_or_insert_with(|| uuid::Uuid::new_v4().to_string());
         LodySessionUsageUpdate {
             session_id,
-            meta: Some(serde_json::json!({"lody": {"usageScopeId": scope_id}})),
+            meta: Some(serde_json::json!({"lody": {"usageScopeId": self.scope_id}})),
             usage: total,
             model_usage: self
                 .by_model

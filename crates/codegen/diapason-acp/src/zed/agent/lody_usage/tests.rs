@@ -19,6 +19,12 @@ mod transport;
 #[path = "tests/properties.rs"]
 mod properties;
 
+#[path = "tests/v1_snapshots.rs"]
+mod v1_snapshots;
+
+#[path = "tests/pricing.rs"]
+mod pricing;
+
 #[path = "tests/diagnostics.rs"]
 mod diagnostics;
 
@@ -38,118 +44,6 @@ fn resolved_notification(usage: &Usage, profile: UsageProfile) -> serde_json::Va
         usage_notification(&acp::SessionId::new(Arc::from("session-1")), "model-a", resolve_turn_usage(usage, profile))
             .expect("usage notification");
     serde_json::from_str(notification.params.get()).expect("usage JSON")
-}
-
-fn prompt_snapshot(accumulated: &mut LodyPromptUsage, model: &str, usage: TurnUsage) -> serde_json::Value {
-    let notification =
-        cumulative_usage_notification(&acp::SessionId::new(Arc::from("prompt-session")), model, usage, accumulated)
-            .expect("cumulative usage notification");
-    serde_json::from_str(notification.params.get()).expect("usage JSON")
-}
-
-#[test]
-fn v1_snapshots_accumulate_responses_and_keep_model_attribution() {
-    let mut prompt = LodyPromptUsage {
-        scope_id: Some("829cfeeb-bc4f-4e91-b524-d69ffdf86794".into()),
-        ..Default::default()
-    };
-    let first = prompt_snapshot(
-        &mut prompt,
-        "served-a",
-        TurnUsage {
-            input_tokens: 10,
-            output_tokens: 5,
-            reasoning_output_tokens: Some(3),
-            cache_read_input_tokens: 2,
-            cache_creation_input_tokens: Some(1),
-            cost_usd: Some(0.5),
-            context_window: Some(100),
-        },
-    );
-    assert_eq!(first["usage"]["outputTokens"], 8, "v1 output includes reasoning");
-    assert_eq!(first["modelUsage"]["served-a"], first["usage"]);
-
-    let second = prompt_snapshot(
-        &mut prompt,
-        "served-b",
-        TurnUsage {
-            input_tokens: 20,
-            output_tokens: 7,
-            reasoning_output_tokens: Some(4),
-            cache_read_input_tokens: 3,
-            cache_creation_input_tokens: Some(2),
-            cost_usd: Some(0.75),
-            context_window: Some(200),
-        },
-    );
-    // Replay these same two snapshots through the pinned Lody tracker before one flush.
-    let staged: serde_json::Value =
-        serde_json::from_str(include_str!("tests/v1-prompt.json")).expect("v1 tracking fixture");
-    assert_eq!(serde_json::json!([first, second]), staged);
-    assert_eq!(second["sessionId"], "prompt-session");
-    assert_eq!(second["usage"]["inputTokens"], 30);
-    assert_eq!(second["usage"]["outputTokens"], 19);
-    assert_eq!(second["usage"]["reasoningOutputTokens"], 7);
-    assert_eq!(second["usage"]["cacheReadInputTokens"], 5);
-    assert_eq!(second["usage"]["cacheCreationInputTokens"], 3);
-    assert_eq!(second["usage"]["contextWindow"], 200);
-    assert_eq!(second["usage"]["costUSD"], 1.25);
-    assert_eq!(second["modelUsage"]["served-a"], first["usage"]);
-    assert_eq!(second["modelUsage"]["served-b"]["outputTokens"], 11);
-    assert_eq!(second["modelUsage"]["served-b"]["contextWindow"], 200);
-
-    let third = prompt_snapshot(
-        &mut prompt,
-        "served-a",
-        TurnUsage {
-            input_tokens: 4,
-            output_tokens: 2,
-            reasoning_output_tokens: Some(1),
-            cache_read_input_tokens: 0,
-            cache_creation_input_tokens: None,
-            cost_usd: Some(0.25),
-            context_window: Some(100),
-        },
-    );
-    assert_eq!(third["usage"]["inputTokens"], 34);
-    assert_eq!(third["modelUsage"]["served-a"]["inputTokens"], 14);
-    assert_eq!(third["modelUsage"]["served-a"]["outputTokens"], 11);
-    assert_eq!(third["modelUsage"]["served-a"]["costUSD"], 0.75);
-}
-
-#[test]
-fn prompt_accumulators_are_isolated_and_unknown_cost_stays_absent() {
-    let mut first_prompt = LodyPromptUsage::default();
-    let initial = TurnUsage {
-        input_tokens: 9,
-        output_tokens: 2,
-        cost_usd: Some(0.1),
-        context_window: Some(100),
-        ..TurnUsage::default()
-    };
-    let first = prompt_snapshot(&mut first_prompt, "model-a", initial);
-    let later = prompt_snapshot(
-        &mut first_prompt,
-        "model-a",
-        TurnUsage {
-            input_tokens: 3,
-            output_tokens: 1,
-            cost_usd: None,
-            ..TurnUsage::default()
-        },
-    );
-    assert_eq!(later["usage"]["inputTokens"], 12);
-    assert!(later["usage"].get("costUSD").is_none());
-    assert!(later["usage"].get("contextWindow").is_none(), "do not retain an obsolete window");
-    let mut second_prompt = LodyPromptUsage::default();
-    let isolated = prompt_snapshot(&mut second_prompt, "model-a", initial);
-    let scope = |value: &serde_json::Value| {
-        uuid::Uuid::parse_str(value["_meta"]["lody"]["usageScopeId"].as_str().expect("v1 prompt scope"))
-            .expect("valid scope UUID")
-    };
-    assert_eq!(scope(&first), scope(&later));
-    assert_ne!(scope(&first), scope(&isolated));
-    assert_eq!(isolated["usage"]["inputTokens"], 9);
 }
 
 #[test]
@@ -336,144 +230,6 @@ fn absent_profile_fields_are_not_projected_as_zero_or_invented() {
     assert!(value["usage"].get("reasoningOutputTokens").is_none());
 }
 
-/// Build a custom provider with the fields usage reporting reads.
-fn custom_provider(
-    name: &str,
-    api_format: CustomProviderApiFormat,
-    context_window: Option<usize>,
-    pricing: CustomProviderPricingConfig,
-) -> CustomProviderConfig {
-    CustomProviderConfig {
-        name: name.to_string(),
-        display_name: name.to_string(),
-        base_url: "https://llm.example/v1".to_string(),
-        api_format,
-        context_window,
-        pricing,
-        ..CustomProviderConfig::default()
-    }
-}
-
-/// Declare pricing in the per-million-token units configuration uses.
-fn per_million(input: f64, output: f64) -> CustomProviderPricingConfig {
-    CustomProviderPricingConfig {
-        input_per_million_usd: Some(input),
-        output_per_million_usd: Some(output),
-        cache_read_per_million_usd: None,
-        cache_write_per_million_usd: None,
-    }
-}
-
-/// Assert the usage profile follows the model the provider actually served.
-#[test]
-fn response_pricing_follows_the_model_the_provider_served() {
-    let providers = vec![CustomProviderConfig {
-        context_window: Some(200_000),
-        pricing: per_million(3.0, 15.0),
-        profiles: BTreeMap::from([(
-            "served-model".to_string(),
-            CustomProviderProfileConfig {
-                context_window: Some(32_768),
-                pricing: per_million(0.25, 1.0),
-                ..CustomProviderProfileConfig::default()
-            },
-        )]),
-        ..custom_provider("acme", CustomProviderApiFormat::OpenAIChat, None, CustomProviderPricingConfig::default())
-    }];
-    let response = diapason_core::llm::provider::LLMResponse {
-        model: "served-model".to_string(),
-        ..diapason_core::llm::provider::LLMResponse::new("session-model", "answer")
-    };
-
-    let profile = usage_profile(&providers, "acme", effective_model("session-model", &response));
-    let usage = Usage {
-        prompt_tokens: 1_000_000,
-        completion_tokens: 1_000_000,
-        ..Usage::default()
-    };
-
-    let value = resolved_notification(&usage, profile);
-
-    assert_eq!(
-        value["usage"]["contextWindow"], 32_768,
-        "the window must describe the served model, not the provider's default"
-    );
-    let cost = value["usage"]["costUSD"].as_f64().expect("costUSD");
-    assert!(
-        (cost - 1.25).abs() < 1e-9,
-        "1M input at $0.25/M plus 1M output at $1/M must price at $1.25, not the provider's $3/M and $15/M: got {cost}"
-    );
-}
-
-/// Assert a served alias keeps the routed backend's input semantics.
-///
-/// A gateway can answer with a dated snapshot or alias that is not a
-/// configured profile key, so looking the semantics up by the served name would
-/// fall back to the provider-wide format. The request was routed through the
-/// Anthropic Messages profile, whose counts exclude cache tokens from
-/// `prompt_tokens`, so the published total must still include them while the
-/// served name keeps its own pricing and window.
-#[test]
-fn served_alias_keeps_the_routed_profile_input_semantics() {
-    let providers = vec![CustomProviderConfig {
-        profiles: BTreeMap::from([(
-            "claude-routed".to_string(),
-            CustomProviderProfileConfig {
-                api_format: CustomProviderApiFormat::AnthropicMessages,
-                context_window: Some(200_000),
-                pricing: per_million(3.0, 15.0),
-                ..CustomProviderProfileConfig::default()
-            },
-        )]),
-        ..custom_provider("acme", CustomProviderApiFormat::OpenAIChat, None, CustomProviderPricingConfig::default())
-    }];
-
-    let profile = publication_profile(&providers, "acme", "claude-routed", "claude-routed-2026-01-01");
-    assert!(profile.exclusive_input, "the routed Anthropic profile decides the input semantics");
-
-    let usage = Usage {
-        prompt_tokens: 21,
-        completion_tokens: 4,
-        cache_read_tokens: Some(5),
-        cache_creation_tokens: Some(3),
-        ..Usage::default()
-    };
-    let value = resolved_notification(&usage, profile);
-
-    assert_eq!(
-        value["usage"]["inputTokens"], 29,
-        "published input must carry cache read and creation tokens: {value}"
-    );
-    assert_eq!(value["usage"]["cacheReadInputTokens"], 5);
-    assert_eq!(value["usage"]["cacheCreationInputTokens"], 3);
-
-    let served = publication_profile(&providers, "acme", "claude-routed", "claude-routed");
-    assert_eq!(served.context_window, Some(200_000), "served profile keeps its window");
-}
-
-/// Assert a custom provider profile drives the notification window and cost.
-#[test]
-fn custom_provider_profile_drives_the_notification_context_window_and_cost() {
-    let providers = vec![custom_provider(
-        "acme",
-        CustomProviderApiFormat::AnthropicMessages,
-        Some(200_000),
-        per_million(3.0, 15.0),
-    )];
-    let profile = usage_profile(&providers, "acme", "acme-large");
-    let usage = Usage {
-        prompt_tokens: 1_000_000,
-        completion_tokens: 1_000_000,
-        ..Usage::default()
-    };
-
-    let value = resolved_notification(&usage, profile);
-
-    assert_eq!(value["usage"]["contextWindow"], 200_000);
-    let cost = value["usage"]["costUSD"].as_f64().expect("costUSD");
-    assert!((cost - 18.0).abs() < 1e-9, "1M input at $3/M plus 1M output at $15/M, got {cost}");
-}
-
 /// Assert a response without usage produces no notification.
 #[test]
 fn response_without_usage_produces_no_notification() {
@@ -497,11 +253,13 @@ fn reported_model_names(notification: acp::ExtNotification) -> Vec<String> {
     model_usage.keys().cloned().collect()
 }
 
-/// Assert usage is attributed to the model the provider reported.
-#[test]
-fn response_usage_is_attributed_to_the_model_the_provider_served() {
+/// Attribute usage to the served model, falling back to the session model.
+#[rstest::rstest]
+#[case::served("served-model", "served-model")]
+#[case::fallback("", "fallback-model")]
+fn response_usage_model_attribution(#[case] model: &str, #[case] expected: &str) {
     let response = diapason_core::llm::provider::LLMResponse {
-        model: "served-model".to_string(),
+        model: model.to_string(),
         usage: Some(Usage {
             prompt_tokens: 4,
             completion_tokens: 2,
@@ -519,30 +277,5 @@ fn response_usage_is_attributed_to_the_model_the_provider_served() {
     .expect("optional usage notification")
     .expect("usage notification");
 
-    assert_eq!(reported_model_names(notification), vec!["served-model".to_string()]);
-}
-
-/// Assert a response without a model uses the session model.
-#[test]
-fn response_without_a_model_falls_back_to_the_session_model() {
-    let response = diapason_core::llm::provider::LLMResponse {
-        model: String::new(),
-        usage: Some(Usage {
-            prompt_tokens: 4,
-            completion_tokens: 2,
-            ..Usage::default()
-        }),
-        ..diapason_core::llm::provider::LLMResponse::new("fallback-model", "answer")
-    };
-
-    let notification = response_usage_notification(
-        &acp::SessionId::new(Arc::from("session-1")),
-        effective_model("fallback-model", &response),
-        &response,
-        UsageProfile::default(),
-    )
-    .expect("optional usage notification")
-    .expect("usage notification");
-
-    assert_eq!(reported_model_names(notification), vec!["fallback-model".to_string()]);
+    assert_eq!(reported_model_names(notification), vec![expected.to_string()]);
 }
