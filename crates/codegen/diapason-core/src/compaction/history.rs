@@ -18,16 +18,26 @@ pub(super) mod retention;
 const SUMMARY_TOOL_ARGUMENT_TOKENS: usize = 256;
 const SUMMARY_ARGUMENT_OMISSION: &str = " [tool arguments truncated]";
 
+pub(super) struct FormattedSummaryPrompt {
+    pub(super) text: String,
+    pub(super) has_loss: bool,
+}
+
 /// Format visible history for summarization without provider reasoning traces.
 /// Include the provided work independently of later retention decisions;
 /// request-budget admission remains the caller's responsibility. The timestamp
 /// is supplied by the caller so this formatter stays deterministic.
-pub(crate) fn build_summary_prompt(history: &[Message], instructions: &str, now: DateTime<Utc>) -> String {
+pub(super) fn build_summary_prompt(
+    history: &[Message],
+    instructions: &str,
+    now: DateTime<Utc>,
+) -> FormattedSummaryPrompt {
     // Pre-size for the header plus every (non-empty) message body, avoiding
     // repeated reallocations while the summary prompt is assembled.
     let estimated_len =
         instructions.len() + history.iter().map(|m| m.content.as_text().len()).sum::<usize>() + history.len() * 16;
     let mut formatted = String::with_capacity(estimated_len);
+    let mut has_loss = false;
     let _ = writeln!(&mut formatted, "Summary requested at {}.\n{}", now.to_rfc3339(), instructions);
 
     for message in history {
@@ -59,6 +69,7 @@ pub(crate) fn build_summary_prompt(history: &[Message], instructions: &str, now:
                     let redacted = redact_secrets(arguments.to_string());
                     let bounded = truncate_to_token_limit(&redacted, SUMMARY_TOOL_ARGUMENT_TOKENS);
                     let marker = if bounded.len() < redacted.len() {
+                        has_loss = true;
                         SUMMARY_ARGUMENT_OMISSION
                     } else {
                         ""
@@ -72,7 +83,7 @@ pub(crate) fn build_summary_prompt(history: &[Message], instructions: &str, now:
         }
     }
 
-    formatted
+    FormattedSummaryPrompt { text: formatted, has_loss }
 }
 
 /// Assemble a summary, optional retained prefix and complete continuity tail.

@@ -41,10 +41,10 @@ use context_budget::{
     SummaryHistory, bound_compacted_history_to_context, compaction_history_budget, context_bounded_compaction_config,
     ensure_protected_user_budget, ensure_summary_request_budget, history_has_loss_notice, prepare_flat_summary,
 };
+pub(crate) use history::build_local_compacted_history;
 #[cfg(test)]
 use history::retention::{UserRetentionPolicy, coherence_tool_call_pairs, collect_retained_user_messages};
-pub(crate) use history::{build_local_compacted_history, build_summary_prompt};
-use history::{build_summary_compacted_history, normalize_provider_compacted_history};
+use history::{build_summary_compacted_history, build_summary_prompt, normalize_provider_compacted_history};
 #[cfg(test)]
 use protocol::{complete_protocol_prefix, continuity_tail};
 
@@ -498,13 +498,14 @@ async fn summarize_locally_hierarchical(
 
     // Band 1 (oldest): compress into 1-2 sentence abstract.
     let abstract_band = &summary_history.messages[..abstract_end];
-    let abstract_prompt = format!(
+    let abstract_prompt = build_summary_prompt(abstract_band, "", Utc::now());
+    let abstract_text = format!(
         "In 1-2 sentences, what was the overall goal and major progress in this \
          portion of the conversation?\n\n{}",
-        build_summary_prompt(abstract_band, "", Utc::now()),
+        abstract_prompt.text,
     );
     let abstract_request = LLMRequest {
-        messages: std::sync::Arc::new(vec![Message::user(abstract_prompt)]),
+        messages: std::sync::Arc::new(vec![Message::user(abstract_text)]),
         model: model.to_string(),
         max_tokens: Some(150),
         reasoning_effort: options.reasoning_effort,
@@ -516,7 +517,7 @@ async fn summarize_locally_hierarchical(
     let detail_band = &summary_history.messages[abstract_end..];
     let detail_prompt = build_summary_prompt(detail_band, &effective_config.summary_prompt, Utc::now());
     let detail_request = LLMRequest {
-        messages: std::sync::Arc::new(vec![Message::user(detail_prompt)]),
+        messages: std::sync::Arc::new(vec![Message::user(detail_prompt.text)]),
         model: model.to_string(),
         max_tokens: options.max_output_tokens,
         reasoning_effort: options.reasoning_effort,
@@ -547,7 +548,12 @@ async fn summarize_locally_hierarchical(
     if let Some(detail) = new_history.get_mut(1) {
         detail.content = MessageContent::Text(format!("{DETAIL_PREFIX}{detail_summary}"));
     }
-    bound_compacted_history_to_context(new_history, provider, model, summary_history.has_loss)
+    bound_compacted_history_to_context(
+        new_history,
+        provider,
+        model,
+        summary_history.has_loss || abstract_prompt.has_loss || detail_prompt.has_loss,
+    )
 }
 
 #[cfg(test)]
@@ -1431,7 +1437,7 @@ mod tests {
         let fixed_time = chrono::DateTime::parse_from_rfc3339("2026-12-12T12:34:56Z")
             .expect("fixed timestamp")
             .with_timezone(&chrono::Utc);
-        let prompt = build_summary_prompt(&history, instructions, fixed_time);
+        let prompt = build_summary_prompt(&history, instructions, fixed_time).text;
 
         assert!(prompt.starts_with("Summary requested at 2026-12-12T12:34:56+00:00.\nSummarize the conversation.\n"));
         assert!(prompt.contains("The answer is 4."), "visible assistant text must appear in the summary prompt");

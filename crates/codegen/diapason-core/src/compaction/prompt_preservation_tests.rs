@@ -429,6 +429,117 @@ async fn preview_only_loss_notice_survives_a_second_compaction() {
     assert!(requests[0].messages[0].content.as_text().contains(COMPACTION_LOSS_NOTICE));
 }
 
+#[rstest::rstest]
+#[case::flat(false)]
+#[case::hierarchical(true)]
+#[tokio::test]
+async fn formatter_only_argument_loss_survives_repeated_compaction(#[case] hierarchical: bool) {
+    let first_provider = provider(128_000);
+    let original = task_message(
+        format!("Preserve the complete original task. {} END-ORIGINAL-TASK", "requirement ".repeat(450)),
+        "original-task",
+    );
+    let latest = task_message("Keep the current instructions complete.".into(), "latest-task");
+    let old_call_id = "older-call";
+    let lost_detail = "src/formatter_loss_sentinel.rs";
+    let arguments = json!({"note": format!("{} {lost_detail}", "argument ".repeat(600))}).to_string();
+    let old_result =
+        Message::tool_response(old_call_id.into(), "output ".repeat(CONTINUITY_TAIL_TARGET_TOKENS + 1_000));
+    assert!(old_result.estimate_tokens() > CONTINUITY_TAIL_TARGET_TOKENS);
+    let current_call = Message::assistant_with_tools(
+        "Check current work".into(),
+        vec![ToolCall::function(
+            "current-call".into(),
+            "read_file".into(),
+            r#"{"path":"current.rs"}"#.into(),
+        )],
+    );
+    let current_result = Message::tool_response("current-call".into(), "Current result".into());
+    let history = vec![
+        original.clone(),
+        Message::assistant_with_tools(
+            "Inspect earlier work".into(),
+            vec![ToolCall::function(old_call_id.into(), "read_file".into(), arguments)],
+        ),
+        old_result,
+        latest.clone(),
+        current_call.clone(),
+        current_result.clone(),
+    ];
+    let budget = compaction_history_budget(&first_provider, "test");
+    let source = SummaryHistory::bounded(&history, budget);
+    assert!(!source.has_loss, "the entire source must fit before formatting");
+    assert_eq!(source.messages.as_ref(), history.as_slice());
+    let config = CompactionConfig {
+        hierarchical,
+        always_summarize: true,
+        ..Default::default()
+    };
+    let compacted = compact_history_manual(&first_provider, "test", &history, &config, &Default::default())
+        .await
+        .expect("first compaction")
+        .0;
+
+    {
+        let requests = first_provider.requests.lock().expect("first summary requests");
+        let prompts = requests
+            .iter()
+            .map(|request| request.messages[0].content.as_text())
+            .collect::<Vec<_>>();
+        assert!(
+            prompts
+                .iter()
+                .any(|prompt| prompt.contains(original.content.as_text().as_ref()))
+        );
+        assert!(prompts.iter().any(|prompt| {
+            prompt.contains("tool call id=older-call")
+                && prompt.contains("arguments: ")
+                && prompt.contains("[tool arguments truncated]")
+        }));
+        assert!(prompts.iter().any(|prompt| prompt.contains("tool result for id=older-call")));
+        assert!(
+            prompts
+                .iter()
+                .all(|prompt| !prompt.contains(lost_detail) && !prompt.contains(COMPACTION_LOSS_NOTICE))
+        );
+    }
+
+    let second_provider = provider(128_000);
+    let repeated = compact_history_manual(&second_provider, "test", &compacted, &config, &Default::default())
+        .await
+        .expect("second compaction")
+        .0;
+    let notice = Message::system(COMPACTION_LOSS_NOTICE.to_owned());
+    for output in [&compacted, &repeated] {
+        assert_eq!(output.iter().filter(|message| *message == &notice).count(), 1);
+        assert_eq!(
+            output
+                .iter()
+                .filter(|message| message.role == MessageRole::User)
+                .collect::<Vec<_>>(),
+            [&original, &latest]
+        );
+        assert!(output.ends_with(&[current_call.clone(), current_result.clone()]));
+        assert!(
+            output
+                .iter()
+                .all(|message| message.tool_call_id.as_deref() != Some(old_call_id))
+        );
+        assert_correlated(output);
+    }
+    let requests = second_provider.requests.lock().expect("second summary requests");
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.messages[0].content.as_text().contains(COMPACTION_LOSS_NOTICE))
+    );
+    assert!(
+        requests
+            .iter()
+            .all(|request| !request.messages[0].content.as_text().contains("[tool arguments truncated]"))
+    );
+}
+
 #[test]
 fn compacted_history_refuses_when_only_the_protected_prompt_fits() {
     let original = task_message("keep this instruction ".repeat(1_000), "near-full");
@@ -489,7 +600,7 @@ async fn formatted_summary_charges_both_copies_of_tool_call_id() {
     ];
     let config = CompactionConfig { always_summarize: true, ..Default::default() };
     assert!(history.iter().map(Message::estimate_tokens).sum::<usize>() < budget);
-    let unbounded_prompt = Message::user(build_summary_prompt(&history, &config.summary_prompt, Utc::now()));
+    let unbounded_prompt = Message::user(build_summary_prompt(&history, &config.summary_prompt, Utc::now()).text);
     assert!(unbounded_prompt.estimate_tokens() > budget);
 
     let compacted = compact_history(&provider, "test", &history, &config)

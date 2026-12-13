@@ -186,13 +186,17 @@ pub(super) fn prepare_flat_summary(
     let now = Utc::now();
     for _ in 0..MAX_SUMMARY_ADMISSION_ATTEMPTS {
         let source = SummaryHistory::bounded(history, source_budget);
-        let message = Message::user(build_summary_prompt(&source.messages, instructions, now));
-        let Some(budget) = request_budget else {
-            return Ok(FlatSummaryRequest { message, has_loss: source.has_loss });
+        let prompt = build_summary_prompt(&source.messages, instructions, now);
+        let admitted = FlatSummaryRequest {
+            message: Message::user(prompt.text),
+            has_loss: source.has_loss || prompt.has_loss,
         };
-        let excess = message.estimate_tokens().saturating_sub(budget);
+        let Some(budget) = request_budget else {
+            return Ok(admitted);
+        };
+        let excess = admitted.message.estimate_tokens().saturating_sub(budget);
         if excess == 0 {
-            return Ok(FlatSummaryRequest { message, has_loss: source.has_loss });
+            return Ok(admitted);
         }
         // Recover optional space without clipping user instructions or tool IDs.
         // The formatted message must still pass admission on the next attempt.

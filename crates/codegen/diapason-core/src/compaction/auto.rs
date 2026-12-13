@@ -156,7 +156,8 @@ async fn try_two_pass_with_prefire(
 
     let tail = &history[cache.prefix_len..];
     let prompt = build_summary_prompt(tail, &config.summary_prompt, Utc::now());
-    let pass2_history = crate::compaction::two_pass::build_two_pass_pass2_history(prefix, tail, &cache.note1, &prompt);
+    let pass2_history =
+        crate::compaction::two_pass::build_two_pass_pass2_history(prefix, tail, &cache.note1, &prompt.text);
 
     // The cached note and duplicated tail prompt can exceed the model window.
     // Fall back to the bounded single-pass path instead of sending a doomed
@@ -189,7 +190,7 @@ async fn try_two_pass_with_prefire(
         compacted,
         provider,
         model,
-        crate::compaction::history_has_loss_notice(history),
+        prompt.has_loss || crate::compaction::history_has_loss_notice(history),
     )?))
 }
 
