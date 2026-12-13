@@ -16,7 +16,7 @@ async fn admission_hook_refusal(#[case] cancel: bool, #[case] expected: StopReas
     config.hooks.lifecycle.user_prompt_submit = vec![HookGroupConfig {
         matcher: None,
         hooks: vec![HookCommandConfig {
-            command: "printf 1 > entered && read -r release < proceed && exit 2".to_owned(),
+            command: "printf 1 > entered && read -r release < proceed && printf refused >&2 && exit 2".to_owned(),
             ..Default::default()
         }],
     }];
