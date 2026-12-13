@@ -101,11 +101,13 @@ pub enum DeletionCommandSet {
 /// options or operands. Only one representation is executed, so the others must not be
 /// able to specify something the recognizer never inspected.
 pub fn classify_deletion_commands(commands: &[String]) -> DeletionCommandSet {
-    let mut plan: Option<DeletionPlan> = None;
+    let mut plan = None;
+    let mut validated_tokens = Vec::new();
     let mut saw_non_deletion = false;
 
     for command in commands {
-        match recognize_deletion_command(command) {
+        let mut tokens = Vec::new();
+        match recognize_with_tokens(command, &mut tokens) {
             DeletionRecognition::NotDeletion => saw_non_deletion = true,
             DeletionRecognition::Unsupported { reason } => {
                 return DeletionCommandSet::Unsupported { reason };
@@ -113,13 +115,16 @@ pub fn classify_deletion_commands(commands: &[String]) -> DeletionCommandSet {
             DeletionRecognition::Supported(candidate) => match &plan {
                 // Policy checks the command text. Equal operands alone say
                 // nothing about the options passed to the executable.
-                Some(_) if commands.first() != Some(command) => {
+                Some(_) if validated_tokens != tokens => {
                     return DeletionCommandSet::Unsupported {
                         reason: MISMATCHED_REPRESENTATIONS_REASON.to_string(),
                     };
                 }
                 Some(_) => {}
-                None => plan = Some(candidate),
+                None => {
+                    plan = Some(candidate);
+                    validated_tokens = tokens;
+                }
             },
         }
     }
@@ -140,6 +145,10 @@ pub fn classify_deletion_commands(commands: &[String]) -> DeletionCommandSet {
 /// resolved-target checks live in
 /// [`assess_deletion_targets`](crate::exec_policy::deletion::assess_deletion_targets).
 pub fn recognize_deletion_command(command: &str) -> DeletionRecognition {
+    recognize_with_tokens(command, &mut Vec::new())
+}
+
+fn recognize_with_tokens(command: &str, tokens: &mut Vec<String>) -> DeletionRecognition {
     let command = command.trim();
     if command.is_empty() {
         return DeletionRecognition::NotDeletion;
@@ -155,7 +164,7 @@ pub fn recognize_deletion_command(command: &str) -> DeletionRecognition {
         return recognize_with_control_syntax(command);
     }
 
-    recognize_plain_command(command)
+    recognize_plain_command(command, tokens)
 }
 
 /// Classify a command that contains shell control syntax.
@@ -171,7 +180,7 @@ fn recognize_with_control_syntax(command: &str) -> DeletionRecognition {
 }
 
 /// Classify a command with no control or dynamic shell syntax.
-fn recognize_plain_command(command: &str) -> DeletionRecognition {
+fn recognize_plain_command(command: &str, tokens: &mut Vec<String>) -> DeletionRecognition {
     let commands = match shell_parser::parse_shell_commands_tree_sitter(command) {
         Ok(commands) => commands,
         Err(_) => return unsupported_if_rm(command, UNPARSABLE_COMMAND_REASON),
@@ -192,7 +201,11 @@ fn recognize_plain_command(command: &str) -> DeletionRecognition {
             reason: "environment-prefixed `rm` invocations are not supported; run `rm` directly".to_string(),
         };
     }
-    recognize_single_command(&parsed)
+    let recognition = recognize_single_command(&parsed);
+    if recognition.is_supported() {
+        *tokens = parsed;
+    }
+    recognition
 }
 
 /// Refuse parsed segments when any of them invokes `rm`.

@@ -59,8 +59,11 @@ fn rejects_non_deletion_commands() {
 }
 
 #[test]
-fn classifies_matching_representations_as_one_deletion() {
-    let commands = vec!["rm -f scratch/tmp.txt".to_string(), "rm -f scratch/tmp.txt".to_string()];
+fn classifies_equivalent_representations_as_one_deletion() {
+    let commands = vec![
+        "rm -f scratch/tmp.txt".to_string(),
+        "rm  -f\t scratch/tmp.txt ".to_string(),
+    ];
     let DeletionCommandSet::Supported(plans) = classify_deletion_commands(&commands) else {
         panic!("expected supported deletion set");
     };

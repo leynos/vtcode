@@ -10,7 +10,7 @@ async fn preflight_defers_supported_deletion_with_confirmation() -> Result<()> {
     registry.preflight_validate_call(
         tools::EXEC_COMMAND,
         &json!({
-            "cmd": "rm -f scratch/tmp.txt",
+            "cmd": "rm  -f scratch/tmp.txt",
             "confirm": true
         }),
     )?;

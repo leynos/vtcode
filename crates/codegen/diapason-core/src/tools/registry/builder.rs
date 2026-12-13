@@ -154,6 +154,7 @@ impl ToolRegistry {
         register_builtin_packs(&inventory, &planning_workflow_state, &tool_config).await;
 
         let pty_sessions = pty::PtySessionManager::new(workspace_root.clone(), pty_config);
+        let safety_gateway = SafetyGateway::default().with_pty_manager(pty_sessions.manager().clone());
         let exec_sessions =
             crate::tools::exec_session::ExecSessionManager::new(workspace_root.clone(), pty_sessions.clone());
 
@@ -214,7 +215,7 @@ impl ToolRegistry {
 
             planning_workflow_state,
             planning_mode_policy_overrides: Arc::new(parking_lot::RwLock::new(None)),
-            safety_gateway: Arc::new(SafetyGateway::default()),
+            safety_gateway: Arc::new(safety_gateway),
             cgp_runtime_mode: Arc::new(RwLock::new(None)),
             tool_assembly: Arc::new(RwLock::new(ToolAssembly::empty())),
             tool_catalogue_state: Arc::new(super::tool_catalogue_facade::SessionToolCatalogueState::new()),

@@ -8,6 +8,8 @@
 //!
 //! This provides consistent safety decisions across all tool execution paths.
 
+use anyhow::{Context, Result, anyhow};
+use diapason_commons::paths::{canonicalize_allow_missing, canonicalize_async, ensure_path_within_workspace_resolved};
 use hashbrown::HashSet;
 use parking_lot::{Mutex, RwLock};
 use std::future::Future;
@@ -23,15 +25,19 @@ use crate::config::CommandsConfig;
 use crate::config::constants::tools;
 use crate::dotfile_protection::{AccessContext, AccessType, DotfileGuardian, ProtectionDecision, get_global_guardian};
 use crate::tools::apply_patch::{Patch, PatchOperation, decode_apply_patch_input};
+use crate::tools::command_args::working_dir_text;
 use crate::tools::command_policy::CommandPolicyEvaluator;
 use crate::tools::invocation::ToolInvocationId;
+use crate::tools::pty::PtyManager;
 use crate::tools::rate_limit_config::{tool_calls_per_minute_from_env, tool_calls_per_second_from_env};
 use crate::tools::registry::{RiskLevel, ToolRiskContext, ToolRiskScorer, ToolSource, WorkspaceTrust};
 use crate::tools::tool_intent::{
     action_qualified_policy_name, classify_tool_intent, command_session_action_in, command_session_action_is,
     file_operation_action_is,
 };
-use crate::tools::validation::commands::{DeletionRecognition, recognize_deletion_command};
+use crate::tools::validation::commands::{
+    DeletionCommandSet, DeletionPlan, classify_deletion_commands, deletion_candidates, recognize_deletion_command,
+};
 use diapason_config::constants::tool_limits::{
     DEFAULT_MAX_TOOL_CALLS_PER_TURN, DEFAULT_SAFETY_MAX_TOOL_CALLS_PER_SESSION,
 };
@@ -206,6 +212,7 @@ pub struct SafetyGateway {
     preapproved: Mutex<HashSet<String>>,
     /// Dotfile guardian for protected file access
     dotfile_guardian: Option<Arc<DotfileGuardian>>,
+    pty_manager: Option<PtyManager>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -374,25 +381,71 @@ fn file_access_targets(tool_name: &str, args: &Value) -> Vec<FileAccessTarget> {
     targets
 }
 
-/// Deletion operands carried by a recognized, supported `rm` command.
-///
-/// Unsupported forms never reach execution because the executor gate refuses
-/// them, so only a supported plan contributes targets. Adding the operands
-/// with [`AccessType::Delete`] lets the dotfile guardian see deletions such as
-/// `rm -f .env` and `rm -f .gitignore`, which the command policy allows.
+fn command_deletion_plans(tool_name: &str, args: &Value) -> DeletionCommandSet {
+    match tool_name {
+        tools::EXEC_COMMAND | tools::SHELL | tools::RUN_PTY_CMD => {}
+        tools::UNIFIED_EXEC if command_session_action_is(args, "run") => {}
+        _ => return DeletionCommandSet::NotDeletion,
+    }
+
+    let candidates = deletion_candidates(args, command_text_for_tool(tool_name, args));
+    classify_deletion_commands(&candidates)
+}
+
 fn command_deletion_targets(tool_name: &str, args: &Value) -> Vec<FileAccessTarget> {
-    let Some(command) = command_text_for_tool(tool_name, args) else {
-        return Vec::new();
-    };
-    let DeletionRecognition::Supported(plan) = recognize_deletion_command(&command) else {
+    let DeletionCommandSet::Supported(plans) = command_deletion_plans(tool_name, args) else {
         return Vec::new();
     };
 
     let mut targets = Vec::new();
-    for operand in plan.operands {
+    for operand in plans.into_iter().flat_map(|plan| plan.operands) {
         push_file_access_target(&mut targets, &operand, AccessType::Delete);
     }
     targets
+}
+
+async fn resolved_deletion_targets(
+    pty_manager: &PtyManager,
+    args: &Value,
+    plans: Vec<DeletionPlan>,
+) -> Result<Vec<FileAccessTarget>> {
+    let workspace = pty_manager.resolve_working_dir(None).await?;
+    let working_dir = pty_manager.resolve_working_dir(working_dir_text(args)).await?;
+    let canonical_workspace = canonicalize_async(&workspace).await.context("resolve workspace root")?;
+    canonicalize_async(&working_dir)
+        .await
+        .context("resolve deletion working directory")?
+        .strip_prefix(&canonical_workspace)
+        .context("deletion working directory escapes the workspace")?;
+
+    let mut targets = Vec::new();
+    for operand in plans.into_iter().flat_map(|plan| plan.operands) {
+        let candidate = working_dir.join(&operand);
+        // Reject unresolved links and inaccessible components before allowing
+        // a missing tail (which is harmless for a deletion).
+        let lexical = ensure_path_within_workspace_resolved(&candidate, &workspace).await?;
+        let canonical = canonicalize_allow_missing(&lexical).await?;
+        let relative = lexical
+            .strip_prefix(&workspace)
+            .context("deletion target escapes the workspace")?;
+        let canonical_relative = canonical
+            .strip_prefix(&canonical_workspace)
+            .context("deletion target escapes the workspace")?;
+
+        // Retain the caller's spelling for existing patterns and use
+        // workspace-relative paths so hidden ancestors of the workspace
+        // do not turn ordinary workspace files into dotfiles.
+        for path in [Path::new(&operand), relative, canonical_relative] {
+            let target = FileAccessTarget {
+                path: path.to_path_buf(),
+                access_type: AccessType::Delete,
+            };
+            if !targets.contains(&target) {
+                targets.push(target);
+            }
+        }
+    }
+    Ok(targets)
 }
 
 fn proposed_changes_preview(args: &Value) -> String {
@@ -438,7 +491,13 @@ impl SafetyGateway {
             rate_state: Mutex::new(RateLimiterState::default()),
             preapproved: Mutex::new(HashSet::new()),
             dotfile_guardian: None,
+            pty_manager: None,
         }
+    }
+
+    pub(crate) fn with_pty_manager(mut self, pty_manager: PtyManager) -> Self {
+        self.pty_manager = Some(pty_manager);
+        self
     }
 
     /// Set the dotfile guardian for protected file access
@@ -824,7 +883,22 @@ impl SafetyGateway {
             None => get_global_guardian()?,
         };
 
-        let file_targets = file_access_targets(tool_name, args);
+        let file_targets = match command_deletion_plans(tool_name, args) {
+            DeletionCommandSet::Supported(plans) => {
+                let targets = match &self.pty_manager {
+                    Some(manager) => resolved_deletion_targets(manager, args, plans).await,
+                    None => Err(anyhow!("deletion working directory is unavailable")),
+                };
+                match targets {
+                    Ok(targets) => targets,
+                    Err(error) => {
+                        return Some(SafetyDecision::Deny(format!("Cannot resolve deletion targets: {error:#}")));
+                    }
+                }
+            }
+            DeletionCommandSet::Unsupported { .. } => return None, // The executor refuses these shapes.
+            DeletionCommandSet::NotDeletion => file_access_targets(tool_name, args),
+        };
         if file_targets.is_empty() {
             return None;
         }
@@ -1353,26 +1427,78 @@ mod tests {
         }
     }
 
+    async fn deletion_test_gateway(workspace: &Path) -> anyhow::Result<SafetyGateway> {
+        let guardian = DotfileGuardian::new(DotfileProtectionConfig {
+            audit_logging_enabled: false,
+            create_backups: false,
+            ..Default::default()
+        })
+        .await?;
+        Ok(SafetyGateway::new()
+            .with_dotfile_guardian(Arc::new(guardian))
+            .with_pty_manager(PtyManager::new(workspace.to_path_buf(), crate::config::PtyConfig::default())))
+    }
+
     #[tokio::test]
-    async fn test_exec_command_dotfile_deletion_requires_approval() {
-        let guardian = Arc::new(
-            DotfileGuardian::new(DotfileProtectionConfig {
-                audit_logging_enabled: false,
-                create_backups: false,
-                ..Default::default()
-            })
-            .await
-            .expect("guardian should initialize"),
-        );
-        let gateway = SafetyGateway::new().with_dotfile_guardian(guardian);
-        let ctx = make_ctx();
+    async fn test_exec_command_dotfile_deletion_requires_approval() -> anyhow::Result<()> {
+        let workspace = tempfile::tempdir()?;
+        std::fs::create_dir(workspace.path().join(".vscode"))?;
+        std::fs::write(workspace.path().join(".vscode/settings.json"), "{}")?;
+        let gateway = deletion_test_gateway(workspace.path()).await?;
+
+        for (command, workdir, target) in [
+            ("rm -f .env", ".", ".env"),
+            ("rm -f settings.json", ".vscode", ".vscode/settings.json"),
+        ] {
+            let decision = gateway
+                .check_safety(
+                    &make_ctx(),
+                    tools::EXEC_COMMAND,
+                    &serde_json::json!({"cmd": command, "workdir": workdir, "confirm": true}),
+                )
+                .await;
+
+            assert!(decision.needs_approval(), "{decision:?}");
+            assert!(decision.reason().is_some_and(|reason| reason.contains(target)), "{decision:?}");
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_exec_command_deletion_resolves_symlink_targets() -> anyhow::Result<()> {
+        let workspace = tempfile::tempdir()?;
+        let protected = workspace.path().join(".vscode");
+        std::fs::create_dir(&protected)?;
+        std::fs::write(protected.join("settings.json"), "{}")?;
+        std::os::unix::fs::symlink(&protected, workspace.path().join("alias"))?;
+        std::os::unix::fs::symlink(workspace.path().join("missing"), workspace.path().join("dangling"))?;
+        let gateway = deletion_test_gateway(workspace.path()).await?;
 
         let decision = gateway
-            .check_safety(&ctx, tools::EXEC_COMMAND, &serde_json::json!({"command": "rm -f .env", "confirm": true}))
+            .check_safety(
+                &make_ctx(),
+                tools::EXEC_COMMAND,
+                &serde_json::json!({"cmd": "rm -f alias/settings.json", "confirm": true}),
+            )
             .await;
+        assert!(decision.needs_approval(), "{decision:?}");
+        assert!(decision.reason().is_some_and(|reason| reason.contains(".vscode/settings.json")));
 
-        assert!(decision.needs_approval());
-        assert!(decision.reason().is_some_and(|reason| reason.contains(".env")));
+        let decision = gateway
+            .check_safety(
+                &make_ctx(),
+                tools::EXEC_COMMAND,
+                &serde_json::json!({"cmd": "rm -f dangling/settings.json", "confirm": true}),
+            )
+            .await;
+        assert!(decision.is_denied(), "{decision:?}");
+        assert!(
+            decision
+                .reason()
+                .is_some_and(|reason| reason.contains("Cannot resolve deletion targets"))
+        );
+        Ok(())
     }
 
     #[test]
