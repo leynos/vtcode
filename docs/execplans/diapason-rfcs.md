@@ -282,6 +282,10 @@ inconclusive allocator results.
   and resolved Cargo packages. The five product feature combinations and three
   headless regression tests passed. The application integration also passed all
   five boundary tests with the same catalogue.
+- [x] (2026-12-12 15:16Z) M1 directory selection. The Linux host can pin
+  account and opted-in checkout policy directories relative to parent
+  descriptors. All 189 policy tests passed, including directory substitution.
+  Runtime trust selection and activation remain open.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
