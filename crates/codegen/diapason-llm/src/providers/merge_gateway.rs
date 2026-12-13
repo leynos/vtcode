@@ -26,5 +26,9 @@ fn provider_error(message: impl Into<String>) -> LLMError {
 }
 
 #[cfg(test)]
+#[path = "merge_gateway/telemetry_tests.rs"]
+mod telemetry_tests;
+
+#[cfg(test)]
 #[path = "merge_gateway/tests.rs"]
 mod tests;

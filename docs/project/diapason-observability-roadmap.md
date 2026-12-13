@@ -209,6 +209,8 @@ and workflow totals rely on them. See
     collector. Exclude error text and preserve unknown output.
   - [x] Check Evolink Messages generation, streaming fallback and failed
     requests against decoded OTLP. Count disjoint cache usage once.
+  - [x] Verify native Merge Gateway sends, terminal stream selection and
+    partial failure counts against decoded OTLP.
   - Handle cumulative and incremental snapshots, duplicate final frames,
     partial failed attempts, cached and reasoning subsets, and unknown modality.
   - Success: generated frame sequences match an independent attempt ledger;

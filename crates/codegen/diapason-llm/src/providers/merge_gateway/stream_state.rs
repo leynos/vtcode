@@ -2,16 +2,24 @@
 
 use crate::provider::{FinishReason, LLMError, LLMResponse, NormalizedStreamEvent, ToolCall, Usage};
 use crate::providers::shared::generate_tool_call_id;
+use diapason_telemetry::UsageFrame;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 use super::provider_error;
+
+/// A parsed snapshot with the usage evidence its own frame reported.
+pub(super) struct MergeNativeSnapshot {
+    pub(super) response: LLMResponse,
+    pub(super) usage_frame: Option<UsageFrame>,
+}
 
 #[derive(Default)]
 pub(super) struct MergeStreamState {
     pub(super) model: String,
     pub(super) content: String,
     pub(super) usage: Option<Usage>,
+    pub(super) usage_frame: Option<UsageFrame>,
     pub(super) request_id: Option<String>,
     pub(super) final_response: Option<LLMResponse>,
     pub(super) tool_call_order: Vec<String>,
@@ -20,7 +28,7 @@ pub(super) struct MergeStreamState {
     pub(super) tool_call_args: HashMap<String, String>,
     /// Keep the latest cumulative snapshot as a rollback buffer until the
     /// stream proves that subsequent snapshots extend it.
-    pub(super) native_snapshot: Option<LLMResponse>,
+    pub(super) native_snapshot: Option<MergeNativeSnapshot>,
     pub(super) native_snapshot_streaming: bool,
     pub(super) incomplete: bool,
     pub(super) done: bool,
@@ -49,6 +57,7 @@ impl MergeStreamState {
     pub(super) fn reset_native_snapshot_accumulator(&mut self) {
         self.content.clear();
         self.usage = None;
+        self.usage_frame = None;
         self.request_id = None;
         self.final_response = None;
         self.tool_call_order.clear();
@@ -61,14 +70,25 @@ impl MergeStreamState {
         self.done = false;
     }
 
-    pub(super) fn remember_native_snapshot(&mut self, response: LLMResponse) {
+    pub(super) fn remember_native_snapshot(&mut self, snapshot: MergeNativeSnapshot) {
+        let response = &snapshot.response;
         if response.usage.is_some() {
             self.usage = response.usage.clone();
         }
         if response.request_id.is_some() {
             self.request_id = response.request_id.clone();
         }
-        self.native_snapshot = Some(response);
+        self.native_snapshot = Some(snapshot);
+    }
+
+    pub(super) fn select_native_snapshot(
+        &mut self,
+        snapshot: MergeNativeSnapshot,
+    ) -> Result<Vec<NormalizedStreamEvent>, LLMError> {
+        // Record only the snapshot selected by the terminal path. An omitted
+        // count must not revive usage from a provisional cumulative frame.
+        self.usage_frame = snapshot.usage_frame;
+        self.apply_native_snapshot(snapshot.response)
     }
 
     pub(super) fn apply_native_snapshot(
