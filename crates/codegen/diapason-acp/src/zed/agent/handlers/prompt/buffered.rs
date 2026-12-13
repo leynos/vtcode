@@ -244,6 +244,9 @@ async fn process_buffered_response(
         .run_stop_hook(&turn.session, &output.assistant_message, turn.stop_hook_active)
         .await?
     else {
+        if turn.session.cancellation.is_cancelled() {
+            return Ok(BufferedResponseOutcome::Finished(acp::StopReason::Cancelled));
+        }
         turn.stop_hook_checked = true;
         return Ok(BufferedResponseOutcome::Finished(stop_reason));
     };

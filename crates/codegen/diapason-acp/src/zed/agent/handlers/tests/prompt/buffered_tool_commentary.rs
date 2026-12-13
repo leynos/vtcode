@@ -1,4 +1,4 @@
-//! Regression coverage for buffered tool turns surfacing reasoning and commentary.
+//! Regression coverage for ACP tool-turn commentary and buffered Stop hooks.
 use super::*;
 use agent_client_protocol::schema::v1::{CancelNotification, InitializeRequest, NewSessionRequest};
 use std::future::Future;
@@ -10,6 +10,7 @@ use tokio::sync::Notify;
 struct ScriptedProvider {
     calls: Arc<AtomicUsize>,
     respond: fn(usize) -> LLMResponse,
+    streaming: bool,
     /// Signals that a generation started and then never completes, so the test
     /// can cancel a buffered turn while its provider request is in flight.
     held: Option<Arc<Notify>>,
@@ -26,7 +27,7 @@ impl LLMProvider for ScriptedProvider {
     }
 
     fn supports_streaming(&self) -> bool {
-        false
+        self.streaming
     }
 
     fn supports_tools(&self, _model: &str) -> bool {
@@ -38,10 +39,22 @@ impl LLMProvider for ScriptedProvider {
     }
 
     async fn stream(&self, _request: LLMRequest) -> Result<LLMStream, LLMError> {
-        Err(LLMError::InvalidRequest {
-            message: "buffered commentary test must not stream".to_string(),
-            metadata: None,
-        })
+        if !self.streaming {
+            return Err(LLMError::InvalidRequest {
+                message: "buffered commentary test must not stream".to_string(),
+                metadata: None,
+            });
+        }
+        let index = self.calls.fetch_add(1, Ordering::SeqCst);
+        let response = (self.respond)(index);
+        let mut events = Vec::new();
+        if index == 0 {
+            for text in ["Checking ", "files."] {
+                events.push(Ok(LLMStreamEvent::Token { delta: text.to_string() }));
+            }
+        }
+        events.push(Ok(LLMStreamEvent::Completed { response: Box::new(response) }));
+        Ok(Box::pin(futures::stream::iter(events)))
     }
 
     async fn generate(&self, _request: LLMRequest) -> Result<LLMResponse, LLMError> {
@@ -110,6 +123,10 @@ fn tool_then_answer(index: usize) -> LLMResponse {
     }
 }
 
+fn tool_then_answer_without_reasoning(index: usize) -> LLMResponse {
+    LLMResponse { reasoning: None, ..tool_then_answer(index) }
+}
+
 /// Requests a tool on every turn so the shared tool-loop limit ends the turn.
 fn always_tool_call(index: usize) -> LLMResponse {
     let iteration = index + 1;
@@ -143,8 +160,7 @@ fn blocked_draft_then_answer(index: usize) -> LLMResponse {
     }
 }
 
-/// Blocks the first Stop hook invocation, then allows the retry.
-fn stop_hook_config() -> DiapasonConfig {
+fn stop_hook_config(command: &str) -> DiapasonConfig {
     use diapason_core::config::{HookCommandConfig, HookGroupConfig, HooksConfig, LifecycleHooksConfig};
 
     DiapasonConfig {
@@ -153,8 +169,7 @@ fn stop_hook_config() -> DiapasonConfig {
                 stop: vec![HookGroupConfig {
                     matcher: None,
                     hooks: vec![HookCommandConfig {
-                        command: r#"count=$(cat "$DIAPASON_PROJECT_DIR/stop-count" 2>/dev/null || printf 0); count=$((count + 1)); printf '%s' "$count" > "$DIAPASON_PROJECT_DIR/stop-count"; if [ "$count" -eq 1 ]; then printf '%s' '{"continue":false,"stopReason":"retry the draft"}'; fi"#
-                            .to_string(),
+                        command: command.to_string(),
                         ..HookCommandConfig::default()
                     }],
                 }],
@@ -190,12 +205,12 @@ struct WirePromptRun {
     calls: Arc<AtomicUsize>,
 }
 
-/// Drives one buffered prompt over a duplex SACP connection.
+/// Drives one prompt to completion over a duplex SACP connection.
 ///
 /// The archive, provider override, provider lock, and duplex channel setup are
 /// shared by the wire tests; `configure` applies per-test agent settings such
 /// as the tool-loop limit before the connection starts.
-async fn run_buffered_wire_prompt(
+async fn run_wire_prompt_to_end(
     factory: Arc<PromptProviderFactory>,
     calls: Arc<AtomicUsize>,
     vt_config: Option<&DiapasonConfig>,
@@ -221,7 +236,7 @@ async fn run_buffered_wire_prompt(
     .await
 }
 
-/// Drives one buffered prompt with a caller-supplied client flow.
+/// Drives one prompt with a caller-supplied client flow.
 async fn run_wire_prompt<F, Fut>(
     factory: Arc<PromptProviderFactory>,
     calls: Arc<AtomicUsize>,
@@ -290,15 +305,28 @@ async fn poll_once<F: Future + Unpin>(mut future: F) -> Poll<F::Output> {
     std::future::poll_fn(|cx| Poll::Ready(Pin::new(&mut future).poll(cx))).await
 }
 
+#[rstest::rstest]
+#[case::buffered_with_reasoning(false, true, &["Checking files."])]
+#[case::buffered_without_reasoning(false, false, &["Checking files."])]
+#[case::streamed_without_reasoning(true, false, &["Checking ", "files."])]
 #[tokio::test]
-async fn buffered_tool_turns_emit_reasoning_and_commentary_before_tool_lifecycle() {
+async fn tool_turn_commentary_precedes_tool_lifecycle(
+    #[case] streaming: bool,
+    #[case] with_reasoning: bool,
+    #[case] commentary_chunks: &[&str],
+) {
     let calls = Arc::new(AtomicUsize::new(0));
     let factory_calls = Arc::clone(&calls);
-    let run = run_buffered_wire_prompt(
+    let run = run_wire_prompt_to_end(
         Arc::new(move || {
             Box::new(ScriptedProvider {
                 calls: Arc::clone(&factory_calls),
-                respond: tool_then_answer,
+                respond: if with_reasoning {
+                    tool_then_answer
+                } else {
+                    tool_then_answer_without_reasoning
+                },
+                streaming,
                 held: None,
             })
         }),
@@ -308,40 +336,49 @@ async fn buffered_tool_turns_emit_reasoning_and_commentary_before_tool_lifecycle
     )
     .await;
     let updates = &run.updates;
-    let position_of = |predicate: &dyn Fn(&acp::SessionUpdate) -> bool| {
-        updates.iter().position(|notification| predicate(&notification.update))
-    };
-
-    let thought = position_of(&|update| thought_text(update) == Some("I need the workspace listing."))
-        .expect("tool-iteration reasoning must reach ACP");
-    let commentary = position_of(&|update| message_text(update) == Some("Checking files."))
-        .expect("tool-iteration commentary must reach ACP");
-    let tool_call = position_of(
-        &|update| matches!(update, acp::SessionUpdate::ToolCall(call) if call.status == acp::ToolCallStatus::Pending),
-    )
-    .expect("the pending tool call must reach ACP");
+    let tool_call = updates
+        .iter()
+        .position(|notification| {
+            matches!(&notification.update, acp::SessionUpdate::ToolCall(call) if call.status == acp::ToolCallStatus::Pending)
+        })
+        .expect("the pending tool call must reach ACP");
     let tool_update = updates
         .iter()
         .rposition(|notification| matches!(&notification.update, acp::SessionUpdate::ToolCallUpdate(_)))
         .expect("the final tool update must reach ACP");
-    let final_message =
-        position_of(&|update| message_text(update) == Some("Tool complete.")).expect("final commentary must reach ACP");
+    let final_message = updates
+        .iter()
+        .position(|notification| message_text(&notification.update) == Some("Tool complete."))
+        .expect("final commentary must reach ACP");
 
-    assert!(thought < commentary, "reasoning must precede commentary");
-    assert!(commentary < tool_call, "commentary must precede the tool lifecycle");
+    let assistant_text: Vec<_> = updates
+        .iter()
+        .filter_map(|notification| message_text(&notification.update))
+        .collect();
+    assert_eq!(assistant_text, [commentary_chunks, &["Tool complete."]].concat());
+    let before_tool = &updates[..tool_call];
+    let commentary: Vec<_> = before_tool
+        .iter()
+        .filter_map(|notification| message_text(&notification.update))
+        .collect();
+    assert_eq!(commentary, commentary_chunks, "all commentary chunks must precede the tool lifecycle");
+    let thoughts: Vec<_> = updates
+        .iter()
+        .filter_map(|notification| thought_text(&notification.update))
+        .collect();
+    if with_reasoning {
+        assert_eq!(thoughts, ["I need the workspace listing."]);
+        let first_text_update = before_tool
+            .iter()
+            .map(|notification| &notification.update)
+            .find(|update| thought_text(update).is_some() || message_text(update).is_some())
+            .expect("assistant text must precede the pending call");
+        assert!(thought_text(first_text_update).is_some(), "reasoning must precede commentary");
+    } else {
+        assert!(thoughts.is_empty(), "commentary without reasoning must emit no thought chunks");
+    }
     assert!(tool_call < tool_update, "the tool result update must follow the pending call");
     assert!(tool_update < final_message, "final commentary must follow the tool result");
-
-    let thought_count = updates
-        .iter()
-        .filter(|notification| thought_text(&notification.update) == Some("I need the workspace listing."))
-        .count();
-    let commentary_count = updates
-        .iter()
-        .filter(|notification| message_text(&notification.update) == Some("Checking files."))
-        .count();
-    assert_eq!(thought_count, 1, "tool-iteration reasoning must be sent exactly once");
-    assert_eq!(commentary_count, 1, "tool-iteration commentary must be sent exactly once");
     assert_eq!(run.calls.load(Ordering::SeqCst), 2, "one tool iteration and one final turn");
 }
 
@@ -349,11 +386,12 @@ async fn buffered_tool_turns_emit_reasoning_and_commentary_before_tool_lifecycle
 async fn buffered_tool_limit_relays_the_refused_response_before_the_limit_message() {
     let calls = Arc::new(AtomicUsize::new(0));
     let factory_calls = Arc::clone(&calls);
-    let run = run_buffered_wire_prompt(
+    let run = run_wire_prompt_to_end(
         Arc::new(move || {
             Box::new(ScriptedProvider {
                 calls: Arc::clone(&factory_calls),
                 respond: always_tool_call,
+                streaming: false,
                 held: None,
             })
         }),
@@ -384,12 +422,15 @@ async fn buffered_tool_limit_relays_the_refused_response_before_the_limit_messag
 async fn stop_hook_blocked_draft_reasoning_reaches_the_client_before_the_retry() {
     let calls = Arc::new(AtomicUsize::new(0));
     let factory_calls = Arc::clone(&calls);
-    let config = stop_hook_config();
-    let run = run_buffered_wire_prompt(
+    let config = stop_hook_config(
+        r#"count=$(cat "$DIAPASON_PROJECT_DIR/stop-count" 2>/dev/null || printf 0); count=$((count + 1)); printf '%s' "$count" > "$DIAPASON_PROJECT_DIR/stop-count"; if [ "$count" -eq 1 ]; then printf '%s' '{"continue":false,"stopReason":"retry the draft"}'; fi"#,
+    );
+    let run = run_wire_prompt_to_end(
         Arc::new(move || {
             Box::new(ScriptedProvider {
                 calls: Arc::clone(&factory_calls),
                 respond: blocked_draft_then_answer,
+                streaming: false,
                 held: None,
             })
         }),
@@ -419,6 +460,81 @@ async fn stop_hook_blocked_draft_reasoning_reaches_the_client_before_the_retry()
     assert_eq!(run.calls.load(Ordering::SeqCst), 2, "one blocked draft and one retried answer");
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn cancellation_during_allowing_stop_hook_suppresses_buffered_updates() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::unix::pipe::OpenOptions;
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let factory_calls = Arc::clone(&calls);
+    let config = stop_hook_config(
+        r#"printf 1 > stop-started && read -r release < stop-release && printf '%s' "$release" > stop-finished"#,
+    );
+    let run = run_wire_prompt(
+        Arc::new(move || {
+            Box::new(ScriptedProvider {
+                calls: Arc::clone(&factory_calls),
+                respond: blocked_draft_then_answer,
+                streaming: false,
+                held: None,
+            })
+        }),
+        calls,
+        Some(&config),
+        |_| {},
+        |cx, workspace, agent| async move {
+            let started_path = workspace.join("stop-started");
+            let release_path = workspace.join("stop-release");
+            assert!(
+                std::process::Command::new("mkfifo")
+                    .args([&started_path, &release_path])
+                    .status()
+                    .expect("create Stop hook gates")
+                    .success()
+            );
+            let pipes = OpenOptions::new();
+            let mut started = pipes.open_receiver(&started_path).expect("open hook start gate");
+            let _started_writer = pipes
+                .open_sender(&started_path)
+                .expect("keep start gate open until the hook writes");
+            let _release_reader = pipes.open_receiver(&release_path).expect("open release gate for the writer");
+            let mut release = pipes.open_sender(&release_path).expect("open hook release gate");
+
+            drop(
+                cx.send_request(InitializeRequest::new(acp::ProtocolVersion::V1))
+                    .block_task()
+                    .await?,
+            );
+            let session = cx.send_request(NewSessionRequest::new(workspace.clone())).block_task().await?;
+            let mut prompt = Box::pin(
+                cx.send_request(PromptRequest::new(
+                    session.session_id.clone(),
+                    vec![acp::ContentBlock::Text(acp::TextContent::new("Give a final answer"))],
+                ))
+                .block_task(),
+            );
+            assert!(poll_once(prompt.as_mut()).await.is_pending());
+            assert_eq!(started.read_u8().await.expect("Stop hook should signal entry"), b'1');
+            cx.send_notification(CancelNotification::new(session.session_id.clone()))?;
+            crate::zed::agent::test_support::wait_for_cancellation(&agent, &session.session_id).await;
+            release.write_all(b"allow\n").await.expect("release the allowing Stop hook");
+            assert_eq!(prompt.await?.stop_reason, acp::StopReason::Cancelled);
+            assert_eq!(std::fs::read(workspace.join("stop-finished")).expect("Stop hook should finish"), b"allow");
+            Ok(())
+        },
+    )
+    .await;
+
+    assert_eq!(run.calls.load(Ordering::SeqCst), 1);
+    assert!(
+        run.updates.iter().all(|notification| {
+            thought_text(&notification.update).is_none() && message_text(&notification.update).is_none()
+        }),
+        "cancellation must suppress both unsent buffered channels"
+    );
+}
+
 /// A buffered tool-bearing turn cancelled while the provider request is in
 /// flight sends no assistant updates and starts no tool lifecycle.
 #[tokio::test]
@@ -433,6 +549,7 @@ async fn cancellation_before_buffered_provider_response_sends_no_assistant_updat
             Box::new(ScriptedProvider {
                 calls: Arc::clone(&factory_calls),
                 respond: tool_then_answer,
+                streaming: false,
                 held: Some(Arc::clone(&factory_started)),
             })
         }),
@@ -487,6 +604,7 @@ async fn cancellation_after_buffered_response_suppresses_tool_relay() {
             Box::new(ScriptedProvider {
                 calls: Arc::clone(&factory_calls),
                 respond: tool_then_answer,
+                streaming: false,
                 held: None,
             })
         }),
@@ -532,11 +650,12 @@ async fn cancellation_after_buffered_response_suppresses_tool_relay() {
 async fn consecutive_tool_rounds_relay_each_response_before_its_tool_lifecycle() {
     let calls = Arc::new(AtomicUsize::new(0));
     let factory_calls = Arc::clone(&calls);
-    let run = run_buffered_wire_prompt(
+    let run = run_wire_prompt_to_end(
         Arc::new(move || {
             Box::new(ScriptedProvider {
                 calls: Arc::clone(&factory_calls),
                 respond: two_tool_rounds_then_answer,
+                streaming: false,
                 held: None,
             })
         }),
