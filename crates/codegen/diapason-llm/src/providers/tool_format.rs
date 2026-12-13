@@ -348,7 +348,12 @@ mod tests {
             let tool = project_catalogue_tool(function.clone(), native, deferred, namespace.clone());
             proptest::prop_assert_eq!(tool.defer_loading, deferred.then_some(true));
             proptest::prop_assert_eq!(tool.namespace, namespace.filter(|_| deferred && !native));
-            proptest::prop_assert_eq!(tool.function, (kind == 0).then_some(function));
+            let expected_function = match kind {
+                0 => ToolDefinition::function(function.name, function.description, function.parameters).function,
+                1 => None,
+                _ => ToolDefinition::apply_patch(function.description).function,
+            };
+            proptest::prop_assert_eq!(tool.function, expected_function);
             let expected = match kind {
                 0 => "function",
                 1 => "memory_20250818",
