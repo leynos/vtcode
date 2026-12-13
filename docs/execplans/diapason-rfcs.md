@@ -300,6 +300,10 @@ inconclusive allocator results.
   ownership and activation changes before publication, require exact pins for
   product defaults and document the offline workflow. All 195 policy tests
   passed. The host still has to validate delegated trust chains.
+- [x] (2026-12-13 00:56Z) M2 Evolink Messages accounting. Check one
+  HTTP attempt for direct generation and streaming fallback. Decode metrics
+  from a failed request with partial input and disjoint cache evidence. All 56
+  focused tests passed. Per-attempt price provenance remains open.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
