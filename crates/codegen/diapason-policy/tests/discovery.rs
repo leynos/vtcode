@@ -323,19 +323,24 @@ mod publication {
         );
     }
 
+    fn replacement(root: &TempDir, original: &str) -> Source {
+        let _ = add(root, "second", "a");
+        let path = root.path().join("second/manifest.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).expect("manifest")).expect("parse");
+        let fields = manifest.as_object_mut().expect("manifest object");
+        let _ = fields.insert("mode".into(), json!("replace"));
+        let _ = fields.insert("replaces".into(), json!({"unit_id":"z","digest":original}));
+        fs::write(path, manifest.to_string()).expect("replacement");
+        Source::load(File::open(root.path().join("second")).expect("unit")).expect("source")
+    }
+
     #[rstest]
     fn replacement_expiry_limits_the_entire_inventory() {
         let (root, dir) = fixture();
         let roots = [Root::User(NonZeroU64::MIN, dir.as_fd())];
         let original = add(&root, "first", "z");
-        let _ = add(&root, "second", "a");
-        let path = root.path().join("second/manifest.json");
-        let mut manifest: serde_json::Value =
-            serde_json::from_slice(&fs::read(&path).expect("manifest")).expect("parse");
-        manifest["mode"] = json!("replace");
-        manifest["replaces"] = json!({"unit_id":"z", "digest":original});
-        fs::write(path, manifest.to_string()).expect("replacement");
-        let next = Source::load(File::open(root.path().join("second")).expect("unit")).expect("source");
+        let next = replacement(&root, &original);
         let now = Instant::now();
         let elapsed = std::sync::Arc::new(AtomicU64::new(0));
         let barrier = Barrier::<Installed, _>::new(Clock(now, elapsed.clone()), 7);
@@ -379,6 +384,85 @@ mod publication {
         let installed = pin.retained().expect("inventory");
         assert_eq!(installed.inventory().catalogue().sources().len(), 2);
         assert_eq!(installed.active().map(Source::digest).collect::<Vec<_>>(), [next.digest()]);
+        elapsed.store(250, Ordering::SeqCst);
+        assert_eq!(barrier.commit(pin, || true), Err(Blocked::Expired));
+    }
+    #[rstest]
+    #[case::mandate_first(11, 30, true)]
+    #[case::approval_first(30, 11, true)]
+    #[case::expired_mandate(10, 11, false)]
+    #[case::expired_approval(11, 10, false)]
+    fn delegated_default_uses_both_deadlines(
+        #[case] mandate_expires: u64,
+        #[case] approval_expires: u64,
+        #[case] valid: bool,
+    ) {
+        use diapason_policy::replacement::{Authority, Delegation, Mandate};
+        let (defaults, default_dir) = fixture();
+        let (user, user_dir) = fixture();
+        let target = add(&defaults, "first", "z");
+        let pins = BTreeSet::from([target.clone()]);
+        let next = replacement(&user, &target);
+        let id = NonZeroU64::MIN;
+        let admin = NonZeroU64::new(2).expect("administrator");
+        let roots = [
+            Root::Defaults(default_dir.as_fd(), &pins),
+            Root::User(id, user_dir.as_fd()),
+        ];
+        let now = Instant::now();
+        let elapsed = std::sync::Arc::new(AtomicU64::new(0));
+        let barrier = Barrier::<Installed, _>::new(Clock(now, elapsed.clone()), 7);
+        let mandate = Mandate {
+            administrator: admin,
+            user: id,
+            target: &target,
+            replacement: next.digest(),
+            workspace: id,
+            epoch: 7,
+            expires: mandate_expires,
+        };
+        let approval = Permission {
+            issuer: Owner::Administrator(admin),
+            subject: Owner::User(id),
+            target: &target,
+            replacement: next.digest(),
+            workspace: id,
+            epoch: 7,
+            expires: approval_expires,
+        };
+        let result = barrier.install_with_authority(
+            Update::Required,
+            trust(now),
+            &roots,
+            |_| Some(Authority::Delegated { mandate, approval }),
+            |_| Ok::<_, ()>(()),
+            |changes| {
+                assert!(valid);
+                let edge = changes
+                    .values()
+                    .filter_map(|change| change.after.as_ref()?.replaces)
+                    .next()
+                    .expect("authority");
+                assert_eq!(edge.issuer, Owner::Default);
+                assert_eq!(
+                    edge.delegation,
+                    Some(Delegation {
+                        administrator: admin,
+                        mandate_expires,
+                        approval_expires
+                    })
+                );
+                assert_eq!(edge.expires, 11);
+                true
+            },
+        );
+        if !valid {
+            assert_eq!(result, Err(Failure::Authority(Refusal::Permission)));
+            assert!(barrier.pin().is_err());
+            return;
+        }
+        result.expect("install");
+        let pin = barrier.pin().expect("live");
         elapsed.store(250, Ordering::SeqCst);
         assert_eq!(barrier.commit(pin, || true), Err(Blocked::Expired));
     }
