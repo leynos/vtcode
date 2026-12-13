@@ -313,7 +313,11 @@ impl ZedAgent {
         };
         let mut evidence = required_evidence.to_vec();
         if !staged_call_ids.is_empty() {
-            evidence.extend(super::retention::staged_results(&snapshot.messages));
+            evidence.extend(
+                super::retention::staged_evidence(&snapshot.messages)
+                    .into_iter()
+                    .filter(|slot| !required_evidence.contains(slot)),
+            );
         }
         let required_evidence = evidence.as_slice();
         let retained_call_ids = if durability == CheckpointDurability::Required {
@@ -330,10 +334,9 @@ impl ZedAgent {
             Vec::new()
         };
         let messages = snapshot.messages.iter().map(SessionMessage::from).collect::<Vec<_>>();
-        // Repaired evidence is verified positionally: compaction only removes
-        // messages from the front, so this uncompacted payload fixes which
-        // persisted slot each evidence message must still occupy. Copy it only
-        // when a caller supplied evidence that needs the check.
+        // Evidence is verified positionally. Compaction only removes messages
+        // from the front, so this uncompacted payload fixes which persisted
+        // slot each evidence message must still occupy.
         let history_messages = if required_evidence.is_empty() {
             Vec::new()
         } else {

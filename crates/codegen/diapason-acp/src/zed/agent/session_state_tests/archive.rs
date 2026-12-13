@@ -492,6 +492,7 @@ fn staged_checkpoint_handle(
 /// A repository whose committed checkpoint has no file behind its path.
 struct NonFileCheckpointRepository {
     listing: Mutex<SessionListing>,
+    read_back_override: Option<SessionSnapshot>,
     reads: std::sync::atomic::AtomicUsize,
 }
 
@@ -533,12 +534,15 @@ impl SessionRepository for NonFileCheckpointRepository {
         let _previous = self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let listing = self.listing.lock().expect("non-file listing");
         anyhow::ensure!(path == listing.path.as_path(), "wrong checkpoint location");
-        Ok(listing.snapshot.clone())
+        Ok(self.read_back_override.as_ref().unwrap_or(&listing.snapshot).clone())
     }
 }
 
+#[rstest::rstest]
+#[case::current_revision(false)]
+#[case::older_request_reuses_id(true)]
 #[tokio::test]
-async fn required_checkpoint_verifies_an_injected_non_file_repository() {
+async fn required_checkpoint_verifies_an_injected_non_file_repository(#[case] stale_read_back: bool) {
     let _history_test_lock = HISTORY_TEST_LOCK.lock().await;
     let _history_settings = HistorySettingsGuard::set(HistoryPersistence::File, None);
     let workspace = TempDir::new().expect("checkpoint workspace");
@@ -555,7 +559,7 @@ async fn required_checkpoint_verifies_an_injected_non_file_repository() {
             vec![ToolCall::function(
                 "call-virtual".to_string(),
                 "read_file".to_string(),
-                "{}".to_string(),
+                r#"{"path":"older.txt"}"#.to_string(),
             )],
         )),
         SessionMessage::from(&Message::tool_response("call-virtual".to_string(), "incomplete".to_string())),
@@ -563,6 +567,7 @@ async fn required_checkpoint_verifies_an_injected_non_file_repository() {
     listing.snapshot.total_messages = listing.snapshot.messages.len();
     let repository = Arc::new(NonFileCheckpointRepository {
         listing: Mutex::new(listing.clone()),
+        read_back_override: stale_read_back.then(|| listing.snapshot.clone()),
         reads: std::sync::atomic::AtomicUsize::new(0),
     });
     agent.repository = repository.clone();
@@ -581,13 +586,47 @@ async fn required_checkpoint_verifies_an_injected_non_file_repository() {
             workspace_lease: None,
         },
     );
+    // The old and current batches have the same ID and placeholder. Only the
+    // request payload distinguishes an earlier read-back from the new write.
+    let current_call = ToolCall::function(
+        "call-virtual".to_string(),
+        "read_file".to_string(),
+        r#"{"path":"current.txt"}"#.to_string(),
+    );
     agent
-        .checkpoint_session_required(&handle)
-        .await
-        .expect("non-file checkpoint verified");
+        .push_message(&handle, Message::assistant_with_tools(String::new(), vec![current_call.clone()]))
+        .expect("stage the new request");
+    agent
+        .push_message(&handle, Message::tool_response("call-virtual".to_string(), "incomplete".to_string()))
+        .expect("stage the matching placeholder");
+
+    let result = agent.checkpoint_session_required(&handle).await;
     assert_eq!(repository.reads.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert!(!archive_path.exists(), "the repository owns checkpoint storage");
-    assert_eq!(handle.data.lock().expect("session data").write_ahead_call_ids, vec!["call-virtual"]);
+    {
+        let committed = repository.listing.lock().expect("non-file listing");
+        let latest_request = committed
+            .snapshot
+            .messages
+            .iter()
+            .rev()
+            .find_map(|message| message.tool_calls.as_deref());
+        assert_eq!(latest_request.map(Vec::as_slice), Some(std::slice::from_ref(&current_call)));
+    }
+    let data = handle.data.lock().expect("session data");
+    if stale_read_back {
+        let error = result.expect_err("a prior request with the same ID and placeholder must not verify");
+        assert_eq!(
+            error
+                .downcast_ref::<RequiredCheckpointError>()
+                .map(RequiredCheckpointError::failure),
+            Some(CheckpointFailure::RetentionDropped)
+        );
+        assert!(data.write_ahead_call_ids.is_empty());
+    } else {
+        result.expect("the current request and placeholder must verify");
+        assert_eq!(data.write_ahead_call_ids, vec!["call-virtual"]);
+    }
 }
 
 /// A read-back failure at the production checkpoint boundary is categorized.

@@ -74,8 +74,9 @@ filesystems must honour flushes for machine-crash durability.
 
 The repository now supplies archive creation and resume as well as discovery
 and commit. The shared contract checks successive writes through the same
-archive handle. ACP compares staged result slots on read-back so an earlier
-placeholder cannot stand in for the terminal outcome.
+archive handle. ACP checks the staged request and result slots on read-back.
+The request must retain its exact tool payload, even when batches reuse call
+IDs. An earlier placeholder cannot stand in for a terminal outcome.
 
 ## Verification and outcome
 

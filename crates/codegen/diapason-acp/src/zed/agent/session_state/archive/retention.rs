@@ -6,7 +6,7 @@
 
 use anyhow::Context;
 use diapason_core::core::threads::SessionRepository;
-use diapason_core::llm::provider::{Message, MessageContent, MessageRole, ToolCall};
+use diapason_core::llm::provider::{Message, MessageContent, MessageRole};
 use diapason_core::utils::session_archive::SessionMessage;
 use futures::future::BoxFuture;
 use std::collections::HashSet;
@@ -33,9 +33,9 @@ pub(in crate::zed::agent::session_state) fn staged_tool_call_ids(messages: &[Mes
         .unwrap_or_default()
 }
 
-/// Pin the result slots of the latest request. A staged placeholder and
-/// the corresponding terminal outcome share a call ID.
-pub(super) fn staged_results(messages: &[Message]) -> Vec<RetainedEvidence> {
+/// Pin the latest request and its result slots. Earlier batches may reuse
+/// call IDs, and a placeholder shares its ID with the terminal result.
+pub(super) fn staged_evidence(messages: &[Message]) -> Vec<RetainedEvidence> {
     let Some(batch) = messages.iter().rposition(|message| {
         message.role == MessageRole::Assistant && message.tool_calls.as_ref().is_some_and(|calls| !calls.is_empty())
     }) else {
@@ -44,8 +44,8 @@ pub(super) fn staged_results(messages: &[Message]) -> Vec<RetainedEvidence> {
     messages
         .iter()
         .enumerate()
-        .skip(batch + 1)
-        .filter(|(_, message)| message.role == MessageRole::Tool)
+        .skip(batch)
+        .filter(|(index, message)| *index == batch || message.role == MessageRole::Tool)
         .map(|(history_index, message)| RetainedEvidence { history_index, message: message.clone() })
         .collect()
 }
@@ -148,13 +148,9 @@ fn evidence_label(evidence: &SessionMessage) -> String {
     }
 }
 
-/// Returns whether a persisted slot still carries the repaired message.
-///
-/// Compaction shrinks every string field, so the call id is compared with the
-/// same truncation tolerance as the content. An assistant request is normally
-/// empty-bodied and carries no `tool_call_id`, which makes it indistinguishable
-/// from any other empty assistant message; its requested call ids are therefore
-/// part of the comparison.
+/// Returns whether a persisted slot still carries the expected evidence.
+/// Result text and its call id retain their existing truncation tolerance.
+/// Requests must retain the complete tool calls, including the exact payload.
 fn evidence_slot_matches(expected: &SessionMessage, persisted: &SessionMessage) -> bool {
     expected.role == persisted.role
         && evidence_optional_text_matches(
@@ -162,10 +158,7 @@ fn evidence_slot_matches(expected: &SessionMessage, persisted: &SessionMessage) 
             persisted.tool_call_id.as_deref().map(String::as_str),
         )
         && evidence_content_matches(&expected.content, &persisted.content)
-        && evidence_tool_calls_match(
-            expected.tool_calls.as_deref().map(Vec::as_slice),
-            persisted.tool_calls.as_deref().map(Vec::as_slice),
-        )
+        && expected.tool_calls == persisted.tool_calls
 }
 
 /// Returns whether both sides name the same optional field.
@@ -174,18 +167,6 @@ fn evidence_optional_text_matches(expected: Option<&str>, persisted: Option<&str
         (None, None) => true,
         (Some(expected), Some(persisted)) => evidence_text_matches(expected, persisted),
         (Some(_), None) | (None, Some(_)) => false,
-    }
-}
-
-/// Returns whether persisted tool calls still carry the expected call ids.
-fn evidence_tool_calls_match(expected: Option<&[ToolCall]>, persisted: Option<&[ToolCall]>) -> bool {
-    match (expected, persisted) {
-        (None, None) => true,
-        (Some(expected), Some(persisted)) if expected.len() == persisted.len() => expected
-            .iter()
-            .zip(persisted)
-            .all(|(expected, persisted)| evidence_text_matches(&expected.id, &persisted.id)),
-        (Some(_), Some(_)) | (Some(_), None) | (None, Some(_)) => false,
     }
 }
 
@@ -224,10 +205,9 @@ fn evidence_text_matches(expected: &str, persisted: &str) -> bool {
 /// assistant tool batch in the snapshot. This check therefore requires the last
 /// persisted assistant tool batch to request every staged id, with a tool result
 /// for each of those ids after that message. A dropped batch is detected even
-/// when older batches reused some of its ids, because the older batch is then
-/// the last one and does not request the full staged set. Only a byte-identical
-/// duplicate batch is indistinguishable from a retained one; the archive
-/// repair path rejects that ambiguity before a checkpoint is attempted.
+/// when older batches reused only some of its ids. The positional evidence
+/// check separately verifies the full request and result slots, including
+/// when all call IDs have been reused.
 pub(in crate::zed::agent::session_state) fn missing_staged_batch_calls(
     staged_call_ids: &[String],
     persisted_messages: &[SessionMessage],
@@ -350,7 +330,7 @@ impl CheckpointReader for SessionArchiveCheckpointReader {
 /// `staged_call_ids` is the batch the checkpoint staged, which must survive
 /// together as one batch. `required_call_ids` names every call the caller made
 /// durable in this checkpoint, including repaired evidence from older batches.
-/// `required_evidence` carries the requests and results the repair made durable,
+/// `required_evidence` carries the staged and repaired requests and results,
 /// so retention is checked against their content and recorded position rather
 /// than their call id alone. `history_messages` is the uncompacted payload that
 /// fixes those positions.
@@ -421,6 +401,31 @@ async fn read_back_persisted_messages(
 #[cfg(test)]
 mod terminal_evidence_tests {
     use super::*;
+    use diapason_core::llm::provider::ToolCall;
+
+    #[test]
+    fn required_checkpoint_rejects_a_truncated_staged_tool_payload() {
+        let request = |payload: &str| {
+            Message::assistant_with_tools(
+                String::new(),
+                vec![ToolCall::custom(
+                    "call".to_string(),
+                    "apply_patch".to_string(),
+                    payload.to_string(),
+                )],
+            )
+        };
+        let history = [
+            request("fixture contents"),
+            Message::tool_response("call".to_string(), "incomplete".to_string()),
+        ];
+        let evidence = staged_evidence(&history);
+        let expected = history.iter().map(SessionMessage::from).collect::<Vec<_>>();
+        let compacted = [SessionMessage::from(&request("fixture...")), expected[1].clone()];
+
+        assert!(missing_persisted_evidence(&evidence, &expected, &expected).is_empty());
+        assert_eq!(missing_persisted_evidence(&evidence, &expected, &compacted), ["request:call"]);
+    }
 
     #[test]
     fn required_checkpoint_rejects_staged_placeholder_in_place_of_terminal_result() {
@@ -436,7 +441,7 @@ mod terminal_evidence_tests {
             request,
             Message::tool_response("call".to_string(), "completed".to_string()),
         ];
-        let evidence = staged_results(&history);
+        let evidence = staged_evidence(&history);
         let expected = history.iter().map(SessionMessage::from).collect::<Vec<_>>();
         let mut earlier = expected.clone();
         earlier[1] = SessionMessage::from(&Message::tool_response("call".to_string(), "incomplete".to_string()));
