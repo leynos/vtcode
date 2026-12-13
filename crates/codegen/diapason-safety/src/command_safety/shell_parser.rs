@@ -87,8 +87,20 @@ fn scan_unquoted(command: &str, mut is_trigger: impl FnMut(Option<ShellQuote>, c
 /// Backslash escapes inside double-quoted arguments are consumed as literal
 /// argument syntax so patterns such as `rg -n "\\[profile"` remain classifiable.
 pub fn contains_dynamic_shell_syntax(command: &str) -> bool {
+    word_needs_expansion(command, true)
+}
+
+/// Check for expansions before decoding a single static policy word with
+/// shell_words. The decoder handles literal backslash escapes itself.
+pub fn policy_word_needs_expansion(word: &str) -> bool {
+    word_needs_expansion(word, false)
+}
+
+fn word_needs_expansion(command: &str, reject_escapes: bool) -> bool {
     let scan = scan_unquoted(command, |quote, character| match quote {
-        None => matches!(character, '\\' | '$' | '`' | '{' | '}' | '*' | '?' | '[' | ']'),
+        None => {
+            (reject_escapes && character == '\\') || matches!(character, '$' | '`' | '{' | '}' | '*' | '?' | '[' | ']')
+        }
         Some(ShellQuote::Double) => matches!(character, '$' | '`'),
         Some(ShellQuote::Single) => false,
     });

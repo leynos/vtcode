@@ -1,7 +1,7 @@
 //! Collect independent policy candidates from literal argv and Bash source.
 
 use super::program_basename;
-use diapason_safety::command_safety::shell_parser::{contains_dynamic_shell_syntax, parse_shell_commands_for_policy};
+use diapason_safety::command_safety::shell_parser::{parse_shell_commands_for_policy, policy_word_needs_expansion};
 
 /// Maximum additional shell command strings below the initial input.
 const MAX_SHELL_DEPTH: usize = 8;
@@ -94,7 +94,7 @@ fn static_word(word: &str, literal: bool) -> Option<String> {
     if literal {
         return Some(word.to_owned());
     }
-    if contains_dynamic_shell_syntax(word) {
+    if policy_word_needs_expansion(word) {
         return None;
     }
     let words = shell_words::split(word).ok()?;
