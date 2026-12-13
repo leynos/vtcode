@@ -54,7 +54,7 @@ fn shell_command_for_prepared(prepared: &PreparedToolCall) -> Option<String> {
     if let Some(BuiltinInvocation::ExecCommand(source)) = prepared.canonical_builtin.as_deref() {
         return match source {
             CommandSource::Shell(text) => Some(text.clone()),
-            CommandSource::Argv(_) => command_args::command_text(args).ok().flatten(),
+            CommandSource::Argv(words) => Some(shell_words::join(words)),
         };
     }
     let implicit_run = resolved_tool_name == tools::UNIFIED_EXEC && tool_intent::command_session_action(args).is_none();
@@ -102,8 +102,8 @@ impl AgentRunner {
             .resolve_public_tool_name(tool_name)
             .unwrap_or_else(|_| tool_name.to_string());
 
-        if normalized_tool_name == tools::APPLY_PATCH {
-            // Admission selects the single patch that dispatch will use.
+        if matches!(normalized_tool_name.as_str(), tools::EXEC_COMMAND | tools::APPLY_PATCH) {
+            // Admission selects the command or patch that dispatch will use.
             let prepared = self.tool_registry.admit_public_tool_call(tool_name, &normalized_args)?;
             self.ensure_active_primary_agent_allows_tool_call(
                 active_primary_agent,

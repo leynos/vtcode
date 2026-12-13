@@ -249,6 +249,35 @@ async fn active_primary_agent_policy_filters_provider_exposure_and_execution() {
 }
 
 #[tokio::test]
+async fn active_primary_agent_bash_deny_matches_admitted_redirection() {
+    let temp = TempDir::new().expect("tempdir");
+    let session_id = "thread-primary-agent-shell-source";
+    let mut runner = make_runner(&temp, DiapasonConfig::default(), session_id).await;
+    let mut spec = diapason_config::builtin_primary_auto_agent();
+    spec.tools = Some(vec![tools::EXEC_COMMAND.to_string()]);
+    spec.permissions = AgentPermissionsConfig::new(PermissionDefault::Deny);
+    spec.permissions.allow = vec!["Bash(printf *)".to_string()];
+    spec.permissions.deny = vec!["Bash(printf changed > file.txt)".to_string()];
+    runner.set_active_primary_agent(ActivePrimaryAgent::from_spec(&spec));
+    let mut session_state = AgentSessionState::new(session_id.to_string(), 1, 1, 8_000);
+
+    let rejection = runner
+        .admit_tool_call(tools::EXEC_COMMAND, json!({"cmd": "printf changed > file.txt"}), &mut session_state)
+        .expect_err("exact deny takes precedence over the broad Bash allow");
+    assert!(rejection.to_string().contains("denied by active primary agent 'auto'"));
+
+    for args in [
+        json!({"cmd": "printf changed '>' file.txt"}),
+        json!({"cmd": ["printf", "changed", ">", "file.txt"]}),
+    ] {
+        runner
+            .admit_tool_call(tools::EXEC_COMMAND, args, &mut session_state)
+            .expect("literal greater-than arguments do not match the redirection deny");
+    }
+    assert!(!temp.path().join("file.txt").exists());
+}
+
+#[tokio::test]
 async fn active_primary_agent_patch_policy_uses_the_admitted_alias() {
     let temp = TempDir::new().expect("tempdir");
     for name in ["allowed.txt", "denied.txt"] {

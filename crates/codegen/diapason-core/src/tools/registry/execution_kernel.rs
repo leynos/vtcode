@@ -1,5 +1,6 @@
 //! Validates and dispatches tool executions through the shared tool registry boundary.
 use anyhow::{Result, anyhow};
+use diapason_application::{BuiltinInvocation, CommandSource};
 use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
@@ -626,13 +627,28 @@ pub(super) fn preflight_validate_resolved_call(
         tool_names::RUN_PTY_CMD | tool_names::CREATE_PTY_SESSION | tool_names::SHELL
     ) || (validation_tool_name == tool_names::UNIFIED_EXEC
         && crate::tools::command_args::command_session_requires_command_safety(validation_args.as_ref()));
-    if should_validate_command
-        && let Some(command) = crate::tools::command_args::command_text(validation_args.as_ref())
-            .ok()
-            .flatten()
-        && let Err(err) = commands::validate_command_safety(&command)
-    {
-        failures.push(format!("Command security check failed: {err}"));
+    if should_validate_command {
+        let validation = match canonical_builtin.as_ref() {
+            Some(BuiltinInvocation::ExecCommand(CommandSource::Shell(source))) => {
+                crate::command_safety::validate_admitted_shell_source(source)
+            }
+            Some(BuiltinInvocation::ExecCommand(CommandSource::Argv(words))) => {
+                commands::validate_command_safety(&shell_words::join(words))
+            }
+            _ => {
+                if let Some(command) = crate::tools::command_args::command_text(validation_args.as_ref())
+                    .ok()
+                    .flatten()
+                {
+                    commands::validate_command_safety(&command)
+                } else {
+                    Ok(())
+                }
+            }
+        };
+        if let Err(err) = validation {
+            failures.push(format!("Command security check failed: {err}"));
+        }
     }
     enforce_file_operation_payload_limit(
         &validation_tool_name,
@@ -1194,6 +1210,33 @@ mod tests {
         let text = err.to_string();
         assert!(text.contains("Tool preflight validation failed for 'exec_command'"));
         assert!(text.contains("Command security check failed"));
+    }
+
+    #[tokio::test]
+    async fn exec_command_preflight_validates_shell_source_and_preserves_literal_arguments() -> Result<()> {
+        use diapason_application::{BuiltinInvocation, CommandSource};
+
+        let (_temp, registry) = new_test_registry().await;
+        let rejected = registry
+            .admit_public_tool_call(tool_names::EXEC_COMMAND, &json!({"cmd": "echo ok; pwd"}))
+            .expect_err("unquoted chaining must not produce a dispatchable invocation");
+        assert!(rejected.to_string().contains("Unquoted command chaining detected"));
+
+        let shell = "echo 'ok; pwd'";
+        let argv = vec!["echo".to_string(), "ok; pwd".to_string()];
+        for (args, source, dispatch_command) in [
+            (json!({"cmd": shell}), CommandSource::Shell(shell.into()), json!(shell)),
+            (json!({"cmd": &argv}), CommandSource::Argv(argv.clone()), json!(argv)),
+        ] {
+            let prepared = registry.admit_public_tool_call(tool_names::EXEC_COMMAND, &args)?;
+            let invocation = prepared
+                .canonical_builtin
+                .as_deref()
+                .expect("dispatch uses the admitted invocation");
+            assert_eq!(invocation, &BuiltinInvocation::ExecCommand(source));
+            assert_eq!(invocation.executor_args(&prepared.effective_args)["command"], dispatch_command);
+        }
+        Ok(())
     }
 
     #[tokio::test]

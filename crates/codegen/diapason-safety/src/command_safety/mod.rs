@@ -88,6 +88,10 @@ pub fn shell_string_might_be_dangerous(command: &str) -> bool {
 /// detection and additional dangerous-pattern checks (wget, curl, rmdir, etc.).
 /// This is the single entry point for command safety validation.
 pub fn validate_command_safety(command: &str) -> anyhow::Result<()> {
+    validate_command_safety_with_newlines(command, false)
+}
+
+fn validate_command_safety_with_newlines(command: &str, allow_newline: bool) -> anyhow::Result<()> {
     use anyhow::bail;
 
     if command.len() < 3 {
@@ -98,7 +102,7 @@ pub fn validate_command_safety(command: &str) -> anyhow::Result<()> {
         bail!("dynamic shell expansion in find commands is not allowed");
     }
 
-    let segments = shell_parser::split_shell_segments(command)?;
+    let segments = shell_parser::split_shell_segments(command, allow_newline)?;
 
     if shell_string_might_be_dangerous(command) {
         bail!("Potential dangerous command detected");
@@ -113,9 +117,30 @@ pub fn validate_command_safety(command: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Validate admitted shell source. Accept line separators for simple commands
+/// ending in a parsed, quoted heredoc while scanning every line for unsafe syntax.
+pub fn validate_admitted_shell_source(source: &str) -> anyhow::Result<()> {
+    validate_command_safety_with_newlines(source, shell_parser::has_trailing_literal_heredoc(source))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn admitted_shell_source_checks_line_and_operator_boundaries_around_heredocs() {
+        for source in ["cat <<'END'\nexample\nEND", "pwd\ncat <<'END'\nexample\nEND\n"] {
+            validate_admitted_shell_source(source).expect("complete quoted heredoc");
+        }
+        for source in [
+            "echo ok\npwd",
+            "echo ok; cat <<'END'\nexample\nEND",
+            "cat <<'END'\nexample\nEND\npwd",
+            "cat <<'END'\nexample",
+        ] {
+            assert!(validate_admitted_shell_source(source).is_err(), "{source}");
+        }
+    }
 
     #[test]
     fn empty_command_is_not_safe() {

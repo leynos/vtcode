@@ -458,6 +458,49 @@ fn is_output_redirection(text: &str) -> bool {
     redirect.starts_with('>') && !redirect.starts_with(">&-")
 }
 
+/// Use the existing Bash grammar to identify simple command sequences ending
+/// in one quoted heredoc. The caller still scans the complete raw source.
+pub(super) fn has_trailing_literal_heredoc(script: &str) -> bool {
+    if !script.contains('\n') || !script.contains("<<") || matches_tree_sitter_bash_issue_337_shape(script) {
+        return false;
+    }
+    (|| {
+        let tree = get_bash_parser().ok()?.lock().ok()?.parse(script, None)?;
+        let root = tree.root_node();
+        let last_index = root.named_child_count().checked_sub(1)?;
+        if root.has_error()
+            || (0..last_index).any(|index| root.named_child(index).is_none_or(|node| node.kind() != "command"))
+        {
+            return None;
+        }
+
+        let statement = root.named_child(last_index)?;
+        let body = statement.child_by_field_name("body")?;
+        let redirect = statement.child_by_field_name("redirect")?;
+        if statement.kind() != "redirected_statement"
+            || body.kind() != "command"
+            || statement.named_child_count() != 2
+            || redirect.kind() != "heredoc_redirect"
+            || redirect.named_child_count() != 3
+        {
+            return None;
+        }
+
+        let delimiter = redirect.named_child(0)?;
+        let end = redirect.named_child(2)?;
+        let delimiter_text = delimiter.utf8_text(script.as_bytes()).ok()?;
+        let tail = script.get(end.end_byte()..)?;
+        Some(
+            delimiter.kind() == "heredoc_start"
+                && delimiter_text.starts_with('\'')
+                && delimiter_text.ends_with('\'')
+                && end.kind() == "heredoc_end"
+                && (tail.is_empty() || tail.starts_with('\n') && tail.trim_matches([' ', '\t', '\n']).is_empty()),
+        )
+    })()
+    .unwrap_or(false)
+}
+
 /// Parses shell script using tree-sitter bash grammar.
 fn parse_with_tree_sitter(script: &str, reject_syntax_errors: bool) -> Result<Vec<Vec<String>>, String> {
     if matches_tree_sitter_bash_issue_337_shape(script) {
@@ -965,7 +1008,7 @@ enum QuoteState {
 
 /// Split a shell command into segments on unquoted `|` and `&` boundaries,
 /// while detecting injection patterns (`;`, backticks, `$()`, newlines).
-pub(crate) fn split_shell_segments(command: &str) -> Result<Vec<String>> {
+pub(crate) fn split_shell_segments(command: &str, allow_newline: bool) -> Result<Vec<String>> {
     let mut segments = Vec::new();
     let mut state = QuoteState::None;
     let mut escaped = false;
@@ -1010,6 +1053,10 @@ pub(crate) fn split_shell_segments(command: &str) -> Result<Vec<String>> {
                         bail!("Command injection pattern detected");
                     }
                     ';' => bail!("Unquoted command chaining detected"),
+                    '\n' if allow_newline => {
+                        push_segment(command, segment_start, idx, &mut segments);
+                        segment_start = idx + 1;
+                    }
                     '\n' => bail!("Command injection pattern detected"),
                     '|' | '&' => {
                         push_segment(command, segment_start, idx, &mut segments);
