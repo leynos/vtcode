@@ -558,7 +558,7 @@ async fn registry_filters_unavailable_subagents_after_budgeting_the_catalogue(
         advanced_session_tools_config().with_deferred_tool_policy(DeferredToolPolicy::client_local(Vec::new()));
     let lookup_name = "optional_lookup";
     // Isolate the fixture's deferral budget from the built-in catalogue.
-    let assembly = assembly::ToolAssembly::from_registrations(vec![
+    let assembly = ToolAssembly::from_registrations(vec![
         ToolRegistration::new(lookup_name, CapabilityLevel::Basic, false, catalogue_race_executor)
             .with_description("Look up an optional resource"),
         ToolRegistration::new(tools::SPAWN_AGENT, CapabilityLevel::Basic, false, catalogue_race_executor)
@@ -574,7 +574,7 @@ async fn registry_filters_unavailable_subagents_after_budgeting_the_catalogue(
             let controller = SubagentController::new(SubagentControllerConfig {
                 workspace_root: temp.path().to_path_buf(),
                 parent_session_id: "catalogue-fixture".into(),
-                parent_model: crate::config::models::openai::GPT_5_6_SOL.into(),
+                parent_model: "fixture-model".into(),
                 parent_provider: "openai".into(),
                 parent_reasoning_effort: Default::default(),
                 api_key: "fixture".into(),
