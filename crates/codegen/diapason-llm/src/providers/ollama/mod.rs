@@ -11,6 +11,7 @@ use crate::provider::{
     ContentPart, FinishReason, LLMError, LLMProvider, LLMRequest, LLMResponse, LLMStream, LLMStreamEvent, Message,
     MessageContent, MessageRole, ToolCall, ToolChoice, ToolDefinition, Usage,
 };
+use crate::providers::common::InferenceHttp as _;
 use anyhow::Result;
 use async_stream::try_stream;
 use async_trait::async_trait;
@@ -737,7 +738,7 @@ impl OllamaProvider {
     ) -> Result<LLMResponse, LLMError> {
         let response = Self::authorized_post_with_key(http_client, url, api_key)
             .json(payload)
-            .send()
+            .send_inference()
             .await
             .map_err(|e| format_network_error("Ollama", &e))?;
 
@@ -947,7 +948,7 @@ impl LLMProvider for OllamaProvider {
             .authorized_post(url.clone())
             .header(reqwest::header::ACCEPT_ENCODING, "identity")
             .json(&payload)
-            .send()
+            .send_inference()
             .await
             .map_err(|e| format_network_error("Ollama", &e))?;
 

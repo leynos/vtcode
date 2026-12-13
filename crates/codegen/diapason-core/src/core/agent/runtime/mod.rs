@@ -115,7 +115,10 @@ impl RuntimeModelAdapter for ProviderRuntimeModelAdapter<'_> {
     ) -> Result<RuntimeModelOutput> {
         let mut inference = Inference::start(self.provider.name(), &request.model);
         let mut terminal = InferenceResult::Failed;
-        let result = self.consume(request, timeout, on_progress, &mut inference, &mut terminal).await;
+        let result = inference
+            .attempts()
+            .run(self.consume(request, timeout, on_progress, &mut inference, &mut terminal))
+            .await;
         inference.finish(terminal);
         result
     }

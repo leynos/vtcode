@@ -47,6 +47,14 @@ const DURATION_BUCKETS_SECONDS: &[f64] = &[
     0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92, 180.0, 600.0, 1800.0,
 ];
 
+fn inference_boundaries() -> Vec<f64> {
+    DURATION_BUCKETS_SECONDS
+        .iter()
+        .copied()
+        .take_while(|bound| *bound < 180.0)
+        .collect()
+}
+
 pub(crate) struct Metrics {
     _provider: SdkMeterProvider,
     reader: Reader,
@@ -54,6 +62,8 @@ pub(crate) struct Metrics {
     interactions: Counter<u64>,
     duration: Histogram<f64>,
     inference: Histogram<f64>,
+    attempts: Histogram<f64>,
+    retries: Counter<u64>,
     first_chunk: Histogram<f64>,
 }
 
@@ -74,29 +84,28 @@ impl Metrics {
         Self {
             _provider: provider,
             reader,
+            attempts: meter
+                .f64_histogram("diapason.operation.duration")
+                .with_unit("s")
+                .with_description("Provider send through HTTP response headers")
+                .with_boundaries(inference_boundaries())
+                .build(),
+            retries: meter
+                .u64_counter("diapason.retry.count")
+                .with_unit("{retry}")
+                .with_description("Retries at agent and provider boundaries")
+                .build(),
             inference: meter
                 .f64_histogram("gen_ai.client.inference.duration")
                 .with_description("Logical inference duration including provider retries")
                 .with_unit("s")
-                .with_boundaries(
-                    DURATION_BUCKETS_SECONDS
-                        .iter()
-                        .copied()
-                        .take_while(|bound| *bound < 180.0)
-                        .collect(),
-                )
+                .with_boundaries(inference_boundaries())
                 .build(),
             first_chunk: meter
                 .f64_histogram("gen_ai.client.inference.time_to_first_chunk")
                 .with_description("Time from dispatch to first non-empty decoded output")
                 .with_unit("s")
-                .with_boundaries(
-                    DURATION_BUCKETS_SECONDS
-                        .iter()
-                        .copied()
-                        .take_while(|bound| *bound < 180.0)
-                        .collect(),
-                )
+                .with_boundaries(inference_boundaries())
                 .build(),
             events: meter.u64_counter(EVENT_COUNT).build(),
             interactions: meter.u64_counter(INTERACTION_COUNT).build(),
@@ -111,6 +120,24 @@ impl Metrics {
     pub(crate) fn observe(&self, event: &diapason_exec_events::ThreadEvent) {
         let kind = diapason_exec_events::projection::ProjectedEventKind::from(event);
         self.events.add(1, &[KeyValue::new("event.name", kind.as_str())]);
+    }
+
+    pub(crate) fn agent_retry(&self) {
+        self.retries.add(1, &[KeyValue::new("layer", "agent")]);
+    }
+
+    pub(crate) fn provider_retry(&self) {
+        self.retries.add(1, &[KeyValue::new("layer", "provider")]);
+    }
+
+    pub(crate) fn finish_attempt(&self, outcome: crate::outcome::Outcome, elapsed: Duration) {
+        self.attempts.record(
+            elapsed.as_secs_f64(),
+            &[
+                KeyValue::new("kind", "provider.attempt"),
+                KeyValue::new("outcome", outcome.label()),
+            ],
+        );
     }
 
     pub(crate) fn finish_inference(
