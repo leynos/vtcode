@@ -276,7 +276,25 @@ Full-auto does not override explicit denies or grant tools outside `[automation.
 }
 
 #[derive(Subcommand, Debug, Clone)]
+pub enum TelemetryCommand {
+    /// Inspect effective selections and sanitized destinations.
+    Status {
+        /// Request structured output (also the default).
+        #[arg(long)]
+        json: bool,
+    },
+    /// Validate local settings without contacting a collector.
+    Doctor,
+}
+
+#[derive(Subcommand, Debug, Clone)]
 pub enum Commands {
+    /// Inspect telemetry configuration offline.
+    Telemetry {
+        #[command(subcommand)]
+        command: TelemetryCommand,
+    },
+
     /// Start Agent Client Protocol bridge for IDE integrations
     #[command(name = "acp")]
     AgentClientProtocol {
