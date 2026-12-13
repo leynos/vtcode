@@ -80,13 +80,19 @@ scripts even when they have a custom location. The seed allows none.
 
 The application crate allows only its approved direct dependency. The checker
 follows its normal, build and development dependencies, then follows normal and
-build edges transitively. Dependencies used only by another package's tests are
-outside the application's test graph. The Rust source check continues to reject
-outward imports.
+build edges transitively. The walker skips downstream dev-only edges. The
+locked, workspace-wide `cargo metadata --all-features` graph is deliberately
+conservative. When another workspace member enables an optional normal
+dependency of a shared helper through its own dev-dependency, the checker
+rejects that forbidden edge even if an isolated application test would leave it
+disabled. The Rust source check continues to reject outward imports.
 
-The Python tests use local Cargo manifests to exercise forbidden direct and
-transitive test-only dependencies and synthetic graphs to verify edge
-selection. Run the fixtures with
+The Python tests use offline local Cargo manifests to exercise forbidden direct
+and transitive test-only dependencies, plus synthetic graphs to verify edge
+selection. The multi-package fixture passes with the feature disabled and
+reports only a transitive violation when another workspace member's tests
+enable it. The helper is outside the workspace membership, so `--all-features`
+on workspace members alone cannot activate its feature. Run the fixtures with
 `python3 -B -m unittest scripts/tests/test_check_dependency_boundary.py`. Run
 `python3 -B scripts/check_dependency_boundary.py` separately to check the
 workspace's locked resolved graph and Rust sources. Existing core tests cover

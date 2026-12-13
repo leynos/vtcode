@@ -2,7 +2,10 @@
 
 The same graph walker can be used by RFC 0003's executable-root check when that
 RFC is implemented. Cargo.lock alone includes inactive packages and is not a
-dependency-closure proof.
+dependency-closure proof. The locked, workspace-wide all-features graph is
+a conservative check. Features requested by another member can activate a
+normal dependency edge in a package the application uses. The checker follows
+that edge even when an isolated application test would leave it disabled.
 """
 
 from __future__ import annotations
