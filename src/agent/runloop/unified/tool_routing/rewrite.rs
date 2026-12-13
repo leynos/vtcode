@@ -33,6 +33,15 @@ impl RewriteRules<'_> {
         }
         let root = self.registry.workspace_root();
         let request = build_permission_request(root, root, &checked.normalized_tool_name, args);
+        if request.requires_protected_write_prompt() {
+            return Ok(false);
+        }
+        let normalized = &checked.normalized_tool_name;
+        if self.registry.shell_run_approval_reason(normalized, args).await?.is_some()
+            && super::persisted_shell_approval(self.registry, normalized, args).await.is_none()
+        {
+            return Ok(false);
+        }
         let allowed = |config| {
             resolve_permission_decision(config, self.agent, root, root, &request) == ResolvedPermissionDecision::Allow
         };
@@ -48,6 +57,41 @@ mod tests {
     use super::*;
     use diapason_core::config::constants::tools;
     use serde_json::json;
+
+    fn patch(path: &str) -> Value {
+        json!({"input": format!("*** Begin Patch\n*** Add File: {path}\n+ok\n*** End Patch\n")})
+    }
+
+    #[rstest::rstest]
+    #[case::ordinary_write(tools::APPLY_PATCH, patch("notes.txt"), true)]
+    #[case::protected_write(tools::APPLY_PATCH, patch(".diapason/settings.toml"), false)]
+    #[case::shell_approval(
+        tools::EXEC_COMMAND,
+        json!({"cmd":"printf changed","sandbox_permissions":"require_escalated","justification":"test approval"}),
+        false
+    )]
+    #[tokio::test]
+    async fn replacement_requires_independent_approval(
+        #[case] name: &str,
+        #[case] args: Value,
+        #[case] expected: bool,
+    ) -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let registry = ToolRegistry::new(dir.path().to_path_buf()).await;
+        let config = PermissionsConfig {
+            allow: vec!["Write(*)".to_string(), "Edit(*)".to_string(), "Bash(*)".to_string()],
+            ..PermissionsConfig::default()
+        };
+        let rules = RewriteRules {
+            registry: &registry,
+            state: None,
+            config: Some(&config),
+            cache: None,
+            agent: None,
+        };
+        assert_eq!(rules.allowed(name, &args).await?, expected);
+        Ok(())
+    }
 
     #[tokio::test]
     async fn replacement_respects_live_bash_denial_before_permission_updates() -> Result<()> {
