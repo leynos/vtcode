@@ -3,8 +3,8 @@
 Status: Initial consumer ports implemented. Hosted review is in progress.
 Provider projection and runner construction follow in separate changes.
 
-The compile-fail example on `ToolExecutor` checks that a registry rejects
-raw JSON where admission evidence is required. The existing examples on
+The compile-fail example on `ToolExecutor` checks that a registry rejects raw
+JSON where admission evidence is required. The existing examples on
 `PreparedToolCall` check construction and mutation from outside the crate.
 
 ## Purpose
