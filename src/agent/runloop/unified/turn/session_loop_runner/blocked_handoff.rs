@@ -5,7 +5,8 @@ use diapason_core::core::agent::harness_artefacts::existing_harness_artefact_pat
 use diapason_core::exec::events::HarnessEventKind;
 use diapason_core::utils::ansi::{AnsiRenderer, MessageStyle};
 use diapason_core::utils::session_archive::{
-    SessionArchive, SessionProgressArgs, SessionProgressPersistenceStatus, VerifiedSessionArchiveIdentifier,
+    ArchiveRevision, SessionArchive, SessionProgressArgs, SessionProgressPersistenceStatus,
+    VerifiedSessionArchiveIdentifier,
 };
 
 use crate::agent::runloop::unified::inline_events::harness::{HarnessEventEmitter, harness_event};
@@ -69,14 +70,15 @@ impl SessionCheckpointOutcome {
 
 pub(super) async fn persist_session_checkpoint(
     archive: &SessionArchive,
+    revision: anyhow::Result<ArchiveRevision>,
     args: SessionProgressArgs,
     blocked_turn: bool,
 ) -> SessionCheckpointOutcome {
     let mut outcome = SessionCheckpointOutcome::new(blocked_turn);
-    let checkpoint_status = if blocked_turn {
-        archive.persist_progress_async_with_status_forced(args).await
-    } else {
-        archive.persist_progress_async_with_status(args).await
+    let checkpoint_status = match revision {
+        Ok(revision) if blocked_turn => archive.persist_progress_async_with_status_forced(revision, args).await,
+        Ok(revision) => archive.persist_progress_async_with_status(revision, args).await,
+        Err(error) => Err(error),
     };
 
     match checkpoint_status {

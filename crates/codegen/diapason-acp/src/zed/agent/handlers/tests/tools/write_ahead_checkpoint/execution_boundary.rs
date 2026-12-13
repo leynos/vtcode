@@ -7,8 +7,12 @@ use super::*;
 use crate::zed::agent::handlers::prompt::{
     SystemToolRoundTimer, ToolRoundOutcome, ToolRoundRequest, execute_tool_round,
 };
+use crate::zed::agent::tool_recovery::repair_unresolved_tool_calls;
 use agent_client_protocol::schema::v1::{InitializeRequest, NewSessionRequest, SetSessionConfigOptionRequest};
+use diapason_core::core::threads::messages_from_session_listing;
+use diapason_core::utils::session_archive::SessionListing;
 use tokio::sync::oneshot;
+
 /// Proves the staged call and placeholder are durable when execution begins.
 ///
 /// The tool command runs under `sh -c` and chains three read-only steps: it
@@ -152,6 +156,8 @@ async fn staged_call_and_placeholder_are_durable_before_tool_execution_completes
         session.data.lock().expect("session data lock").write_ahead_call_ids.is_empty(),
         "terminal results released by a checkpoint that retains them must clear write-ahead protection"
     );
+    let recovered = reload_tool_result(&archive_path, call_id);
+    assert!(recovered.contains("release"), "recovery must retain the committed terminal result");
 
     agent_task.abort();
     drop(agent_task.await);
@@ -334,6 +340,10 @@ async fn failed_outcome_checkpoint_keeps_staged_evidence_and_withholds_terminal_
         archive_has_staged_call(&staged, call_id),
         "write-ahead evidence must survive the failed outcome write"
     );
+    let recovered: serde_json::Value =
+        serde_json::from_str(&reload_tool_result(&archive_path, call_id)).expect("structured recovery result");
+    assert_eq!(recovered["state"], "uncertain");
+    assert_eq!(recovered["replayed"], false);
     assert!(
         session
             .data
@@ -426,6 +436,24 @@ fn describe_archive_contents(contents: &str) -> String {
     // keeps the truncation UTF-8 safe without indexing into the string.
     let prefix = contents.get(..offset).unwrap_or(contents);
     format!("{prefix}…")
+}
+
+fn reload_tool_result(path: &std::path::Path, call_id: &str) -> String {
+    let bytes = std::fs::read(path).expect("read checkpoint for recovery");
+    let listing = SessionListing {
+        path: path.to_path_buf(),
+        snapshot: serde_json::from_slice(&bytes).expect("decode checkpoint for recovery"),
+    };
+    let mut messages = messages_from_session_listing(&listing);
+    let report = repair_unresolved_tool_calls(&mut messages).expect("recover unambiguous tool history");
+    assert!(!report.history_changed(), "the restored result must already be durable");
+    messages
+        .iter()
+        .find(|message| message.tool_call_id.as_deref() == Some(call_id))
+        .expect("retained tool result")
+        .content
+        .as_text()
+        .to_string()
 }
 
 /// Parses a session archive snapshot, returning `None` while it is absent or

@@ -117,8 +117,8 @@ the other workspace. A zero limit truncates a scoped listing. The file adapter
 test alone uses the serial directory fixture. The memory contract and the
 injected ACP read-back test need no file-backed session directory.
 
-Existing archive progress and finalization calls keep their API. Callers that
-can race while building source history must capture an `ArchiveRevision` with
-that history and use the bound preparation entry point. Moving the remaining
-turn orchestration is tracked by
-[#50](https://github.com/leynos/vtcode/issues/50).
+Archive progress, checkpoints, and finalization bind writes to the revision
+captured with their source history. In-memory turn phases describe the live
+attempt. On restart, a retained terminal result resolves the call. Staged calls
+without terminal results remain uncertain. Moving the remaining turn
+orchestration is tracked by [#50](https://github.com/leynos/vtcode/issues/50).

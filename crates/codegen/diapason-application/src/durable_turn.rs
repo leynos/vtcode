@@ -3,7 +3,9 @@
 //! The archive carries staged calls and terminal results. These values govern
 //! dispatch and acknowledgement; they are not a second persisted event log.
 
-/// The durable boundary a mutating turn has reached.
+/// The live boundary a mutating turn has reached. This phase is process-local.
+/// After restart, a staged call without a durable terminal result is uncertain
+/// even if this process was last ready to dispatch it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TurnPhase {
     /// The application has prepared the invocation.
@@ -22,31 +24,6 @@ pub enum TurnPhase {
     AbortedBeforeDispatch,
     /// The effect cannot be determined from durable state.
     Uncertain,
-}
-
-/// What a restarted application may infer from the last durable boundary.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RecoveryDisposition {
-    /// No call crossed the dispatch boundary.
-    NoEffectDispatched,
-    /// Do not repeat a possibly dispatched effect.
-    UncertainEffect,
-    /// Recover the recorded result without another call.
-    TerminalOutcome,
-}
-
-impl TurnPhase {
-    /// Never replay a call whose dispatch may have started.
-    #[must_use]
-    pub const fn recovery(self) -> RecoveryDisposition {
-        match self {
-            Self::Prepared | Self::Staged | Self::ReadyToDispatch | Self::AbortedBeforeDispatch => {
-                RecoveryDisposition::NoEffectDispatched
-            }
-            Self::Dispatched | Self::OutcomeReady | Self::Uncertain => RecoveryDisposition::UncertainEffect,
-            Self::Committed => RecoveryDisposition::TerminalOutcome,
-        }
-    }
 }
 
 /// A rejected transition is an application bug, not a provider result.
@@ -147,20 +124,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn crash_points_never_replay_an_uncertain_effect() {
+    fn live_phase_distinguishes_the_required_checkpoint_boundaries() {
         let mut before = DurableTurn::new();
         before.stage().unwrap();
         before.pre_dispatch_checkpoint(false).unwrap();
-        assert_eq!(before.phase().recovery(), RecoveryDisposition::NoEffectDispatched);
+        assert_eq!(before.phase(), TurnPhase::AbortedBeforeDispatch);
 
         let mut after_dispatch = DurableTurn::new();
         after_dispatch.stage().unwrap();
         after_dispatch.pre_dispatch_checkpoint(true).unwrap();
+        assert_eq!(after_dispatch.phase(), TurnPhase::ReadyToDispatch);
         after_dispatch.dispatch().unwrap();
-        assert_eq!(after_dispatch.phase().recovery(), RecoveryDisposition::UncertainEffect);
+        assert_eq!(after_dispatch.phase(), TurnPhase::Dispatched);
         after_dispatch.outcome_ready().unwrap();
         after_dispatch.outcome_checkpoint(false).unwrap();
-        assert_eq!(after_dispatch.phase().recovery(), RecoveryDisposition::UncertainEffect);
+        assert_eq!(after_dispatch.phase(), TurnPhase::Uncertain);
 
         let mut committed = DurableTurn::new();
         committed.stage().unwrap();
@@ -168,16 +146,16 @@ mod tests {
         committed.dispatch().unwrap();
         committed.outcome_ready().unwrap();
         committed.outcome_checkpoint(true).unwrap();
-        assert_eq!(committed.phase().recovery(), RecoveryDisposition::TerminalOutcome);
+        assert_eq!(committed.phase(), TurnPhase::Committed);
         assert!(committed.dispatch().is_err(), "terminal calls cannot dispatch twice");
     }
 
     #[test]
-    fn cancellation_before_and_after_dispatch_have_distinct_recovery() {
+    fn cancellation_before_and_after_dispatch_have_distinct_live_phases() {
         let mut before = DurableTurn::new();
         before.stage().unwrap();
         before.cancel_before_dispatch().unwrap();
-        assert_eq!(before.phase().recovery(), RecoveryDisposition::NoEffectDispatched);
+        assert_eq!(before.phase(), TurnPhase::AbortedBeforeDispatch);
 
         let mut after = DurableTurn::new();
         after.stage().unwrap();
@@ -185,6 +163,6 @@ mod tests {
         after.dispatch().unwrap();
         assert!(after.cancel_before_dispatch().is_err());
         after.interrupted().unwrap();
-        assert_eq!(after.phase().recovery(), RecoveryDisposition::UncertainEffect);
+        assert_eq!(after.phase(), TurnPhase::Uncertain);
     }
 }

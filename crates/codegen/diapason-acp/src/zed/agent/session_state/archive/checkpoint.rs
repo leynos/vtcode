@@ -260,7 +260,7 @@ impl ZedAgent {
             return Ok(WriteAheadRetention::Unproven);
         }
 
-        let (existing_archive, source_revision, snapshot, session_identifier) = {
+        let (existing_archive, snapshot, session_identifier) = {
             let data = session
                 .data
                 .lock()
@@ -268,34 +268,36 @@ impl ZedAgent {
             // Capture the revision while the source history is still locked.
             // A clone committing before preparation must not rebind this older
             // payload to the clone's newer revision.
-            let source_revision = data
+            let existing_archive = data
                 .archive
                 .as_ref()
-                .map(|archive| archive.capture_revision())
+                .map(|archive| archive.capture_revision().map(|revision| (archive.clone(), revision)))
                 .transpose()
                 .map_err(write_failure)?;
             let snapshot = data.thread.snapshot();
-            (data.archive.clone(), source_revision, snapshot, data.session_id.0.to_string())
+            (existing_archive, snapshot, data.session_id.0.to_string())
         };
 
         let metadata = snapshot
             .metadata
             .clone()
             .ok_or_else(|| write_failure(anyhow::anyhow!("ACP session is missing archive metadata")))?;
-        let mut archive = match existing_archive {
-            Some(archive) => archive,
+        let (mut archive, source_revision) = match existing_archive {
+            Some(bound_archive) => bound_archive,
             None => {
                 let archive = self
                     .repository
                     .create(metadata.clone(), session_identifier.clone())
                     .await
                     .map_err(write_failure)?;
+                // Bind the first write before publishing a clone of the new handle.
+                let revision = archive.capture_revision().map_err(write_failure)?;
                 let mut data = session
                     .data
                     .lock()
                     .map_err(|error| write_failure(anyhow::anyhow!("ACP session lock poisoned: {error}")))?;
                 data.archive = Some(archive.clone());
-                archive
+                (archive, revision)
             }
         };
         archive.replace_metadata(metadata);
@@ -344,10 +346,6 @@ impl ZedAgent {
             .iter()
             .filter(|message| message.role == MessageRole::User)
             .count();
-        let source_revision = match source_revision {
-            Some(revision) => revision,
-            None => archive.capture_revision().map_err(write_failure)?,
-        };
         let prepared = archive
             .prepare_checkpoint_snapshot_at(
                 source_revision,

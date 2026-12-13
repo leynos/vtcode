@@ -378,20 +378,24 @@ pub(super) async fn checkpoint_session_archive_start(
     archive: &session_archive::SessionArchive,
     thread_handle: &diapason_core::core::threads::ThreadRuntimeHandle,
 ) -> Result<()> {
+    let revision = archive.capture_revision()?;
     let snapshot = thread_handle.snapshot();
     let messages: Vec<SessionMessage> = snapshot.messages.iter().map(SessionMessage::from).collect();
     archive
-        .persist_progress_async(SessionProgressArgs {
-            total_messages: snapshot.messages.len(),
-            distinct_tools: Vec::new(),
-            messages: messages.clone(),
-            recent_messages: messages,
-            turn_number: 1,
-            token_usage: None,
-            max_context_tokens: None,
-            loaded_skills: Some(snapshot.loaded_skills),
-            turn_diagnostics: None,
-        })
+        .persist_progress_async(
+            revision,
+            SessionProgressArgs {
+                total_messages: snapshot.messages.len(),
+                distinct_tools: Vec::new(),
+                messages: messages.clone(),
+                recent_messages: messages,
+                turn_number: 1,
+                token_usage: None,
+                max_context_tokens: None,
+                loaded_skills: Some(snapshot.loaded_skills),
+                turn_diagnostics: None,
+            },
+        )
         .await?;
     Ok(())
 }

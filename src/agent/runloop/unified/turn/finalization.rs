@@ -48,21 +48,20 @@ pub(super) async fn finalize_session(
     handle: &InlineHandle,
     session: &mut InlineSession,
 ) -> Result<FinalizationOutput> {
-    let transcript_lines = transcript::snapshot();
     let mut archive_path: Option<PathBuf> = None;
 
     if let Some(archive) = session_archive.take() {
-        let distinct_tools = session_stats.sorted_tools();
-        let total_messages = conversation_history.len();
-        let session_messages: Vec<SessionMessage> = conversation_history.iter().map(SessionMessage::from).collect();
-
-        match archive.finalize_with_diagnostics(
-            transcript_lines,
-            total_messages,
-            distinct_tools,
-            session_messages,
-            last_turn_diagnostics,
-        ) {
+        let saved = archive.capture_revision().and_then(|revision| {
+            archive.finalize_with_diagnostics(
+                revision,
+                transcript::snapshot(),
+                conversation_history.len(),
+                session_stats.sorted_tools(),
+                conversation_history.iter().map(SessionMessage::from).collect(),
+                last_turn_diagnostics,
+            )
+        });
+        match saved {
             Ok(path) => {
                 archive_path = Some(path.clone());
                 if let Some(hooks) = lifecycle_hooks {

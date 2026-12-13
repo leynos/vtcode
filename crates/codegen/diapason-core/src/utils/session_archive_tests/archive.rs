@@ -19,7 +19,13 @@ async fn persisted_snapshot_fixture()
         SessionMessage::new(MessageRole::User, "Hello world"),
         SessionMessage::new(MessageRole::Assistant, "Hi there"),
     ];
-    let path = archive.finalize(transcript.clone(), 4, vec!["tool_a".to_owned()], messages.clone())?;
+    let path = archive.finalize(
+        archive.capture_revision()?,
+        transcript.clone(),
+        4,
+        vec!["tool_a".to_owned()],
+        messages.clone(),
+    )?;
     let stored =
         fs::read_to_string(&path).with_context(|| format!("failed to read stored session: {}", path.display()))?;
     let snapshot: SessionSnapshot = serde_json::from_str(&stored).context("failed to deserialize stored snapshot")?;
@@ -67,7 +73,14 @@ async fn session_archive_finalization_preserves_last_turn_diagnostics() -> Resul
         ..Default::default()
     };
 
-    let path = archive.finalize_with_diagnostics(Vec::new(), 0, Vec::new(), Vec::new(), Some(diagnostics.clone()))?;
+    let path = archive.finalize_with_diagnostics(
+        archive.capture_revision()?,
+        Vec::new(),
+        0,
+        Vec::new(),
+        Vec::new(),
+        Some(diagnostics.clone()),
+    )?;
     let stored = fs::read_to_string(&path).context("failed to read stored session")?;
     let snapshot: SessionSnapshot = serde_json::from_str(&stored).context("failed to deserialize stored snapshot")?;
 
@@ -100,7 +113,7 @@ async fn session_archive_persists_budget_limit_continuation_metadata() -> Result
             .with_continuation_metadata(Some(SessionContinuationMetadata::budget_limit(2.5, 2.7, true)));
     let archive = SessionArchive::new(metadata.clone(), None).await?;
 
-    let path = archive.finalize(Vec::new(), 0, Vec::new(), Vec::new())?;
+    let path = archive.finalize(archive.capture_revision()?, Vec::new(), 0, Vec::new(), Vec::new())?;
     let stored =
         fs::read_to_string(&path).with_context(|| format!("failed to read stored session: {}", path.display()))?;
     let snapshot: SessionSnapshot = serde_json::from_str(&stored).context("failed to deserialize stored snapshot")?;
@@ -183,6 +196,7 @@ async fn reserve_session_identifier_can_be_reused_for_archive() -> Result<()> {
         .await
         .context("failed to create archive with reserved session id")?;
     let path = archive.finalize(
+        archive.capture_revision()?,
         vec!["line one".to_owned()],
         1,
         vec![],
@@ -231,6 +245,7 @@ async fn resume_from_listing_reuses_existing_archive_path() -> Result<()> {
         .await
         .context("failed to create initial archive")?;
     let original_path = archive.finalize(
+        archive.capture_revision()?,
         vec!["user: first".to_string()],
         1,
         vec!["read_file".to_string()],
@@ -242,6 +257,7 @@ async fn resume_from_listing_reuses_existing_archive_path() -> Result<()> {
         .context("expected archived session listing")?;
     let resumed = SessionArchive::resume_from_listing(&listing, metadata);
     let resumed_path = resumed.finalize(
+        resumed.capture_revision()?,
         vec!["user: second".to_string()],
         2,
         vec!["read_file".to_string()],
@@ -295,6 +311,7 @@ async fn resume_carries_forward_diagnostics_persisted_before_the_resume() -> Res
     }
 
     let original_path = archive.finalize(
+        archive.capture_revision()?,
         vec!["user: first".to_string()],
         1,
         Vec::new(),
@@ -318,6 +335,7 @@ async fn resume_carries_forward_diagnostics_persisted_before_the_resume() -> Res
     // diagnostics, so it must carry the earlier entry forward itself.
     let resumed = SessionArchive::resume_from_listing(&listing, metadata);
     let resumed_path = resumed.finalize(
+        resumed.capture_revision()?,
         vec!["user: second".to_string()],
         2,
         Vec::new(),
@@ -355,6 +373,7 @@ async fn session_archive_skips_writes_when_history_persistence_is_disabled() -> 
         SessionArchiveMetadata::new("NoHistory", "/tmp/no-history", "model-x", "provider-y", "dark", "medium");
     let archive = SessionArchive::new(metadata, None).await?;
     let path = archive.finalize(
+        archive.capture_revision()?,
         vec!["line one".to_owned()],
         1,
         Vec::new(),
@@ -365,17 +384,20 @@ async fn session_archive_skips_writes_when_history_persistence_is_disabled() -> 
     assert!(!path.exists(), "history disabled should not write archive files");
 
     let status = archive
-        .persist_progress_async_with_status_forced(SessionProgressArgs {
-            total_messages: 1,
-            distinct_tools: Vec::new(),
-            messages: vec![SessionMessage::new(MessageRole::User, "not persisted")],
-            recent_messages: vec![SessionMessage::new(MessageRole::User, "not persisted")],
-            turn_number: 1,
-            token_usage: None,
-            max_context_tokens: None,
-            loaded_skills: None,
-            turn_diagnostics: None,
-        })
+        .persist_progress_async_with_status_forced(
+            archive.capture_revision()?,
+            SessionProgressArgs {
+                total_messages: 1,
+                distinct_tools: Vec::new(),
+                messages: vec![SessionMessage::new(MessageRole::User, "not persisted")],
+                recent_messages: vec![SessionMessage::new(MessageRole::User, "not persisted")],
+                turn_number: 1,
+                token_usage: None,
+                max_context_tokens: None,
+                loaded_skills: None,
+                turn_diagnostics: None,
+            },
+        )
         .await?;
     assert!(matches!(status, SessionProgressPersistenceStatus::Disabled(_)));
     assert!(!archive.path().exists());

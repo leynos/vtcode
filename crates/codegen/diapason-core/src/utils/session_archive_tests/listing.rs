@@ -47,7 +47,7 @@ async fn find_session_by_identifier_returns_match() -> Result<()> {
         SessionMessage::new(MessageRole::User, "Hi"),
         SessionMessage::new(MessageRole::Assistant, "Hello"),
     ];
-    let path = archive.finalize(Vec::new(), messages.len(), Vec::new(), messages)?;
+    let path = archive.finalize(archive.capture_revision()?, Vec::new(), messages.len(), Vec::new(), messages)?;
     let identifier = path
         .file_stem()
         .and_then(|stem| stem.to_str())
@@ -74,6 +74,7 @@ async fn list_recent_sessions_orders_entries() -> Result<()> {
     let first_metadata = SessionArchiveMetadata::new("First", "/tmp/first", "model-a", "provider-a", "light", "medium");
     let first_archive = SessionArchive::new(first_metadata.clone(), None).await?;
     first_archive.finalize(
+        first_archive.capture_revision()?,
         vec!["first".to_owned()],
         1,
         Vec::new(),
@@ -85,6 +86,7 @@ async fn list_recent_sessions_orders_entries() -> Result<()> {
     let second_metadata = SessionArchiveMetadata::new("Second", "/tmp/second", "model-b", "provider-b", "dark", "high");
     let second_archive = SessionArchive::new(second_metadata.clone(), None).await?;
     second_archive.finalize(
+        second_archive.capture_revision()?,
         vec!["second".to_owned()],
         2,
         vec!["tool_b".to_owned()],
@@ -131,6 +133,7 @@ async fn list_recent_sessions_skips_unreadable_archive_files() -> Result<()> {
     let valid_metadata = SessionArchiveMetadata::new("Valid", "/tmp/valid", "model-a", "provider-a", "light", "medium");
     let valid_archive = SessionArchive::new(valid_metadata.clone(), None).await?;
     valid_archive.finalize(
+        valid_archive.capture_revision()?,
         vec!["valid".to_owned()],
         1,
         Vec::new(),
@@ -214,7 +217,7 @@ async fn search_sessions_finds_keyword_case_insensitively() -> Result<()> {
         SessionMessage::new(MessageRole::User, "Where is the secret API key?"),
         SessionMessage::new(MessageRole::Assistant, "The secret key is defined in .env.local"),
     ];
-    archive.finalize(vec![], 2, vec![], messages)?;
+    archive.finalize(archive.capture_revision()?, vec![], 2, vec![], messages)?;
 
     let results = search_sessions("SECRET KEY", 10, 5).await?;
     assert!(!results.is_empty());

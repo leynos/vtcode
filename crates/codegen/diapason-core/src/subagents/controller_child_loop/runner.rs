@@ -194,13 +194,14 @@ impl SubagentController {
             request.parent_session_id,
             !request.bootstrap_messages.is_empty(),
         );
-        let bootstrap = ThreadBootstrap::new(Some(metadata.clone())).with_messages(request.bootstrap_messages.to_vec());
         let archive = if let Some(listing) = find_session_by_identifier(request.session_id).await? {
             SessionArchive::resume_from_listing(&listing, metadata.clone())
         } else {
             SessionArchive::new_with_identifier(metadata.clone(), request.session_id.to_string()).await?
         };
-        checkpoint_subagent_archive_start(&archive, request.bootstrap_messages).await?;
+        let revision = archive.capture_revision()?;
+        let bootstrap = ThreadBootstrap::new(Some(metadata.clone())).with_messages(request.bootstrap_messages.to_vec());
+        checkpoint_subagent_archive_start(&archive, revision, request.bootstrap_messages).await?;
         Ok(PreparedChildArchive { metadata, bootstrap, archive })
     }
 
@@ -379,9 +380,10 @@ impl SubagentController {
             task.instructions = Some(compose_subagent_instructions(&execution.spec, memory_appendix));
 
             let results = Box::pin(execution.runner.execute_task(&task, &[])).await?;
+            let revision = execution.archive.capture_revision()?;
             let messages = execution.runner.session_messages();
             let transcript_path =
-                persist_child_archive(&execution.archive, &messages, execution.spec.name.as_str()).await?;
+                persist_child_archive(&execution.archive, revision, &messages, execution.spec.name.as_str()).await?;
 
             Ok(ChildRunResult {
                 messages,

@@ -184,17 +184,20 @@ async fn assert_repository_contract(repository: Arc<dyn SessionRepository>, know
     let stale = repository.resume(known, known.snapshot.metadata.clone());
     for count in [2, 3] {
         let committed = archive
-            .prepare_checkpoint_snapshot(SessionProgressArgs {
-                total_messages: count,
-                distinct_tools: Vec::new(),
-                messages: known.snapshot.messages.clone(),
-                recent_messages: known.snapshot.messages.clone(),
-                turn_number: count - 1,
-                token_usage: None,
-                max_context_tokens: None,
-                loaded_skills: None,
-                turn_diagnostics: None,
-            })
+            .prepare_checkpoint_snapshot_at(
+                archive.capture_revision().expect("source revision"),
+                SessionProgressArgs {
+                    total_messages: count,
+                    distinct_tools: Vec::new(),
+                    messages: known.snapshot.messages.clone(),
+                    recent_messages: known.snapshot.messages.clone(),
+                    turn_number: count - 1,
+                    token_usage: None,
+                    max_context_tokens: None,
+                    loaded_skills: None,
+                    turn_diagnostics: None,
+                },
+            )
             .expect("prepare archive checkpoint")
             .expect("history persistence enabled");
         repository.commit(&archive, committed).await.expect("commit archive revision");
@@ -214,7 +217,10 @@ async fn assert_repository_contract(repository: Arc<dyn SessionRepository>, know
         );
     }
     let stale_checkpoint = stale
-        .prepare_checkpoint_snapshot(progress_args_for_contract(4, &known.snapshot.messages))
+        .prepare_checkpoint_snapshot_at(
+            stale.capture_revision().expect("source revision"),
+            progress_args_for_contract(4, &known.snapshot.messages),
+        )
         .expect("prepare stale handle")
         .expect("enabled");
     assert!(repository.commit(&stale, stale_checkpoint).await.is_err(), "stale handle must fail");
@@ -226,7 +232,10 @@ async fn assert_repository_contract(repository: Arc<dyn SessionRepository>, know
         .expect("create new archive");
     assert!(repository.find(&new_id).await.expect("uncommitted lookup").is_none());
     let first = new_archive
-        .prepare_checkpoint_snapshot(progress_args_for_contract(1, &known.snapshot.messages))
+        .prepare_checkpoint_snapshot_at(
+            new_archive.capture_revision().expect("source revision"),
+            progress_args_for_contract(1, &known.snapshot.messages),
+        )
         .expect("prepare first commit")
         .expect("enabled");
     let new_path = repository.commit(&new_archive, first).await.expect("first commit");
@@ -239,7 +248,10 @@ async fn assert_repository_contract(repository: Arc<dyn SessionRepository>, know
     assert_eq!(repository.read_committed(&new_path).await.expect("read new archive"), loaded.snapshot);
     let resumed = repository.resume(&loaded, loaded.snapshot.metadata.clone());
     let next = resumed
-        .prepare_checkpoint_snapshot(progress_args_for_contract(2, &loaded.snapshot.messages))
+        .prepare_checkpoint_snapshot_at(
+            resumed.capture_revision().expect("source revision"),
+            progress_args_for_contract(2, &loaded.snapshot.messages),
+        )
         .expect("prepare resumed commit")
         .expect("enabled");
     repository.commit(&resumed, next).await.expect("resumed commit");
@@ -253,7 +265,10 @@ async fn assert_repository_contract(repository: Arc<dyn SessionRepository>, know
         .await
         .expect("other archive");
     let other_checkpoint = other_archive
-        .prepare_checkpoint_snapshot(progress_args_for_contract(1, &known.snapshot.messages))
+        .prepare_checkpoint_snapshot_at(
+            other_archive.capture_revision().expect("source revision"),
+            progress_args_for_contract(1, &known.snapshot.messages),
+        )
         .expect("prepare other workspace")
         .expect("enabled");
     repository
@@ -290,7 +305,10 @@ async fn memory_repository_contract_needs_no_session_dir_override() {
     assert_repository_contract(memory.clone(), &known, &workspace).await;
     let fork_checkpoint = fork
         .archive
-        .prepare_checkpoint_snapshot(progress_args_for_contract(1, &known.snapshot.messages))
+        .prepare_checkpoint_snapshot_at(
+            fork.archive.capture_revision().expect("source revision"),
+            progress_args_for_contract(1, &known.snapshot.messages),
+        )
         .expect("prepare fork")
         .expect("enabled");
     memory.commit(&fork.archive, fork_checkpoint).await.expect("first fork commit");

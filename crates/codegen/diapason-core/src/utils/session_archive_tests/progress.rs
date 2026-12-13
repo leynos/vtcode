@@ -26,17 +26,20 @@ async fn session_progress_persists_budget_and_recent_messages() -> Result<()> {
         ..Default::default()
     };
 
-    let path = archive.persist_progress(SessionProgressArgs {
-        total_messages: full.len(),
-        distinct_tools: vec!["tool_a".to_owned()],
-        messages: full.clone(),
-        recent_messages: recent.clone(),
-        turn_number: 2,
-        token_usage: Some("10 tokens".to_string()),
-        max_context_tokens: Some(128),
-        loaded_skills: None,
-        turn_diagnostics: Some(diagnostics.clone()),
-    })?;
+    let path = archive.persist_progress(
+        archive.capture_revision()?,
+        SessionProgressArgs {
+            total_messages: full.len(),
+            distinct_tools: vec!["tool_a".to_owned()],
+            messages: full.clone(),
+            recent_messages: recent.clone(),
+            turn_number: 2,
+            token_usage: Some("10 tokens".to_string()),
+            max_context_tokens: Some(128),
+            loaded_skills: None,
+            turn_diagnostics: Some(diagnostics.clone()),
+        },
+    )?;
 
     let stored =
         fs::read_to_string(&path).with_context(|| format!("failed to read stored session: {}", path.display()))?;
@@ -67,31 +70,34 @@ async fn session_progress_normalizes_exec_tool_aliases_in_summaries() -> Result<
     let archive = SessionArchive::new(metadata, None).await?;
     let recent = vec![SessionMessage::new(MessageRole::Assistant, "done")];
 
-    let path = archive.persist_progress(SessionProgressArgs {
-        total_messages: 1,
-        distinct_tools: vec![
-            tool_names::UNIFIED_EXEC.to_string(),
-            tool_names::RUN_PTY_CMD.to_string(),
-            tool_names::SEND_PTY_INPUT.to_string(),
-            tool_names::READ_PTY_SESSION.to_string(),
-            tool_names::LIST_PTY_SESSIONS.to_string(),
-            tool_names::CLOSE_PTY_SESSION.to_string(),
-            tool_names::EXECUTE_CODE.to_string(),
-            tool_names::EXEC_COMMAND.to_string(),
-            tool_names::WRITE_STDIN.to_string(),
-            "shell".to_string(),
-            "exec_pty_cmd".to_string(),
-            "exec".to_string(),
-            "container.exec".to_string(),
-        ],
-        messages: recent.clone(),
-        recent_messages: recent,
-        turn_number: 2,
-        token_usage: Some("10 tokens".to_string()),
-        max_context_tokens: Some(128),
-        loaded_skills: None,
-        turn_diagnostics: None,
-    })?;
+    let path = archive.persist_progress(
+        archive.capture_revision()?,
+        SessionProgressArgs {
+            total_messages: 1,
+            distinct_tools: vec![
+                tool_names::UNIFIED_EXEC.to_string(),
+                tool_names::RUN_PTY_CMD.to_string(),
+                tool_names::SEND_PTY_INPUT.to_string(),
+                tool_names::READ_PTY_SESSION.to_string(),
+                tool_names::LIST_PTY_SESSIONS.to_string(),
+                tool_names::CLOSE_PTY_SESSION.to_string(),
+                tool_names::EXECUTE_CODE.to_string(),
+                tool_names::EXEC_COMMAND.to_string(),
+                tool_names::WRITE_STDIN.to_string(),
+                "shell".to_string(),
+                "exec_pty_cmd".to_string(),
+                "exec".to_string(),
+                "container.exec".to_string(),
+            ],
+            messages: recent.clone(),
+            recent_messages: recent,
+            turn_number: 2,
+            token_usage: Some("10 tokens".to_string()),
+            max_context_tokens: Some(128),
+            loaded_skills: None,
+            turn_diagnostics: None,
+        },
+    )?;
 
     let stored =
         fs::read_to_string(&path).with_context(|| format!("failed to read stored session: {}", path.display()))?;
@@ -115,17 +121,20 @@ async fn throttled_async_progress_does_not_claim_durable_checkpoint() -> Result<
     let archive = SessionArchive::new(metadata, None).await?;
     let initial_messages = vec![SessionMessage::new(MessageRole::User, "initial")];
     let first_status = archive
-        .persist_progress_async_with_status(SessionProgressArgs {
-            total_messages: initial_messages.len(),
-            distinct_tools: Vec::new(),
-            messages: initial_messages.clone(),
-            recent_messages: initial_messages.clone(),
-            turn_number: 1,
-            token_usage: None,
-            max_context_tokens: None,
-            loaded_skills: None,
-            turn_diagnostics: None,
-        })
+        .persist_progress_async_with_status(
+            archive.capture_revision()?,
+            SessionProgressArgs {
+                total_messages: initial_messages.len(),
+                distinct_tools: Vec::new(),
+                messages: initial_messages.clone(),
+                recent_messages: initial_messages.clone(),
+                turn_number: 1,
+                token_usage: None,
+                max_context_tokens: None,
+                loaded_skills: None,
+                turn_diagnostics: None,
+            },
+        )
         .await?;
     assert!(first_status.is_persisted());
     let stored_before = fs::read_to_string(archive.path()).context("read first progress checkpoint")?;
@@ -135,17 +144,20 @@ async fn throttled_async_progress_does_not_claim_durable_checkpoint() -> Result<
         SessionMessage::new(MessageRole::User, "new steering intent"),
     ];
     let second_status = archive
-        .persist_progress_async_with_status(SessionProgressArgs {
-            total_messages: updated_messages.len(),
-            distinct_tools: Vec::new(),
-            messages: updated_messages.clone(),
-            recent_messages: updated_messages,
-            turn_number: 1,
-            token_usage: None,
-            max_context_tokens: None,
-            loaded_skills: None,
-            turn_diagnostics: None,
-        })
+        .persist_progress_async_with_status(
+            archive.capture_revision()?,
+            SessionProgressArgs {
+                total_messages: updated_messages.len(),
+                distinct_tools: Vec::new(),
+                messages: updated_messages.clone(),
+                recent_messages: updated_messages,
+                turn_number: 1,
+                token_usage: None,
+                max_context_tokens: None,
+                loaded_skills: None,
+                turn_diagnostics: None,
+            },
+        )
         .await?;
     assert!(matches!(second_status, SessionProgressPersistenceStatus::Throttled(_)));
 
@@ -168,17 +180,20 @@ async fn forced_async_progress_persists_latest_message_after_throttle() -> Resul
     let archive = SessionArchive::new(metadata, None).await?;
     let initial = vec![SessionMessage::new(MessageRole::User, "initial")];
     archive
-        .persist_progress_async_with_status(SessionProgressArgs {
-            total_messages: 1,
-            distinct_tools: Vec::new(),
-            messages: initial.clone(),
-            recent_messages: initial.clone(),
-            turn_number: 1,
-            token_usage: None,
-            max_context_tokens: None,
-            loaded_skills: None,
-            turn_diagnostics: None,
-        })
+        .persist_progress_async_with_status(
+            archive.capture_revision()?,
+            SessionProgressArgs {
+                total_messages: 1,
+                distinct_tools: Vec::new(),
+                messages: initial.clone(),
+                recent_messages: initial.clone(),
+                turn_number: 1,
+                token_usage: None,
+                max_context_tokens: None,
+                loaded_skills: None,
+                turn_diagnostics: None,
+            },
+        )
         .await?;
 
     let latest = vec![
@@ -186,17 +201,20 @@ async fn forced_async_progress_persists_latest_message_after_throttle() -> Resul
         SessionMessage::new(MessageRole::Assistant, "blocked latest response"),
     ];
     let status = archive
-        .persist_progress_async_with_status_forced(SessionProgressArgs {
-            total_messages: latest.len(),
-            distinct_tools: Vec::new(),
-            messages: latest.clone(),
-            recent_messages: latest,
-            turn_number: 1,
-            token_usage: None,
-            max_context_tokens: None,
-            loaded_skills: None,
-            turn_diagnostics: None,
-        })
+        .persist_progress_async_with_status_forced(
+            archive.capture_revision()?,
+            SessionProgressArgs {
+                total_messages: latest.len(),
+                distinct_tools: Vec::new(),
+                messages: latest.clone(),
+                recent_messages: latest,
+                turn_number: 1,
+                token_usage: None,
+                max_context_tokens: None,
+                loaded_skills: None,
+                turn_diagnostics: None,
+            },
+        )
         .await?;
 
     assert!(status.is_persisted());
@@ -234,17 +252,20 @@ async fn durable_checkpoint_rewrites_history_within_the_same_turn() -> Result<()
     let archive = SessionArchive::new(metadata, None).await?;
     let initial_messages = vec![SessionMessage::new(MessageRole::User, "continue")];
     archive
-        .persist_checkpoint_async(SessionProgressArgs {
-            total_messages: initial_messages.len(),
-            distinct_tools: Vec::new(),
-            messages: initial_messages.clone(),
-            recent_messages: initial_messages,
-            turn_number: 1,
-            token_usage: None,
-            max_context_tokens: None,
-            loaded_skills: None,
-            turn_diagnostics: None,
-        })
+        .persist_checkpoint_async(
+            archive.capture_revision()?,
+            SessionProgressArgs {
+                total_messages: initial_messages.len(),
+                distinct_tools: Vec::new(),
+                messages: initial_messages.clone(),
+                recent_messages: initial_messages,
+                turn_number: 1,
+                token_usage: None,
+                max_context_tokens: None,
+                loaded_skills: None,
+                turn_diagnostics: None,
+            },
+        )
         .await?;
 
     let completed_messages = vec![
@@ -252,17 +273,20 @@ async fn durable_checkpoint_rewrites_history_within_the_same_turn() -> Result<()
         SessionMessage::new(MessageRole::Assistant, "resumed response"),
     ];
     let status = archive
-        .persist_checkpoint_async(SessionProgressArgs {
-            total_messages: completed_messages.len(),
-            distinct_tools: Vec::new(),
-            messages: completed_messages.clone(),
-            recent_messages: completed_messages.clone(),
-            turn_number: 1,
-            token_usage: None,
-            max_context_tokens: None,
-            loaded_skills: None,
-            turn_diagnostics: None,
-        })
+        .persist_checkpoint_async(
+            archive.capture_revision()?,
+            SessionProgressArgs {
+                total_messages: completed_messages.len(),
+                distinct_tools: Vec::new(),
+                messages: completed_messages.clone(),
+                recent_messages: completed_messages.clone(),
+                turn_number: 1,
+                token_usage: None,
+                max_context_tokens: None,
+                loaded_skills: None,
+                turn_diagnostics: None,
+            },
+        )
         .await?;
 
     assert!(status.is_persisted());
@@ -319,17 +343,20 @@ async fn instruction_warning_survives_progress_and_final_snapshots() -> Result<(
     })
     .await?;
 
-    let path = archive.persist_progress(SessionProgressArgs {
-        total_messages: 1,
-        distinct_tools: Vec::new(),
-        messages: vec![SessionMessage::new(MessageRole::User, "check diagnostics")],
-        recent_messages: Vec::new(),
-        turn_number: 1,
-        token_usage: None,
-        max_context_tokens: None,
-        loaded_skills: None,
-        turn_diagnostics: None,
-    })?;
+    let path = archive.persist_progress(
+        archive.capture_revision()?,
+        SessionProgressArgs {
+            total_messages: 1,
+            distinct_tools: Vec::new(),
+            messages: vec![SessionMessage::new(MessageRole::User, "check diagnostics")],
+            recent_messages: Vec::new(),
+            turn_number: 1,
+            token_usage: None,
+            max_context_tokens: None,
+            loaded_skills: None,
+            turn_diagnostics: None,
+        },
+    )?;
     let progress: SessionSnapshot =
         serde_json::from_str(&fs::read_to_string(&path).with_context(|| format!("failed to read {}", path.display()))?)
             .context("parse progress snapshot")?;
@@ -342,7 +369,7 @@ async fn instruction_warning_survives_progress_and_final_snapshots() -> Result<(
         progress.error_logs
     );
 
-    let final_path = archive.finalize(Vec::new(), 1, Vec::new(), Vec::new())?;
+    let final_path = archive.finalize(archive.capture_revision()?, Vec::new(), 1, Vec::new(), Vec::new())?;
     let finalized: SessionSnapshot = serde_json::from_str(
         &fs::read_to_string(&final_path).with_context(|| format!("failed to read {}", final_path.display()))?,
     )
