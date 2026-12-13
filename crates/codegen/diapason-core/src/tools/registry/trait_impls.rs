@@ -197,7 +197,7 @@ impl ToolCatalogue for ToolRegistry {
     }
 
     async fn function_declarations(&self, config: SessionToolsConfig) -> Vec<FunctionDeclaration> {
-        self.function_declarations(config).await
+        super::catalogue_facade::gemini_function_declarations(self.catalogue_descriptors(config, false).await)
     }
 
     async fn model_tools(&self, config: SessionToolsConfig) -> Vec<ToolDefinition> {

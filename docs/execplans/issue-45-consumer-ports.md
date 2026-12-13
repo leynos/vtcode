@@ -126,3 +126,15 @@ unavailable subagents after projection. Both sides of the 4,000-token threshold
 are covered. The focused suite passed 119 tests. Moving provider-specific
 construction and injecting the runner's remaining host services are separate
 follow-ups for #45.
+
+## Provider projection follow-up
+
+The provider adapter now constructs native tool and hosted search definitions
+from selected descriptors. Core retains profile visibility, token estimation
+and deferred loading decisions. The deprecated Gemini declaration accessors
+forward to the provider adapter. New consumers should request descriptors
+through `ToolCatalogue`.
+
+Run the `tool_format`, `gemini` and `session_tool_catalogue` tests to check
+native and hosted shapes, schema preservation and deferred namespaces. Keep the
+fake catalogue independent of Gemini and OpenAI wire types.

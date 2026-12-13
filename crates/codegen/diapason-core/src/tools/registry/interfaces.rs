@@ -188,6 +188,7 @@ pub trait ToolCatalogue: Send + Sync {
     async fn schema_entries(&self, config: SessionToolsConfig) -> Vec<ToolSchemaEntry>;
 
     /// Get Gemini-style function declarations for tool-calling.
+    #[deprecated(note = "Read tools::consumer_ports::ToolCatalogue descriptors and project through the Gemini adapter")]
     async fn function_declarations(&self, config: SessionToolsConfig) -> Vec<FunctionDeclaration>;
 
     /// Get OpenAI/Anthropic-style tool definitions.

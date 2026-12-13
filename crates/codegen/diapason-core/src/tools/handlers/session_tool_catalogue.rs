@@ -5,8 +5,7 @@ use crate::config::constants::tools;
 use crate::config::loader::DiapasonConfig;
 use crate::config::models::Provider;
 use crate::config::types::CapabilityLevel;
-use crate::llm::provider::{ToolDefinition, ToolNamespace, ToolSearchAlgorithm};
-use crate::llm::providers::gemini::wire::FunctionDeclaration;
+use crate::llm::provider::{FunctionDefinition, ToolDefinition, ToolNamespace, ToolSearchAlgorithm};
 use crate::tool_policy::ToolPolicy;
 use crate::tools::consumer_ports::{ToolDescriptor, ToolDescriptorKind, ToolDescriptorNamespace, ToolDescriptorSource};
 #[cfg(test)]
@@ -16,6 +15,7 @@ use crate::tools::mcp::MCP_QUALIFIED_TOOL_PREFIX;
 use crate::tools::registry::{ToolHandler as RegistryToolHandler, ToolRegistration};
 use crate::tools::tool_intent::ToolSurfaceKind;
 use crate::utils::tool_name_parsing::parse_canonical_mcp_tool_name;
+use diapason_llm::providers::tool_format::project_catalogue_tool;
 use diapason_utility_tool_specs::{parse_tool_input_schema, with_max_output_tokens_parameter};
 use rustc_hash::FxHashSet;
 use serde::Serialize;
@@ -28,6 +28,7 @@ use super::tool_handler::{ConfiguredToolSpec, ResponsesApiTool, ToolSpec};
 
 pub use crate::config::ToolProfile;
 pub use crate::tools::registry::ToolCatalogueSource;
+pub use diapason_llm::providers::tool_format::DeferredToolSearchKind;
 
 /// The surface (execution context) where tools are exposed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,20 +60,6 @@ impl ToolModelCapabilities {
             })
             .unwrap_or_default()
     }
-}
-
-/// The kind of deferred tool search supported by a provider.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DeferredToolSearchKind {
-    /// Anthropic's tool search with a specific algorithm.
-    Anthropic(ToolSearchAlgorithm),
-    /// OpenAI's hosted tool search.
-    OpenAIHosted,
-    /// Client-local MCP tool search for providers with no hosted tool search.
-    /// `mcp_search_tools` remains available while matched MCP definitions are
-    /// expanded into the next request. Deferred definitions are omitted from
-    /// the current wire payload rather than sent with `defer_loading: true`.
-    ClientLocal,
 }
 
 /// Above this many deferable (non-core, non-`always_available`) tools, a
@@ -173,14 +160,7 @@ impl DeferredToolPolicy {
     /// Wire-level tool-search definition for provider-hosted deferral, or
     /// `None` when discovery is client-local.
     fn tool_search_definition(&self) -> Option<ToolDefinition> {
-        match self.search_kind {
-            Some(DeferredToolSearchKind::Anthropic(algorithm)) => Some(ToolDefinition::tool_search(algorithm)),
-            Some(DeferredToolSearchKind::OpenAIHosted) => Some(ToolDefinition::hosted_tool_search()),
-            // Client-local discovery is a core capability; there is
-            // no separate wire-level tool to inject for client-local
-            // deferral.
-            Some(DeferredToolSearchKind::ClientLocal) | None => None,
-        }
+        self.search_kind.and_then(DeferredToolSearchKind::hosted_definition)
     }
 }
 
@@ -488,14 +468,6 @@ impl SessionToolCatalogue {
         }
     }
 
-    /// Returns Gemini function declarations for all visible tools.
-    pub fn function_declarations(&self, config: SessionToolsConfig) -> Vec<FunctionDeclaration> {
-        self.descriptors(config, false)
-            .into_iter()
-            .map(|entry| FunctionDeclaration::from_schema_parts(entry.name, entry.description, entry.parameters))
-            .collect()
-    }
-
     /// Returns tool definitions for the LLM, including deferred loading support.
     pub fn model_tools(&self, config: SessionToolsConfig) -> Vec<ToolDefinition> {
         self.model_catalogue(config, true).into_model_tools()
@@ -700,37 +672,20 @@ fn project_model_tools_with_estimate(
     let mut has_deferred_tools = false;
 
     for descriptor in descriptors {
-        let defer_loading = descriptor.defer_eligible;
-        match descriptor.kind {
-            ToolDescriptorKind::ApplyPatch if config.model_capabilities.supports_apply_patch_tool => {
-                let mut tool = ToolDefinition::apply_patch(descriptor.description);
-                if defer_loading && !expose_tools_directly {
-                    tool = tool.with_defer_loading(true);
-                    has_deferred_tools = true;
-                }
-                tools.push(tool);
-            }
-            _ => {
-                let mut tool = if descriptor.name == tools::MEMORY {
-                    ToolDefinition::anthropic_memory()
-                } else {
-                    ToolDefinition::function(descriptor.name, descriptor.description, descriptor.parameters)
-                };
-                if defer_loading && !expose_tools_directly {
-                    tool = tool.with_defer_loading(true);
-                    has_deferred_tools = true;
-                    // Namespace provenance accompanies only deferred tools;
-                    // provider serializers decide what reaches the wire.
-                    if let Some(namespace) = descriptor.namespace {
-                        tool = tool.with_namespace(ToolNamespace {
-                            name: namespace.name,
-                            description: namespace.description,
-                        });
-                    }
-                }
-                tools.push(tool);
-            }
-        }
+        let defer_loading = descriptor.defer_eligible && !expose_tools_directly;
+        has_deferred_tools |= defer_loading;
+        let native_apply_patch =
+            descriptor.kind == ToolDescriptorKind::ApplyPatch && config.model_capabilities.supports_apply_patch_tool;
+        let function = FunctionDefinition {
+            name: descriptor.name,
+            description: descriptor.description,
+            parameters: descriptor.parameters,
+        };
+        let namespace = descriptor.namespace.map(|namespace| ToolNamespace {
+            name: namespace.name,
+            description: namespace.description,
+        });
+        tools.push(project_catalogue_tool(function, native_apply_patch, defer_loading, namespace));
     }
 
     if has_deferred_tools && let Some(search_tool) = config.deferred_tool_policy.tool_search_definition() {

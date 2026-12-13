@@ -223,6 +223,12 @@ impl FunctionDeclaration {
     }
 }
 
+impl From<crate::provider::FunctionDefinition> for FunctionDeclaration {
+    fn from(function: crate::provider::FunctionDefinition) -> Self {
+        Self::from_schema_parts(function.name, function.description, function.parameters)
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ToolConfig {
     #[serde(skip_serializing_if = "Option::is_none", rename = "functionCallingConfig")]
@@ -244,5 +250,30 @@ impl ToolConfig {
             function_calling_config: Some(super::function_calling::FunctionCallingConfig::validated()),
             include_server_side_tool_invocations: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod function_declaration_tests {
+    use super::FunctionDeclaration;
+    use crate::provider::FunctionDefinition;
+    use serde_json::json;
+
+    #[test]
+    fn catalogue_declaration_preserves_raw_function_metadata() {
+        let definition = FunctionDefinition {
+            name: "search_docs".to_owned(),
+            description: "Search documentation  ".to_owned(),
+            parameters: json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {"max_output_tokens": {"type": "integer", "minimum": 1}}
+            }),
+        };
+        let declaration = FunctionDeclaration::from(definition.clone());
+
+        assert_eq!(declaration.name, definition.name);
+        assert_eq!(declaration.description, definition.description);
+        assert_eq!(declaration.parameters, definition.parameters);
     }
 }

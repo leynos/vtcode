@@ -291,6 +291,7 @@ async fn public_tool_projections_stay_in_sync() -> Result<()> {
         .into_iter()
         .map(|entry| entry.name)
         .collect::<Vec<_>>();
+    #[allow(deprecated, reason = "Tests the legacy Gemini forwarding path.")]
     let declaration_names = registry
         .function_declarations(config.clone())
         .await

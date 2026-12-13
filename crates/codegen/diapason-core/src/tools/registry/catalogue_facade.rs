@@ -2,12 +2,12 @@
 
 use crate::config::ToolDocumentationMode;
 use crate::config::types::CapabilityLevel;
-use crate::llm::provider::ToolDefinition;
+use crate::llm::provider::{FunctionDefinition, ToolDefinition};
 use crate::llm::providers::gemini::wire::FunctionDeclaration;
 use crate::subagents::is_subagent_tool;
 use crate::tools::consumer_ports::ToolDescriptor;
 use crate::tools::handlers::{
-    SessionSurface, SessionToolsConfig, ToolCallError, ToolModelCapabilities, ToolSchemaEntry,
+    SessionSurface, SessionToolCatalogue, SessionToolsConfig, ToolCallError, ToolModelCapabilities, ToolSchemaEntry,
 };
 
 use super::ToolRegistry;
@@ -81,13 +81,9 @@ impl ToolRegistry {
 
     /// Provider function declarations for the catalogue under `config`,
     /// excluding subagent tools when no subagent controller is registered.
+    #[deprecated(note = "Read catalogue_descriptors and project through the Gemini adapter")]
     pub async fn function_declarations(&self, config: SessionToolsConfig) -> Vec<FunctionDeclaration> {
-        let assembly = self.tool_assembly.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut declarations = assembly.catalogue().function_declarations(config);
-        if !self.has_subagent_controller() {
-            declarations.retain(|entry| !is_subagent_tool(entry.name.as_str()));
-        }
-        declarations
+        gemini_function_declarations(self.catalogue_descriptors(config, false).await)
     }
 
     /// Model-facing tool definitions for the catalogue under `config`,
@@ -129,6 +125,27 @@ impl ToolRegistry {
     pub(crate) fn resolve_public_tool_name(&self, name: &str) -> Result<String, ToolCallError> {
         self.resolve_public_tool_name_sync(name)
     }
+}
+
+impl SessionToolCatalogue {
+    /// Returns Gemini function declarations for all visible tools.
+    #[deprecated(note = "Read descriptors and project through the Gemini adapter")]
+    pub fn function_declarations(&self, config: SessionToolsConfig) -> Vec<FunctionDeclaration> {
+        gemini_function_declarations(self.descriptors(config, false))
+    }
+}
+
+pub(super) fn gemini_function_declarations(descriptors: Vec<ToolDescriptor>) -> Vec<FunctionDeclaration> {
+    descriptors
+        .into_iter()
+        .map(|entry| {
+            FunctionDeclaration::from(FunctionDefinition {
+                name: entry.name,
+                description: entry.description,
+                parameters: entry.parameters,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
