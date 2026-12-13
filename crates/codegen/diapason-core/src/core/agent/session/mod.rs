@@ -126,6 +126,18 @@ pub struct SessionStats {
 }
 
 impl SessionStats {
+    /// Bind resolved provider usage semantics to the active session.
+    pub(super) fn configure_usage_profile(
+        &mut self,
+        custom_providers: &[diapason_config::CustomProviderConfig],
+        provider_name: &str,
+        model: &str,
+    ) {
+        self.provider_name = provider_name.to_string();
+        self.exclusive_input =
+            Some(crate::llm::provider_usage::usage_profile(custom_providers, provider_name, model).exclusive_input);
+    }
+
     pub fn merge_usage(&mut self, usage: &crate::llm::provider::Usage) {
         let normalized = match self.exclusive_input {
             Some(exclusive) => crate::llm::usage_cost::normalized_turn_usage_with_input_semantics(exclusive, usage),
@@ -621,6 +633,17 @@ const WARNINGS_ELIDED_MARKER: &str = "[Additional unique warnings elided — ses
 
 #[cfg(test)]
 mod tests {
+    #[rstest::rstest]
+    #[case::anthropic("anthropic", true)]
+    #[case::openai("openai", false)]
+    fn session_stats_configures_resolved_input_semantics(#[case] provider: &str, #[case] expected_exclusive: bool) {
+        let mut stats = super::SessionStats::default();
+        stats.configure_usage_profile(&[], provider, "test-model");
+
+        assert_eq!(stats.provider_name, provider);
+        assert_eq!(stats.exclusive_input, Some(expected_exclusive));
+    }
+
     #[rstest::rstest]
     #[case("acme", Some(true), 12)]
     #[case("anthropic", Some(false), 0)]

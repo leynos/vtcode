@@ -81,7 +81,7 @@ business logic — pure infrastructure.
   metadata for durable steering recovery; preserve it through message
   serialization.
 
-## LLM Usage Semantics
+## LLM usage semantics
 
 `llm::usage::InputTokenSemantics` describes whether provider-reported
 `prompt_tokens` includes cache-read and cache-write tokens. Use

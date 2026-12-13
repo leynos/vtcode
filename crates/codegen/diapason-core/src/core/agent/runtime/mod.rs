@@ -1042,6 +1042,8 @@ impl AgentRuntime {
 
 #[cfg(test)]
 mod tests {
+    mod usage;
+
     use super::*;
     use async_trait::async_trait;
     use futures::stream;

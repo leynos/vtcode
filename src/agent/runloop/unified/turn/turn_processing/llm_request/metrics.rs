@@ -1,10 +1,10 @@
-//! Tool catalogue cache metrics for LLM requests.
+//! Prompt and tool catalogue cache metrics for LLM requests.
 //!
 //! Emits tracing metrics and trajectory records describing cache hits, prefix
 //! hashes, and catalogue, wire, and deferred tool counts.
 
 use crate::agent::runloop::unified::turn::context::TurnProcessingContext;
-use diapason_core::llm::provider::{Message, ToolDefinition};
+use diapason_core::llm::provider::{Message, ToolDefinition, Usage};
 
 #[derive(Copy, Clone)]
 pub(super) struct ToolCatalogueCacheMetrics<'a> {
@@ -265,4 +265,39 @@ pub(super) fn emit_token_budget_breakdown(ctx: &TurnProcessingContext<'_>, break
         tool_free_recovery: breakdown.tool_free_recovery,
         ts: chrono::Utc::now().timestamp(),
     });
+}
+
+/// Fraction of input served from cache using the routed backend's accounting.
+pub(super) fn resolved_cache_hit_ratio(
+    usage: &Usage,
+    custom_providers: &[diapason_config::CustomProviderConfig],
+    provider_name: &str,
+    model: &str,
+) -> f64 {
+    let exclusive_input =
+        diapason_core::llm::provider_usage::usage_profile(custom_providers, provider_name, model).exclusive_input;
+    let semantics = if exclusive_input {
+        diapason_commons::llm::InputTokenSemantics::Exclusive
+    } else {
+        diapason_commons::llm::InputTokenSemantics::Inclusive
+    };
+    usage.cache_hit_rate_for(semantics).unwrap_or(0.0) / 100.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[rstest::rstest]
+    #[case::exclusive("anthropic", 0.5)]
+    #[case::inclusive("openai", 1.0)]
+    fn cache_metrics_use_resolved_provider_semantics(#[case] provider: &str, #[case] expected_ratio: f64) {
+        let usage = Usage {
+            prompt_tokens: 10,
+            cache_read_tokens: Some(10),
+            ..Default::default()
+        };
+
+        let ratio = resolved_cache_hit_ratio(&usage, &[], provider, "test-model");
+        assert!((ratio - expected_ratio).abs() < f64::EPSILON, "expected {expected_ratio}, got {ratio}");
+    }
 }
