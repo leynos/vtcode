@@ -949,6 +949,9 @@ async fn successful_apply_patch_invalidates_cached_code_search() {
 
     let mut registry = test_ctx.registry;
     registry.allow_all_tools().await.expect("allow test tools");
+    // Exercise cache invalidation after both independent safety reviews.
+    registry.safety_gateway().preapprove_for_test(tools::APPLY_PATCH);
+    registry.safety_gateway().preapprove_for_test(tools::EXEC_COMMAND);
     let permission_cache_arc = Arc::new(tokio::sync::RwLock::new(ToolPermissionCache::new()));
     {
         let mut cache = permission_cache_arc.write().await;
@@ -1099,7 +1102,7 @@ async fn successful_apply_patch_invalidates_cached_code_search() {
     let shell = run_cache_invalidation_tool_call(&mut ctx, shell_call, &ctrl_c_state, &ctrl_c_notify)
         .await
         .expect("shell mutation should run");
-    assert!(matches!(shell.status, ToolExecutionStatus::Success { .. }));
+    assert!(matches!(shell.status, ToolExecutionStatus::Success { .. }), "{:?}", shell.status);
     assert_eq!(
         result_cache.read().await.stats().current_size,
         0,
