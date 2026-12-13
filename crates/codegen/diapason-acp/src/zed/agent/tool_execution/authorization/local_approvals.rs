@@ -33,3 +33,54 @@ impl LocalApprovals for SessionApprovals<'_> {
         APPROVAL_PORT.grant_rewrite(self.0, grant).await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use assert_fs::TempDir;
+    use diapason_core::config::constants::tools;
+    use serde_json::json;
+
+    #[rstest::rstest]
+    #[case::unchanged(false)]
+    #[case::rewritten(true)]
+    #[tokio::test]
+    async fn local_approval_can_only_be_granted_by_its_session_registry(#[case] rewrite: bool) -> Result<()> {
+        let first_workspace = TempDir::new()?;
+        let second_workspace = TempDir::new()?;
+        let first_registry = APPROVAL_PORT.registry(first_workspace.path().to_path_buf()).await;
+        let second_registry = APPROVAL_PORT.registry(second_workspace.path().to_path_buf()).await;
+        let first = SessionApprovals(&first_registry);
+        let second = SessionApprovals(&second_registry);
+
+        // Duplicated call IDs and original arguments cannot make the two
+        // session tickets interchangeable.
+        let original = json!({"query": "before"});
+        let rewritten = json!({"query": "after"});
+        let request = || ApprovalRequest {
+            name: tools::CODE_SEARCH,
+            args: &original,
+            call_id: "same-call-id",
+        };
+        let first_ticket = first.request(request()).await?;
+        let second_ticket = second.request(request()).await?;
+        let args = if rewrite { &rewritten } else { &original };
+        let grant = |pending| ApprovalGrant { pending, args };
+
+        for (other, owner, ticket) in [(&second, &first, &first_ticket), (&first, &second, &second_ticket)] {
+            let rejected = if rewrite {
+                other.grant_rewrite(grant(ticket)).await
+            } else {
+                other.grant(grant(ticket)).await
+            };
+            let error = rejected.expect_err("another session must not grant this ticket");
+            assert!(error.to_string().contains("different interaction or registry"));
+            if rewrite {
+                owner.grant_rewrite(grant(ticket)).await?;
+            } else {
+                owner.grant(grant(ticket)).await?;
+            }
+        }
+        Ok(())
+    }
+}

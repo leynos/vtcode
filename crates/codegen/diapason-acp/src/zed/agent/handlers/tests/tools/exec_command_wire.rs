@@ -17,6 +17,15 @@ struct ExecCommandWireResult {
 }
 
 async fn run_exec_command_wire_case(arguments: serde_json::Value) -> ExecCommandWireResult {
+    run_exec_command_wire_case_with_session_policy(arguments, false).await
+}
+
+async fn run_exec_command_wire_case_with_session_policy(
+    arguments: serde_json::Value,
+    separate_policy: bool,
+) -> ExecCommandWireResult {
+    use diapason_core::tool_policy::ToolPolicy;
+
     let calls = Arc::new(AtomicUsize::new(0));
     let requests = Arc::new(Mutex::new(Vec::new()));
     let factory_calls = Arc::clone(&calls);
@@ -39,6 +48,13 @@ async fn run_exec_command_wire_case(arguments: serde_json::Value) -> ExecCommand
     let session_workspace = TempDir::new().expect("wire test requested session workspace");
     let session_workspace_path = session_workspace.path().to_path_buf();
     let agent = Arc::new(build_wire_test_agent(launch_workspace.path()).await);
+    if separate_policy {
+        agent
+            .local_tool_registry
+            .set_tool_policy("exec_command", ToolPolicy::Deny)
+            .await
+            .expect("deny exec_command in the unrelated launch registry");
+    }
     let review_count = Arc::new(AtomicUsize::new(0));
     let (agent_channel, client_channel) = Channel::duplex();
     let (updates_tx, mut updates_rx) = mpsc::unbounded_channel();
@@ -60,10 +76,18 @@ async fn run_exec_command_wire_case(arguments: serde_json::Value) -> ExecCommand
     let recorded_reviews = Arc::clone(&review_count);
     let review_text = Arc::new(Mutex::new(Vec::new()));
     let client_review_text = Arc::clone(&review_text);
+    let expected_review_session = Arc::clone(&session_id);
     let client_connection = Client
         .builder()
         .on_receive_request(
             async move |request: acp::RequestPermissionRequest, responder, _cx| {
+                if separate_policy {
+                    assert_eq!(
+                        expected_review_session.lock().expect("client session ID").as_ref(),
+                        Some(&request.session_id),
+                        "permission must be requested for the client-created session"
+                    );
+                }
                 let _ = recorded_reviews.fetch_add(1, Ordering::SeqCst);
                 client_review_text
                     .lock()
@@ -93,6 +117,19 @@ async fn run_exec_command_wire_case(arguments: serde_json::Value) -> ExecCommand
                     .block_task()
                     .await?;
                 *session_id.lock().expect("record ACP wire session ID") = Some(session.session_id.clone());
+                if separate_policy {
+                    let handle = agent
+                        .session_handle(&session.session_id)
+                        .expect("lookup session")
+                        .expect("session exists");
+                    let runtime = handle.workspace_runtime().expect("session runtime").expect("runtime exists");
+                    runtime
+                        .local_tool_registry
+                        .set_tool_policy("exec_command", ToolPolicy::Prompt)
+                        .await
+                        .expect("require a grant in the client session registry");
+                    assert_eq!(agent.local_tool_registry.get_tool_policy("exec_command").await, ToolPolicy::Deny);
+                }
                 drop(
                     cx.send_request(agent_client_protocol::schema::v1::SetSessionConfigOptionRequest::new(
                         session.session_id.clone(),
@@ -209,6 +246,23 @@ fn assert_session_routing(result: &ExecCommandWireResult, expect_in_progress: bo
         result.requests[1].messages.iter().any(|message| message.is_tool_response()),
         "the second provider request must contain the decoded ACP tool result"
     );
+}
+
+#[tokio::test]
+async fn model_tool_permission_is_requested_and_granted_in_the_client_session_registry() {
+    let _history_test_guard = lock_history_test_guard().await;
+    let session_dir = TempDir::new().expect("temporary ACP session archive directory");
+    let _session_dir_guard = EnvGuard::set(SESSION_DIR_ENV, session_dir.path());
+    let _test_lock = PROMPT_PROVIDER_TEST_LOCK.lock().await;
+    let result =
+        run_exec_command_wire_case_with_session_policy(serde_json::json!({"cmd": MULTILINE_HEREDOC_COMMAND}), true)
+            .await;
+
+    assert_session_routing(&result, true);
+    assert_eq!(result.review_count, 1, "the client must see the session's permission request");
+    let update = tool_update_for(&result.notifications);
+    assert_eq!(update.fields.status, Some(acp::ToolCallStatus::Completed), "the grant must reach dispatch");
+    assert!(tool_update_text(update).contains(result.session_workspace.path().to_string_lossy().as_ref()));
 }
 
 #[tokio::test]

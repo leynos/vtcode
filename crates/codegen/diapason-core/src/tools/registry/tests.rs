@@ -541,6 +541,74 @@ async fn missing_or_stalled_mcp_refresh_keeps_healthy_public_descriptors() -> Re
     Ok(())
 }
 
+#[rstest]
+#[case::small(16, false)]
+#[case::over_schema_budget(16_000, true)]
+#[tokio::test]
+async fn registry_filters_unavailable_subagents_after_budgeting_the_catalogue(
+    #[case] schema_bytes: usize,
+    #[case] deferred: bool,
+) -> Result<()> {
+    use crate::subagents::{SubagentController, SubagentControllerConfig, is_subagent_tool};
+    use crate::tools::handlers::DeferredToolPolicy;
+
+    let temp = TempDir::new()?;
+    let registry = ToolRegistry::new_for_schema(temp.path().to_path_buf()).await;
+    let config =
+        advanced_session_tools_config().with_deferred_tool_policy(DeferredToolPolicy::client_local(Vec::new()));
+    let lookup_name = "optional_lookup";
+    // Isolate the fixture's deferral budget from the built-in catalogue.
+    let assembly = assembly::ToolAssembly::from_registrations(vec![
+        ToolRegistration::new(lookup_name, CapabilityLevel::Basic, false, catalogue_race_executor)
+            .with_description("Look up an optional resource"),
+        ToolRegistration::new(tools::SPAWN_AGENT, CapabilityLevel::Basic, false, catalogue_race_executor)
+            .with_description("Delegate")
+            .with_parameter_schema(
+                json!({"type":"object","properties":{"task":{"type":"string","enum":["x".repeat(schema_bytes)]}}}),
+            ),
+    ]);
+    *registry.tool_assembly.write().expect("registry tool assembly") = assembly;
+
+    for attached in [false, true] {
+        if attached {
+            let controller = SubagentController::new(SubagentControllerConfig {
+                workspace_root: temp.path().to_path_buf(),
+                parent_session_id: "catalogue-fixture".into(),
+                parent_model: crate::config::models::openai::GPT_5_6_SOL.into(),
+                parent_provider: "openai".into(),
+                parent_reasoning_effort: Default::default(),
+                api_key: "fixture".into(),
+                vt_cfg: Default::default(),
+                openai_chatgpt_auth: None,
+                depth: 0,
+                workspace_gated: true,
+                exec_sessions: registry.exec_session_manager(),
+                output_reader: None,
+                pty_manager: registry.pty_manager().clone(),
+                managed_background_runtime: true,
+                lock_scope: None,
+            })
+            .await?;
+            registry.set_subagent_controller(Arc::new(controller));
+        }
+
+        let runner = registry.registry_model_catalogue(config.clone()).into_model_tools();
+        let legacy = registry.model_tools(config.clone()).await;
+        assert_eq!(runner, legacy, "the runner must match the legacy registry projection");
+        assert_eq!(runner.iter().any(|tool| is_subagent_tool(tool.function_name())), attached);
+        let lookup = runner
+            .iter()
+            .find(|tool| tool.function_name() == lookup_name)
+            .expect("optional lookup");
+        assert_eq!(lookup.defer_loading == Some(true), deferred, "budget the full catalogue before filtering");
+
+        let descriptors = registry.catalogue_descriptors(config.clone(), false).await;
+        assert_eq!(descriptors.iter().any(|tool| is_subagent_tool(&tool.name)), attached);
+        assert!(descriptors.iter().any(|tool| tool.name == lookup_name));
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn public_routing_keeps_aliases_private_and_rebuilds_on_dynamic_updates() -> Result<()> {
     let temp_dir = TempDir::new()?;

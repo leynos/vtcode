@@ -189,6 +189,60 @@ async fn runner_live_tool_path_uses_injected_consumer_ports() {
     assert_eq!(output["exit_code"], 1);
 }
 
+#[derive(Default)]
+struct RejectingExecutor {
+    admission_calls: AtomicUsize,
+    execution_calls: AtomicUsize,
+}
+
+impl crate::tools::consumer_ports::ToolAdmission for RejectingExecutor {
+    type Admitted = PreparedToolCall;
+
+    fn admit_public(&self, name: &str, args: &serde_json::Value) -> anyhow::Result<Self::Admitted> {
+        self.admission_calls.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(name, "exec_command");
+        assert_eq!(args, &serde_json::json!({"cmd": "pwd"}));
+        anyhow::bail!("fixture admission rejected")
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::tools::consumer_ports::ToolExecutor for RejectingExecutor {
+    async fn execute_admitted(
+        &self,
+        admitted: &PreparedToolCall,
+        _policy: crate::tools::registry::ExecutionPolicySnapshot,
+    ) -> crate::tools::registry::ToolExecutionOutcome {
+        self.execution_calls.fetch_add(1, Ordering::SeqCst);
+        crate::tools::registry::ToolExecutionOutcome::success(
+            admitted.canonical_name.clone(),
+            1,
+            serde_json::json!({"unexpected_dispatch": true}),
+        )
+    }
+}
+
+#[tokio::test]
+async fn runner_reports_admission_failure_without_dispatch() {
+    let temp = tempfile::TempDir::new().expect("temp dir");
+    let mut runner = Box::pin(super::super::tests::make_runner(
+        &temp,
+        crate::config::DiapasonConfig::default(),
+        "runner-admission-rejection",
+    ))
+    .await;
+    let executor = Arc::new(RejectingExecutor::default());
+    runner.tool_ports = RunnerToolPorts::new(Arc::new(FakeCatalogue), executor.clone());
+
+    let error = runner
+        .execute_tool_internal("exec_command", &serde_json::json!({"cmd": "pwd"}))
+        .await
+        .expect_err("admission must fail the runner call");
+    assert!(error.message.contains("fixture admission rejected"), "{error:?}");
+    assert_eq!(executor.admission_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(executor.execution_calls.load(Ordering::SeqCst), 0);
+}
+
 #[test]
 fn outer_deadline_timeout_preserves_uncertain_effect_without_retry() {
     let error = wall_clock_timeout_error("apply_patch", 7);
