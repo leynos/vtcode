@@ -95,6 +95,8 @@ fn runner_name_resolution_accepts_partial_catalogue_without_registry() {
 
 #[derive(Default)]
 struct FakeExecutor {
+    next_id: AtomicUsize,
+    pending: parking_lot::Mutex<Vec<PreparedToolCall>>,
     executed: parking_lot::Mutex<Vec<String>>,
 }
 
@@ -102,7 +104,12 @@ impl crate::tools::consumer_ports::ToolAdmission for FakeExecutor {
     type Admitted = PreparedToolCall;
 
     fn admit_public(&self, name: &str, args: &serde_json::Value) -> anyhow::Result<Self::Admitted> {
-        Ok(PreparedToolCall::new(name.to_string(), false, false, args.clone()))
+        anyhow::ensure!(args["cmd"] != "rejected", "fixture refused admission");
+        let mut effective = args.clone();
+        effective["fixture_admission"] = self.next_id.fetch_add(1, Ordering::SeqCst).into();
+        let prepared = PreparedToolCall::new(name.to_string(), false, false, effective);
+        self.pending.lock().push(prepared.clone());
+        Ok(prepared)
     }
 }
 
@@ -114,6 +121,14 @@ impl crate::tools::consumer_ports::ToolExecutor for FakeExecutor {
         policy: crate::tools::registry::ExecutionPolicySnapshot,
     ) -> crate::tools::registry::ToolExecutionOutcome {
         assert_eq!(policy.max_retries, 2);
+        let mut pending = self.pending.lock();
+        let index = pending
+            .iter()
+            .position(|call| {
+                call.canonical_name == admitted.canonical_name && call.effective_args == admitted.effective_args
+            })
+            .expect("execution must consume an outstanding admission with identical arguments");
+        pending.swap_remove(index);
         self.executed.lock().push(admitted.canonical_name.clone());
         crate::tools::registry::ToolExecutionOutcome::success(
             admitted.canonical_name.clone(),
@@ -126,13 +141,20 @@ impl crate::tools::consumer_ports::ToolExecutor for FakeExecutor {
 #[tokio::test]
 async fn runner_execution_budget_seam_accepts_fake_without_registry() {
     let executor = FakeExecutor::default();
-    let prepared = PreparedToolCall::new("exec_command".into(), false, false, serde_json::json!({"cmd": "exit 1"}));
+    use crate::tools::consumer_ports::ToolAdmission;
+    let admit = || {
+        executor
+            .admit_public("exec_command", &serde_json::json!({"cmd": "exit 1"}))
+            .expect("admit")
+    };
+    let prepared = admit();
     let policy = crate::tools::registry::ExecutionPolicySnapshot::default().with_max_retries(2);
     let outcome = execute_admitted_with_budget(&executor, &prepared, policy, 1)
         .await
         .expect("fake responds within application time budget");
     assert_eq!(outcome.result.expect("transport succeeded")["exit_code"], 1);
 
+    let prepared = admit();
     let disabled = execute_admitted_with_budget(
         &executor,
         &prepared,
@@ -396,6 +418,10 @@ async fn runner_live_tool_path_uses_injected_consumer_ports() {
         .await
         .expect("run fake-backed task");
     assert_eq!(result.outcome, TaskOutcome::Success);
+    let refused = runner.execute_tool_internal("exec_command", &json!({"cmd": "rejected"})).await;
+    assert!(refused.is_err());
+    assert_eq!(executor.next_id.load(Ordering::SeqCst), 1);
+    assert!(executor.pending.lock().is_empty());
     assert_eq!(executor.executed.lock().as_slice(), ["exec_command"]);
     assert_eq!(host.shell_checks.load(Ordering::SeqCst), 1);
     assert_eq!(host.verifications.load(Ordering::SeqCst), 1);
