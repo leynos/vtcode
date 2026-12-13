@@ -21,7 +21,11 @@ Read `selected` as a configuration choice. The diagnostic itself starts no
 exporter. Each signal reports its exporter, protocol, timeout and origin. An
 origin contains the scheme, host and effective non-default port. It omits the
 path. The output never includes transport headers or configuration file paths.
-The `sources` map identifies explicit settings by layer. The
+The `sources` map identifies explicit settings by layer. Check
+`traces.endpoint`, `metrics.endpoint` and `logs.endpoint` for the winning
+source of each destination. A shared or signal-specific OTLP environment
+variable appears as `environment` only when it supplies the effective endpoint.
+An export veto prevents these variables from supplying destinations. The
 `supported_environment` list enumerates accepted variable names.
 
 The diagnostic reports `export_health` as unavailable when it has no
