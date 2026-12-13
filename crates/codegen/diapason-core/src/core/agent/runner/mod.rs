@@ -105,7 +105,7 @@ pub struct AgentRunner {
     verification: Arc<dyn tool_dependencies::RunnerVerification>,
     planning: crate::tools::handlers::PlanningWorkflowState,
     tool_catalogue: Arc<crate::tools::registry::SessionToolCatalogueState>,
-    metrics: Arc<crate::metrics::MetricsCollector>,
+    observations: Arc<dyn tool_dependencies::RunnerObservations>,
     /// System prompt content
     system_prompt: String,
     /// Token-budget report for `system_prompt`, computed at session
@@ -282,7 +282,7 @@ impl AgentRunner {
             verification,
             planning,
             catalogue: tool_catalogue,
-            metrics,
+            observations,
         } = tools;
         let max_repeated_tool_calls = session_config.effective().tools.max_repeated_tool_calls.max(1);
         let deferred_tool_policy = crate::tools::handlers::deferred_tool_policy_for_runtime(
@@ -363,7 +363,7 @@ impl AgentRunner {
             verification,
             planning,
             tool_catalogue,
-            metrics,
+            observations,
             system_prompt,
             system_prompt_report,
             session_id,

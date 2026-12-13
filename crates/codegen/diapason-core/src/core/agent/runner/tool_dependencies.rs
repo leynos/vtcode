@@ -1,15 +1,16 @@
 //! Session-scoped tool services supplied to the runner by its host.
 
 use super::tool_access::RunnerToolPorts;
-use crate::metrics::MetricsCollector;
+use crate::core::agent::error_recovery::ErrorRecoveryState;
 use crate::subagents::SubagentController;
 use crate::tool_policy::ToolPolicy;
 use crate::tools::ToolRegistry;
-use crate::tools::circuit_breaker::CircuitBreaker;
+use crate::tools::circuit_breaker::ToolCircuitDiagnostics;
 use crate::tools::handlers::{PlanningWorkflowState, SessionToolsConfig};
 use crate::tools::registry::SessionToolCatalogueState;
 use anyhow::Result;
 use async_trait::async_trait;
+use parking_lot::Mutex;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -54,7 +55,6 @@ pub(super) trait RunnerToolSession: Send + Sync {
     fn attach_subagents(&self, controller: Arc<SubagentController>);
     async fn available_tools(&self) -> Vec<String>;
     fn is_mutating_tool(&self, name: &str) -> bool;
-    fn shared_circuit_breaker(&self) -> Option<Arc<CircuitBreaker>>;
 }
 
 #[async_trait]
@@ -91,9 +91,55 @@ impl RunnerToolSession for ToolRegistry {
     fn is_mutating_tool(&self, name: &str) -> bool {
         ToolRegistry::is_mutating_tool(self, name)
     }
+}
 
-    fn shared_circuit_breaker(&self) -> Option<Arc<CircuitBreaker>> {
-        ToolRegistry::shared_circuit_breaker(self)
+/// The runner records observations without depending on the host's collectors.
+pub(super) trait RunnerObservations: Send + Sync {
+    fn record_sdk_tool_definition_tokens(&self, tokens: u64);
+    fn record_retry_attempt(&self);
+    fn record_retry_success(&self);
+    fn record_retry_exhausted(&self);
+    fn circuit_diagnostics(&self, tool_name: &str) -> Option<ToolCircuitDiagnostics>;
+    fn record_circuit_transition(
+        &self,
+        recovery: &Mutex<ErrorRecoveryState>,
+        tool_name: &str,
+        before: &ToolCircuitDiagnostics,
+    );
+}
+
+impl RunnerObservations for ToolRegistry {
+    fn record_sdk_tool_definition_tokens(&self, tokens: u64) {
+        self.metrics_collector().record_sdk_tool_definition_tokens(tokens);
+    }
+
+    fn record_retry_attempt(&self) {
+        self.metrics_collector().record_retry_attempt();
+    }
+
+    fn record_retry_success(&self) {
+        self.metrics_collector().record_retry_success();
+    }
+
+    fn record_retry_exhausted(&self) {
+        self.metrics_collector().record_retry_exhausted();
+    }
+
+    fn circuit_diagnostics(&self, tool_name: &str) -> Option<ToolCircuitDiagnostics> {
+        self.shared_circuit_breaker().map(|breaker| breaker.get_diagnostics(tool_name))
+    }
+
+    fn record_circuit_transition(
+        &self,
+        recovery: &Mutex<ErrorRecoveryState>,
+        tool_name: &str,
+        before: &ToolCircuitDiagnostics,
+    ) {
+        if let Some(breaker) = self.shared_circuit_breaker() {
+            recovery
+                .lock()
+                .record_circuit_transition_from_snapshot(&breaker, tool_name, before);
+        }
     }
 }
 
@@ -117,7 +163,7 @@ pub(super) struct RunnerToolDependencies {
     pub(super) verification: Arc<dyn RunnerVerification>,
     pub(super) planning: PlanningWorkflowState,
     pub(super) catalogue: Arc<SessionToolCatalogueState>,
-    pub(super) metrics: Arc<MetricsCollector>,
+    pub(super) observations: Arc<dyn RunnerObservations>,
 }
 
 impl RunnerToolDependencies {
@@ -129,7 +175,7 @@ impl RunnerToolDependencies {
             verification: registry.clone(),
             planning: registry.planning_workflow_state(),
             catalogue: registry.tool_catalogue_state(),
-            metrics: registry.metrics_collector(),
+            observations: registry.clone(),
         }
     }
 }

@@ -244,9 +244,28 @@ impl super::super::tool_dependencies::RunnerToolSession for FakeToolHost {
     fn is_mutating_tool(&self, _name: &str) -> bool {
         panic!("fixture runs without review tool discovery");
     }
+}
 
-    fn shared_circuit_breaker(&self) -> Option<Arc<crate::tools::circuit_breaker::CircuitBreaker>> {
+impl super::super::tool_dependencies::RunnerObservations for FakeToolHost {
+    fn record_sdk_tool_definition_tokens(&self, _tokens: u64) {}
+
+    fn record_retry_attempt(&self) {}
+
+    fn record_retry_success(&self) {}
+
+    fn record_retry_exhausted(&self) {}
+
+    fn circuit_diagnostics(&self, _tool_name: &str) -> Option<crate::tools::circuit_breaker::ToolCircuitDiagnostics> {
         None
+    }
+
+    fn record_circuit_transition(
+        &self,
+        _recovery: &parking_lot::Mutex<crate::core::agent::error_recovery::ErrorRecoveryState>,
+        _tool_name: &str,
+        _before: &crate::tools::circuit_breaker::ToolCircuitDiagnostics,
+    ) {
+        panic!("fixture has no circuit diagnostics to compare");
     }
 }
 
@@ -305,7 +324,7 @@ async fn runner_live_tool_path_uses_injected_consumer_ports() {
             verification: host.clone(),
             planning: crate::tools::handlers::PlanningWorkflowState::new(workspace.clone()),
             catalogue: Arc::new(crate::tools::registry::SessionToolCatalogueState::new()),
-            metrics: Arc::new(crate::metrics::MetricsCollector::new()),
+            observations: host.clone(),
         },
         registration_registry: Box::new(|| panic!("fixture has no registry")),
     };

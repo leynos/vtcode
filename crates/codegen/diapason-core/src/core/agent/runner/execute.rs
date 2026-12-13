@@ -129,7 +129,7 @@ impl AgentRunner {
             .map(|tools| crate::llm::usage_cost::estimate_tool_definition_tokens(tools))
             .unwrap_or(0);
         let tool_count = request_tools.as_deref().map_or(0, Vec::len);
-        self.metrics.record_sdk_tool_definition_tokens(tool_def_tokens);
+        self.observations.record_sdk_tool_definition_tokens(tool_def_tokens);
         debug!(tool_def_tokens, tool_count, "tool definition overhead");
 
         let system_instruction_prefix_hash = stable_system_prefix_hash(&system_prompt);
