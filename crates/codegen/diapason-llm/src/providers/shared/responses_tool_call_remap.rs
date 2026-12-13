@@ -3,7 +3,7 @@
 //! Exact IDs win; an opt-in compatibility mode accepts unique semantic matches
 //! when a provider rewrites function-call IDs.
 
-use crate::provider::ToolCall;
+use crate::provider::{LLMError, ToolCall};
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +32,16 @@ pub(crate) enum ToolCallCorrelationError {
 }
 
 impl ToolCallCorrelationError {
+    pub(crate) fn into_llm_error(self, provider: &str, allow_remap: bool) -> LLMError {
+        if allow_remap {
+            return super::responses_tool_call_error(provider, "responses_tool_call_remap_rejected", self.message());
+        }
+        if self == Self::IdentityMismatch {
+            return super::tool_call_identity_mismatch_error(provider);
+        }
+        super::StreamAssemblyError::InvalidPayload(self.message().to_string()).into_llm_error(provider)
+    }
+
     pub(crate) const fn message(self) -> &'static str {
         match self {
             Self::IdentityMismatch => "completed response omitted a streamed tool call",

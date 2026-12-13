@@ -72,6 +72,20 @@ fn issue35_missing_streamed_call_mutation() -> String {
     })
 }
 
+fn issue35_unconfirmed_function_empty_output_mutation() -> String {
+    let capture = issue35_safe_list_files_mutation();
+    let incomplete = capture
+        .split("\n\n")
+        .filter(|frame| {
+            !frame.starts_with("event: response.function_call_arguments.done")
+                && !(frame.starts_with("event: response.output_item.done")
+                    && frame.contains(r#""type":"function_call""#))
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    mutate_issue35_completed(incomplete, Vec::clear)
+}
+
 fn issue35_ambiguous_streamed_call_mutation() -> String {
     let capture = issue35_safe_list_files_mutation();
     let duplicate = capture
@@ -264,7 +278,7 @@ async fn friendli_function_id_remap_rejects_ambiguous_missing_and_changed_candid
         ),
         (
             "changed_arguments",
-            replace_last(&safe_capture, r#"\"path\": \"\""#, r#"\"path\": \"different\""#),
+            replace_last(&safe_capture, r#"\"path\": \"\""#, r#"\"path\": \"private-diagnostic-marker\""#),
             "contradict streamed calls",
         ),
     ];
@@ -294,7 +308,46 @@ async fn friendli_function_id_remap_rejects_ambiguous_missing_and_changed_candid
         assert!(executable_tool_call_ids(&run.notifications).is_empty(), "{case}");
         assert!(run.messages.iter().all(|message| !message.is_tool_response()), "{case}");
         assert_private_failure(&run, diagnostic);
+        let hint = "Responses function-call ID remapping was rejected.";
+        let visible = visible_text(&run.notifications);
+        assert!(visible.contains(hint), "{case}");
+        assert!(visible.contains("stable call IDs"), "{case}");
+        assert!(!visible.contains("call_8b72964ed25d90d0"), "{case}");
+        assert!(!visible.contains("chatcmpl-tool-aec11d97912311ee"), "{case}");
+        assert!(!visible.contains("private-diagnostic-marker"), "{case}");
     }
+}
+
+#[tokio::test]
+async fn friendli_function_delta_without_completion_cannot_recover_from_empty_output() {
+    let server = MockServer::start().await;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    Mock::given(method("POST"))
+        .and(path("/responses"))
+        .respond_with(ScriptedResponder {
+            responses: vec![
+                ResponseTemplate::new(200)
+                    .set_body_raw(issue35_unconfirmed_function_empty_output_mutation(), "text/event-stream"),
+            ]
+            .into(),
+            request_times: Arc::new(Mutex::new(Vec::new())),
+            requests: Arc::clone(&requests),
+            next_response: Arc::new(AtomicUsize::new(0)),
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut config = provider_config(server.uri());
+    config.supports_tools = Some(true);
+
+    let run = run_acp_prompts(config, &["List the current workspace once"], Duration::from_secs(3)).await;
+
+    assert_eq!(run.stop_reasons, [acp::StopReason::EndTurn]);
+    assert_responses_requests(&requests.lock().expect("incomplete response requests"), 1);
+    assert!(executable_tool_call_ids(&run.notifications).is_empty());
+    assert!(run.messages.iter().all(|message| !message.is_tool_response()));
+    assert_private_failure(&run, "lacks a consistent function argument completion snapshot");
+    assert!(visible_text(&run.notifications).contains("lacked consistent completion evidence"));
 }
 
 #[tokio::test]

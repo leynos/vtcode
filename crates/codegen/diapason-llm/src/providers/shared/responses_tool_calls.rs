@@ -1,12 +1,12 @@
 //! Correlation of streamed tool calls with their completed-response copies.
 
-use hashbrown::HashSet;
+use hashbrown::{HashMap, HashSet};
 use serde_json::Value;
 
 use super::responses_tool_call_remap::{
     ToolCallCorrelation, ToolCallCorrelationError, correlate_streamed_function_calls,
 };
-use crate::provider::ToolCall;
+use crate::provider::{LLMError, ToolCall};
 
 /// Locate the completed-output call that corresponds to one streamed call.
 ///
@@ -130,15 +130,67 @@ fn strict_response_matches(
     Ok((strict_matches, adjusted))
 }
 
-/// An empty final output cannot authorize a function named without arguments.
-pub(crate) fn missing_streamed_function_arguments(
-    streamed_calls: Option<&[ToolCall]>,
-    received_arguments: &HashSet<String>,
-) -> bool {
-    streamed_calls
-        .into_iter()
-        .flatten()
-        .any(|call| !call.is_custom() && !received_arguments.contains(call.id.as_str()))
+/// Function input snapshots observed on admitted arguments/item completion frames.
+#[derive(Default)]
+pub(crate) struct CompletedFunctionArguments {
+    // Conflicting snapshots invalidate recovery for that ID.
+    by_call_id: HashMap<String, Option<String>>,
+}
+
+impl CompletedFunctionArguments {
+    pub(crate) fn record(&mut self, call_id: String, arguments: &str) {
+        if call_id.is_empty() || arguments.is_empty() {
+            return;
+        }
+        self.by_call_id
+            .entry(call_id)
+            .and_modify(|completed| {
+                if completed
+                    .as_deref()
+                    .is_some_and(|previous| previous != arguments && !equivalent_arguments(previous, arguments))
+                {
+                    *completed = None;
+                }
+            })
+            .or_insert_with(|| Some(arguments.to_owned()));
+    }
+
+    /// An empty completed response can recover function input from a matching
+    /// completion snapshot. Deltas alone are advisory progress.
+    pub(crate) fn recover_empty_output(
+        &self,
+        provider: &str,
+        streamed_calls: Option<&mut [ToolCall]>,
+        received_arguments: &HashSet<String>,
+    ) -> Result<(), LLMError> {
+        let incomplete =
+            |diagnostic| super::responses_tool_call_error(provider, "responses_tool_call_incomplete", diagnostic);
+        for call in streamed_calls.into_iter().flatten().filter(|call| !call.is_custom()) {
+            let completed = self.by_call_id.get(&call.id).and_then(Option::as_ref).ok_or_else(|| {
+                incomplete("empty completed response lacks a consistent function argument completion snapshot")
+            })?;
+            let function = call
+                .function
+                .as_mut()
+                .ok_or_else(|| incomplete("completed function metadata is missing"))?;
+            if serde_json::from_str::<Value>(completed).is_err() {
+                return Err(incomplete("completed function arguments are not valid JSON"));
+            }
+            if received_arguments.contains(call.id.as_str())
+                && !completed.starts_with(&function.arguments)
+                && !equivalent_arguments(&function.arguments, completed)
+            {
+                return Err(incomplete("completed function arguments contradict the streamed prefix"));
+            }
+            function.arguments.clone_from(completed);
+        }
+        Ok(())
+    }
+}
+
+fn equivalent_arguments(left: &str, right: &str) -> bool {
+    serde_json::from_str::<Value>(left)
+        .is_ok_and(|left| serde_json::from_str::<Value>(right).is_ok_and(|right| left == right))
 }
 
 #[cfg(test)]
@@ -149,10 +201,7 @@ mod tests {
     //! one completed response call matches its identifiers, so fabricated or
     //! ambiguous identifiers never select a tool-call slot.
 
-    use super::{
-        ToolCallCorrelationError, correlate_response_calls, correlated_response_call,
-        missing_streamed_function_arguments,
-    };
+    use super::{ToolCallCorrelationError, correlate_response_calls, correlated_response_call};
     use crate::provider::ToolCall;
     use hashbrown::HashSet;
     use proptest::prelude::*;
@@ -311,13 +360,6 @@ mod tests {
             ),
             Some(1)
         );
-    }
-
-    #[test]
-    fn empty_output_requires_received_function_arguments() {
-        let calls = vec![ToolCall::function("call_1".into(), "search".into(), "{}".into())];
-        assert!(missing_streamed_function_arguments(Some(&calls), &HashSet::new()));
-        assert!(!missing_streamed_function_arguments(Some(&calls), &fabricated_ids(&["call_1"]),));
     }
 
     proptest! {

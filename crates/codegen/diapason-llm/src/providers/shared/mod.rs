@@ -61,15 +61,20 @@ impl StreamAssemblyError {
 pub(crate) const RESPONSES_TOOL_CALL_IDENTITY_MISMATCH_CODE: &str = "responses_tool_call_identity_mismatch";
 
 pub(crate) fn tool_call_identity_mismatch_error(provider: &str) -> LLMError {
+    responses_tool_call_error(
+        provider,
+        RESPONSES_TOOL_CALL_IDENTITY_MISMATCH_CODE,
+        "completed response omitted a streamed tool call",
+    )
+}
+
+fn responses_tool_call_error(provider: &str, code: &str, diagnostic: &str) -> LLMError {
     LLMError::Provider {
-        message: error_display::format_llm_error(
-            provider,
-            "invalid stream payload: completed response omitted a streamed tool call",
-        ),
+        message: error_display::format_llm_error(provider, &format!("invalid stream payload: {diagnostic}")),
         metadata: Some(crate::provider::LLMErrorMetadata::new(
             provider,
             None,
-            Some(RESPONSES_TOOL_CALL_IDENTITY_MISMATCH_CODE.to_string()),
+            Some(code.to_string()),
             None,
             None,
             None,

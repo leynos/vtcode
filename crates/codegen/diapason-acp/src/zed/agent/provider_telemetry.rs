@@ -250,16 +250,28 @@ impl ProviderMetricSink {
 pub(super) struct SafeProviderProjection {
     category: &'static str,
     status: Option<u16>,
-    tool_call_identity_mismatch: bool,
+    responses_tool_call_hint: Option<&'static str>,
 }
 
 impl SafeProviderProjection {
     pub(super) fn from_llm_error(error: &LLMError) -> Self {
+        let metadata = error_metadata(error);
+        let responses_tool_call_hint = match metadata.and_then(|metadata| metadata.code.as_deref()) {
+            Some("responses_tool_call_identity_mismatch") => Some(
+                "A streamed Responses tool call did not match a completed call. Check the provider's Responses compatibility; enable responses_allow_function_call_id_remap only when function names and complete JSON arguments match. No partial tool input was executed.",
+            ),
+            Some("responses_tool_call_remap_rejected") => Some(
+                "Responses function-call ID remapping was rejected. Use a Responses endpoint with stable call IDs or one that emits a unique completed call for each streamed function with matching name and complete JSON arguments. No tool call from this response was executed.",
+            ),
+            Some("responses_tool_call_incomplete") => Some(
+                "A streamed Responses function call lacked consistent completion evidence. Check that the endpoint emits complete function arguments in the terminal response or a matching argument or item completion event. No tool call from this response was executed.",
+            ),
+            _ => None,
+        };
         Self {
             category: ErrorCategory::from(error).as_str(),
-            status: error_metadata(error).and_then(|metadata| metadata.status),
-            tool_call_identity_mismatch: error_metadata(error).and_then(|metadata| metadata.code.as_deref())
-                == Some("responses_tool_call_identity_mismatch"),
+            status: metadata.and_then(|metadata| metadata.status),
+            responses_tool_call_hint,
         }
     }
 
@@ -267,7 +279,7 @@ impl SafeProviderProjection {
         Self {
             category: ErrorCategory::ExecutionError.as_str(),
             status: None,
-            tool_call_identity_mismatch: false,
+            responses_tool_call_hint: None,
         }
     }
 
@@ -280,8 +292,8 @@ impl SafeProviderProjection {
     }
 
     pub(super) fn client_message(self) -> String {
-        if self.tool_call_identity_mismatch {
-            return "Provider failure category: Execution failed. A streamed Responses tool call did not match a completed call. Check the provider's Responses compatibility; enable responses_allow_function_call_id_remap only when function names and complete JSON arguments match. No partial tool input was executed.".to_string();
+        if let Some(hint) = self.responses_tool_call_hint {
+            return format!("Provider failure category: {}. {hint}", self.category);
         }
         match self.status {
             Some(status) => format!("Provider failure category: {} (HTTP status {status}).", self.category),

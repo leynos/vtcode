@@ -22,7 +22,8 @@ use super::responses_observability::{
     ResponsesOutcomeRecorder, ResponsesStreamOutcome, ResponsesStreamPath, ResponsesTelemetrySink,
     observe_responses_stream,
 };
-use super::responses_tool_calls::{correlate_response_calls, missing_streamed_function_arguments};
+use super::responses_tool_call_remap::ToolCallCorrelationError;
+use super::responses_tool_calls::{CompletedFunctionArguments, correlate_response_calls};
 
 // Retained shared Responses stream processor.
 // Rig 0.40 can consume SSE, but Diapason needs a provider-agnostic
@@ -78,6 +79,7 @@ fn response_stream_event_policy_for_type(event_type: &str) -> ResponsesStreamEve
         | "response.output_item.added"
         | "response.output_item.done"
         | "response.function_call_arguments.delta"
+        | "response.function_call_arguments.done"
         | "response.completed"
         | "response.failed"
         | "response.incomplete"
@@ -90,7 +92,6 @@ fn response_stream_event_policy_for_type(event_type: &str) -> ResponsesStreamEve
         | "response.content_part.done"
         | "response.output_text.done"
         | "response.refusal.done"
-        | "response.function_call_arguments.done"
         | "response.reasoning_summary_part.added"
         | "response.reasoning_summary_part.done"
         | "response.file_search_call.in_progress"
@@ -133,6 +134,7 @@ struct ResponsesNormalizedStreamProcessor<P> {
     fabricated_ids: HashMap<usize, String>,
     fabricated_fallback_id: Option<String>,
     received_arguments: HashSet<String>,
+    completed_arguments: CompletedFunctionArguments,
     final_response: Option<Value>,
     reconciler: ResponsesStreamReconciler,
     recorder: Arc<ResponsesOutcomeRecorder>,
@@ -172,6 +174,7 @@ where
             fabricated_ids: HashMap::new(),
             fabricated_fallback_id: None,
             received_arguments: HashSet::new(),
+            completed_arguments: CompletedFunctionArguments::default(),
             final_response: None,
             reconciler: ResponsesStreamReconciler::default(),
         }
@@ -304,22 +307,37 @@ where
                     events.push(NormalizedStreamEvent::ToolCallDelta { call_id, delta });
                 }
             }
+            ResponsesStreamEvent::FunctionCallArgumentsDone { call_id, item_id, arguments, .. } => {
+                let explicit_id = call_id.unwrap_or_default();
+                let mapped_id = self.provider_tool_call_id(item_id.as_deref(), explicit_id.clone());
+                if let Some(arguments) = arguments
+                    && (explicit_id.is_empty() || mapped_id == explicit_id)
+                {
+                    self.completed_arguments.record(mapped_id, &arguments);
+                }
+            }
             ResponsesStreamEvent::CompletedToolCall {
-                call_id, item_id, name, arguments, output_index, ..
+                call_id,
+                item_id,
+                name,
+                arguments,
+                output_index,
+                item_done,
+                ..
             } => {
                 self.record_tool_call_item_id(item_id.as_deref(), &call_id);
                 let index = self.record_tool_call_name(&call_id, &name, output_index);
                 self.push_tool_call_start(&mut events, call_id.clone(), Some(name));
-                if !arguments.is_empty() {
+                if item_done {
+                    self.completed_arguments.record(call_id, &arguments);
+                } else if !arguments.is_empty() {
                     self.received_arguments.insert(call_id.clone());
+                    self.aggregator.handle_tool_calls(&[json!({
+                        "index": index,
+                        "id": call_id,
+                        "function": { "arguments": arguments }
+                    })]);
                 }
-                self.aggregator.handle_tool_calls(&[json!({
-                    "index": index,
-                    "id": call_id,
-                    "function": {
-                        "arguments": arguments,
-                    }
-                })]);
             }
             ResponsesStreamEvent::CustomToolCall {
                 item_id,
@@ -487,6 +505,11 @@ where
         merge_reconciled_custom_calls(&mut streamed, &self.reconciler, provider_name).inspect_err(|_| {
             self.recorder.record(ResponsesStreamOutcome::ReconciliationFailed);
         })?;
+        if final_output_empty {
+            self.completed_arguments
+                .recover_empty_output(provider_name, streamed.tool_calls.as_deref_mut(), &received_arguments)
+                .inspect_err(|_| self.recorder.record(ResponsesStreamOutcome::ToolCallReconciliationFailed))?;
+        }
         let mut response = match (self.parse_final_response)(final_response.clone()) {
             Ok(response) => response,
             Err(_) if final_output_empty && streamed_response_is_usable(&streamed) => streamed.clone(),
@@ -801,15 +824,14 @@ fn reconcile_streamed_tool_calls(
     allow_function_call_id_remap: bool,
 ) -> Result<(), LLMError> {
     let final_output_empty = final_response_output_is_empty(final_response);
-    if final_output_empty && missing_streamed_function_arguments(streamed_calls, received_arguments) {
-        return Err(provider_error(provider_name, "completed response has no arguments for a streamed function call"));
-    }
     let Some(streamed_calls) = streamed_calls.filter(|calls| !calls.is_empty()) else {
         return Ok(());
     };
     let Some(response_calls) = response.tool_calls.as_mut() else {
         if !final_output_empty {
-            return Err(super::tool_call_identity_mismatch_error(provider_name));
+            return Err(
+                ToolCallCorrelationError::IdentityMismatch.into_llm_error(provider_name, allow_function_call_id_remap)
+            );
         }
         response.tool_calls = Some(streamed_calls.to_vec());
         return Ok(());
@@ -824,12 +846,7 @@ fn reconcile_streamed_tool_calls(
         final_response,
         allow_function_call_id_remap,
     )
-    .map_err(|error| match error {
-        super::responses_tool_call_remap::ToolCallCorrelationError::IdentityMismatch => {
-            super::tool_call_identity_mismatch_error(provider_name)
-        }
-        other => provider_error(provider_name, other.message()),
-    })?;
+    .map_err(|error| error.into_llm_error(provider_name, allow_function_call_id_remap))?;
     for correlation in correlations {
         let streamed_call = &streamed_calls[correlation.streamed_index];
         let final_call = &mut response_calls[correlation.final_index];
@@ -978,25 +995,6 @@ mod tests {
         super::reconcile_tool_call(&mut final_call, &streamed, true, "TestProvider")
             .expect("streamed input should extend the completed input");
         assert_eq!(final_call, expected);
-    }
-
-    #[test]
-    fn empty_final_output_rejects_function_without_arguments() {
-        let streamed = vec![ToolCall::function("call_1".into(), "search".into(), "{}".into())];
-        let mut response = LLMResponse::default();
-        let error = reconcile_streamed_tool_calls(
-            &mut response,
-            Some(&streamed),
-            &HashSet::new(),
-            &HashMap::new(),
-            &HashSet::new(),
-            &json!({"output": []}),
-            "TestProvider",
-            false,
-        )
-        .expect_err("missing arguments cannot become executable");
-        assert!(error.to_string().contains("no arguments"));
-        assert!(response.tool_calls.is_none());
     }
 
     #[test]
@@ -1353,7 +1351,16 @@ mod tests {
         ));
 
         processor
-            .handle_payload(completion_event(4, json!([])))
+            .handle_payload(json!({
+                "type": "response.function_call_arguments.done",
+                "item_id": "call_1",
+                "output_index": 0,
+                "sequence_number": 4,
+                "arguments": r#"{"query":"diapason"}"#
+            }))
+            .expect("arguments completion should parse");
+        processor
+            .handle_payload(completion_event(5, json!([])))
             .expect("completion should parse");
 
         let finished = processor.finish().expect("finish should succeed");
@@ -1634,7 +1641,16 @@ mod tests {
             .expect("second tool delta should parse");
 
         processor
-            .handle_payload(completion_event(4, json!([])))
+            .handle_payload(json!({
+                "type": "response.function_call_arguments.done",
+                "item_id": "fc_1",
+                "output_index": 0,
+                "sequence_number": 4,
+                "arguments": r#"{"query":"diapason"}"#
+            }))
+            .expect("arguments completion should parse");
+        processor
+            .handle_payload(completion_event(5, json!([])))
             .expect("completion should parse");
 
         let finished = processor.finish().expect("finish should succeed");
@@ -2040,6 +2056,101 @@ mod tests {
         let observations = observations(&sink);
         assert_eq!(observations.len(), 1, "one terminal outcome per attempt");
         assert_eq!(observations[0].outcome, ResponsesStreamOutcome::ToolCallReconciliationFailed);
+    }
+
+    #[test]
+    fn empty_completed_output_requires_function_completion_despite_valid_json_delta() {
+        let arguments = r#"{"query":"complete-looking"}"#;
+        for (completion, should_recover) in [
+            (None, false),
+            (
+                Some(json!({
+                    "type": "response.function_call_arguments.done",
+                    "item_id": "fc_1",
+                    "output_index": 0,
+                    "sequence_number": 3,
+                    "arguments": arguments
+                })),
+                true,
+            ),
+            (
+                Some(json!({
+                    "type": "response.output_item.done",
+                    "item_id": "fc_1",
+                    "output_index": 0,
+                    "sequence_number": 3,
+                    "item": {
+                        "type": "function_call", "id": "fc_1", "call_id": "call_1",
+                        "name": "search_workspace", "arguments": arguments, "status": "completed"
+                    }
+                })),
+                true,
+            ),
+            (
+                Some(json!({
+                    "type": "response.function_call_arguments.done",
+                    "item_id": "unrelated_item",
+                    "output_index": 0,
+                    "sequence_number": 3,
+                    "arguments": arguments
+                })),
+                false,
+            ),
+        ] {
+            let mut processor = ResponsesNormalizedStreamProcessor::new(options(), parse_response);
+            processor
+                .handle_payload(json!({
+                    "type": "response.output_item.added",
+                    "item_id": "fc_1",
+                    "output_index": 0,
+                    "sequence_number": 1,
+                    "item": {
+                        "type": "function_call", "id": "fc_1", "call_id": "call_1",
+                        "name": "search_workspace", "arguments": "", "status": "in_progress"
+                    }
+                }))
+                .expect("function was announced");
+            processor
+                .handle_payload(json!({
+                    "type": "response.function_call_arguments.delta",
+                    "item_id": "fc_1",
+                    "output_index": 0,
+                    "sequence_number": 2,
+                    "delta": arguments
+                }))
+                .expect("valid JSON delta is progress");
+            if let Some(completion) = completion {
+                processor.handle_payload(completion).expect("completion frame parses");
+            }
+            processor
+                .handle_payload(completion_event(4, json!([])))
+                .expect("terminal frame parses");
+
+            if should_recover {
+                let finished = processor.finish().expect("complete function is recovered");
+                let [NormalizedStreamEvent::Done { response }] = finished.as_slice() else {
+                    panic!("expected one completed response");
+                };
+                let calls = response.tool_calls.as_deref().expect("recovered function");
+                assert_eq!(
+                    calls,
+                    [ToolCall::function(
+                        "call_1".into(),
+                        "search_workspace".into(),
+                        arguments.into()
+                    )]
+                );
+            } else {
+                let error = processor
+                    .finish()
+                    .expect_err("valid JSON alone leaves the function unconfirmed");
+                assert!(
+                    error
+                        .to_string()
+                        .contains("lacks a consistent function argument completion snapshot")
+                );
+            }
+        }
     }
 
     /// Prove an empty completed output still recovers completed custom input.

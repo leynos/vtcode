@@ -52,11 +52,13 @@ preserves repeated legitimate deltas while avoiding a second copy of their
 aggregate. Function and raw custom-tool input streams receive the same
 incremental treatment, but incomplete tool arguments are never permission to
 execute a tool. Execution still requires the completed response. If that
-response has an empty output array, a streamed function name without argument
-bytes or a completed argument snapshot fails the response; the adapter does not
-invent `{}` as executable input. A non-empty completed output can supply
-arguments absent from the stream, while an explicit streamed `{}` is checked
-against the completed input.
+response has an empty output array, a function call requires a matching
+argument or item completion snapshot with complete JSON. Argument deltas alone
+cannot authorize recovery, even if they parse as JSON. A non-empty completed
+output can supply arguments absent from the stream, while an explicit streamed
+`{}` is checked against the completed input. ACP reports a fixed compatibility
+hint for incomplete recovery or rejected opt-in ID remapping. The hint excludes
+provider payloads and call identifiers.
 
 ACP publishes partial tool input as a standard pending tool preview with an
 explicit “not executed” label. Preview IDs are distinct from execution IDs and
