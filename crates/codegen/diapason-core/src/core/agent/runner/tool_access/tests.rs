@@ -93,6 +93,25 @@ fn runner_name_resolution_accepts_partial_catalogue_without_registry() {
     assert_eq!(resolve_registered_tool(&catalogue, "mcp__stalled__search"), None);
 }
 
+use crate::permissions::ResolvedPermissionDecision as Permission;
+use crate::tool_policy::ToolPolicy;
+
+#[rstest::rstest]
+#[case::ordinary_prompt(Permission::Auto, false, ToolPolicy::Prompt, ToolPolicy::Prompt)]
+#[case::permission_review(Permission::Ask, false, ToolPolicy::Allow, ToolPolicy::Prompt)]
+#[case::permission_denial(Permission::Deny, false, ToolPolicy::Prompt, ToolPolicy::Deny)]
+#[case::registry_denial(Permission::Ask, false, ToolPolicy::Deny, ToolPolicy::Deny)]
+#[case::full_auto_denial(Permission::Auto, true, ToolPolicy::Allow, ToolPolicy::Deny)]
+fn policy_denials_take_precedence_over_review(
+    #[case] permission: Permission,
+    #[case] outside_allowlist: bool,
+    #[case] policy: ToolPolicy,
+    #[case] expected: ToolPolicy,
+) {
+    let request = super::RunnerPolicyRequest { name: "exec_command", permission, shell: None };
+    assert_eq!(request.resolve(policy, outside_allowlist), expected);
+}
+
 #[derive(Default)]
 struct FakeExecutor {
     next_id: AtomicUsize,
@@ -248,23 +267,25 @@ struct FakeToolHost {
 
 #[async_trait::async_trait]
 impl super::super::tool_dependencies::RunnerToolPolicy for FakeToolHost {
-    async fn get_tool_policy(&self, name: &str) -> crate::tool_policy::ToolPolicy {
-        use crate::tool_policy::ToolPolicy;
-        match name {
+    async fn decide(&self, request: super::RunnerPolicyRequest<'_>) -> anyhow::Result<ToolPolicy> {
+        let policy = match request.name {
             "exec_command" | "mcp__healthy__search" => ToolPolicy::Allow,
             _ => ToolPolicy::Deny,
+        };
+        let outside_allowlist = self
+            .allowlist
+            .lock()
+            .as_ref()
+            .is_some_and(|allowed| !allowed.iter().any(|name| name == request.name));
+        if let Some(shell) = &request.shell {
+            anyhow::ensure!(shell.command == "pwd", "unexpected fixture command");
+            self.shell_checks.fetch_add(1, Ordering::SeqCst);
         }
+        Ok(request.resolve(policy, outside_allowlist))
     }
 
     async fn current_full_auto_allowlist(&self) -> Option<Vec<String>> {
         self.allowlist.lock().clone()
-    }
-
-    async fn is_denied_in_full_auto(&self, name: &str) -> bool {
-        self.allowlist
-            .lock()
-            .as_ref()
-            .is_some_and(|allowed| !allowed.iter().any(|allowed_name| allowed_name == name))
     }
 
     async fn enable_full_auto_permission_for_session(
@@ -273,12 +294,6 @@ impl super::super::tool_dependencies::RunnerToolPolicy for FakeToolHost {
         _config: crate::tools::handlers::SessionToolsConfig,
     ) {
         *self.allowlist.lock() = Some(allowed.to_vec());
-    }
-
-    fn check_shell_policy(&self, command: &str, _deny_regex: &[String], _deny_glob: &[String]) -> anyhow::Result<()> {
-        anyhow::ensure!(command == "pwd", "unexpected fixture command");
-        self.shell_checks.fetch_add(1, Ordering::SeqCst);
-        Ok(())
     }
 }
 

@@ -4,6 +4,7 @@
 //! runner uses narrow ports for name resolution and budgeted dispatch.
 
 use super::AgentRunner;
+use super::tool_dependencies::{RunnerPolicyRequest, RunnerShellPolicy};
 use crate::config::constants::tools;
 use crate::core::agent::harness_kernel::PreparedToolCall;
 use crate::core::agent::session::AgentSessionState;
@@ -12,6 +13,7 @@ use crate::permissions::{
     evaluate_effective_permissions, evaluate_permissions,
 };
 use crate::primary_agent::primary_agent_allows_tool;
+use crate::tool_policy::ToolPolicy;
 use crate::tools::consumer_ports::{ToolCatalogue, ToolExecutor};
 use crate::tools::file_ops::restore_exact_text_content;
 use crate::tools::handlers::SessionToolsConfig;
@@ -231,12 +233,6 @@ impl AgentRunner {
         Ok(())
     }
 
-    /// Check if a tool is allowed for this agent
-    async fn is_tool_allowed(&self, tool_name: &str) -> bool {
-        let policy = self.tool_policy.get_tool_policy(tool_name).await;
-        matches!(policy, crate::tool_policy::ToolPolicy::Allow | crate::tool_policy::ToolPolicy::Prompt)
-    }
-
     /// Check if a tool is exposed to the active runtime after feature gating.
     pub(super) async fn is_tool_exposed(&self, tool_name: &str) -> bool {
         if !self.features().allows_tool_name(tool_name, self.planning.is_active(), false) {
@@ -300,11 +296,16 @@ impl AgentRunner {
             }
         }
 
-        if self.tool_policy.is_denied_in_full_auto(tool_name).await {
-            return false;
-        }
-
-        self.is_tool_allowed(tool_name).await
+        matches!(
+            self.tool_policy
+                .decide(RunnerPolicyRequest {
+                    name: tool_name,
+                    permission: ResolvedPermissionDecision::Auto,
+                    shell: None,
+                })
+                .await,
+            Ok(ToolPolicy::Allow | ToolPolicy::Prompt)
+        )
     }
 
     /// Validate if a tool name is safe, registered, and allowed by policy
@@ -323,30 +324,63 @@ impl AgentRunner {
         let resolved_tool_name = prepared.canonical_name.as_str();
         let shell_command = shell_command_for_prepared(prepared);
 
-        // Enforce per-agent shell policies for shell-executed commands.
-        if let Some(cmd_text) = shell_command {
+        let shell = shell_command.map(|command| {
             let cfg = self.config();
-
-            let agent_prefix = format!("DIAPASON_{}_COMMANDS_", self.agent_type.to_string().to_uppercase());
-
-            let deny_regex_patterns = crate::utils::merge_env_patterns(
-                &cfg.commands.deny_regex,
-                &format!("{}{}", agent_prefix, "DENY_REGEX"),
-            );
-            let deny_glob_patterns =
-                crate::utils::merge_env_patterns(&cfg.commands.deny_glob, &format!("{}{}", agent_prefix, "DENY_GLOB"));
-
-            self.tool_policy
-                .check_shell_policy(&cmd_text, &deny_regex_patterns, &deny_glob_patterns)
-                .map_err(|err| {
-                    ToolExecutionError::policy_violation(
-                        resolved_tool_name.to_string(),
-                        format!("tool denied by policy: {err}"),
-                    )
-                    .with_surface("agent_runner")
-                })?;
-
-            info!(target = "policy", agent = ?self.agent_type, tool = resolved_tool_name, cmd = %cmd_text, "shell_policy_checked");
+            let prefix = format!("DIAPASON_{}_COMMANDS_", self.agent_type.to_string().to_uppercase());
+            RunnerShellPolicy {
+                command,
+                deny_regex: crate::utils::merge_env_patterns(&cfg.commands.deny_regex, &format!("{prefix}DENY_REGEX")),
+                deny_glob: crate::utils::merge_env_patterns(&cfg.commands.deny_glob, &format!("{prefix}DENY_GLOB")),
+            }
+        });
+        let current_dir = std::env::current_dir().unwrap_or_else(|_| self._workspace.clone());
+        let request = build_permission_request(
+            &self._workspace,
+            &current_dir,
+            resolved_tool_name,
+            Some(&prepared.effective_args),
+        );
+        let permission = if let Some(agent) = self.active_primary_agent.as_ref() {
+            evaluate_effective_permissions(
+                &self.config().permissions,
+                &agent.permissions,
+                &self._workspace,
+                &current_dir,
+                &request,
+            )
+        } else {
+            let rules = evaluate_permissions(&self.config().permissions, &self._workspace, &current_dir, &request);
+            if rules.deny {
+                ResolvedPermissionDecision::Deny
+            } else if rules.ask {
+                ResolvedPermissionDecision::Ask
+            } else {
+                ResolvedPermissionDecision::Auto
+            }
+        };
+        let decision = self
+            .tool_policy
+            .decide(RunnerPolicyRequest { name: resolved_tool_name, permission, shell })
+            .await;
+        let denied = |reason: String| {
+            ToolExecutionError::policy_violation(
+                resolved_tool_name.to_string(),
+                format!("tool denied by policy: {reason}"),
+            )
+            .with_surface("agent_runner")
+        };
+        match decision {
+            Err(error) => return Err(denied(error.to_string())),
+            Ok(ToolPolicy::Deny) => return Err(denied("runner policy".into())),
+            // A permission-rule prompt is independent of any ordinary registry
+            // prompt. This runner has no interaction port for the former.
+            Ok(ToolPolicy::Prompt) if permission == ResolvedPermissionDecision::Ask => {
+                return Err(denied("explicit permission review required".into()));
+            }
+            // Leave the ordinary registry prompt to check_invocation_permission.
+            // No approval token is minted or cached by the runner.
+            Ok(ToolPolicy::Prompt) => info!(target = "policy", tool = resolved_tool_name, "approval_required"),
+            Ok(ToolPolicy::Allow) => {}
         }
 
         let mut policy =

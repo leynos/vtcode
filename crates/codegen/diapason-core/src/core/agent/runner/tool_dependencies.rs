@@ -14,35 +14,54 @@ use parking_lot::Mutex;
 use serde_json::Value;
 use std::sync::Arc;
 
+/// Inputs for one exposure or dispatch decision. Only dispatch has shell text.
+pub(super) struct RunnerPolicyRequest<'a> {
+    pub name: &'a str,
+    pub permission: crate::permissions::ResolvedPermissionDecision,
+    pub shell: Option<RunnerShellPolicy>,
+}
+
+pub(super) struct RunnerShellPolicy {
+    pub command: String,
+    pub deny_regex: Vec<String>,
+    pub deny_glob: Vec<String>,
+}
+
+impl RunnerPolicyRequest<'_> {
+    pub(super) fn resolve(&self, policy: ToolPolicy, outside_allowlist: bool) -> ToolPolicy {
+        use crate::permissions::ResolvedPermissionDecision as Permission;
+        match (outside_allowlist, self.permission, policy) {
+            (true, _, _) | (_, Permission::Deny, _) | (_, _, ToolPolicy::Deny) => ToolPolicy::Deny,
+            (_, Permission::Ask, _) | (_, _, ToolPolicy::Prompt) => ToolPolicy::Prompt,
+            _ => ToolPolicy::Allow,
+        }
+    }
+}
+
 #[async_trait]
 pub(super) trait RunnerToolPolicy: Send + Sync {
-    async fn get_tool_policy(&self, name: &str) -> ToolPolicy;
+    /// Prompt is an outstanding obligation. Only the invocation-bound gateway
+    /// can discharge it. Advertising a tool never approves its execution.
+    async fn decide(&self, request: RunnerPolicyRequest<'_>) -> Result<ToolPolicy>;
     async fn current_full_auto_allowlist(&self) -> Option<Vec<String>>;
-    async fn is_denied_in_full_auto(&self, name: &str) -> bool;
     async fn enable_full_auto_permission_for_session(&self, allowed: &[String], config: SessionToolsConfig);
-    fn check_shell_policy(&self, command: &str, deny_regex: &[String], deny_glob: &[String]) -> Result<()>;
 }
 
 #[async_trait]
 impl RunnerToolPolicy for ToolRegistry {
-    async fn get_tool_policy(&self, name: &str) -> ToolPolicy {
-        ToolRegistry::get_tool_policy(self, name).await
+    async fn decide(&self, request: RunnerPolicyRequest<'_>) -> Result<ToolPolicy> {
+        if let Some(shell) = &request.shell {
+            self.check_shell_policy(&shell.command, &shell.deny_regex, &shell.deny_glob)?;
+        }
+        Ok(request.resolve(self.get_tool_policy(request.name).await, self.is_denied_in_full_auto(request.name).await))
     }
 
     async fn current_full_auto_allowlist(&self) -> Option<Vec<String>> {
         ToolRegistry::current_full_auto_allowlist(self).await
     }
 
-    async fn is_denied_in_full_auto(&self, name: &str) -> bool {
-        ToolRegistry::is_denied_in_full_auto(self, name).await
-    }
-
     async fn enable_full_auto_permission_for_session(&self, allowed: &[String], config: SessionToolsConfig) {
         ToolRegistry::enable_full_auto_permission_for_session(self, allowed, config).await;
-    }
-
-    fn check_shell_policy(&self, command: &str, deny_regex: &[String], deny_glob: &[String]) -> Result<()> {
-        ToolRegistry::check_shell_policy(self, command, deny_regex, deny_glob)
     }
 }
 
