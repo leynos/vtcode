@@ -211,9 +211,13 @@ pub(super) fn prepare_exec_command(
     let requested_command = command.clone();
 
     let normalized_shell = normalized_shell_name(shell_program);
-    let existing_shell = command.first().map(|existing| normalized_shell_name(existing));
+    let starts_with_selected_shell = command
+        .first()
+        .is_some_and(|program| normalized_shell_name(program) == normalized_shell);
 
-    if existing_shell != Some(normalized_shell.clone()) {
+    // The shell-source projection carries outer syntax even when its first
+    // word names this shell. Only argv can reuse an existing shell invocation.
+    if auto_raw_command.is_some() || !starts_with_selected_shell {
         let raw_command = payload
             .get("raw_command")
             .and_then(|value| value.as_str())
@@ -234,9 +238,18 @@ pub(super) fn prepare_exec_command(
         command = shell_invocation;
     }
 
+    let requested_command_display = command_display_for_shell(&requested_command, shell_program);
+    // Keep the existing PTY policy input even when shell source needs an
+    // outer wrapper. Interactive shell requests still require confirmation.
+    let display_command = if starts_with_selected_shell {
+        requested_command_display.clone()
+    } else {
+        command_display_for_shell(&command, shell_program)
+    };
+
     PreparedExecCommand {
-        display_command: command_display_for_shell(&command, shell_program),
-        requested_command_display: command_display_for_shell(&requested_command, shell_program),
+        display_command,
+        requested_command_display,
         command,
         requested_command,
     }

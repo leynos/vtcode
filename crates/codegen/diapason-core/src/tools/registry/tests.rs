@@ -797,6 +797,63 @@ async fn prepared_heredoc_keeps_canonical_source_through_dispatch() -> Result<()
     Ok(())
 }
 
+#[cfg(unix)]
+#[rstest]
+#[case::redirect(json!("bash -c 'printf ok' > result.txt"), None, Some("ok"))]
+#[case::pipeline(json!("bash -c 'printf ok' | sed s/ok/piped/"), Some("piped"), None)]
+#[case::literal_argv(json!(["bash", "-c", "printf ok", ">", "result.txt"]), Some("ok"), None)]
+#[tokio::test]
+async fn prepared_shell_dispatch_preserves_outer_syntax_and_literal_argv(
+    #[future] command_session_fixture: Result<CommandSessionFixture>,
+    #[case] command: Value,
+    #[case] expected_output: Option<&str>,
+    #[case] expected_file: Option<&str>,
+) -> Result<()> {
+    use diapason_application::{BuiltinInvocation, CommandSource};
+
+    let fixture = command_session_fixture.await?;
+    let registry = &fixture.registry;
+    registry.allow_all_tools().await?;
+
+    let mut config = command_session_fixture_commands_config();
+    config
+        .allow_regex
+        .push(r"^bash -c printf ok (?:> result\.txt|\| sed s/ok/piped/)$".to_owned());
+    registry.apply_commands_config(&config);
+
+    let prepared = registry.admit_public_tool_call(
+        tools::EXEC_COMMAND,
+        &json!({
+            "command": command,
+            "shell": "bash",
+            "tty": false,
+        }),
+    )?;
+    let expected_source = match command {
+        Value::String(text) => CommandSource::Shell(text),
+        words => CommandSource::Argv(serde_json::from_value(words)?),
+    };
+    assert_eq!(prepared.canonical_builtin.as_deref(), Some(&BuiltinInvocation::ExecCommand(expected_source)));
+    let outcome = registry
+        .execute_prepared_public_tool_request(
+            &prepared,
+            ExecutionPolicySnapshot::default().with_exec_settlement_mode(ExecSettlementMode::SettleNonInteractive),
+        )
+        .await;
+    let result = outcome.result.context("dispatch admitted command")?;
+    assert_eq!(result["exit_code"], 0, "{result}");
+    if let Some(expected) = expected_output {
+        assert_eq!(result["output"].as_str().map(str::trim), Some(expected));
+    }
+    let result_file = fixture._temp_dir.path().join("result.txt");
+    if let Some(expected) = expected_file {
+        assert_eq!(fs::read_to_string(result_file)?, expected);
+    } else {
+        assert!(!result_file.try_exists()?);
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn prevalidated_exec_mode_settles_pipe_poll_until_exit() -> Result<()> {
     let temp_dir = TempDir::new()?;
