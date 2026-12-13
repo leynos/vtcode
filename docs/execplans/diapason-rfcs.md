@@ -296,6 +296,10 @@ inconclusive allocator results.
   replacement expiry and exercise the barrier in the offline root checker. All
   194 policy tests passed. Live trust-store wiring, execution grants and
   dispatch remain open.
+- [x] (2026-12-12 23:24Z) M1 replacement review. Compare verified
+  ownership and activation changes before publication, require exact pins for
+  product defaults and document the offline workflow. All 195 policy tests
+  passed. The host still has to validate delegated trust chains.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries

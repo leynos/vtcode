@@ -59,7 +59,7 @@ fn check_inventory(directory: std::os::fd::BorrowedFd<'_>) -> Result<&'static st
     let barrier = Barrier::<Installed, _>::new(StdMonotonicClock, trust.epoch);
     let roots = [Root::User(NonZeroU64::MIN, directory)];
     barrier
-        .install(Update::Required, trust, &roots, |_| None, check_snapshot)
+        .install(Update::Required, trust, &roots, |_| None, check_snapshot, |_| true)
         .map_err(|error| match error {
             Failure::Validation(fault) => fault,
             Failure::Publication(_) => "fault:deadline",
