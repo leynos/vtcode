@@ -1183,19 +1183,26 @@ mod tests {
         registry.enable_planning();
         let command = r#"sed -n '180,285p' src/main.rs; sed -n '60,285p' src/startup/mod.rs; sed -n '1,220p' src/main_helpers/bootstrap.rs; rg -n "\[profile|lto|codegen-units|strip" Cargo.toml"#;
 
-        let result = preflight_validate_call(
-            &registry,
-            tool_names::EXEC_COMMAND,
-            &json!({
-                "cmd": command,
-                "workdir": ".",
-                "yield_time_ms": 10000,
-                "max_output_tokens": 30000
-            }),
-        )?;
+        // Planning does not exempt read-only inspections from shell syntax policy.
+        let chained =
+            preflight_validate_call(&registry, tool_names::EXEC_COMMAND, &json!({"cmd": command, "workdir": "."}))
+                .expect_err("unquoted chaining must be rejected before dispatch");
+        assert!(format!("{chained:#}").contains("Unquoted command chaining"));
+        for inspection in command.split("; ") {
+            let result = preflight_validate_call(
+                &registry,
+                tool_names::EXEC_COMMAND,
+                &json!({
+                    "cmd": inspection,
+                    "workdir": ".",
+                    "yield_time_ms": 10000,
+                    "max_output_tokens": 30000
+                }),
+            )?;
 
-        assert!(result.readonly_classification);
-        assert_eq!(result.effective_args["action"], "run");
+            assert!(result.readonly_classification);
+            assert_eq!(result.effective_args["action"], "run");
+        }
         Ok(())
     }
 
