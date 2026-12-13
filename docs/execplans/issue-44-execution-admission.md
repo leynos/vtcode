@@ -148,7 +148,7 @@ The legacy revision adapter reports policy read, schema, evaluation and lock
 failures. The runner preserves uncertainty after a mutating timeout and avoids
 sequential replay. This work does not replace the policy engine.
 
-## Review follow-up
+## Approval interaction and policy invalidation
 
 The application now owns the approval interaction contract. CLI and ACP
 translate a permission decision into a grant for the original request or a
