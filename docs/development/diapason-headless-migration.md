@@ -156,3 +156,26 @@ Use the [offline fixture](../../scripts/acp-replay/README.md) before and after
 each extraction. Compare ordered protocol content and tool outcomes before
 interpreting timings. Debug smoke runs cannot supply release build cost, PSS or
 compiler peak memory evidence.
+
+## Check the product boundary
+
+Run `make lint-policies` from the workspace root. The headless checks also run
+in CI. The source check examines tracked and new Rust files for renderer
+imports, screen mode activation and the retired feature. Cargo metadata
+identifies the default workspace members. The graph check asks Cargo for normal
+dependencies rooted at the executable across targets in five builds.
+
+| Features            | Browser bridge | Native desktop backend |
+| ------------------- | -------------- | ---------------------- |
+| Default             | Absent         | Absent                 |
+| Minimal             | Absent         | Absent                 |
+| Default with WebMCP | Present        | Absent                 |
+| Minimal with WebMCP | Present        | Absent                 |
+| All features        | Present        | Optional by platform   |
+
+Each graph must include the portable PTY backend and exclude terminal widgets,
+clipboard adapters and the former UI crate. The combined target graph can
+reveal platform-specific dependencies. It does not verify that a binary
+compiles or runs on another platform. Use the
+[paired exec replay](../../scripts/acp-replay/README.md#check-a-paired-exec-turn)
+to exercise actual browser handoff.
