@@ -7,20 +7,22 @@ use crate::provider::{
     Message, NormalizedStreamEvent, ToolCall, ToolChoice, ToolDefinition, Usage,
 };
 use crate::providers::common::{
-    override_base_url, resolve_model, serialize_message_content_openai_for_model, validate_request_common,
+    InferenceHttp, override_base_url, resolve_model, serialize_message_content_openai_for_model,
+    validate_request_common,
 };
 use crate::providers::error_handling::{format_network_error, format_parse_error};
 use crate::providers::gemini::sanitize_function_parameters;
 use crate::providers::openai_compat::{OpenAiCompatCore, OpenAiCompatSpec};
 use crate::providers::shared::{
     Utf8StreamDecoder, extract_data_payload, find_sse_boundary_bytes, function_output_value_from_message_content,
-    generate_tool_call_id,
+    generate_tool_call_id, usage,
 };
 use async_stream::try_stream;
 use async_trait::async_trait;
 use diapason_config::TimeoutsConfig;
 use diapason_config::constants::{env_vars, models, urls};
 use diapason_config::core::{AnthropicConfig, ModelConfig, PromptCachingConfig};
+use diapason_telemetry::{UsageFrame, UsageRecorder, usage_recorder};
 use futures::StreamExt;
 use reqwest::Client as HttpClient;
 use serde_json::{Map, Value, json};
@@ -441,17 +443,20 @@ impl MergeGatewayProvider {
             .post(self.responses_url())
             .bearer_auth(&self.native.api_key)
             .json(&payload)
-            .send()
+            .send_inference()
             .await
             .map_err(|e| format_network_error("Merge Gateway", &e))?;
 
         if !response.status().is_success() {
             let status = response.status();
-            let body = crate::providers::common::read_provider_error_body(response).await;
+            let body = usage::error_body_with_usage(response, usage::merge_native).await;
             return Err(provider_error(format!("HTTP {status}: {body}")));
         }
 
         let json: Value = response.json().await.map_err(|e| format_parse_error("Merge Gateway", &e))?;
+        if let Some(counts) = json.get("usage") {
+            usage::merge_native(counts);
+        }
         Self::parse_native_response_payload(json, request.model)
     }
 
@@ -467,23 +472,25 @@ impl MergeGatewayProvider {
             .post(self.responses_url())
             .bearer_auth(&self.native.api_key)
             .json(&payload)
-            .send()
+            .send_inference()
             .await
             .map_err(|e| format_network_error("Merge Gateway", &e))?;
 
         if !response.status().is_success() {
             let status = response.status();
-            let body = crate::providers::common::read_provider_error_body(response).await;
+            let body = usage::error_body_with_usage(response, usage::merge_native).await;
             return Err(provider_error(format!("HTTP {status}: {body}")));
         }
 
         let model = request.model.clone();
+        let recorder = usage_recorder();
         let stream = try_stream! {
             let mut body_stream = response.bytes_stream();
             let mut decoder = Utf8StreamDecoder::new();
             let mut buffer: Vec<u8> = Vec::new();
             let mut offset = 0usize;
             let mut state = MergeStreamState::new(model.clone());
+            let mut done_sentinel = false;
 
             while let Some(chunk_result) = body_stream.next().await {
                 let chunk = chunk_result.map_err(|e| format_network_error("Merge Gateway", &e))?;
@@ -507,11 +514,12 @@ impl MergeGatewayProvider {
                     };
 
                     if payload_text.trim() == "[DONE]" {
+                        done_sentinel = true;
                         state.done = true;
                         break;
                     }
 
-                    let events = Self::handle_native_stream_payload(raw_event, &payload_text, &mut state)?;
+                    let events = Self::handle_native_stream_payload(raw_event, &payload_text, &mut state, recorder.as_ref())?;
                     for event in events {
                         yield event;
                     }
@@ -535,13 +543,22 @@ impl MergeGatewayProvider {
                 Err(provider_error("Merge Gateway stream ended before a terminal response event"))?;
             }
 
-            if let Some(response) = state.native_snapshot.take() {
-                for event in state.apply_native_snapshot(response)? {
+            if let Some(snapshot) = state.native_snapshot.take() {
+                // An explicit terminal frame owns its own usage. Only a bare
+                // sentinel selects the buffered snapshot as evidence.
+                if done_sentinel {
+                    state.usage_frame = snapshot.usage_frame;
+                }
+                for event in state.apply_native_snapshot(snapshot.response)? {
                     yield event;
                 }
             }
 
+            let frame = state.usage_frame;
             let response = state.finish()?;
+            if let (Some(recorder), Some(frame)) = (recorder.as_ref(), frame) {
+                recorder.record(frame);
+            }
             if let Some(usage) = response.usage.clone() {
                 yield NormalizedStreamEvent::Usage { usage };
             }
@@ -555,6 +572,7 @@ impl MergeGatewayProvider {
         raw_event: &str,
         payload_text: &str,
         state: &mut MergeStreamState,
+        recorder: Option<&UsageRecorder>,
     ) -> Result<Vec<NormalizedStreamEvent>, LLMError> {
         let payload: Value = serde_json::from_str(payload_text)
             .map_err(|e| provider_error(format!("Invalid Merge Gateway SSE payload: {e}")))?;
@@ -580,9 +598,9 @@ impl MergeGatewayProvider {
                 || data.get("text").is_some()
             {
                 let response_value = data.get("response").cloned().unwrap_or_else(|| data.clone());
-                let response = Self::parse_native_response_payload(response_value, state.model.clone())?;
+                let snapshot = Self::parse_native_snapshot(response_value, state.model.clone())?;
                 state.native_snapshot = None;
-                events.extend(state.apply_native_snapshot(response)?);
+                events.extend(state.select_native_snapshot(snapshot)?);
                 state.done = true;
             }
             return Ok(events);
@@ -602,8 +620,8 @@ impl MergeGatewayProvider {
                     }
                 });
 
-                let response = match response_value {
-                    Some(response_value) => Self::parse_native_response_payload(response_value, state.model.clone())?,
+                let snapshot = match response_value {
+                    Some(response_value) => Self::parse_native_snapshot(response_value, state.model.clone())?,
                     None if event_name == "response.done" => state
                         .native_snapshot
                         .take()
@@ -613,16 +631,16 @@ impl MergeGatewayProvider {
 
                 if event_name == "response.done" {
                     state.native_snapshot = None;
-                    events.extend(state.apply_native_snapshot(response)?);
+                    events.extend(state.select_native_snapshot(snapshot)?);
                     state.done = true;
                 } else {
                     if let Some(previous) = state.native_snapshot.take() {
-                        if Self::native_snapshots_are_cumulative(&previous, &response) {
+                        if Self::native_snapshots_are_cumulative(&previous.response, &snapshot.response) {
                             if !state.native_snapshot_streaming {
-                                events.extend(state.apply_native_snapshot(previous)?);
+                                events.extend(state.apply_native_snapshot(previous.response)?);
                                 state.native_snapshot_streaming = true;
                             }
-                            events.extend(state.apply_native_snapshot(response.clone())?);
+                            events.extend(state.apply_native_snapshot(snapshot.response.clone())?);
                         } else if state.native_snapshot_streaming {
                             // A provider replacement cannot retract already-emitted
                             // deltas, but it must not leak the old snapshot into the
@@ -630,7 +648,7 @@ impl MergeGatewayProvider {
                             state.reset_native_snapshot_accumulator();
                         }
                     }
-                    state.remember_native_snapshot(response);
+                    state.remember_native_snapshot(snapshot);
                 }
             }
             "response.output_text.delta" | "response.output_text.done" => {
@@ -664,6 +682,7 @@ impl MergeGatewayProvider {
             }
             "response.usage" => {
                 let usage_value = data.get("usage").unwrap_or(&data);
+                state.usage_frame = usage::merge_native_frame(Some(usage_value));
                 state.usage = Self::parse_native_usage(Some(usage_value));
             }
             "response.completed" | "response.incomplete" => {
@@ -679,6 +698,7 @@ impl MergeGatewayProvider {
                 });
 
                 if let Some(response_value) = response_value {
+                    state.usage_frame = usage::merge_native_frame(response_value.get("usage"));
                     match Self::parse_native_response_payload(response_value, state.model.clone()) {
                         Ok(response) => {
                             state.final_response = Some(response);
@@ -694,11 +714,19 @@ impl MergeGatewayProvider {
                         Err(err) => return Err(err),
                     }
                 } else if state.has_streamed_output() {
+                    if let Some(counts) = data.get("usage") {
+                        state.usage_frame = usage::merge_native_frame(Some(counts));
+                    }
                     state.request_id = Self::extract_request_id(&data);
                     state.done = true;
                 }
             }
             "response.failed" | "response.error" | "error" => {
+                if let (Some(recorder), Some(frame)) =
+                    (recorder, usage::merge_native_frame(usage::failed_counts(&data)))
+                {
+                    recorder.record(frame);
+                }
                 let message = data
                     .get("error")
                     .and_then(Value::as_object)
@@ -818,6 +846,12 @@ impl MergeGatewayProvider {
             _ => serde_json::to_string(value)
                 .map_err(|e| provider_error(format!("Failed to serialize Merge Gateway tool arguments: {e}"))),
         }
+    }
+
+    fn parse_native_snapshot(json: Value, model: String) -> Result<MergeNativeSnapshot, LLMError> {
+        let usage_frame = usage::merge_native_frame(json.get("usage"));
+        let response = Self::parse_native_response_payload(json, model)?;
+        Ok(MergeNativeSnapshot { response, usage_frame })
     }
 
     fn parse_native_response_payload(json: Value, model: String) -> Result<LLMResponse, LLMError> {
@@ -1058,11 +1092,17 @@ impl MergeGatewayProvider {
     }
 }
 
+struct MergeNativeSnapshot {
+    response: LLMResponse,
+    usage_frame: Option<UsageFrame>,
+}
+
 #[derive(Default)]
 struct MergeStreamState {
     model: String,
     content: String,
     usage: Option<Usage>,
+    usage_frame: Option<UsageFrame>,
     request_id: Option<String>,
     final_response: Option<LLMResponse>,
     tool_call_order: Vec<String>,
@@ -1071,7 +1111,7 @@ struct MergeStreamState {
     tool_call_args: HashMap<String, String>,
     /// Keep the latest cumulative snapshot as a rollback buffer until the
     /// stream proves that subsequent snapshots extend it.
-    native_snapshot: Option<LLMResponse>,
+    native_snapshot: Option<MergeNativeSnapshot>,
     native_snapshot_streaming: bool,
     incomplete: bool,
     done: bool,
@@ -1100,6 +1140,7 @@ impl MergeStreamState {
     fn reset_native_snapshot_accumulator(&mut self) {
         self.content.clear();
         self.usage = None;
+        self.usage_frame = None;
         self.request_id = None;
         self.final_response = None;
         self.tool_call_order.clear();
@@ -1112,14 +1153,25 @@ impl MergeStreamState {
         self.done = false;
     }
 
-    fn remember_native_snapshot(&mut self, response: LLMResponse) {
+    fn remember_native_snapshot(&mut self, snapshot: MergeNativeSnapshot) {
+        let response = &snapshot.response;
         if response.usage.is_some() {
             self.usage = response.usage.clone();
         }
         if response.request_id.is_some() {
             self.request_id = response.request_id.clone();
         }
-        self.native_snapshot = Some(response);
+        self.native_snapshot = Some(snapshot);
+    }
+
+    fn select_native_snapshot(
+        &mut self,
+        snapshot: MergeNativeSnapshot,
+    ) -> Result<Vec<NormalizedStreamEvent>, LLMError> {
+        // Record only the snapshot selected by the terminal path. An omitted
+        // count must not revive usage from a provisional cumulative frame.
+        self.usage_frame = snapshot.usage_frame;
+        self.apply_native_snapshot(snapshot.response)
     }
 
     fn apply_native_snapshot(&mut self, response: LLMResponse) -> Result<Vec<NormalizedStreamEvent>, LLMError> {
@@ -1534,6 +1586,10 @@ impl crate::client::LLMClient for MergeGatewayProvider {
         &self.native.model
     }
 }
+
+#[cfg(test)]
+#[path = "merge_gateway/telemetry_tests.rs"]
+mod telemetry_tests;
 
 #[cfg(test)]
 mod tests {
