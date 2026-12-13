@@ -205,6 +205,8 @@ and workflow totals rely on them. See
     their dispatch boundaries are instrumented.
   - [x] Verify a failed HTTP request with input usage against the loopback
     collector. Exclude error text and preserve unknown output.
+  - [x] Check Evolink Messages generation, streaming fallback and failed
+    requests against decoded OTLP. Count disjoint cache usage once.
   - Handle cumulative and incremental snapshots, duplicate final frames,
     partial failed attempts, cached and reasoning subsets, and unknown modality.
   - Success: generated frame sequences match an independent attempt ledger;
