@@ -137,7 +137,11 @@ inconclusive allocator results.
   controls and throughput bench. All 20 focused tests passed, including both
   ACP EOF cases and aborted allocator work. No production default changed. The
   full comparison still requires effective settings and PSS.
-- [ ] M5. Run the paired allocator experiment and record the decision.
+- [x] (2026-12-12 03:49Z) M5
+      [decision](../development/diapason-allocator-decision.md).
+  All 61 guarded agents completed two turns each. All 366 per-agent samples
+  lacked PSS. The comparison stopped before paired release trials. Retain
+  deployed defaults. No candidate or performance improvement was established.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
