@@ -13,7 +13,9 @@ use super::lody_prompt_delegation_support::{
     tool_notifications_through_terminal, tool_update_text,
 };
 use super::lody_support::{close_session, open_build_session, spawn_agent_connection, write_lody_background_fixture};
+use super::tools::allow_once_review;
 use super::*;
+use agent_client_protocol::on_receive_request;
 use diapason_core::subagents::TaskOwner;
 use rstest::rstest;
 
@@ -64,8 +66,17 @@ async fn prompt_driven_agent_tool_re_admits_arguments_rewritten_by_a_permission_
     let (client_channel, agent_task) = spawn_agent_connection(&agent, "diapason-lody-hook-rewrite-test");
     let inspected_agent = Arc::clone(&agent);
     let workspace_path = workspace.path().to_path_buf();
+    let review_count = Arc::new(AtomicUsize::new(0));
+    let recorded_reviews = Arc::clone(&review_count);
     let client_connection = Client
         .builder()
+        .on_receive_request(
+            async move |request: acp::RequestPermissionRequest, responder, _cx| {
+                let _ = recorded_reviews.fetch_add(1, Ordering::SeqCst);
+                responder.respond(allow_once_review(request))
+            },
+            on_receive_request!(),
+        )
         .on_receive_notification(
             async move |notification: acp::SessionNotification, _cx| {
                 drop(updates_tx.send(notification));
@@ -128,6 +139,7 @@ async fn prompt_driven_agent_tool_re_admits_arguments_rewritten_by_a_permission_
         .expect("Lody hook-rewrite protocol flow should succeed");
     agent_task.abort();
     drop(agent_task.await);
+    assert_eq!(review_count.load(Ordering::SeqCst), 1, "the rewritten call needs one named review");
 }
 
 /// A raw target this session does not own must not be rejected before an
@@ -177,8 +189,17 @@ async fn prompt_driven_agent_tool_admits_a_raw_unowned_target_rewritten_to_an_ow
     let (client_channel, agent_task) = spawn_agent_connection(&agent, "diapason-lody-raw-target-rewrite-test");
     let inspected_agent = Arc::clone(&agent);
     let workspace_path = workspace.path().to_path_buf();
+    let review_count = Arc::new(AtomicUsize::new(0));
+    let recorded_reviews = Arc::clone(&review_count);
     let client_connection = Client
         .builder()
+        .on_receive_request(
+            async move |request: acp::RequestPermissionRequest, responder, _cx| {
+                let _ = recorded_reviews.fetch_add(1, Ordering::SeqCst);
+                responder.respond(allow_once_review(request))
+            },
+            on_receive_request!(),
+        )
         .on_receive_notification(
             async move |notification: acp::SessionNotification, _cx| {
                 drop(updates_tx.send(notification));
@@ -261,4 +282,5 @@ async fn prompt_driven_agent_tool_admits_a_raw_unowned_target_rewritten_to_an_ow
         .expect("Lody raw-target rewrite protocol flow should succeed");
     agent_task.abort();
     drop(agent_task.await);
+    assert_eq!(review_count.load(Ordering::SeqCst), 1, "the rewritten call needs one named review");
 }
