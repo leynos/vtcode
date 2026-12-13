@@ -73,7 +73,7 @@ impl DispatchMode {
 #[derive(Debug, Clone)]
 pub struct ToolPreflightOutcome {
     pub normalized_tool_name: String,
-    pub canonical_builtin: Option<diapason_application::BuiltinInvocation>,
+    pub canonical_builtin: Option<BuiltinInvocation>,
     pub readonly_classification: bool,
     pub parallel_safe_after_preflight: bool,
     pub effective_args: Value,
