@@ -25,7 +25,9 @@ const MAX_ENCODED_REQUEST_BYTES: usize = 16 * 1024;
 const MAX_TURNS: u16 = 32;
 const MAX_INFERENCES: u16 = 16;
 const MAX_ATTEMPTS: u16 = 12;
-const MAX_ATTRIBUTES_PER_SPAN: u32 = 8;
+// Logical inference can carry seven bounded billing attributes alongside
+// identity, attempt, usage, latency and terminal outcome.
+const MAX_ATTRIBUTES_PER_SPAN: u32 = 16;
 const MAX_EVENTS_PER_SPAN: u32 = 0;
 const MAX_LINKS_PER_SPAN: u32 = 0;
 const MAX_ATTRIBUTES_PER_EVENT: u32 = 0;
@@ -65,6 +67,10 @@ impl AttemptSpan {
 }
 
 impl InferenceSpan {
+    pub(crate) fn cost(&mut self, selected: Option<crate::cost::Selected>) {
+        crate::cost::annotate(&mut self.span, selected);
+    }
+
     pub(crate) fn usage(&mut self, status: &'static str) {
         self.span.set_attribute(KeyValue::new("diapason.usage.completeness", status));
     }
@@ -327,9 +333,29 @@ fn sanitize_ratio(ratio: f64) -> f64 {
 
 fn encode_request(spans: Vec<SpanData>, resource: &Resource) -> Result<Vec<u8>> {
     let resource = ResourceAttributesWithSchema::from(resource);
-    let request = ExportTraceServiceRequest {
+    let mut request = ExportTraceServiceRequest {
         resource_spans: group_spans_by_resource_and_scope(spans, &resource),
     };
+    // Remove entire cost annotations, newest first. The enclosing protobuf
+    // length prefixes can only shrink, so span savings are a lower bound.
+    let mut excess = request.encoded_len().saturating_sub(MAX_ENCODED_REQUEST_BYTES);
+    for span in request
+        .resource_spans
+        .iter_mut()
+        .flat_map(|resource| &mut resource.scope_spans)
+        .flat_map(|scope| &mut scope.spans)
+        .rev()
+    {
+        if excess == 0 {
+            break;
+        }
+        let before = span.encoded_len();
+        let count = span.attributes.len();
+        span.attributes.retain(|attribute| !attribute.key.starts_with("diapason.cost."));
+        let removed = u32::try_from(count - span.attributes.len()).context("cost attribute count overflow")?;
+        span.dropped_attributes_count = span.dropped_attributes_count.saturating_add(removed);
+        excess = excess.saturating_sub(before.saturating_sub(span.encoded_len()));
+    }
     let encoded_len = request.encoded_len();
     ensure!(encoded_len <= MAX_ENCODED_REQUEST_BYTES, "encoded interaction trace exceeds the local size limit");
 

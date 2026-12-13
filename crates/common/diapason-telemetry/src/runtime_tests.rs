@@ -339,6 +339,20 @@ fn full_inference_budget_preserves_turns_and_root() -> Result<()> {
         let identity = inference::Identity { provider: "openai", model: Some("gpt-4o-mini") };
         if let Some(mut span) = trace.inference(identity) {
             span.usage("complete");
+            span.cost(
+                CostEvidence {
+                    reported: Some(Charge {
+                        nanos: u64::MAX,
+                        complete: true,
+                        currency: Currency::USD,
+                        evidence_id: uuid::Uuid::from_u128(1),
+                        pricing_model_id: uuid::Uuid::from_u128(2),
+                        revision: Some(uuid::Uuid::from_u128(3)),
+                    }),
+                    estimated: None,
+                }
+                .select(),
+            );
             if let Some(request) = trace.attempt(&span.context(), u32::MAX) {
                 request.finish(outcome::Outcome::Failure, Duration::ZERO, Some("authentication"));
             }
@@ -351,6 +365,13 @@ fn full_inference_budget_preserves_turns_and_root() -> Result<()> {
     let spans = &traces.resource_spans[0].scope_spans[0].spans;
     assert_eq!(spans[0].name, "diapason.interaction");
     assert_eq!(spans.len(), 61);
+    assert!(bytes.len() <= 16 * 1024);
+    assert!(spans.iter().any(|s| s.dropped_attributes_count == 7));
+    for span in spans.iter().filter(|s| s.name.starts_with("chat ")) {
+        assert!(span.attributes.iter().any(|a| a.key == "diapason.outcome"));
+        let billing = span.attributes.iter().filter(|a| a.key.starts_with("diapason.cost.")).count();
+        assert!(matches!((billing, span.dropped_attributes_count), (7, 0) | (0, 7)));
+    }
     Ok(())
 }
 
@@ -561,10 +582,117 @@ async fn exported_usage_is_terminal_and_attempt_scoped(#[case] retry: bool) -> R
         assert_eq!(sum.data_points[0].value, Some(number_data_point::Value::AsInt(expected)));
     }
     assert!(data("gen_ai.client.inference.usage.cache_write.input_tokens").is_none());
-    assert_eq!(data("diapason.usage.unknown").is_some(), retry);
+    let Some(Data::Sum(unknown)) = data("diapason.usage.unknown") else {
+        panic!("missing unpriced operation")
+    };
+    assert_eq!(unknown.data_points.len(), 1 + usize::from(retry));
+    assert!(data("diapason.usage.cost").is_none());
     for direction in ["input", "output"] {
         let histogram = data(&format!("gen_ai.client.inference.operation.{direction}_tokens"));
         assert_eq!(matches!(histogram, Some(Data::Histogram(_))), !retry);
+    }
+    Ok(())
+}
+
+#[rstest]
+#[case::reported(Some("USD"), true, Some(("provider_reported", 0.125)), None)]
+#[case::partial(Some("USD"), false, Some(("provider_reported", 0.125)), Some("partial_cost"))]
+#[case::estimate(None, true, Some(("estimated", 0.5)), None)]
+#[case::foreign(Some("EUR"), true, None, Some("non_usd"))]
+#[tokio::test]
+async fn terminal_cost_selects_one_basis(
+    #[case] reported: Option<&str>,
+    #[case] complete: bool,
+    #[case] expected: Option<(&str, f64)>,
+    #[case] unknown: Option<&str>,
+) -> Result<()> {
+    use opentelemetry_proto::tonic::{
+        common::v1::any_value::Value,
+        metrics::v1::{metric::Data, number_data_point},
+    };
+    let sink = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&sink)
+        .await;
+    let estimate = Charge {
+        nanos: 500_000_000,
+        currency: Currency::USD,
+        complete: true,
+        evidence_id: uuid::Uuid::new_v4(),
+        pricing_model_id: uuid::Uuid::new_v4(),
+        revision: Some(uuid::Uuid::new_v4()),
+    };
+    let evidence = CostEvidence {
+        reported: reported.map(|code| Charge {
+            currency: Currency::parse(code).unwrap(),
+            complete,
+            nanos: 125_000_000,
+            ..estimate
+        }),
+        estimated: Some(estimate),
+    };
+    runtime(&sink.uri())?
+        .run(async {
+            let call = Inference::start("openai", "gpt-4");
+            call.attempts()
+                .run(async {
+                    usage_recorder().unwrap().record(UsageFrame::Final(Tokens {
+                        input: Some(100),
+                        output: Some(20),
+                        cache_read: Some(50),
+                        reasoning: Some(5),
+                        ..Default::default()
+                    }));
+                })
+                .await;
+            call.finish_with_cost(InferenceResult::Complete, evidence);
+            Ok(())
+        })
+        .await?;
+    let requests = sink.received_requests().await.unwrap();
+    let body = |path: &str| requests.iter().find(|r| r.url.path() == path).unwrap().body.as_slice();
+    let metrics = ExportMetricsServiceRequest::decode(body("/v1/metrics"))?;
+    let records = &metrics.resource_metrics[0].scope_metrics[0].metrics;
+    let point = |name: &str| {
+        let metric = records.iter().find(|metric| metric.name == name)?;
+        let Some(Data::Sum(sum)) = &metric.data else {
+            panic!("expected counter")
+        };
+        assert_eq!(sum.data_points.len(), 1);
+        sum.data_points.first()
+    };
+    let cost = point("diapason.usage.cost");
+    assert_eq!(cost.and_then(|p| p.value), expected.map(|(_, amount)| number_data_point::Value::AsDouble(amount)));
+    for (sample, key, label) in [
+        (cost, "basis", expected.map(|(basis, _)| basis)),
+        (point("diapason.usage.unknown"), "reason", unknown),
+    ] {
+        assert_eq!(sample.is_some(), label.is_some());
+        if let Some(sample) = sample {
+            let attr = sample.attributes.iter().find(|a| a.key == key).unwrap();
+            assert_eq!(attr.value.as_ref().unwrap().value, Some(Value::StringValue(label.unwrap().into())));
+        }
+    }
+    let traces = ExportTraceServiceRequest::decode(body("/v1/traces"))?;
+    let attributes = &traces
+        .resource_spans
+        .iter()
+        .flat_map(|r| &r.scope_spans)
+        .flat_map(|s| &s.spans)
+        .find(|s| s.name == "chat gpt-4")
+        .expect("logical inference span")
+        .attributes;
+    assert!(attributes.iter().any(|a| a.key == "diapason.outcome"));
+    let attr = attributes.iter().find(|a| a.key == "diapason.cost.currency").unwrap();
+    assert_eq!(attr.value.as_ref().unwrap().value, Some(Value::StringValue(reported.unwrap_or("USD").into())));
+    for id in [
+        estimate.evidence_id,
+        estimate.pricing_model_id,
+        estimate.revision.unwrap(),
+    ] {
+        assert!(format!("{attributes:?}").contains(&id.to_string()));
+        assert!(!format!("{records:?}").contains(&id.to_string()));
     }
     Ok(())
 }
