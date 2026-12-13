@@ -22,6 +22,25 @@ ACP server; its sections are explicitly marked below.
 
 ## Current ACP server
 
+### Prompt admission
+
+A connection can hold up to 32 active and pending `session/prompt` requests
+across its sessions, with a combined payload limit of 16 MiB. The server counts
+the compact JSON representation of the decoded parameters, including media and
+metadata. Each reservation lasts through submission of the reply. These limits
+cover application-owned prompts. The SDK may already have read the transport
+frame and has separate buffers for outbound notifications.
+
+Check `error.data.reason` when a prompt is refused.
+
+- `prompt_too_large` means the request exceeds the full byte limit. Reduce the
+  input before resubmitting it.
+- `prompt_capacity_exhausted` means the connection lacks an available slot or
+  enough bytes. Wait for another request to finish before retrying.
+
+Neither refusal starts a turn or appends a user message. A `session/cancel`
+notification does not consume a prompt slot.
+
 ### Initialization and capability negotiation
 
 The server responds to ACP `initialize` with protocol version 1 and advertises

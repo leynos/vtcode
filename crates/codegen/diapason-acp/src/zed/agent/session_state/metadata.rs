@@ -1,12 +1,12 @@
 //! Bounded client metadata and legacy ACP archive migration.
 
+use super::super::serialized_size::serialized_size_at_most;
 use crate::acp;
 use diapason_core::utils::session_archive::SessionArchiveMetadata;
 pub(super) use diapason_core::utils::session_archive::{
     MAX_SESSION_ARCHIVE_EXTENSION_BYTES, SESSION_ARCHIVE_LEGACY_FIELDS_NAMESPACE,
 };
 use std::collections::BTreeMap;
-use std::io::{self, Write};
 use tracing::warn;
 
 pub(super) const ACP_SESSION_METADATA_NAMESPACE: &str = "dev.diapason.acp";
@@ -33,7 +33,7 @@ pub(super) fn merge_bounded_acp_meta(
             continue;
         }
         drop(bounded.insert(key.clone(), value));
-        if serialized_acp_meta_size_at_most(&bounded, MAX_SESSION_ARCHIVE_EXTENSION_BYTES).is_none() {
+        if serialized_size_at_most(&bounded, MAX_SESSION_ARCHIVE_EXTENSION_BYTES).is_none() {
             drop(bounded.remove(&key));
             discarded_entries = discarded_entries.saturating_add(1);
         }
@@ -94,35 +94,4 @@ pub(super) fn migrate_legacy_acp_meta(metadata: &mut SessionArchiveMetadata) -> 
         );
     }
     true
-}
-
-fn serialized_acp_meta_size_at_most(
-    metadata: &serde_json::Map<String, serde_json::Value>,
-    max_bytes: usize,
-) -> Option<usize> {
-    let mut writer = BoundedMetadataSizeWriter { bytes_written: 0, max_bytes };
-    serde_json::to_writer(&mut writer, metadata).ok()?;
-    Some(writer.bytes_written)
-}
-
-pub(super) struct BoundedMetadataSizeWriter {
-    pub(super) bytes_written: usize,
-    pub(super) max_bytes: usize,
-}
-
-impl Write for BoundedMetadataSizeWriter {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let Some(new_size) = self.bytes_written.checked_add(bytes.len()) else {
-            return Err(io::Error::other("serialized ACP metadata size overflowed"));
-        };
-        if new_size > self.max_bytes {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "serialized ACP metadata exceeded its size limit"));
-        }
-        self.bytes_written = new_size;
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
 }

@@ -144,6 +144,12 @@ inconclusive allocator results.
 - [x] (2026-12-13 03:05Z) M3 inline previews. Retire the chat-only PTY
   preview renderer and its export. The headless source check and 77 selected
   session, screen, Unicode and command tests passed.
+- [x] (2026-12-13 08:04Z) M4 prompt admission. Reserve slots and compact JSON
+      bytes before
+  spawning work. Exercise a saturated connection over the official duplex
+  transport and verify that cancellation still reaches the session. The initial
+  32-request and 16 MiB limits bound retained request payloads. Measure normal
+  traffic before tuning these values. All 543 ACP tests passed.
 - [x] (2026-12-12 08:28Z) M3 remove the UI crate and tui feature. Keep
   PTY tools and plain diffs. ACP lists traditional skills and templates.
   Desktop notifications require explicit feature selection. Locked Rust 1.93.0

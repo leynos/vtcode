@@ -20,6 +20,7 @@ mod lody_prompt_delegation_shared_controller;
 mod lody_prompt_delegation_support;
 mod lody_support;
 mod prompt;
+mod prompt_overload;
 mod provider;
 mod provider_transport;
 mod session;

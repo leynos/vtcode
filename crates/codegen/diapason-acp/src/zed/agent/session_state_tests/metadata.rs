@@ -231,7 +231,7 @@ async fn session_metadata_merge_drops_oversized_entry_and_keeps_later_small_entr
 #[test]
 fn oversized_metadata_size_probe_stops_at_the_configured_budget() {
     let metadata = serde_json::json!({"oversized": "x".repeat(MAX_SESSION_ARCHIVE_EXTENSION_BYTES.saturating_mul(64))});
-    let mut writer = BoundedMetadataSizeWriter {
+    let mut writer = BoundedSizeWriter {
         bytes_written: 0,
         max_bytes: MAX_SESSION_ARCHIVE_EXTENSION_BYTES,
     };
