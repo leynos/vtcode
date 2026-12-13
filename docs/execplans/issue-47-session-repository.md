@@ -58,11 +58,11 @@ the thread only after its predecessor completes.
 ## Risks
 
 A file lock covers revision comparison and replacement for one archive. The
-file adapter tests use an isolated session directory override. The
-in-memory contract needs no global override. Revision comparison adds no field
-to persisted history. No exactly-once external effect guarantee is made.
-Process shutdown and admission draining remain part of the runtime lifecycle
-work in RFC 0003.
+file adapter tests use an isolated session directory override. The in-memory
+contract needs no global override. Revision comparison adds no field to
+persisted history. No exactly-once external effect guarantee is made. Process
+shutdown and admission draining remain part of the runtime lifecycle work in
+RFC 0003.
 
 The file adapter syncs the private temporary file before replacing the archive.
 It never unlinks the destination first. On Unix it also syncs the parent
