@@ -213,6 +213,11 @@ inconclusive allocator results.
   matching WebMCP events passed. Regenerated notices after removing 108 locked
   package versions. Hosted #307 still fails the scanner because
   verus_prettyplease has no normal version.
+- [x] (2026-12-12 08:33Z) M1 document offline shell policy comparisons
+  and test the worktree deletion example with pinned Regorus and the host
+  reducer. Nextest passed all 61 policy tests. Both offline CLI examples exited
+  2 with the expected denial comparison and review. Path facts are synthetic
+  and the example has no runtime authority.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries

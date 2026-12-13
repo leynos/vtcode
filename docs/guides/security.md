@@ -1,5 +1,9 @@
 # Security Guide
 
+See [shell policy examples](shell-policy-examples.md) for offline rule
+comparisons, review decisions and a proposed worktree boundary. The probe
+cannot grant execution permission.
+
 ## Overview
 
 Diapason is designed with security as a first-class concern. This guide
