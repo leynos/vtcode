@@ -283,13 +283,17 @@ pub enum TelemetryCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Validate local settings without contacting a collector.
-    Doctor,
+    /// Validate local settings. Offline unless explicitly requested.
+    Doctor {
+        /// Send one synthetic record per enabled signal.
+        #[arg(long)]
+        send_test: bool,
+    },
 }
 
 #[derive(Subcommand, Debug, Clone)]
 pub enum Commands {
-    /// Inspect telemetry configuration offline.
+    /// Inspect telemetry configuration and test selected destinations.
     Telemetry {
         #[command(subcommand)]
         command: TelemetryCommand,

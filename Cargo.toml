@@ -123,6 +123,7 @@ diapason-ui = { path = "crates/codegen/diapason-ui", version = "0.156.1" }
 diapason-indexer = { path = "crates/codegen/diapason-indexer", version = "0.156.1" }
 diapason-bash-runner = { path = "crates/codegen/diapason-bash-runner", version = "0.156.1" }
 diapason-exec-events = { path = "crates/common/diapason-exec-events", version = "0.156.1" }
+diapason-telemetry = { path = "crates/common/diapason-telemetry", version = "0.156.1" }
 diapason-safety = { path = "crates/codegen/diapason-safety", version = "0.156.1" }
 diapason-a2a = { path = "crates/codegen/diapason-a2a", version = "0.156.1" }
 diapason-mcp = { path = "crates/codegen/diapason-mcp", version = "0.156.1" }
@@ -192,6 +193,7 @@ diapason-ui = { path = "crates/codegen/diapason-ui" }
 diapason-indexer = { path = "crates/codegen/diapason-indexer" }
 diapason-bash-runner = { path = "crates/codegen/diapason-bash-runner" }
 diapason-exec-events = { path = "crates/common/diapason-exec-events" }
+diapason-telemetry = { path = "crates/common/diapason-telemetry", version = "0.156.1" }
 diapason-safety = { path = "crates/codegen/diapason-safety" }
 diapason-a2a = { path = "crates/codegen/diapason-a2a" }
 diapason-mcp = { path = "crates/codegen/diapason-mcp" }
@@ -291,6 +293,7 @@ diapason-core = { path = "crates/codegen/diapason-core", version = "0.156.1", de
 diapason-webmcp = { path = "crates/codegen/diapason-webmcp", version = "0.156.1", optional = true }
 diapason-agent-plugins = { path = "crates/common/diapason-agent-plugins", version = "0.156.1" }
 diapason-memory = { path = "crates/codegen/diapason-memory", version = "0.156.1" }
+diapason-telemetry.workspace = true
 diapason-eval = { path = "crates/codegen/diapason-eval", version = "0.156.1" }
 anyhow = { workspace = true }
 clap = { workspace = true }
