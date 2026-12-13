@@ -326,6 +326,12 @@ inconclusive allocator results.
   revision-backed estimated subtotals, unpriced operations and bounded trace
   export. All 99 telemetry tests passed. Keep adapters unpriced until they
   supply verified billing evidence.
+- [x] (2026-12-13 08:04Z) M4 prompt admission. Reserve slots and compact JSON
+      bytes before
+  spawning work. Exercise a saturated connection over the official duplex
+  transport and verify that cancellation still reaches the session. The initial
+  32-request and 16 MiB limits bound retained request payloads. Measure normal
+  traffic before tuning these values. All 543 ACP tests passed.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries

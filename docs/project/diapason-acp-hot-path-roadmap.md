@@ -94,6 +94,9 @@ responsiveness without dropping semantic events or concealing backpressure.
 ### 3.1. Establish lossless flow control and lifecycle ownership
 
 - [ ] 3.1.1. Implement tested item/byte budgets at measured queue boundaries.
+  - [Prompt admission](../acp/ACP_INTEGRATION.md#prompt-admission) bounds
+    active and pending requests per connection. The SDK output queue and
+    transport write deadline still need separate qualification.
   - Count in-flight payloads and pending steering; specify oversize rejection,
     replaceable progress, maximum flush delay, and explicit overload outcomes.
   - Success: slow/stopped readers and bursty tools obey the bounds while text,
