@@ -542,7 +542,7 @@ async fn summarize_locally_hierarchical(
     // Both summaries cover the active turn too; retain the authoritative user
     // instructions and bounded protocol work through the same builder as the
     // single-pass path.
-    let mut new_history = build_summary_compacted_history(history, &detail_summary, &effective_config, true);
+    let mut new_history = build_summary_compacted_history(history, detail_summary, &effective_config, true);
     new_history.insert(0, Message::system(format!("{ABSTRACT_PREFIX}{abstract_summary}")));
     if let Some(detail) = new_history.get_mut(1) {
         detail.content = MessageContent::Text(format!("{DETAIL_PREFIX}{detail_summary}"));
