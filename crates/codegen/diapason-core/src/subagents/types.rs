@@ -73,3 +73,27 @@ pub use self::status::{
     SpawnAgentRequest, SpawnBackgroundSubprocessRequest, SubagentInputItem, SubagentProgressObserver, SubagentStatus,
     SubagentStatusEntry,
 };
+
+/// Safe stage marker retained alongside the original setup error.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum ChildSetupStage {
+    Runner,
+    Tools,
+    Memory,
+}
+
+impl std::fmt::Display for ChildSetupStage {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.status().1)
+    }
+}
+
+impl ChildSetupStage {
+    fn status(self) -> (ChildTerminalClassification, &'static str) {
+        match self {
+            Self::Runner => (ChildTerminalClassification::RunnerSetup, "child setup failed: runner construction"),
+            Self::Tools => (ChildTerminalClassification::ToolSetup, "child setup failed: tool catalogue"),
+            Self::Memory => (ChildTerminalClassification::MemorySetup, "child setup failed: memory loading"),
+        }
+    }
+}

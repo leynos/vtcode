@@ -164,6 +164,9 @@ impl ChildTerminalClassification {
 
     /// Classify once so the persisted class and projected message cannot drift.
     fn failure_status(error: &anyhow::Error) -> (Self, &'static str) {
+        if let Some(stage) = error.downcast_ref::<super::ChildSetupStage>() {
+            return stage.status();
+        }
         if let Some(diagnostic) = error.chain().find_map(|cause| cause.downcast_ref::<PlanningDiagnostic>()) {
             let classification = match diagnostic.kind {
                 PlanningFailureKind::Empty => Self::PlanningEmpty,

@@ -99,9 +99,24 @@ fn child_record(
     }
 }
 
+#[rstest::rstest]
+#[case::runner_construction_failure(
+    ChildTerminalClassification::RunnerSetup,
+    "Failed to create client provider",
+    "child setup failed: runner construction"
+)]
+#[case::memory_failure(
+    ChildTerminalClassification::MemorySetup,
+    "Failed to read",
+    "child setup failed: memory loading"
+)]
 #[tokio::test]
 #[serial_test::serial(session_dir_override)]
-async fn runner_construction_failure_keeps_accepted_prompt_discoverable() -> Result<()> {
+async fn child_setup_failure_keeps_accepted_prompt_discoverable(
+    #[case] expected: ChildTerminalClassification,
+    #[case] detail: &str,
+    #[case] safe_message: &str,
+) -> Result<()> {
     struct ResetSessions;
     impl Drop for ResetSessions {
         fn drop(&mut self) {
@@ -116,15 +131,24 @@ async fn runner_construction_failure_keeps_accepted_prompt_discoverable() -> Res
 
     let mut config = test_controller_config(workspace.path().to_path_buf());
     config.parent_model = config.vt_cfg.agent.default_model.clone();
-    config.vt_cfg.agent.provider = "unsupported-test-provider".to_string();
+    let mut spec = explorer_spec();
+    if expected == ChildTerminalClassification::MemorySetup {
+        spec.memory = Some(diapason_config::SubagentMemoryScope::Project);
+        std::fs::create_dir_all(
+            workspace
+                .path()
+                .join(diapason_commons::workspace_dir_name())
+                .join("agent-memory")
+                .join(&spec.name)
+                .join("MEMORY.md"),
+        )?;
+    } else {
+        config.vt_cfg.agent.provider = "unsupported-test-provider".to_string();
+    }
     let controller = SubagentController::new(config).await?;
-    let spec = explorer_spec();
-    controller
-        .state
-        .write()
-        .await
-        .children
-        .insert("child".to_string(), child_record("child", "parent-session", &spec, SubagentStatus::Running, 1));
+    let mut child = child_record("child", "parent-session", &spec, SubagentStatus::Running, 1);
+    child.stored_messages = vec![Message::user("earlier turn".to_owned())];
+    controller.state.write().await.children.insert("child".to_string(), child);
 
     let result = controller
         .run_child_once(
@@ -138,28 +162,34 @@ async fn runner_construction_failure_keeps_accepted_prompt_discoverable() -> Res
         )
         .await;
     assert!(
-        result
-            .as_ref()
-            .is_err_and(|error| format!("{error:#}").contains("Failed to create client provider")),
-        "the failure must occur during runner construction"
+        result.as_ref().is_err_and(|error| format!("{error:#}").contains(detail)),
+        "expected {detail} during child setup"
     );
     assert_eq!(controller.apply_child_run_result("child", result).await, Some(false));
 
     let status = controller.status_for(TaskOwner::Workspace, "child").await?;
     assert_eq!(status.status, SubagentStatus::Failed);
+    assert_eq!(status.terminal_classification, Some(expected));
+    assert_eq!(status.error.as_deref(), Some(safe_message));
     let path = status.transcript_path.expect("failed child status links its checkpoint");
     let listing = load_session_listing(&path).await?;
-    assert_eq!(
-        listing
-            .snapshot
-            .messages
-            .last()
-            .map(|message| message.content.as_text())
-            .as_deref(),
-        Some("accepted request")
-    );
+    assert_eq!(listing.snapshot.metadata.child_terminal_classification(), status.terminal_classification);
+    let texts: Vec<_> = listing
+        .snapshot
+        .messages
+        .iter()
+        .map(|message| message.content.as_text())
+        .collect();
+    assert_eq!(texts, ["earlier turn", "accepted request"]);
 
     let snapshot = controller.snapshot_for_thread(TaskOwner::Workspace, "child").await?;
+    let live: Vec<_> = snapshot
+        .snapshot
+        .messages
+        .iter()
+        .map(|message| message.content.as_text())
+        .collect();
+    assert_eq!(live, texts);
     assert_eq!(snapshot.archive_path.as_deref(), Some(path.as_path()));
     assert!(snapshot.snapshot.archive_listing.is_some(), "archive retrieval loads the saved checkpoint");
     Ok(())

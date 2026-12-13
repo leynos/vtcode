@@ -5,6 +5,7 @@
 //! resolving its runtime to publishing the started runner onto its record.
 
 use super::*;
+use crate::subagents::types::ChildSetupStage;
 
 use crate::subagents::controller_spawn_run::ensure_isolation_worktree;
 use crate::subagents::controller_tree::ChildRuntimePublication;
@@ -53,6 +54,33 @@ struct PreparedChildArchive {
     archive: SessionArchive,
 }
 
+/// Before execution the accepted checkpoint owns the prompt. Retain its
+/// exact history and pair a fixed status with the underlying diagnostic.
+async fn finish_setup_step<T>(
+    result: Result<T>,
+    stage: ChildSetupStage,
+    archive: &mut SessionArchive,
+    agent_name: &str,
+    previous: &[Message],
+    prompt: &str,
+) -> Result<T> {
+    let error = match result {
+        Ok(value) => return Ok(value),
+        Err(error) => error.context(stage),
+    };
+    let mut metadata = archive.metadata().clone();
+    metadata.set_child_terminal_classification(Some(ChildTerminalClassification::from_failure(&error)));
+    archive.replace_metadata(metadata);
+    // Progress snapshots may coalesce identical messages. Force a terminal
+    // write even though only the classification changed.
+    let mut accepted = previous.to_vec();
+    accepted.push(Message::user(prompt.to_owned()));
+    if persist_child_archive(archive, &accepted, agent_name).await.is_err() {
+        return Err(error.context(crate::core::agent::runner::TerminalPersistenceFailure));
+    }
+    Err(error)
+}
+
 impl SubagentController {
     pub(super) fn run_child_once<'a>(
         &'a self,
@@ -63,8 +91,6 @@ impl SubagentController {
             let context = self.begin_child_run(child_id).await?;
             let mut execution = self.prepare_child_execution(child_id, context, request).await?;
             self.attach_nested_controller(child_id, &mut execution).await;
-            let thread_handle = self.record_child_runtime(child_id, &execution).await?;
-            self.run_child_start_hook(child_id, &execution, &thread_handle).await;
             self.execute_child_task(child_id, execution).await
         })
     }
@@ -87,7 +113,7 @@ impl SubagentController {
                 ..
             } = context;
             let ChildRunRequest { prompt, .. } = request;
-            let archive = Self::prepare_child_archive(ChildArchiveRequest {
+            let mut archive = Self::prepare_child_archive(ChildArchiveRequest {
                 session_id: session_id.as_str(),
                 workspace: &runtime.effective_workspace,
                 config: &runtime.child_cfg,
@@ -100,23 +126,32 @@ impl SubagentController {
             // The accepted prompt is durable now. Publish its reference before
             // constructing the runner, which can fail without producing a
             // thread handle or reaching the runtime publication below.
-            self.record_child_archive(child_id, &session_id, &runtime.child_cfg, &archive)
+            self.record_child_archive(child_id, &session_id, &runtime.child_cfg, &archive, &prompt)
                 .await?;
+            let runner = AgentRunner::new_with_bootstrap(
+                agent_type_for_spec(&spec),
+                runtime.resolved_model,
+                self.config.api_key.clone(),
+                runtime.effective_workspace.clone(),
+                session_id.clone(),
+                RunnerSettings {
+                    reasoning_effort: Some(runtime.child_reasoning_effort),
+                    verbosity: None,
+                },
+                None,
+                archive.bootstrap,
+                Some(runtime.child_cfg.clone()),
+                self.config.openai_chatgpt_auth.clone(),
+            )
+            .await;
             let mut runner = Box::pin(
-                AgentRunner::new_with_bootstrap(
-                    agent_type_for_spec(&spec),
-                    runtime.resolved_model,
-                    self.config.api_key.clone(),
-                    runtime.effective_workspace.clone(),
-                    session_id.clone(),
-                    RunnerSettings {
-                        reasoning_effort: Some(runtime.child_reasoning_effort),
-                        verbosity: None,
-                    },
-                    None,
-                    archive.bootstrap,
-                    Some(runtime.child_cfg.clone()),
-                    self.config.openai_chatgpt_auth.clone(),
+                finish_setup_step(
+                    runner,
+                    ChildSetupStage::Runner,
+                    &mut archive.archive,
+                    &spec.name,
+                    &bootstrap_messages,
+                    &prompt,
                 )
                 .await?,
             );
@@ -219,6 +254,7 @@ impl SubagentController {
         session_id: &str,
         child_cfg: &DiapasonConfig,
         archive: &PreparedChildArchive,
+        prompt: &str,
     ) -> Result<()> {
         let mut state = self.state.write().await;
         let record = state
@@ -228,6 +264,11 @@ impl SubagentController {
         if record.session_id != session_id || record.closed || record.status.is_terminal() {
             bail!("Subagent {child_id} was closed or replaced before its archive could be linked");
         }
+        // Prefer the accepted checkpoint over a previous turn's live handle.
+        // Publish the new runner only after all fallible setup has succeeded.
+        record.thread_handle = None;
+        record.stored_messages.clone_from(&archive.bootstrap.messages);
+        record.stored_messages.push(Message::user(prompt.to_owned()));
         record.archive_metadata = Some(archive.metadata.clone());
         record.archive_path = Some(archive.archive.path().to_path_buf());
         record.transcript_path = Some(archive.archive.path().to_path_buf());
@@ -389,7 +430,15 @@ impl SubagentController {
             let nested_tools_enabled = execution.allow_nested_delegation && execution.child_controller.is_some();
             let filtered_tools = filter_child_tools(
                 &execution.spec,
-                execution.runner.build_universal_tools().await?,
+                finish_setup_step(
+                    execution.runner.build_universal_tools().await,
+                    ChildSetupStage::Tools,
+                    &mut execution.archive,
+                    &execution.spec.name,
+                    &execution.bootstrap_messages,
+                    &execution.prompt,
+                )
+                .await?,
                 execution.spec.is_read_only(),
                 nested_tools_enabled,
             );
@@ -405,7 +454,18 @@ impl SubagentController {
                 execution.spec.name.as_str(),
                 execution.spec.memory,
             )
+            .await;
+            let memory_appendix = finish_setup_step(
+                memory_appendix,
+                ChildSetupStage::Memory,
+                &mut execution.archive,
+                &execution.spec.name,
+                &execution.bootstrap_messages,
+                &execution.prompt,
+            )
             .await?;
+            let thread_handle = self.record_child_runtime(child_id, &execution).await?;
+            self.run_child_start_hook(child_id, &execution, &thread_handle).await;
             let mut task = Task::new(
                 format!("subagent-{}", execution.spec.name),
                 format!("Subagent {}", execution.spec.name),
