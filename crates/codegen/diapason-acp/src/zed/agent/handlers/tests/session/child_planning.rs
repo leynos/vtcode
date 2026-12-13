@@ -239,8 +239,16 @@ async fn assert_child_projection(case: ChildCase) {
     let agent_task = tokio::spawn(agent_connection);
     let workspace_path = workspace.path().to_path_buf();
     let inspected_agent = Arc::clone(&agent);
+    use agent_client_protocol::on_receive_notification;
+    let (updates, mut received) = mpsc::unbounded_channel();
     let client_connection = Client
         .builder()
+        .on_receive_notification(async move |notification: acp::AgentNotification, _cx| {
+            if let Some(task) = turns::terminal_task(notification) {
+                drop(updates.send(task));
+            }
+            Ok(())
+        },on_receive_notification!())
         .connect_with(client_channel, async move |cx: ConnectionTo<Agent>| {
             drop(
                 cx.send_request(InitializeRequest::new(acp::ProtocolVersion::V1))
@@ -319,6 +327,11 @@ async fn assert_child_projection(case: ChildCase) {
             } else {
                 assert_eq!(result["tasks"][0]["terminalClassification"], expected_class);
             }
+            let update = received.recv().await.expect("terminal ACP session notification");
+            assert_eq!(update["taskId"], child.id);
+            assert_eq!(update["status"], terminal);
+            assert_eq!(update.get("terminalClassification"), result["tasks"][0].get("terminalClassification"));
+            assert!(!update.to_string().contains("PRIVATE_BODY"));
             assert!(!result.to_string().contains("PRIVATE_BODY"));
             assert!(!result.to_string().contains("PRIVATE_PROMPT"));
 

@@ -98,3 +98,18 @@ pub(super) async fn assert_verification(server: &MockServer) {
             .any(|s| s.contains(&format!("[PASS] {CHECK} (exit 0)")) && s.contains("## Usage"))
     );
 }
+
+/// Accept either an initial terminal snapshot or a subsequent status change.
+pub(super) fn terminal_task(notification: super::acp::AgentNotification) -> Option<Value> {
+    use super::acp::{AgentNotification, SessionUpdate};
+    let AgentNotification::SessionNotification(event) = notification else {
+        return None;
+    };
+    let meta = match event.update {
+        SessionUpdate::ToolCall(call) => call.meta?,
+        SessionUpdate::ToolCallUpdate(update) => update.meta?,
+        _ => return None,
+    };
+    let task = meta.get("lody")?.get("task")?;
+    matches!(task.get("status")?.as_str()?, "failed" | "completed").then(|| task.clone())
+}
