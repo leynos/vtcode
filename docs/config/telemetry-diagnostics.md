@@ -111,10 +111,17 @@ completion event does not add a second attempt. For example, seven uncached
 input tokens, three cache reads and two cache writes contribute twelve input
 tokens even if the provider fails before reporting any output.
 
-A failed OpenAI-compatible or OpenRouter request can still report input usage.
-The adapter looks for `usage` or `response.usage` in the bounded error body
-already read for diagnostics. It ignores counts embedded in error messages. A
-cache miss alone gives no evidence of a cache write.
+For native Merge Gateway requests, each HTTP send counts as one physical
+attempt. A stream can replace a provisional response. Only the selected
+terminal usage contributes to the totals. The gateway's internal routing
+history does not establish additional client attempts. The response fields
+`usage.cost` and `routing.cost` carry no currency in the native contract.
+Diapason leaves USD cost unknown for these fields.
+
+A failed OpenAI-compatible, OpenRouter or native Merge Gateway request can
+still report input usage. The adapter looks for `usage` or `response.usage` in
+the bounded error body already read for diagnostics. It ignores counts embedded
+in error messages. A cache miss alone gives no evidence of a cache write.
 
 Sampled inference spans carry `diapason.usage.completeness`. The values are
 `complete`, `partial`, `invalid` and `unknown`. Only complete input and output

@@ -57,7 +57,40 @@ pub(crate) fn record_openai(recorder: &UsageRecorder, value: &Value, cache: bool
     }
 }
 
-fn failed_counts(payload: &Value) -> Option<&Value> {
+/// Decode only totals defined by the native Merge usage envelope. A cost
+/// field or an unreported token count supplies no token evidence.
+pub(crate) fn merge_native_frame(value: Option<&Value>) -> Option<UsageFrame> {
+    let value = value.filter(|value| !value.is_null())?;
+    let counts = (|| {
+        value.as_object()?;
+        let input = number(value.get("input_tokens").or_else(|| value.get("prompt_tokens")))?;
+        let output = number(value.get("output_tokens").or_else(|| value.get("completion_tokens")))?;
+        let total = number(value.get("total_tokens"))?;
+        match (input, output, total) {
+            (Some(input), Some(output), total)
+                if input
+                    .checked_add(output)
+                    .is_none_or(|sum| total.is_some_and(|total| sum != total)) =>
+            {
+                return None;
+            }
+            (Some(known), None, Some(total)) | (None, Some(known), Some(total)) if known > total => {
+                return None;
+            }
+            _ => {}
+        }
+        Some(Tokens { input, output, ..Tokens::default() })
+    })();
+    Some(counts.map_or(UsageFrame::Invalid, UsageFrame::Final))
+}
+
+pub(crate) fn merge_native(value: &Value) {
+    if let (Some(recorder), Some(frame)) = (usage_recorder(), merge_native_frame(Some(value))) {
+        recorder.record(frame);
+    }
+}
+
+pub(crate) fn failed_counts(payload: &Value) -> Option<&Value> {
     payload.get("usage").or_else(|| payload.get("response")?.get("usage"))
 }
 
@@ -176,6 +209,23 @@ mod tests {
     #[case(json!({"input_tokens":7,"output_tokens":10,"total_tokens":8}))]
     fn reject_invalid_counts(#[case] value: Value) {
         assert!(openai_counts(&value, true).is_none());
+    }
+
+    #[rstest]
+    fn merge_keeps_reported_zero_and_missing_output_distinct() {
+        let value = json!({"input_tokens":0,"total_tokens":5,"cost":"ignored"});
+        assert!(matches!(
+            merge_native_frame(Some(&value)),
+            Some(UsageFrame::Final(Tokens { input: Some(0), output: None, .. }))
+        ));
+    }
+
+    #[rstest]
+    #[case(json!({"input_tokens":11,"total_tokens":10}))]
+    #[case(json!({"input_tokens":1,"total_tokens":"invalid"}))]
+    #[case(json!({"input_tokens":1,"output_tokens":2,"total_tokens":4}))]
+    fn merge_rejects_invalid_totals_even_before_legacy_conversion(#[case] value: Value) {
+        assert!(matches!(merge_native_frame(Some(&value)), Some(UsageFrame::Invalid)));
     }
 
     #[rstest]
