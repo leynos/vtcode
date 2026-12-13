@@ -6,7 +6,6 @@ use crate::llm::provider::MessageRole;
 use crate::utils::session_archive::{
     SessionMessage, SessionProgressArgs, clear_sessions_dir_override_for_tests, override_sessions_dir_for_tests,
 };
-use anyhow::Result;
 use chrono::Utc;
 use std::sync::Arc;
 
