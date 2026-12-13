@@ -476,3 +476,10 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn numeric_arguments_keep_their_position_and_option_meaning() {
+    assert!(unsupported("rm -0 scratch").contains("unsupported `rm` option"));
+    assert_eq!(supported("rm 123 scratch").operands, ["123", "scratch"]);
+    assert_eq!(supported("rm -- -0 scratch").operands, ["-0", "scratch"]);
+}

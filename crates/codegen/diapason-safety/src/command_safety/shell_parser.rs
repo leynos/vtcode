@@ -563,6 +563,7 @@ fn extract_command_from_node(node: tree_sitter::Node, source: &str) -> Option<Ve
         if matches!(
             child.kind(),
             "word"
+                | "number"
                 | "string"
                 | "raw_string"
                 | "ansi_c_string"
