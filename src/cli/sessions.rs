@@ -10,7 +10,7 @@ use diapason_core::utils::session_archive::{
 };
 use std::path::PathBuf;
 
-use crate::agent::agents::{ResumeSession, SessionContinuation};
+use crate::session::{ResumeSession, SessionContinuation};
 use crate::startup::SessionResumeMode;
 
 const INTERACTIVE_SESSION_LIMIT: usize = 10;
@@ -125,7 +125,7 @@ async fn select_latest_session(
 }
 
 async fn load_specific_session(identifier: &str, intent: ArchivedSessionIntent) -> Result<SessionContinuation> {
-    crate::agent::agents::load_resume_session(identifier, intent)
+    crate::session::load_resume_session(identifier, intent)
         .await?
         .ok_or_else(|| anyhow!("No session with identifier '{identifier}' was found."))
 }

@@ -125,7 +125,7 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
                 );
                 exec::ExecCommandKind::Paired { origin }
             } else {
-                exec::resolve_exec_command(command, prompt)?
+                exec::resolve_exec_command(command, prompt, startup.latest_exec_id.as_deref())?
             };
             let options = exec::ExecCommandOptions {
                 json,

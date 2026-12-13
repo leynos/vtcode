@@ -42,6 +42,9 @@ presentation deletion without losing useful agent behaviour.
   - [x] Compare the
         [exec pipe and persisted events](../development/diapason-headless-migration.md#reading-failed-exec-attempts)
     on success and provider failure, including thread identity and outcome.
+  - [x] Verify
+        [headless exec resume](../../scripts/acp-replay/README.md#resume-an-exec-session)
+    by ID and workspace recency in independent processes.
   - Success: the fixture records semantic traces and identifies existing
     failures separately from regressions; no test-only agent loop substitutes.
   - Requires 1.1.1.

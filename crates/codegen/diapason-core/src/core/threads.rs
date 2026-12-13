@@ -354,7 +354,9 @@ impl ThreadManager {
 }
 
 pub async fn list_recent_sessions_in_scope(limit: usize, scope: &SessionQueryScope) -> Result<Vec<SessionListing>> {
-    let mut listings = list_recent_sessions(limit.saturating_mul(4).max(limit)).await?;
+    // The archive reader already loads and sorts the whole directory.
+    // Apply the limit after workspace, empty and current-session filtering.
+    let mut listings = list_recent_sessions(0).await?;
     if let SessionQueryScope::CurrentWorkspace(workspace) = scope {
         listings.retain(|listing| session_listing_matches_workspace(listing, workspace));
     }
@@ -640,10 +642,20 @@ mod tests {
         std::fs::write(&listing.path, serde_json::to_string(&listing.snapshot).expect("serialize snapshot"))
             .expect("write listing");
 
+        for index in 0..5 {
+            let mut other = listing.snapshot.clone();
+            other.metadata.workspace_path = tmp.path().join("other").display().to_string();
+            other.ended_at = listing.snapshot.ended_at + chrono::Duration::seconds(index + 1);
+            std::fs::write(
+                tmp.path().join(format!("session-other-{index}.json")),
+                serde_json::to_string(&other).unwrap(),
+            )
+            .unwrap();
+        }
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let filtered = runtime
             .block_on(list_recent_sessions_in_scope(
-                5,
+                1,
                 &SessionQueryScope::CurrentWorkspace(tmp.path().join("workspace")),
             ))
             .expect("filter by workspace");
@@ -654,7 +666,8 @@ mod tests {
         clear_sessions_dir_override_for_tests();
 
         assert_eq!(filtered.len(), 1);
-        assert_eq!(all.len(), 1);
+        assert_eq!(all.len(), 5);
+        assert_eq!(filtered[0].identifier(), "session-alpha");
     }
 
     #[test]

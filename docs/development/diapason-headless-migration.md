@@ -40,6 +40,21 @@ questions. It never launches chat. Startup no longer queries the terminal
 palette or opens a raw-mode input window to receive colour replies. Ordinary
 CLI styling still respects the colour policy.
 
+## Resume a headless task
+
+Use `diapason exec --json resume SESSION_ID "Follow up"` to select a saved
+task. Use `diapason exec --json resume --last "Follow up"` to select the most
+recent non-empty archive for the current workspace. Add `--all` to the latter
+only when the intended search covers other workspaces. The selected workspace
+must still pass the normal execution checks.
+
+Startup selects the latest eligible archive once, before debug routing can mark
+it as current. Dispatch reopens that exact ID and checks that the workspace is
+still eligible. A missing archive fails the command. No new session is selected
+as a fallback. The
+[resume replay](../../scripts/acp-replay/README.md#resume-an-exec-session)
+checks identity and the persisted event order.
+
 ## Diagnostics
 
 Headless commands write errors to stderr with their cause chain and without
