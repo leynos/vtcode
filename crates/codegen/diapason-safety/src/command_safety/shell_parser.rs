@@ -357,7 +357,7 @@ pub fn prewarm_bash_parser() -> Result<(), String> {
 /// If tree-sitter parsing fails, falls back to simple tokenization
 pub fn parse_shell_commands(script: &str) -> Result<Vec<Vec<String>>, String> {
     // Try tree-sitter parsing first
-    match parse_with_tree_sitter(script, false) {
+    match parse_with_tree_sitter(script, false, false) {
         Ok(commands) if !commands.is_empty() => return Ok(commands),
         Ok(_) => {} // Empty result, fall through to basic parsing
         Err(e) => {
@@ -373,7 +373,14 @@ pub fn parse_shell_commands(script: &str) -> Result<Vec<Vec<String>>, String> {
 ///
 /// Use this when caller behaviour must be strictly gated on bash grammar validity.
 pub fn parse_shell_commands_tree_sitter(script: &str) -> Result<Vec<Vec<String>>, String> {
-    parse_with_tree_sitter(script, true)
+    parse_with_tree_sitter(script, true, false)
+}
+
+/// Parse command words for configured policy checks, including commands inside
+/// substitutions. Words retain their source quoting so callers can tell static
+/// arguments from expressions whose values depend on shell expansion.
+pub fn parse_shell_commands_for_policy(script: &str) -> Result<Vec<Vec<String>>, String> {
+    parse_with_tree_sitter(script, true, true)
 }
 
 /// Returns whether every redirection in a static shell script only routes
@@ -492,7 +499,11 @@ fn is_output_redirection(text: &str) -> bool {
 }
 
 /// Parses shell script using tree-sitter bash grammar.
-fn parse_with_tree_sitter(script: &str, reject_syntax_errors: bool) -> Result<Vec<Vec<String>>, String> {
+fn parse_with_tree_sitter(
+    script: &str,
+    reject_syntax_errors: bool,
+    include_substitutions: bool,
+) -> Result<Vec<Vec<String>>, String> {
     if matches_tree_sitter_bash_issue_337_shape(script) {
         return Err("Shell script matches the tree-sitter-bash issue #337 crash pattern".to_string());
     }
@@ -511,9 +522,39 @@ fn parse_with_tree_sitter(script: &str, reject_syntax_errors: bool) -> Result<Ve
     // Walk the full tree so commands inside loops/conditionals are remembered
     // for approval and checked for safety.  Top-level-only extraction misses
     // common read loops such as `for f in ...; do grep ...; done`.
-    collect_commands_from_node(root, script, &mut commands);
+    if include_substitutions {
+        collect_policy_commands(root, script, &mut commands)?;
+    } else {
+        collect_commands_from_node(root, script, &mut commands);
+    }
 
     Ok(commands)
+}
+
+fn collect_policy_commands(
+    root: tree_sitter::Node,
+    source: &str,
+    commands: &mut Vec<Vec<String>>,
+) -> Result<(), String> {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        let mut cursor = node.walk();
+        if node.kind() == "command" {
+            let name = node.child_by_field_name("name").ok_or("Missing shell command name")?;
+            let mut words = vec![name.utf8_text(source.as_bytes()).map_err(|error| error.to_string())?.to_owned()];
+            for argument in node.children_by_field_name("argument", &mut cursor) {
+                words.push(
+                    argument
+                        .utf8_text(source.as_bytes())
+                        .map_err(|error| error.to_string())?
+                        .to_owned(),
+                );
+            }
+            commands.push(words);
+        }
+        pending.extend(node.named_children(&mut cursor));
+    }
+    Ok(())
 }
 
 fn collect_commands_from_node(node: tree_sitter::Node, source: &str, commands: &mut Vec<Vec<String>>) {

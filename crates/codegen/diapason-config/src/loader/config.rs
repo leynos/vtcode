@@ -829,9 +829,10 @@ write_stdin = "prompt"            # Send input to active command sessions
 code_search = "allow"             # Advanced bounded literal search with query-led filters
 
 # Command security - Define safe and dangerous command patterns.
-# The policy is a deny-list safety net: commands are allowed by default and
-# blocked only when they match a deny rule. Allow rules record commands the
-# policy recognizes as safe; they do not gate execution.
+# Deny rules take precedence. Shell source the policy cannot evaluate is
+# refused, including ambiguous nested invocations. Other unmatched commands
+# are generally allowed. Each GitHub CLI operation needs its own allow rule
+# unless it is exactly gh --version or gh version.
 [commands]
 # Commands recognized as safe
 allow_list = [

@@ -25,8 +25,8 @@ of protection:
 ### Layer 1: Command Deny List
 
 The configured `[commands]` policy is a deny-list safety net modelled on
-[cc-safety-net](https://github.com/kenryu42/cc-safety-net): commands are
-allowed by default and blocked only when they match a deny rule. The shipped
+[cc-safety-net](https://github.com/kenryu42/cc-safety-net). Deny rules take
+precedence, and the policy refuses shell source it cannot evaluate. The shipped
 deny rules cover:
 
 - Destructive commands: root/home `rm` targets, recursive or forced `rm`,
@@ -38,10 +38,13 @@ deny rules cover:
 
 Allow rules (`allow_list`, `allow_glob`, `allow_regex`) record commands the
 policy recognizes as safe and support auto-approval. Most unmatched commands
-pass this layer. GitHub CLI operations other than exact version queries require
-an explicit allow rule. Deny rules take precedence. The defaults block selected
-credential and mutation operations, including API payload options. See
-[permissions](permissions.md) for limits.
+pass this layer. Each GitHub CLI operation other than an exact version query
+requires its own allow match, including inside command substitutions or nested
+shells. The policy inspects supported static shell command strings up to a
+bounded depth. It refuses script files, stdin, and other opaque inputs to
+explicit shell invocations. The defaults block selected credential and mutation
+operations, including API payload options. See [permissions](permissions.md)
+for limits.
 
 A single simple `rm` over literal workspace paths is allowed only when the call
 sets `confirm: true`; unsupported shapes and targets outside the workspace are

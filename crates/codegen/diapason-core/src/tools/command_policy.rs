@@ -1,5 +1,7 @@
 //! Configured command-policy evaluation used by registry command execution.
 
+mod shell;
+
 use crate::audit::PermissionDecision;
 use crate::config::CommandsConfig;
 use crate::tools::command_cache::PermissionCache;
@@ -56,9 +58,8 @@ pub enum CommandPolicyDecision {
     DeniedByRule { rule: CommandPolicyRule, pattern: String },
     /// Allow rules are configured and none of them matched.
     ///
-    /// The policy is a deny-list safety net: an unmatched command is allowed.
-    /// Allow rules record the commands that are known-safe, but they do not
-    /// gate execution.
+    /// An unmatched command passed the deny and shell-source checks and does
+    /// not require an explicit allow rule.
     AllowedWithoutAllowRuleMatch,
     /// The command text is empty, so there is nothing to evaluate.
     DeniedEmptyCommand,
@@ -208,19 +209,21 @@ impl CommandPolicyEvaluator {
         if command.is_empty() {
             return CommandPolicyDecision::DeniedEmptyCommand;
         }
-        // argv words have already been tokenized. Flattening for rule
-        // matching must not turn literal redirections back into syntax.
-        let display = command.join(" ");
-        let source = shell_words::join(command.iter().map(String::as_str));
-        self.evaluate_command(&display, &source)
+        // argv words are literal. Only a recognized shell's source operand
+        // is parsed as code.
+        self.evaluate_command(&command.join(" "), || shell::PolicyCandidates::from_argv(command))
     }
 
     /// Structured decision for a raw command line.
     pub fn decision_text(&self, command_text: &str) -> CommandPolicyDecision {
-        self.evaluate_command(command_text, command_text)
+        self.evaluate_command(command_text, || shell::PolicyCandidates::from_source(command_text))
     }
 
-    fn evaluate_command(&self, command_text: &str, source: &str) -> CommandPolicyDecision {
+    fn evaluate_command(
+        &self,
+        command_text: &str,
+        collect_candidates: impl FnOnce() -> Result<shell::PolicyCandidates, &'static str>,
+    ) -> CommandPolicyDecision {
         let cmd = command_text.trim();
         if cmd.is_empty() {
             return CommandPolicyDecision::DeniedEmptyCommand;
@@ -231,11 +234,11 @@ impl CommandPolicyEvaluator {
         if let Some(denial) = self.deny_decision(cmd) {
             return denial;
         }
-        let candidates = match deny_candidates(source) {
+        let candidates = match collect_candidates() {
             Ok(candidates) => candidates,
             Err(_) => return CommandPolicyDecision::DeniedUnparseableCommand,
         };
-        for candidate in &candidates {
+        for candidate in &candidates.denials {
             if let Some(denial) = self.deny_decision(candidate) {
                 return denial;
             }
@@ -244,11 +247,11 @@ impl CommandPolicyEvaluator {
         // A version query must never lend its permission to another gh
         // invocation in the same source. Inspect each normalized operation
         // independently, after all explicit denials have taken precedence.
-        if candidates.iter().any(|candidate| {
-            candidate.split_whitespace().next() == Some("gh")
-                && !matches!(candidate.as_str(), "gh --version" | "gh version")
-                && self.explicit_allow(candidate).is_none()
-        }) {
+        if candidates
+            .github_operations
+            .iter()
+            .any(|candidate| self.explicit_allow(candidate).is_none())
+        {
             return CommandPolicyDecision::DeniedUnmatchedGitHubCli;
         }
 
@@ -359,49 +362,6 @@ impl CommandPolicyEvaluator {
 
         (allowed, resolved_path, reason, decision)
     }
-}
-
-/// Candidate forms for explicit denials and independent GitHub CLI decisions.
-fn deny_candidates(command: &str) -> Result<Vec<String>, &'static str> {
-    let mut candidates = Vec::new();
-    let commands = diapason_safety::command_safety::shell_parser::parse_shell_commands_tree_sitter(command)
-        .map_err(|_parse_error| "command syntax could not be evaluated")?;
-    for words in commands {
-        candidates.push(words.join(" "));
-        if let Some(normalized) = normalized_deny_words(&words) {
-            candidates.push(normalized);
-        }
-    }
-    candidates.sort_unstable();
-    candidates.dedup();
-    Ok(candidates)
-}
-
-fn normalized_deny_words(words: &[String]) -> Option<String> {
-    let mut index = 0;
-    while let Some(word) = words.get(index) {
-        if word.split_once('=').is_some_and(|(name, _)| {
-            !name.is_empty()
-                && name.chars().next().is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
-                && name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-        }) || matches!(program_basename(word), "env" | "nohup" | "command" | "exec" | "time" | "nice")
-        {
-            index += 1;
-            continue;
-        }
-        if matches!(word.as_str(), "-n" | "-u" | "--unset" | "--chdir") && index > 0 {
-            index += 2;
-            continue;
-        }
-        if word.starts_with('-') && index > 0 {
-            index += 1;
-            continue;
-        }
-        let mut normalized = words[index..].to_vec();
-        normalized[0] = program_basename(word).to_string();
-        return Some(normalized.join(" "));
-    }
-    None
 }
 
 fn first_matching_prefix<'a>(value: &str, prefixes: &'a [String]) -> Option<&'a str> {

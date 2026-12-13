@@ -151,6 +151,67 @@ fn default_deny_regex_matches_rm_as_a_word_only() {
     assert!(!evaluator.allows_text("ls && rm -r scratch"));
 }
 
+#[rstest::rstest]
+#[case("gh --version; bash -c 'gh pr merge fixture-pr'")]
+#[case(r#"'bash' -lc "'gh' alias list""#)]
+#[case(r#"env -i sh -c 'gh extension list'"#)]
+#[case(r#"printf '%s' "$(gh api fixture)" "#)]
+#[case(r#"printf '%s' "$(sh -c 'gh synthetic-alias')""#)]
+fn nested_gh_operations_need_their_own_allow_rule(#[case] source: &str) {
+    let evaluator = CommandPolicyEvaluator::from_config(&CommandsConfig::default());
+    assert_eq!(evaluator.decision_text(source), CommandPolicyDecision::DeniedUnmatchedGitHubCli);
+}
+
+#[test]
+fn nested_gh_operations_apply_independent_allow_and_deny_rules() {
+    let mut config = CommandsConfig::default();
+    config.allow_list.push("gh api fixture".to_string());
+    let source = r#"sh -ec 'bash -c "gh api fixture"'"#;
+    assert!(CommandPolicyEvaluator::from_config(&config).allows_text(source));
+
+    config.deny_list.push("gh api fixture".to_string());
+    let evaluator = CommandPolicyEvaluator::from_config(&config);
+    for decision in [
+        evaluator.decision_text(source),
+        evaluator.decision(&["sh".into(), "-c".into(), "bash -c 'gh api fixture'".into()]),
+    ] {
+        assert_eq!(decision.denied_by_rule(), Some((CommandPolicyRule::DenyList, "gh api fixture")));
+    }
+}
+
+#[rstest::rstest]
+#[case(r#"sh -c "$SCRIPT""#)]
+#[case(r#"bash -c "$(printf '%s' 'gh extension list')""#)]
+#[case("bash -c")]
+#[case("bash fixture.sh")]
+#[case(r#"env -S 'sh -c echo'"#)]
+#[case(r#""$PROGRAM" --version"#)]
+fn ambiguous_shell_input_is_denied(#[case] source: &str) {
+    let evaluator = CommandPolicyEvaluator::from_config(&CommandsConfig::default());
+    assert_eq!(evaluator.decision_text(source), CommandPolicyDecision::DeniedUnparseableCommand);
+}
+
+#[test]
+fn nested_static_shell_sources_have_a_depth_limit() {
+    let evaluator = CommandPolicyEvaluator::from_config(&CommandsConfig::default());
+    let mut source = "gh --version".to_owned();
+    for _ in 0..8 {
+        source = shell_words::join(["bash", "-c", &source]);
+    }
+    assert!(evaluator.allows_text(&source));
+    let too_deep = shell_words::join(["bash", "-c", &source]);
+    assert_eq!(evaluator.decision_text(&too_deep), CommandPolicyDecision::DeniedUnparseableCommand);
+}
+
+#[rstest::rstest]
+#[case(r#"'gh' '--version'; sh -c 'gh version'"#)]
+#[case(r#"printf '%s' "$(sh -c 'gh --version')""#)]
+#[case(r#"printf '%s' 'bash -c "gh api fixture"'"#)]
+fn static_version_queries_and_literal_shell_lookalikes_are_allowed(#[case] source: &str) {
+    let evaluator = CommandPolicyEvaluator::from_config(&CommandsConfig::default());
+    assert!(evaluator.allows_text(source), "{source}");
+}
+
 /// Harmless GitHub CLI queries remain available while credential and mutating
 /// operations match default deny rules, including path-qualified forms.
 #[test]

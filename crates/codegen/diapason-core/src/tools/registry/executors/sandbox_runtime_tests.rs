@@ -553,9 +553,9 @@ async fn prepare_exec_run_request_denies_nested_shell_source() {
     let registry = crate::tools::registry::ToolRegistry::new(workspace.path().to_path_buf()).await;
 
     // Keep only a prefix deny rule, so the wrapped argv cannot match but the
-    // nested source can: `bash -lc rm -rf /` does not start with the rule.
+    // nested source can: `bash -lc printf fixture-blocked` does not start with the rule.
     let config = diapason_config::CommandsConfig {
-        deny_list: vec!["rm -rf /".to_string()],
+        deny_list: vec!["printf fixture-blocked".to_string()],
         deny_glob: Vec::new(),
         deny_regex: Vec::new(),
         ..Default::default()
@@ -564,7 +564,7 @@ async fn prepare_exec_run_request_denies_nested_shell_source() {
 
     reset_exec_command_rate_limit();
     let args = serde_json::json!({
-        "command": ["bash", "-lc", "rm -rf /"],
+        "command": ["bash", "-lc", "printf fixture-blocked"],
         "shell": "/bin/sh",
     });
     let error = match super::ToolRegistry::prepare_exec_run_request(
@@ -579,7 +579,10 @@ async fn prepare_exec_run_request_denies_nested_shell_source() {
         Ok(_) => panic!("nested shell source must be evaluated"),
         Err(error) => error,
     };
-    assert!(error.to_string().contains("command 'rm'"), "denial should name the nested program: {error}");
+    assert!(
+        error.to_string().contains("[commands] deny_list rule 'printf fixture-blocked'"),
+        "denial should identify the rule matched by the nested source: {error}"
+    );
 }
 
 /// The executor rate limiter is process-global. Reset its bucket before each

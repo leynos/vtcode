@@ -1262,6 +1262,16 @@ async fn gh_version_query_is_admitted_with_and_without_skip_confirmations() {
             ("gh --version && gh extension list", false),
             ("gh --version && gh api user", false),
             ("gh --version && gh pr merge 123", false),
+            #[cfg(unix)]
+            (r#":; ./gh --version; sh -c './gh pr merge fixture-pr'"#, false),
+            #[cfg(unix)]
+            (r#"sh -c "'./gh' alias list""#, false),
+            #[cfg(unix)]
+            (r#"printf '%s' "$(./gh extension list)""#, false),
+            #[cfg(unix)]
+            (r#"printf '%s' "$(sh -c './gh api fixture')""#, false),
+            #[cfg(unix)]
+            (r#"sh -c './gh synthetic-alias'"#, false),
         ] {
             let temp_dir = tempfile::TempDir::new().expect("temp dir");
             let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
@@ -1328,6 +1338,34 @@ async fn gh_version_query_is_admitted_with_and_without_skip_confirmations() {
                 assert!(!policy.decision_text(command).is_allowed());
             } else {
                 assert_eq!(flow, ToolPermissionFlow::Denied);
+            }
+
+            #[cfg(unix)]
+            if command.contains("./gh") {
+                use std::os::unix::fs::PermissionsExt;
+
+                let stub = temp_dir.path().join("gh");
+                fs::write(&stub, "#!/bin/sh\nexit 73\n").expect("write inert fixture");
+                fs::set_permissions(&stub, fs::Permissions::from_mode(0o700)).expect("make fixture executable");
+                registry.allow_all_tools().await.expect("isolate configured command policy");
+                diapason_core::tools::rate_limiter::PER_TOOL_RATE_LIMITER
+                    .lock()
+                    .expect("executor rate limiter")
+                    .reset_tool("exec_command:run");
+                // Public dispatch must enforce the policy independently even
+                // when approval or an earlier preflight has already settled.
+                let dispatch_args = json!({"command": command, "working_dir": ".", "shell": "/bin/sh"});
+                let result = registry
+                    .execute_public_tool_ref_prevalidated(tools::EXEC_COMMAND, &dispatch_args)
+                    .await;
+                let outcome = match result {
+                    Ok(value) => value.to_string(),
+                    Err(error) => format!("{error:#}"),
+                };
+                assert!(
+                    outcome.contains("GitHub CLI operation requires an explicit [commands] allow rule"),
+                    "skip_confirmations={skip_confirmations}, {command}: {outcome}"
+                );
             }
         }
     }

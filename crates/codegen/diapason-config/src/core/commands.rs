@@ -6,15 +6,14 @@ use crate::constants::commands as command_constants;
 
 /// Command execution configuration.
 ///
-/// The configured policy is a deny-list safety net: a command is blocked only
-/// when it matches a deny rule. Allow rules record commands the policy
-/// recognizes as safe, but an unmatched command is still allowed, so the
-/// policy does not need an entry for every harmless invocation.
+/// Deny rules take precedence, and shell source that cannot be evaluated is
+/// refused. Most unmatched commands are allowed. GitHub CLI operations other
+/// than exact version queries require an explicit allow rule.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CommandsConfig {
     /// Commands recognized as safe. A match records an explicit allowance;
-    /// an unmatched command is allowed by default.
+    /// most unmatched commands are allowed by default.
     #[serde(default)]
     pub allow_list: Vec<String>,
 
