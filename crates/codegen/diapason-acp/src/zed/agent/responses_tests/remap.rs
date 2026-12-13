@@ -286,6 +286,25 @@ async fn friendli_function_id_remap_rejects_ambiguous_missing_and_changed_candid
             }),
             "function call arguments are missing",
         ),
+        (
+            "nested_tool_call_missing_arguments",
+            mutate_issue35_completed(safe_capture.clone(), |items| {
+                let call = items.iter_mut().find(|item| item["type"] == "function_call").expect("function");
+                call["type"] = json!("tool_call");
+                assert!(call.as_object_mut().unwrap().remove("arguments").is_some());
+                *call = json!({"type":"message","content":[call.clone()]});
+            }),
+            "function call arguments are missing",
+        ),
+        (
+            "mixed_exact_and_rewritten",
+            mutate_issue35_completed(issue35_ambiguous_streamed_call_mutation(), |items| {
+                let call = items.iter_mut().find(|item| item["type"] == "function_call").expect("function");
+                call["call_id"] = json!("call_8b72964ed25d90d0");
+                call["arguments"] = json!(r#"{"path":"#);
+            }),
+            "function call arguments contain truncated JSON",
+        ),
         ("ambiguous", issue35_ambiguous_streamed_call_mutation(), "remapping is ambiguous"),
         (
             "missing",

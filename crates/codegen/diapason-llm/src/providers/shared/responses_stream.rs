@@ -1889,18 +1889,23 @@ mod tests {
     #[rstest::rstest]
     #[case(json!({"arguments": "{}", "status": "in_progress"}), "not completed")]
     #[case(json!({"status": "completed"}), "arguments are missing")]
+    #[case(json!({"type":"tool_call"}), "arguments are missing")]
+    #[case(json!({"type":"tool_call","status":"in_progress","arguments":"{}"}), "not completed")]
+    #[case(json!({"arguments":"{"}), "truncated JSON")]
     fn remap_rejects_incomplete_terminal_function_before_parsing(#[case] mut item: Value, #[case] diagnostic: &str) {
         let mut settings = options();
         settings.allow_function_call_id_remap = true;
         let mut processor =
             ResponsesNormalizedStreamProcessor::new(settings, |_| panic!("invalid call reached parser"));
-        item["type"] = json!("function_call");
+        if item.get("type").is_none() {
+            item["type"] = json!("function_call");
+        }
         item["name"] = json!("list_files");
         item["call_id"] = json!("rewritten");
         let error = processor
             .handle_payload(json!({
                 "type": "response.completed",
-                "response": {"status":"completed","output":[item]}
+                "response": {"status":"completed","output":[{"type":"function_call","arguments":"{}","call_id":"other","name":"list_files"},item]}
             }))
             .expect_err("invalid function must fail before completion");
         assert!(error.to_string().contains(diagnostic), "{error}");

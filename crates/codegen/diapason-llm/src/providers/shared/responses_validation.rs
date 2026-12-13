@@ -1,5 +1,6 @@
 //! Validate explicit provider terminal state before accepting a completion.
 
+use super::ToolCallCorrelationError;
 use crate::error_display;
 use crate::provider::LLMError;
 use serde_json::Value;
@@ -28,27 +29,37 @@ pub(crate) fn validate_completed_response(response: &Value) -> Result<(), LLMErr
 
 /// Check raw evidence before parsing can default absent arguments to `{}`.
 pub(crate) fn validate_stream_completion(response: &Value, provider: &str, allow_remap: bool) -> Result<(), LLMError> {
-    use super::ToolCallCorrelationError;
     validate_completed_response(response)?;
     if !allow_remap {
         return Ok(());
     }
     for item in response.get("output").and_then(Value::as_array).into_iter().flatten() {
-        if item.get("type").and_then(Value::as_str) != Some("function_call") {
-            continue;
-        }
-        if item.get("status").is_some_and(|status| status != "completed") {
-            return Err(ToolCallCorrelationError::IncompleteFunction.into_llm_error(provider, allow_remap));
-        }
-        if item
-            .get("arguments")
-            .and_then(Value::as_str)
-            .is_none_or(|args| args.trim().is_empty())
-        {
-            return Err(ToolCallCorrelationError::MissingArguments.into_llm_error(provider, allow_remap));
+        if item.get("type").and_then(Value::as_str) == Some("message") {
+            for entry in item.get("content").and_then(Value::as_array).into_iter().flatten() {
+                validate_terminal_function(entry).map_err(|error| error.into_llm_error(provider, allow_remap))?;
+            }
+        } else {
+            validate_terminal_function(item).map_err(|error| error.into_llm_error(provider, allow_remap))?;
         }
     }
     Ok(())
+}
+
+fn validate_terminal_function(item: &Value) -> Result<(), ToolCallCorrelationError> {
+    if !matches!(item.get("type").and_then(Value::as_str), Some("function_call" | "tool_call")) {
+        return Ok(());
+    }
+    if item.get("status").is_some_and(|status| status != "completed") {
+        return Err(ToolCallCorrelationError::IncompleteFunction);
+    }
+    let arguments = item
+        .get("arguments")
+        .and_then(Value::as_str)
+        .filter(|args| !args.trim().is_empty())
+        .ok_or(ToolCallCorrelationError::MissingArguments)?;
+    // An exact-ID call can share a terminal response with a rewritten call.
+    // Validate both before any streamed input can replace terminal evidence.
+    super::responses_tool_call_remap::parse_function_arguments(arguments).map(drop)
 }
 
 #[cfg(test)]

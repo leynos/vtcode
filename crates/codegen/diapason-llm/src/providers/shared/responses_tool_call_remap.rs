@@ -179,6 +179,17 @@ fn reject_duplicate_ids(calls: &[ToolCall]) -> Result<(), ToolCallCorrelationErr
     Ok(())
 }
 
+pub(super) fn parse_function_arguments(input: &str) -> Result<Value, ToolCallCorrelationError> {
+    serde_json::from_str(input).map_err(|error| match error.classify() {
+        // Preserve classification without echoing tool arguments in
+        // serde's potentially content-bearing diagnostic text.
+        serde_json::error::Category::Eof => ToolCallCorrelationError::TruncatedArguments,
+        serde_json::error::Category::Syntax => ToolCallCorrelationError::InvalidArgumentsSyntax,
+        serde_json::error::Category::Data => ToolCallCorrelationError::InvalidArgumentsData,
+        serde_json::error::Category::Io => ToolCallCorrelationError::ArgumentsIo,
+    })
+}
+
 fn semantic_keys<'a>(
     calls: &'a [ToolCall],
     unmatched_indices: &[usize],
@@ -195,14 +206,7 @@ fn semantic_keys<'a>(
                 .filter(|name| !name.is_empty())
                 .ok_or(ToolCallCorrelationError::MissingName)?;
             let input = call.raw_input().ok_or(ToolCallCorrelationError::MissingArguments)?;
-            let arguments = serde_json::from_str(input).map_err(|error| match error.classify() {
-                // Preserve classification without echoing tool arguments in
-                // serde's potentially content-bearing diagnostic text.
-                serde_json::error::Category::Eof => ToolCallCorrelationError::TruncatedArguments,
-                serde_json::error::Category::Syntax => ToolCallCorrelationError::InvalidArgumentsSyntax,
-                serde_json::error::Category::Data => ToolCallCorrelationError::InvalidArgumentsData,
-                serde_json::error::Category::Io => ToolCallCorrelationError::ArgumentsIo,
-            })?;
+            let arguments = parse_function_arguments(input)?;
             Ok((name, arguments))
         })
         .collect()
