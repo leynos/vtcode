@@ -304,6 +304,11 @@ inconclusive allocator results.
   HTTP attempt for direct generation and streaming fallback. Decode metrics
   from a failed request with partial input and disjoint cache evidence. All 56
   focused tests passed. Per-attempt price provenance remains open.
+- [x] (2026-12-13 01:01Z) M1 replacement delegation. Bound the supported
+  indirect route to a product owner, a named administrator and a user. Validate
+  both records and retain both deadlines for review. The host must still
+  authenticate the records. Grant and configuration authority remain separate
+  work.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
