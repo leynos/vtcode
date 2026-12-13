@@ -26,6 +26,31 @@ pub(crate) fn validate_completed_response(response: &Value) -> Result<(), LLMErr
     }
 }
 
+/// Check raw evidence before parsing can default absent arguments to `{}`.
+pub(crate) fn validate_stream_completion(response: &Value, provider: &str, allow_remap: bool) -> Result<(), LLMError> {
+    use super::ToolCallCorrelationError;
+    validate_completed_response(response)?;
+    if !allow_remap {
+        return Ok(());
+    }
+    for item in response.get("output").and_then(Value::as_array).into_iter().flatten() {
+        if item.get("type").and_then(Value::as_str) != Some("function_call") {
+            continue;
+        }
+        if item.get("status").is_some_and(|status| status != "completed") {
+            return Err(ToolCallCorrelationError::IncompleteFunction.into_llm_error(provider, allow_remap));
+        }
+        if item
+            .get("arguments")
+            .and_then(Value::as_str)
+            .is_none_or(|args| args.trim().is_empty())
+        {
+            return Err(ToolCallCorrelationError::MissingArguments.into_llm_error(provider, allow_remap));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     //! Completion-boundary tests for the shared Responses validation helper.

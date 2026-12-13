@@ -265,6 +265,27 @@ async fn friendli_function_id_remap_opt_in_executes_safe_tool_once_and_retains_f
 async fn friendli_function_id_remap_rejects_ambiguous_missing_and_changed_candidates() {
     let safe_capture = issue35_safe_list_files_mutation();
     let cases = [
+        (
+            "in_progress",
+            mutate_issue35_completed(safe_capture.clone(), |items| {
+                let call = items.iter_mut().find(|item| item["type"] == "function_call").expect("function");
+                call["status"] = json!("in_progress");
+            }),
+            "terminal function call is not completed",
+        ),
+        (
+            "missing_arguments",
+            mutate_issue35_completed(safe_capture.replace(r#"\"path\": \"\""#, ""), |items| {
+                let call = items.iter_mut().find(|item| item["type"] == "function_call").expect("function");
+                let previous = call
+                    .as_object_mut()
+                    .expect("function object")
+                    .remove("arguments")
+                    .expect("arguments");
+                assert_eq!(previous, "{}");
+            }),
+            "function call arguments are missing",
+        ),
         ("ambiguous", issue35_ambiguous_streamed_call_mutation(), "remapping is ambiguous"),
         (
             "missing",

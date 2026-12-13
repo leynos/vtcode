@@ -320,7 +320,7 @@ pub(crate) fn create_responses_stream(
                             }
                             "response.completed" => {
                                 if let Some(response_value) = payload.get("response") {
-                                    responses_validation::validate_completed_response(response_value)
+                                    responses_validation::validate_stream_completion(response_value, "OpenAI", allow_function_call_id_remap)
                                         .inspect_err(|_| {
                                             stream_recorder.record(ResponsesStreamOutcome::FinalResponseInvalid);
                                         })?;

@@ -399,7 +399,12 @@ where
                 }
             }
             ResponsesStreamEvent::CompletedResponse { response, .. } => {
-                responses_validation::validate_completed_response(&response).inspect_err(|_| {
+                responses_validation::validate_stream_completion(
+                    &response,
+                    self.options.provider_name,
+                    self.options.allow_function_call_id_remap,
+                )
+                .inspect_err(|_| {
                     self.recorder.record(ResponsesStreamOutcome::FinalResponseInvalid);
                 })?;
                 self.final_response = Some(response);
@@ -1879,6 +1884,26 @@ mod tests {
 
         let finished = processor.finish().expect("finish should succeed");
         assert!(matches!(finished.as_slice(), [NormalizedStreamEvent::Done { .. }]));
+    }
+
+    #[rstest::rstest]
+    #[case(json!({"arguments": "{}", "status": "in_progress"}), "not completed")]
+    #[case(json!({"status": "completed"}), "arguments are missing")]
+    fn remap_rejects_incomplete_terminal_function_before_parsing(#[case] mut item: Value, #[case] diagnostic: &str) {
+        let mut settings = options();
+        settings.allow_function_call_id_remap = true;
+        let mut processor =
+            ResponsesNormalizedStreamProcessor::new(settings, |_| panic!("invalid call reached parser"));
+        item["type"] = json!("function_call");
+        item["name"] = json!("list_files");
+        item["call_id"] = json!("rewritten");
+        let error = processor
+            .handle_payload(json!({
+                "type": "response.completed",
+                "response": {"status":"completed","output":[item]}
+            }))
+            .expect_err("invalid function must fail before completion");
+        assert!(error.to_string().contains(diagnostic), "{error}");
     }
 
     /// Replay the captured ID rewrite through the normalized decoder and real
