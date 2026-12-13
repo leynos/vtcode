@@ -290,7 +290,8 @@ model = "gpt-5.6-sol"
 # context_window = 256000   # Optional context window size in tokens (provider capability)
 # api_format = "auto"      # Optional provider-level API format hint: auto|openai-chat|openai-responses|anthropic-messages
 # supports_stream_usage = true # Opt in only when this OpenAI-chat endpoint emits a terminal usage chunk
-# responses_allow_function_call_id_remap = true # Only for verified custom Responses endpoints that rewrite function-call IDs
+# Only for verified custom Responses endpoints that rewrite function-call IDs.
+# responses_allow_function_call_id_remap = true
 
 # Optional explicit pricing for ACP usage cost reporting. Values are USD per
 # million tokens; costUSD is emitted only when both input and output rates are
