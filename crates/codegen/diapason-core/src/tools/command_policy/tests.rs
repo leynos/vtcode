@@ -55,6 +55,8 @@ proptest! {
         literal in "[a-z][a-z0-9]{0,12}",
         character in "[a-z0-9]",
     ) {
+        // A bare generated word can be incomplete shell syntax (for example, if).
+        let literal = format!("probe-{literal}");
         let literal_match = isolated_glob_evaluator(&literal).decision_text(&literal);
         prop_assert!(matches!(literal_match, CommandPolicyDecision::AllowedByRule { rule: CommandPolicyRule::AllowGlob, .. }), "expected a glob allow rule");
         let any_match = isolated_glob_evaluator("*").decision_text(&literal);
@@ -347,4 +349,9 @@ fn gh_operations_require_independent_rules(#[case] operation: &str) {
     }
     config.allow_list.push(operation.to_string());
     assert!(CommandPolicyEvaluator::from_config(&config).allows_text(operation));
+}
+
+#[rstest::rstest]
+fn incomplete_shell_keyword_cannot_be_granted_by_a_glob() {
+    assert_eq!(isolated_glob_evaluator("if").decision_text("if"), CommandPolicyDecision::DeniedUnparseableCommand);
 }
