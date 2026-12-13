@@ -324,12 +324,19 @@ async fn populated_prefire_refuses_oversized_task_before_cache_take_or_provider_
     assert_eq!(retained.pass1_latency_ms, cache.pass1_latency_ms);
 }
 
+#[rstest::rstest]
+#[case::small_window(2_048, 400)]
+#[case::truncated_note_in_large_window(65_536, 1_000)]
 #[tokio::test]
-async fn oversized_prefire_pass_two_falls_back_to_one_single_pass_request() {
-    let mut scenario = AutoScenario::new(2_048);
+async fn oversized_prefire_pass_two_falls_back_to_one_single_pass_request(
+    #[case] window: usize,
+    #[case] copies: usize,
+) {
+    let mut scenario = AutoScenario::new(window);
     let original = scenario.history.clone();
     let cache_marker = "cached-note-private-marker";
-    scenario.prefire.store(scenario.cache(cache_marker.repeat(1_000)));
+    let note = crate::compaction::two_pass::note_for_two_pass_pass2(&cache_marker.repeat(copies));
+    scenario.prefire.store(scenario.cache(note));
 
     let outcome = scenario
         .run_public(true)

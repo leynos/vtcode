@@ -154,6 +154,18 @@ async fn try_two_pass_with_prefire(
         return Ok(None);
     }
 
+    // Pass one appends its truncation marker beyond the note limit. Rebuild
+    // from original history even if the shortened note fits the model window.
+    if cache
+        .note1
+        .chars()
+        .nth(crate::compaction::two_pass::TWO_PASS_MAX_NOTE1_CHARS)
+        .is_some()
+    {
+        observe_prefire_fallback(observer, PrefireFallbackReason::PassTwoBudget);
+        return Ok(None);
+    }
+
     let tail = &history[cache.prefix_len..];
     let prompt = build_summary_prompt(tail, &config.summary_prompt, Utc::now());
     let pass2_history =
