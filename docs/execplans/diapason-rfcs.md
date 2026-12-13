@@ -253,6 +253,9 @@ inconclusive allocator results.
 - [x] (2026-12-12 13:01Z) M1 checked a complete offline policy directory with
   isolated workers reading sealed snapshots. All 164 policy tests passed. This
   validates fixtures without authorizing live requests.
+- [x] (2026-12-12 13:09Z) M1 replaced the global child signal handler with
+      per-worker Linux process descriptors (#322). All 166 policy tests passed.
+      Both example replay modes returned status 2 inside the restricted sandbox.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
