@@ -50,6 +50,18 @@ Every other external contract keeps its existing spelling.
    notices that follow it, and `stable_system_prefix_hash` ignores metadata
    under either header so prompt-cache prefixes stay stable across the rename.
 
+## Consumer ports
+
+A catalogue lookup resolves a public name. It conveys no permission to run the
+tool. The registry implements admission separately so consumers cannot
+substitute fresh arguments after approval. The executor accepts the prepared
+value produced by its admission port. A runner can therefore test discovery and
+dispatch with fakes, while ACP can keep approval tied to one session.
+
+The legacy registry trait remains available to existing adapters. Its
+`resolve_tool_name` method is deprecated in favour of the consumer catalogue's
+`resolve_public_name`, which makes public visibility explicit.
+
 ## Consequences
 
 - A single spelling is searchable across the workspace, and new items have an

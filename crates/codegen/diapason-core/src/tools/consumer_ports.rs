@@ -112,6 +112,16 @@ pub trait ToolAdmission: Send + Sync {
 /// Execute an already admitted invocation and return its transport outcome.
 ///
 /// Turn transitions, cancellation, and provider retry remain with the caller.
+///
+/// A registry executor requires the value returned by admission. Raw model
+/// arguments cannot stand in for that evidence.
+///
+/// ```compile_fail,E0308
+/// use diapason_core::tools::{consumer_ports::ToolExecutor, registry::ToolRegistry};
+/// async fn dispatch(registry: &ToolRegistry, raw: serde_json::Value) {
+///     registry.execute_admitted(&raw, Default::default()).await;
+/// }
+/// ```
 #[async_trait]
 pub trait ToolExecutor: ToolAdmission {
     /// Run the admitted call through the existing gateway.

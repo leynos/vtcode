@@ -25,6 +25,11 @@ selection. See `crates/codegen/diapason-core/src/components/mod.rs` and
 
 ## Internal crate boundaries
 
+The runner and ACP consume discovery, admission and execution through
+[tool ports](design/tool-catalogue-naming.md#consumer-ports). The registry
+adapts those ports to the existing policy and execution services. ACP keeps the
+session registry and call identity together across permission decisions.
+
 Workspace crates separate the main runtime responsibilities:
 
 - `diapason-core` owns agent orchestration, tools, prompts, and runtime
