@@ -64,6 +64,8 @@ pub enum CommandPolicyDecision {
     DeniedEmptyCommand,
     /// Shell syntax could not be normalized, so configured denials cannot be checked safely.
     DeniedUnparseableCommand,
+    /// The GitHub CLI operation has no independent permission in this policy.
+    DeniedUnmatchedGitHubCli,
 }
 
 impl CommandPolicyDecision {
@@ -95,6 +97,9 @@ impl CommandPolicyDecision {
                 format!("blocked by the [commands] {} rule '{pattern}'", rule.config_key())
             }
             Self::DeniedEmptyCommand => "the command is empty".to_string(),
+            Self::DeniedUnmatchedGitHubCli => {
+                "GitHub CLI operation requires an explicit [commands] allow rule".to_string()
+            }
             Self::DeniedUnparseableCommand => "command syntax could not be evaluated".to_string(),
         };
         let program = program_basename(program);
@@ -230,10 +235,21 @@ impl CommandPolicyEvaluator {
             Ok(candidates) => candidates,
             Err(_) => return CommandPolicyDecision::DeniedUnparseableCommand,
         };
-        for candidate in candidates {
-            if let Some(denial) = self.deny_decision(&candidate) {
+        for candidate in &candidates {
+            if let Some(denial) = self.deny_decision(candidate) {
                 return denial;
             }
+        }
+
+        // A version query must never lend its permission to another gh
+        // invocation in the same source. Inspect each normalized operation
+        // independently, after all explicit denials have taken precedence.
+        if candidates.iter().any(|candidate| {
+            candidate.split_whitespace().next() == Some("gh")
+                && !matches!(candidate.as_str(), "gh --version" | "gh version")
+                && self.explicit_allow(candidate).is_none()
+        }) {
+            return CommandPolicyDecision::DeniedUnmatchedGitHubCli;
         }
 
         // If no allow rules defined, allow by default
@@ -241,27 +257,31 @@ impl CommandPolicyEvaluator {
             return CommandPolicyDecision::AllowedWithoutAllowRules;
         }
 
-        // Check allow rules
+        self.explicit_allow(cmd)
+            .unwrap_or(CommandPolicyDecision::AllowedWithoutAllowRuleMatch)
+    }
+
+    fn explicit_allow(&self, cmd: &str) -> Option<CommandPolicyDecision> {
         if let Some(pattern) = first_matching_prefix(cmd, &self.allow_prefixes) {
-            return CommandPolicyDecision::AllowedByRule {
+            return Some(CommandPolicyDecision::AllowedByRule {
                 rule: CommandPolicyRule::AllowList,
                 pattern: pattern.to_string(),
-            };
+            });
         }
         if let Some(pattern) = first_matching(cmd, &self.allow_regexes) {
-            return CommandPolicyDecision::AllowedByRule {
+            return Some(CommandPolicyDecision::AllowedByRule {
                 rule: CommandPolicyRule::AllowRegex,
                 pattern: pattern.to_string(),
-            };
+            });
         }
         if let Some(pattern) = first_matching(cmd, &self.allow_glob_regexes) {
-            return CommandPolicyDecision::AllowedByRule {
+            return Some(CommandPolicyDecision::AllowedByRule {
                 rule: CommandPolicyRule::AllowGlob,
                 pattern: pattern.to_string(),
-            };
+            });
         }
 
-        CommandPolicyDecision::AllowedWithoutAllowRuleMatch
+        None
     }
 
     fn deny_decision(&self, cmd: &str) -> Option<CommandPolicyDecision> {
@@ -322,6 +342,9 @@ impl CommandPolicyEvaluator {
                 "no allow rule matches; allowed by default".to_string()
             }
             CommandPolicyDecision::DeniedEmptyCommand => "command is empty".to_string(),
+            CommandPolicyDecision::DeniedUnmatchedGitHubCli => {
+                "GitHub CLI operation requires an explicit [commands] allow rule".to_string()
+            }
             CommandPolicyDecision::DeniedUnparseableCommand => "command syntax could not be evaluated".to_string(),
         };
 
@@ -338,7 +361,7 @@ impl CommandPolicyEvaluator {
     }
 }
 
-/// Candidate forms used solely to find configured denials.
+/// Candidate forms for explicit denials and independent GitHub CLI decisions.
 fn deny_candidates(command: &str) -> Result<Vec<String>, &'static str> {
     let mut candidates = Vec::new();
     let commands = diapason_safety::command_safety::shell_parser::parse_shell_commands_tree_sitter(command)

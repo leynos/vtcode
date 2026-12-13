@@ -152,28 +152,28 @@ fn default_deny_regex_matches_rm_as_a_word_only() {
 /// Harmless GitHub CLI queries remain available while credential and mutating
 /// operations match default deny rules, including path-qualified forms.
 #[test]
-fn default_policy_allows_gh_invocations() {
+fn default_policy_allows_gh_invocations_only_for_version_queries() {
     let config = CommandsConfig::default();
     let evaluator = CommandPolicyEvaluator::from_config(&config);
 
     for command in [
-        "gh",
         "gh --version",
         "gh version",
-        "gh api repos/owner/repo",
-        "gh auth status",
-        "gh alias list",
-        "gh extension list",
         "gh --version && echo ok",
         "gh --version; echo ok",
         "gh --version | cat",
-        "gh --version $(echo ok)",
         "bash -lc 'gh --version'",
         "/usr/bin/gh --version",
     ] {
         assert!(evaluator.allows_text(command), "expected allowance: {command}");
     }
     for command in [
+        "gh",
+        "gh api repos/owner/repo",
+        "gh auth status",
+        "gh alias list",
+        "gh extension list",
+        "gh --version $(echo ok)",
         "gh auth token",
         "gh auth refresh",
         "gh repo delete owner/repo",
@@ -236,14 +236,19 @@ fn empty_allow_rules_allow_unmatched_commands() {
     config.allow_glob.clear();
     let evaluator = CommandPolicyEvaluator::from_config(&config);
 
-    assert_eq!(evaluator.decision_text("gh api repos/owner/repo"), CommandPolicyDecision::AllowedWithoutAllowRules);
+    assert_eq!(evaluator.decision_text("example-tool status"), CommandPolicyDecision::AllowedWithoutAllowRules);
+    assert_eq!(evaluator.decision_text("gh api repos/owner/repo"), CommandPolicyDecision::DeniedUnmatchedGitHubCli);
 }
 
 #[test]
 fn denial_message_names_program_and_category_without_arguments() {
     let evaluator = CommandPolicyEvaluator::from_config(&CommandsConfig::default());
 
-    let allowed = evaluator.decision(&["gh".to_string(), "auth".to_string(), "status".to_string()]);
+    let denied_gh = evaluator.decision_text("gh api private-example");
+    let diagnostic = denied_gh.denial_message("gh").expect("missing operation rule");
+    assert!(diagnostic.contains("explicit [commands] allow rule"));
+    assert!(!diagnostic.contains("private-example"));
+    let allowed = evaluator.decision(&["gh".to_string(), "--version".to_string()]);
     assert!(allowed.denial_message("gh").is_none(), "an allowed command must not produce a denial message");
 
     let denied = evaluator.decision_text("rm -rf /");
@@ -326,4 +331,20 @@ fn heredoc_policy_checks_source_and_literal_words_separately(#[case] source: &st
     assert!(evaluator.decision_text(source).is_allowed(), "valid shell source");
     assert!(evaluator.decision(&words).is_allowed(), "literal argv");
     assert!(!evaluator.decision_text("cat <<'EOF'\nexample").is_allowed(), "missing terminator");
+}
+
+#[rstest::rstest]
+#[case("gh pr merge 123")]
+#[case("gh api user")]
+#[case("gh alias list")]
+#[case("gh extension list")]
+#[case("gh project-alias")]
+fn gh_operations_require_independent_rules(#[case] operation: &str) {
+    let mut config = CommandsConfig::default();
+    let default_policy = CommandPolicyEvaluator::from_config(&config);
+    for source in [operation.to_string(), format!("gh --version && {operation}")] {
+        assert_eq!(default_policy.decision_text(&source), CommandPolicyDecision::DeniedUnmatchedGitHubCli);
+    }
+    config.allow_list.push(operation.to_string());
+    assert!(CommandPolicyEvaluator::from_config(&config).allows_text(operation));
 }

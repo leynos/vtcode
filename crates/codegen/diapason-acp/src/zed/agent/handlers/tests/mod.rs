@@ -36,7 +36,7 @@ use diapason_core::config::core::PromptCachingConfig;
 use diapason_core::config::types::{
     AgentConfig as CoreAgentConfig, ModelSelectionSource, ReasoningEffortLevel, UiSurfacePreference,
 };
-use diapason_core::config::{AgentClientProtocolZedConfig, CommandsConfig, DiapasonConfig, ToolsConfig};
+use diapason_core::config::{AgentClientProtocolZedConfig, DiapasonConfig, ToolsConfig};
 use diapason_core::core::agent::snapshots::{DEFAULT_CHECKPOINTS_ENABLED, DEFAULT_MAX_AGE_DAYS, DEFAULT_MAX_SNAPSHOTS};
 use diapason_core::core::threads::{ThreadBootstrap, ThreadManager};
 use proptest::prelude::*;

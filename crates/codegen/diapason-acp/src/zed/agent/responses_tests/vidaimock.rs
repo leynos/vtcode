@@ -301,7 +301,7 @@ async fn function_remap_gateway(State(state): State<ResponsesGatewayState>, body
 }
 
 async fn run_tool_fixture(route: &str, prompt: &str, remap: bool) -> AcpRun {
-    run_tool_fixture_with_permission_mode(route, prompt, remap, true).await
+    run_tool_fixture_with_permission_mode(route, prompt, remap, true, None).await
 }
 
 async fn run_tool_fixture_with_permission_mode(
@@ -309,6 +309,7 @@ async fn run_tool_fixture_with_permission_mode(
     prompt: &str,
     remap: bool,
     skip_confirmations: bool,
+    runtime: Option<&diapason_core::config::DiapasonConfig>,
 ) -> AcpRun {
     let vidaimock = RunningVidaiMock::start("trickled-stream.toml", route).expect("start tool VidaiMock fixture");
     let paths = Arc::new(Mutex::new(Vec::new()));
@@ -334,7 +335,9 @@ async fn run_tool_fixture_with_permission_mode(
     config.supports_tools = Some(true);
     config.responses_allow_function_call_id_remap = Some(remap);
 
-    let run = run_acp_prompts_with_permission_mode(config, &[prompt], Duration::from_secs(6), skip_confirmations).await;
+    let run =
+        run_acp_prompts_with_permission_mode(config, &[prompt], Duration::from_secs(6), skip_confirmations, runtime)
+            .await;
     gateway_task.abort();
     drop(gateway_task.await);
 
@@ -360,10 +363,38 @@ async fn vidaimock_acp_gh_version_reaches_dispatch_with_ordinary_confirmations()
         "Report the installed GitHub CLI version",
         false,
         false,
+        None,
     )
     .await;
     assert_eq!(run.permission_requests, 1, "normal mode must request ACP approval");
     assert_gh_version_reached_dispatch(&run);
+}
+
+/// An explicit runtime command denial survives both ordinary ACP approval modes.
+#[rstest::rstest]
+#[case::normal(false)]
+#[case::skip(true)]
+#[tokio::test]
+#[ignore = "requires pinned VidaiMock 0.3.1"]
+async fn vidaimock_acp_gh_version_respects_command_denial(#[case] skip: bool) {
+    let mut runtime = diapason_core::config::DiapasonConfig::default();
+    runtime.commands.deny_list.push("gh --version".to_owned());
+    let run = run_tool_fixture_with_permission_mode(
+        "responses-gh-version",
+        "Report the installed GitHub CLI version",
+        false,
+        skip,
+        Some(&runtime),
+    )
+    .await;
+    let result = run
+        .messages
+        .iter()
+        .find(|message| message.role == ProviderMessageRole::Tool)
+        .expect("provider must receive the command denial");
+    let text = result.content.as_text();
+    assert!(text.contains("deny_list"), "missing command policy diagnosis: {text}");
+    assert!(!text.contains("gh version "));
 }
 
 fn assert_gh_version_reached_dispatch(run: &AcpRun) {

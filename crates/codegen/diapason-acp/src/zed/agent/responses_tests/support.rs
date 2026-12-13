@@ -122,7 +122,7 @@ pub(super) fn custom_provider(config: CustomProviderConfig) -> CustomProviderBac
 
 /// Drives the prompts over a duplex ACP connection and returns captured notifications and session state.
 pub(super) async fn run_acp_prompts(config: CustomProviderConfig, prompts: &[&str], timeout: Duration) -> AcpRun {
-    run_acp_prompts_with_permission_mode(config, prompts, timeout, true).await
+    run_acp_prompts_with_permission_mode(config, prompts, timeout, true, None).await
 }
 
 /// Runs the same wire harness with the selected application confirmation mode.
@@ -131,6 +131,7 @@ pub(super) async fn run_acp_prompts_with_permission_mode(
     prompts: &[&str],
     timeout: Duration,
     skip_confirmations: bool,
+    runtime: Option<&diapason_core::config::DiapasonConfig>,
 ) -> AcpRun {
     let _test_lock = PROMPT_PROVIDER_TEST_LOCK.lock().await;
     let factory_config = config.clone();
@@ -144,7 +145,7 @@ pub(super) async fn run_acp_prompts_with_permission_mode(
         build_wire_test_agent_with_providers_and_permission_mode(
             workspace.path(),
             &[config],
-            None,
+            runtime,
             None,
             skip_confirmations,
         )

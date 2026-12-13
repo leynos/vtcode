@@ -100,9 +100,9 @@ The category names the rule collection that decided and its configured pattern:
 - a `deny_list`, `deny_glob`, or `deny_regex` match names the collection and
   the configured pattern; deny rules win over every allow rule.
 
-Denials are only produced by a deny rule or an empty command. The configured
-policy is a deny-list safety net, so an unmatched command is allowed and
-produces no denial message.
+The configured policy also rejects empty commands, syntax it cannot parse and
+GitHub CLI operations without independent permission. Other unmatched commands
+pass this layer.
 
 Diagnostics name only the program basename. Command arguments are never echoed,
 so values passed to a command do not leak into logs or tool results.
@@ -110,8 +110,8 @@ so values passed to a command do not leak into logs or tool results.
 When a request carries both an argv and a distinct raw shell source, both
 representations are evaluated and the command runs only when both pass. A
 caller-supplied `bash -lc "<source>"` is checked the same way: the source is
-evaluated on its own. Composition, aliases, wrappers such as `bash -lc`, and
-leading environment prefixes cannot hide a denied command from evaluation.
+evaluated on its own. Policy checks cover parsed command segments and
+recognized wrappers. They do not expand user-defined GitHub CLI aliases.
 
 ### GitHub CLI
 
@@ -122,8 +122,12 @@ first. Its defaults block selected operations including `gh auth token`,
 PATCH or DELETE methods. API fields and input files can imply POST, so the
 default rules conservatively refuse those options even with an explicit GET.
 
-Unmatched commands may still pass the configured policy. Set additional
-`[commands]` deny rules for operations you need to prohibit.
+Each other GitHub CLI operation needs its own matching `[commands]` allow rule,
+even when it appears alongside a version query. The default rules do not
+authorize aliases, extensions, remote API reads or pull request changes. Choose
+a narrow rule for any additional operation. A broad prefix such as `gh` would
+also match operations you have not reviewed. Explicit denials still take
+precedence in both confirmation modes.
 
 ## Classifier Review Settings
 

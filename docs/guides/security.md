@@ -37,11 +37,11 @@ deny rules cover:
   operations
 
 Allow rules (`allow_list`, `allow_glob`, `allow_regex`) record commands the
-policy recognizes as safe and support auto-approval, but they are not required
-for a command to run. Add a deny rule to block a command; unmatched commands
-are allowed. Shipped rules distinguish exact GitHub CLI version queries from
-other commands. They block selected credential and mutation operations,
-including API payload options. See [permissions](permissions.md) for limits.
+policy recognizes as safe and support auto-approval. Most unmatched commands
+pass this layer. GitHub CLI operations other than exact version queries require
+an explicit allow rule. Deny rules take precedence. The defaults block selected
+credential and mutation operations, including API payload options. See
+[permissions](permissions.md) for limits.
 
 A single simple `rm` over literal workspace paths is allowed only when the call
 sets `confirm: true`; unsupported shapes and targets outside the workspace are

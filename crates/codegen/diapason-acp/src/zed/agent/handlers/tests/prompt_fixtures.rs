@@ -292,7 +292,7 @@ pub(in crate::zed::agent::handlers) async fn build_wire_test_agent_with_provider
         credential_storage_mode: AuthCredentialsStoreMode::default(),
         zed_config,
         tools_config: ToolsConfig::default(),
-        commands_config: CommandsConfig::default(),
+        commands_config: vt_config.map(|config| config.commands.clone()).unwrap_or_default(),
         custom_providers: providers,
         provider_timeouts: diapason_config::TimeoutsConfig::default(),
         system_prompt: String::new(),

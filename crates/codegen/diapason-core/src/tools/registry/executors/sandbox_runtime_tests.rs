@@ -686,19 +686,9 @@ async fn prepare_exec_run_request_allows_gh_invocations_by_default() {
     let registry = crate::tools::registry::ToolRegistry::new(workspace.path().to_path_buf()).await;
 
     let allowed_commands = [
-        json!(["gh"]),
-        json!(["gh", "--version", "extra"]),
-        json!(["gh", "api", "repos/owner/repo"]),
-        json!(["gh", "auth", "status"]),
-        json!(["gh", "alias", "list"]),
-        json!(["gh", "extension", "list"]),
-        json!(["gh", "version", "--json"]),
         json!(["/usr/bin/gh", "--version"]),
         json!(["bash", "-lc", "gh --version"]),
         json!("/bin/gh --version"),
-        json!(["gh", "--version", ";", "id"]),
-        json!(["gh", "--version", "|", "cat"]),
-        json!(["gh", "--version", "$(", "id", ")"]),
     ];
 
     for command in allowed_commands {
@@ -721,6 +711,18 @@ async fn prepare_exec_run_request_allows_gh_invocations_by_default() {
     }
 
     for command in [
+        json!(["gh"]),
+        json!(["gh", "--version", "extra"]),
+        json!(["gh", "api", "repos/owner/repo"]),
+        json!(["gh", "auth", "status"]),
+        json!(["gh", "alias", "list"]),
+        json!(["gh", "extension", "list"]),
+        json!(["gh", "version", "--json"]),
+        json!(["gh", "--version", ";", "id"]),
+        json!(["gh", "--version", "|", "cat"]),
+        json!(["gh", "--version", "$(", "id", ")"]),
+        json!(["gh", "pr", "merge", "123"]),
+        json!(["gh", "custom-alias"]),
         json!(["gh", "auth", "token"]),
         json!(["gh", "repo", "delete", "owner/repo"]),
         json!(["gh", "workflow", "run", "ci"]),

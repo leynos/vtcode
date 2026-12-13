@@ -43,9 +43,9 @@ consent.
 ## Design Philosophy
 
 **Allow-by-default**: The configured policy is a deny-list safety net modelled
-on [cc-safety-net](https://github.com/kenryu42/cc-safety-net). A command that
-matches no deny rule is allowed, so harmless invocations such as `gh --version`
-do not need an allow-list entry.
+on [cc-safety-net](https://github.com/kenryu42/cc-safety-net). Unmatched
+commands generally pass this layer. Empty or unparseable commands and
+unapproved GitHub CLI operations are exceptions.
 
 **Layered Defence**: Multiple validation layers (allow_list, allow_glob,
 deny_list, deny_glob, allow_regex, deny_regex) work together to prevent
@@ -141,8 +141,8 @@ The shipped version rule matches only `gh --version` and `gh version`. The
 curated validator accepts these two forms. The configured policy evaluates
 other commands against its own rules, including selected denials for credential
 disclosure, API payloads and resource changes. Aliases, extensions and compound
-commands receive no version allowance. Unmatched commands can still pass the
-configured policy.
+commands receive no version allowance. Every other GitHub CLI operation must
+match an independent allow rule after all explicit denials have been checked.
 
 #### 3. Build Systems
 

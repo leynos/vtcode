@@ -28,8 +28,8 @@ The curated validator accepts only `gh --version` and `gh version`. The
 configured command policy evaluates other commands independently. Its shipped
 deny rules cover selected operations such as `gh auth token`, `gh repo delete`,
 `gh workflow run`, and API calls with fields, input files or explicit write
-methods. An unmatched command may still run on paths that use only this
-configured policy.
+methods. Each other GitHub CLI invocation requires an explicit allow rule.
+Composition with a version query grants no permission to another operation.
 
 ### Build Tools (Cargo)
 

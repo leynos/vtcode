@@ -1254,12 +1254,20 @@ async fn gh_version_query_is_admitted_with_and_without_skip_confirmations() {
             ("gh --version", true),
             ("gh alias list", false),
             ("gh extension list", false),
+            ("gh custom-alias", false),
+            ("gh api user", false),
+            ("gh pr merge 123", false),
             ("gh --version && gh alias list", false),
+            ("gh --version && gh custom-alias", false),
+            ("gh --version && gh extension list", false),
+            ("gh --version && gh api user", false),
+            ("gh --version && gh pr merge 123", false),
         ] {
             let temp_dir = tempfile::TempDir::new().expect("temp dir");
             let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
-            let mut config = diapason_core::config::CommandsConfig::default();
-            config.deny_regex.push(r"\bgh\s+(alias|extension)\b".to_owned());
+            let config = diapason_core::config::CommandsConfig::default();
+            let policy = diapason_core::tools::command_policy::CommandPolicyEvaluator::from_config(&config);
+            assert_eq!(policy.allows_text(command), version, "{command}");
             registry.apply_commands_config(&config);
             let args = json!({"command": command, "working_dir": "."});
             let mut session = create_headless_session();
@@ -1314,16 +1322,10 @@ async fn gh_version_query_is_admitted_with_and_without_skip_confirmations() {
                     "skip_confirmations={skip_confirmations}: gh --version must be admitted"
                 );
             } else if let ToolPermissionFlow::Approved { updated_args } = flow {
-                // Tool approval alone cannot relax configured execution denials.
-                let outcome = registry.execute_tool(tools::EXEC_COMMAND, updated_args.unwrap_or(args)).await;
-                let diagnostic = match outcome {
-                    Ok(value) => value.to_string(),
-                    Err(error) => format!("{error:#}"),
-                };
-                assert!(
-                    diagnostic.contains("deny_regex"),
-                    "{command}, skip_confirmations={skip_confirmations}: {diagnostic}"
-                );
+                // Stop at policy admission. The sandbox request tests exercise
+                // dispatch preparation without launching a remote operation.
+                assert!(updated_args.is_none());
+                assert!(!policy.decision_text(command).is_allowed());
             } else {
                 assert_eq!(flow, ToolPermissionFlow::Denied);
             }
