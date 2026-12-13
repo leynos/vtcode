@@ -16,10 +16,8 @@ pub(super) fn normalize_tool_output(mut val: Value) -> Value {
         .get("spool_path")
         .and_then(Value::as_str)
         .is_some_and(|path| !path.is_empty());
-    // An ordinary `error` field can be diagnostic data in a successful
-    // payload. Only a typed error envelope can supply a failure default.
-    let default_success = !obj.get("error").is_some_and(has_typed_error_fields);
-    obj.entry("success").or_insert(Value::Bool(default_success));
+    // The producer owns the status. Diagnostic fields are payload data.
+    obj.entry("success").or_insert(Value::Bool(true));
     let should_remove_stdout = {
         let out_trim = obj.get("output").and_then(|v| v.as_str()).map(str::trim_end);
         let std_trim = obj.get("stdout").and_then(|v| v.as_str()).map(str::trim_end);
@@ -82,12 +80,6 @@ pub(super) fn normalize_tool_output(mut val: Value) -> Value {
     val
 }
 
-pub(super) fn has_typed_error_fields(error: &Value) -> bool {
-    error.get("error_type").is_some()
-        || error.get("category").is_some()
-        || error.get("error").is_some_and(has_typed_error_fields)
-}
-
 pub(super) fn lines_match(content_lines: &[&str], expected_lines: &[&str]) -> bool {
     if content_lines.len() != expected_lines.len() {
         return false;
@@ -108,7 +100,9 @@ mod tests {
     #[rstest::rstest]
     #[case(json!({"error": "diagnostic"}), true)]
     #[case(json!({"error": {"message": "diagnostic"}}), true)]
-    #[case(json!({"error": {"error_type": "ExecutionError", "message": "failed"}}), false)]
+    #[case(json!({"error": {"category": "validation", "message": "diagnostic"}}), true)]
+    #[case(json!({"error": {"error_type": "ExecutionError", "message": "diagnostic"}}), true)]
+    #[case(json!({"success": false, "error": {"error_type": "ExecutionError", "message": "failed"}}), false)]
     #[case(json!({"success": true, "error": "diagnostic"}), true)]
     #[case(json!({"output": "ok"}), true)]
     fn preserves_result_status(#[case] input: serde_json::Value, #[case] success: bool) {

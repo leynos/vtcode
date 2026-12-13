@@ -155,11 +155,23 @@ pub(crate) fn content_hash_mismatch_details(
     })
 }
 
+fn patch_failure_payload(error: ToolExecutionError) -> Value {
+    let mut payload = error.to_json_value();
+    if let Some(fields) = payload.as_object_mut() {
+        drop(fields.insert("success".to_string(), Value::Bool(false)));
+    }
+    payload
+}
+
 /// Build the structured rejection payload shared by every precondition failure.
 pub(crate) fn invalid_patch_precondition(message: impl Into<String>, details: Value) -> Value {
-    ToolExecutionError::new(crate::config::constants::tools::APPLY_PATCH, ToolErrorType::InvalidParameters, message)
-        .with_details(details)
-        .to_json_value()
+    let error = ToolExecutionError::new(
+        crate::config::constants::tools::APPLY_PATCH,
+        ToolErrorType::InvalidParameters,
+        message,
+    )
+    .with_details(details);
+    patch_failure_payload(error)
 }
 
 /// Build the refusal returned once the same failing patch has been offered
@@ -169,7 +181,7 @@ pub(crate) fn invalid_patch_precondition(message: impl Into<String>, details: Va
 /// paths, and content hashes must not reach telemetry or a shared log
 /// (`docs/guides/patch-safety.md`).
 pub(crate) fn repeated_patch_failure_error(signature: String, occurrence: u8) -> Value {
-    ToolExecutionError::new(
+    let error = ToolExecutionError::new(
         crate::config::constants::tools::APPLY_PATCH,
         ToolErrorType::PolicyViolation,
         "Repeated identical failing patch blocked; reread the files and submit a materially different patch.",
@@ -180,13 +192,13 @@ pub(crate) fn repeated_patch_failure_error(signature: String, occurrence: u8) ->
         "signature": signature,
         "retry_prohibited": true,
         "next_action": "Reread the affected files, correct the reported precondition or patch error, and submit a materially different patch before calling apply_patch again."
-    }))
-    .to_json_value()
+    }));
+    patch_failure_payload(error)
 }
 
 /// Build the refusal returned once the same no-op has been offered three times.
 pub(crate) fn repeated_no_op_error(signature: String, occurrence: u8) -> Value {
-    ToolExecutionError::new(
+    let error = ToolExecutionError::new(
         crate::config::constants::tools::APPLY_PATCH,
         ToolErrorType::PolicyViolation,
         "Repeated identical no-op patch blocked; reread the files or submit a materially different patch.",
@@ -198,6 +210,6 @@ pub(crate) fn repeated_no_op_error(signature: String, occurrence: u8) -> Value {
         "signature": signature,
         "retry_prohibited": true,
         "next_action": "Reread the affected files or regenerate a materially different patch before calling apply_patch again."
-    }))
-    .to_json_value()
+    }));
+    patch_failure_payload(error)
 }

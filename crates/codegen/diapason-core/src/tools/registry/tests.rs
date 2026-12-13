@@ -124,12 +124,12 @@ async fn await_harness_exec_session_exit_and_collect_output(
 
 struct CustomEchoTool;
 
-struct SuccessfulErrorFieldTool;
+struct SuccessfulErrorFieldTool(Value);
 
 #[async_trait]
 impl Tool for SuccessfulErrorFieldTool {
     async fn execute(&self, _args: Value) -> Result<Value> {
-        Ok(json!({"error": "diagnostic field", "status": "running"}))
+        Ok(json!({"error": self.0, "status": "running"}))
     }
 
     fn name(&self) -> &str {
@@ -2182,15 +2182,19 @@ fn timeout_policy_derives_from_config() {
     assert!((policy.warning_fraction() - 0.75).abs() < f32::EPSILON);
 }
 
+#[rstest]
+#[case(json!("diagnostic field"))]
+#[case(json!({"category": "validation", "message": "diagnostic"}))]
+#[case(json!({"error_type": "ExecutionError", "message": "diagnostic"}))]
 #[tokio::test]
-async fn successful_payload_error_field_is_not_a_transport_failure() -> Result<()> {
+async fn successful_payload_error_field_is_not_a_transport_failure(#[case] diagnostic: Value) -> Result<()> {
     let temp_dir = TempDir::new()?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry
         .register_tool(ToolRegistration::from_tool_instance(
             "successful_error_field_test_tool",
             CapabilityLevel::CodeSearch,
-            SuccessfulErrorFieldTool,
+            SuccessfulErrorFieldTool(diagnostic.clone()),
         ))
         .await?;
     registry.allow_all_tools().await?;
@@ -2200,25 +2204,34 @@ async fn successful_payload_error_field_is_not_a_transport_failure() -> Result<(
         .await;
     assert!(outcome.is_success());
     let payload = outcome.result.expect("the handler returned a successful payload");
-    assert_eq!(payload["error"], "diagnostic field");
+    assert_eq!(payload["error"], diagnostic);
     assert_eq!(payload["success"], true, "a diagnostic error field must not force failure normalization");
     assert_eq!(payload["status"], "running");
     assert!(payload.get("exit_code").is_none(), "running has no successful exit status");
+    let records = registry.get_recent_tool_records(1);
+    assert!(records.first().expect("execution record").success);
     Ok(())
 }
 
 #[test]
-fn in_band_failure_requires_an_explicit_or_typed_envelope() {
+fn in_band_failure_requires_an_explicit_failure_flag() {
     use super::execution_facade::structured_tool_output_error;
 
-    assert!(structured_tool_output_error(&json!({"error": "diagnostic field"})).is_none());
+    let typed = ToolExecutionError::new("fixture", ToolErrorType::ExecutionError, "typed failure").to_json_value();
+    assert!(structured_tool_output_error(&typed).is_none());
+    assert!(structured_tool_output_error(&json!({"success": true, "error": typed})).is_none());
     assert_eq!(
-        structured_tool_output_error(&json!({"success": false, "error": "failed"})),
-        Some("failed".to_string())
+        structured_tool_output_error(&json!({"success": false, "error": "failed"})).as_deref(),
+        Some("failed")
     );
-    let typed = ToolExecutionError::new("fixture", ToolErrorType::ExecutionError, "typed failure");
-    assert!(structured_tool_output_error(&typed.to_json_value()).is_some());
-    assert!(structured_tool_output_error(&json!({"error": typed.to_json_value()})).is_some());
+    assert_eq!(
+        structured_tool_output_error(&json!({"success": false, "error": {"message": "failed"}})).as_deref(),
+        Some("failed")
+    );
+    assert_eq!(
+        structured_tool_output_error(&json!({"success": false})).as_deref(),
+        Some("tool reported success=false")
+    );
 }
 
 #[tokio::test]
@@ -2239,6 +2252,16 @@ async fn planning_rejection_keeps_pre_dispatch_effect() -> Result<()> {
     assert_eq!(error.dispatch_effect, DispatchEffect::PreDispatch);
     assert!(!path.exists());
     Ok(())
+}
+
+#[rstest]
+#[case(Duration::ZERO, 1)]
+#[case(Duration::from_nanos(999_999), 1)]
+#[case(Duration::from_millis(1), 2)]
+#[case(Duration::from_micros(999_999), 1_000)]
+#[case(Duration::MAX, u64::MAX)]
+fn gateway_retry_excludes_the_inclusive_window(#[case] remaining: Duration, #[case] expected: u64) {
+    assert_eq!(execution_facade::gateway_retry_delay_ms(remaining), expected);
 }
 
 #[tokio::test]

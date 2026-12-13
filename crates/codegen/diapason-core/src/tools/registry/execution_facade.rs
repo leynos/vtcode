@@ -89,28 +89,27 @@ fn is_pathless_mutating_command(tool_name: &str) -> bool {
     matches!(tool_name, tools::UNIFIED_EXEC | tools::EXEC_COMMAND | tools::EXEC_PTY_CMD | tools::WRITE_STDIN)
 }
 
-/// Describe a structured rejection envelope, if the value is one. An explicit
-/// successful result may carry an ordinary `error` field as diagnostic data.
+/// Gateway rate windows include their endpoint. The earliest representable
+/// retry time is the first whole millisecond strictly after that endpoint.
+pub(super) fn gateway_retry_delay_ms(remaining: Duration) -> u64 {
+    u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX).saturating_add(1)
+}
+
+/// Describe an explicit in-band failure. The producer owns the verdict;
+/// an `error` field can carry arbitrary diagnostic data.
 ///
 /// Shared with `patch_failure_guard` so the repeat bound and the execution
 /// history classify a failure the same way.
 pub(super) fn structured_tool_output_error(value: &Value) -> Option<String> {
     let obj = value.as_object()?;
-    if obj.get("success").and_then(Value::as_bool) == Some(true) {
+    if obj.get("success").and_then(Value::as_bool) != Some(false) {
         return None;
     }
-    if obj.get("success").and_then(Value::as_bool) == Some(false) {
-        return obj
-            .get("error")
+    Some(
+        obj.get("error")
             .map(tool_error_value_to_string)
-            .or_else(|| Some("tool reported success=false".to_string()));
-    }
-
-    // A successful tool may have an ordinary diagnostic field named `error`.
-    // Without an explicit failure flag, accept only a typed legacy envelope.
-    obj.get("error")
-        .filter(|error| super::utils::has_typed_error_fields(error))
-        .map(tool_error_value_to_string)
+            .unwrap_or_else(|| "tool reported success=false".to_string()),
+    )
 }
 
 /// Prefer a string or non-null details value, falling back to the message.
@@ -309,7 +308,7 @@ impl ToolRegistry {
         }
 
         if let Some(delay) = retry_after {
-            error.retry_after_ms = Some(delay.as_millis() as u64);
+            error.retry_after_ms = Some(gateway_retry_delay_ms(delay));
         }
         error.circuit_breaker_impact = error.category.should_trip_circuit_breaker();
         error.recovery_suggestions = error.category.recovery_suggestions();
@@ -1896,14 +1895,19 @@ impl ToolRegistry {
                         value = json!({"output": value, "no_spool": true});
                     }
                 }
+                // Output limiting may replace the payload with a preview.
+                // Preserve the producer's failure verdict across that boundary.
+                let reported_failure = value.get("success").and_then(Value::as_bool) == Some(false);
                 let processed_value = self
                     .process_tool_output(&tool_name_owned, value, is_mcp_tool, max_output_tokens)
                     .await;
                 let mut normalized_value = normalize_tool_output(processed_value);
-                if tool_name_owned == tools::CODE_SEARCH
-                    && let Some(output) = normalized_value.as_object_mut()
-                {
-                    output.remove("success");
+                if let Some(output) = normalized_value.as_object_mut() {
+                    if reported_failure {
+                        drop(output.insert("success".to_string(), Value::Bool(false)));
+                    } else if tool_name_owned == tools::CODE_SEARCH {
+                        output.remove("success");
+                    }
                 }
                 let structured_error = structured_tool_output_error(&normalized_value);
                 if let Some(message) = structured_error.as_deref() {
