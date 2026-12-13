@@ -7,6 +7,7 @@ import tree_sitter_rust
 from tree_sitter import Language, Node, Parser
 
 RUST = Language(tree_sitter_rust.language())
+MACRO_CONTAINERS = {"token_tree", "token_repetition"}
 
 
 def _name(node: Node) -> str:
@@ -46,65 +47,113 @@ def _imports(node: Node, prefix: str = "") -> Iterator[tuple[int, str]]:
     yield node.start_point.row + 1, name
 
 
+def _tokens(tree: Node) -> list[Node]:
+    """Keep punctuation while ignoring comments."""
+    return [child for child in tree.children if not child.is_extra]
+
+
+def _literal_declaration(tokens: list[Node]) -> Iterator[tuple[int, str]]:
+    """Parse a complete import, giving metavariable aliases a Rust spelling."""
+    first = tokens[0]
+    source = bytearray(
+        first.parent.text[
+            first.start_byte - first.parent.start_byte : tokens[-1].end_byte
+            - first.parent.start_byte
+        ]
+    )
+    groups = [tokens]
+    while groups:
+        group = groups.pop()
+        groups.extend(_tokens(item) for item in group if item.type == "token_tree")
+        for left, right in pairwise(group):
+            if left.type == "as" and right.type == "metavariable":
+                # Keep byte offsets and line numbers unchanged.
+                source[right.start_byte - first.start_byte] = ord("_")
+    for item in Parser(RUST).parse(bytes(source)).root_node.named_children:
+        if item.has_error:
+            continue
+        if item.type == "extern_crate_declaration":
+            yield first.start_point.row + 1, _name(item.child_by_field_name("name"))
+        elif item.type == "use_declaration":
+            for line, name in _imports(item.child_by_field_name("argument")):
+                yield first.start_point.row + line, name
+
+
 def _macro_paths(tree: Node) -> Iterator[tuple[int, str]]:
-    """Parse literal use declarations and qualified paths in macro bodies."""
-    tokens = [token for token in tree.children if not token.is_extra]
+    """Parse literal imports and complete qualified paths in macro bodies."""
+    tokens = _tokens(tree)
     for index, token in enumerate(tokens):
-        if token.type == "use":
-            # Rust leaves a macro body unparsed. Reuse the grammar for its
-            # literal declarations so groups and aliases follow the same rules.
+        if token.type == "use" or (
+            token.text == b"extern"
+            and index + 1 < len(tokens)
+            and tokens[index + 1].type == "crate"
+        ):
             end = next(
                 (i for i in range(index + 1, len(tokens)) if tokens[i].type == ";"),
                 None,
             )
             if end is not None:
-                source = tree.text[
-                    token.start_byte - tree.start_byte : tokens[end].end_byte
-                    - tree.start_byte
-                ]
-                declaration = Parser(RUST).parse(source).root_node
-                for item in declaration.named_children:
-                    if item.type == "use_declaration" and not item.has_error:
-                        for line, name in _imports(
-                            item.child_by_field_name("argument")
-                        ):
-                            yield token.start_point.row + line, name
-        if token.type == "::" and 0 < index < len(tokens) - 1:
-            left, right = tokens[index - 1], tokens[index + 1]
-            if left.type == right.type == "identifier":
-                yield left.start_point.row + 1, _join(_name(left), _name(right))
+                yield from _literal_declaration(tokens[index : end + 1])
+        if token.type != "identifier":
+            continue
+        if (
+            index >= 2
+            and tokens[index - 1].type == "::"
+            and tokens[index - 2].type == "identifier"
+        ):
+            continue
+        path = [_name(token)]
+        cursor = index + 1
+        while (
+            cursor + 1 < len(tokens)
+            and tokens[cursor].type == "::"
+            and tokens[cursor + 1].type == "identifier"
+        ):
+            path.append(_name(tokens[cursor + 1]))
+            cursor += 2
+        if len(path) > 1:
+            yield token.start_point.row + 1, "::".join(path)
+
+
+def _path_attribute(tokens: list[Node]) -> bool:
+    """Inspect only attribute positions, skipping each cfg_attr condition."""
+    if not tokens:
+        return False
+    if _name(tokens[0]) == "path":
+        return len(tokens) > 1 and tokens[1].type == "="
+    if _name(tokens[0]) != "cfg_attr" or len(tokens) < 2:
+        return False
+    arguments = _tokens(tokens[1])[1:-1]
+    return any(
+        _path_attribute(arguments[i + 1 :])
+        for i, token in enumerate(arguments)
+        if token.type == ","
+    )
 
 
 def _redirects_source(node: Node) -> bool:
     """Reject remapped module files and source inclusions in the checked crate."""
     if node.type == "attribute":
-        return any(
-            child.type == "identifier" and _name(child) == "path"
-            for child in node.named_children
-        )
+        return _path_attribute(_tokens(node))
     if node.type == "macro_invocation":
         name = node.child_by_field_name("macro")
         return name is not None and _name(name).split("::")[-1] == "include"
-    if node.type != "token_tree":
+    if node.type not in MACRO_CONTAINERS:
         return False
-    tokens = [child for child in node.children if not child.is_extra]
-    for left, right in pairwise(tokens):
-        if left.type != "identifier":
-            continue
-        if _name(left) == "include" and right.type == "!":
+    tokens = _tokens(node)
+    for index, (left, right) in enumerate(pairwise(tokens)):
+        if left.type == "identifier" and _name(left) == "include" and right.type == "!":
             return True
+        is_attribute = left.type == "#" or (
+            left.type == "!" and index and tokens[index - 1].type == "#"
+        )
         if (
-            _name(left) == "path"
-            and right.type == "="
-            and node.parent.type in {"attribute", "token_tree"}
+            is_attribute
+            and right.type == "token_tree"
+            and right.children[0].type == "["
+            and _path_attribute(_tokens(right)[1:-1])
         ):
-            # Only attributes can remap source. A normal macro may accept
-            # a named argument such as log!(path = file).
-            parent = node.parent
-            while parent.type == "token_tree":
-                parent = parent.parent
-            if parent.type == "attribute" or tokens[0].type == "[":
-                return True
+            return True
     return False
 
 
@@ -125,7 +174,7 @@ def rust_paths(
         elif node.type == "extern_crate_declaration":
             yield node.start_point.row + 1, _name(node.child_by_field_name("name"))
         else:
-            if node.type == "token_tree":
+            if node.type in MACRO_CONTAINERS:
                 yield from _macro_paths(node)
             elif node.type in {"scoped_identifier", "scoped_type_identifier"}:
                 yield node.start_point.row + 1, _name(node)

@@ -51,6 +51,7 @@ FORBIDDEN_IMPORT = re.compile(
     r"diapason_webmcp|diapason_llm|diapason_bash_runner|"
     r"agent_client_protocol|rmcp|reqwest|hyper|axum|ratatui|ratatui_cheese|"
     r"crossterm|termion|arboard|async_process|portable_pty|tokio_process)\b"
+    r"|\bstd::os::\w+::(?:fs|process)\b"
     r"|\b(?:std|tokio)\s*::\s*(?:fs|process)\b"
 )
 

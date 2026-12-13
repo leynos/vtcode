@@ -106,6 +106,48 @@ class DependencyBoundaryTests(unittest.TestCase):
             graph_errors(metadata),
         )
 
+    def test_platform_and_macro_paths(self) -> None:
+        """Reject literal outward references even inside macro transcribers."""
+        for source in (
+            "use std::os::unix::fs::symlink;",
+            "use std::os::windows::process::CommandExt;",
+            "m!(std::os::unix::fs::symlink);",
+            "macro_rules! m { () => { extern crate std as platform; } }",
+            "macro_rules! m { ($a:ident) => { use std::{fs as /* comment */ $a}; } }",
+            "macro_rules! m { ($($a:ident)*) => { $(use std::{fs as $a};)* } }",
+            "macro_rules! m { ($($a:ident)*) => { $(std::fs::read($a);)* } }",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(
+                    import_errors(source, Path("a.rs")),
+                    ["a.rs:1: forbidden outward import"],
+                )
+
+    def test_macro_data_and_safe_imports(self) -> None:
+        """Do not confuse bracket data or safe aliases with redirection."""
+        for source in (
+            "accept!([path = 1]);",
+            "use std::os::unix::io::RawFd;",
+            "macro_rules! m { () => { extern crate serde_json as json; } }",
+            "macro_rules! m { ($a:ident) => { use std::{fmt as $a}; } }",
+            "macro_rules! m { ($($a:ident)*) => { $(let $a = std::fmt::Error;)* } }",
+            '#[cfg_attr(any(path = "data"), inline)] fn f() {}',
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(import_errors(source, Path("a.rs")), [])
+
+    def test_macro_redirects(self) -> None:
+        """Check literal source redirections in attributes and repetitions."""
+        for source in (
+            'm!(#[path = "f.rs"] mod f;);',
+            'm!(#[cfg_attr(unix, cfg_attr(test, path = "f.rs"))] mod f;);',
+            "macro_rules! m { ($($p:expr)*) => { $(include!($p);)* } }",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(
+                    import_errors(source, Path("a.rs")), ["a.rs: source redirection"]
+                )
+
     def test_paths_inside_nested_macro_arguments(self) -> None:
         """Inspect literal Rust paths without treating macro strings as code."""
         path = Path("src/lib.rs")
