@@ -1254,7 +1254,7 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
         .map(|ticket| ticket.safety_review_reason())
         .transpose()?
         .flatten();
-    let safety_review_reason = match (pending_safety_review.as_deref(), safety_approval_justification) {
+    let safety_review_reason = match (pending_safety_review.as_deref(), safety_approval_justification.as_deref()) {
         (Some(captured), Some(earlier)) if captured != earlier => Some(Cow::Owned(format!("{captured}\n{earlier}"))),
         (captured, earlier) => captured.or(earlier).map(Cow::Borrowed),
     };
