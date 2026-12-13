@@ -1,6 +1,7 @@
 //! Regression coverage for complete task instructions, bounded protocol work,
 //! and continuity summaries across repeated compaction and model-budget limits.
 
+use super::context_budget::COMPACTION_LOSS_NOTICE;
 use super::*;
 use crate::llm::provider::{LLMError, LLMResponse};
 use async_trait::async_trait;
@@ -254,8 +255,8 @@ fn final_context_bound_fails_closed_for_protected_instructions() {
     let provider = provider(4_096);
     let original = task_message("preserve instruction ".repeat(2_000), "task");
     let compacted = vec![Message::system("summary".into()), original.clone()];
-    let error =
-        bound_compacted_history_to_context(compacted, &provider, "test").expect_err("protected prompt cannot fit");
+    let error = bound_compacted_history_to_context(compacted, &provider, "test", false)
+        .expect_err("protected prompt cannot fit");
     assert!(error.to_string().contains("exceeding the model context length budget"));
     assert!(original.content.as_text().ends_with("preserve instruction "));
 }
@@ -278,6 +279,7 @@ async fn hierarchical_detail_survives_when_context_requires_bounding() {
     let summaries = compacted
         .iter()
         .take_while(|message| message.role == MessageRole::System)
+        .filter(|message| message.content.as_text() != COMPACTION_LOSS_NOTICE)
         .collect::<Vec<_>>();
     assert_eq!(summaries.len(), 2, "context bounding must retain both summary tiers");
     assert!(summaries[0].content.as_text().starts_with(ABSTRACT_PREFIX));
@@ -323,9 +325,9 @@ async fn bounded_summary_reports_older_work_omitted_before_summarization() {
     let summary_input = requests[0].messages[0].content.as_text();
     assert!(summary_input.contains("LATE-WORK-SENTINEL"));
     assert!(!summary_input.contains("EARLY-RESULT-SENTINEL"));
-    assert!(summary_input.contains("source messages before summarization"));
+    assert!(summary_input.contains(COMPACTION_LOSS_NOTICE));
     assert!(requests[0].messages[0].estimate_tokens() < provider.context_size);
-    assert!(compacted[0].content.as_text().contains("source messages before summarization"));
+    assert_eq!(compacted[0], Message::system(COMPACTION_LOSS_NOTICE.to_owned()));
     assert_eq!(compacted.iter().find(|message| message.role == MessageRole::User), Some(&original));
     assert!(compacted.iter().map(Message::estimate_tokens).sum::<usize>() <= budget);
     assert_correlated(&compacted);
@@ -378,5 +380,125 @@ async fn summary_request_includes_redacted_tool_identity_and_arguments_from_disc
         compacted.iter().map(Message::estimate_tokens).sum::<usize>()
             <= compaction_history_budget(&provider, "test").expect("known budget")
     );
+    assert_correlated(&compacted);
+}
+
+/// A complete assistant/result batch can fit as previews with no message loss.
+#[tokio::test]
+async fn preview_only_loss_notice_survives_a_second_compaction() {
+    let first_provider = provider(4_096);
+    let original = task_message("Keep the complete task".into(), "preview-task");
+    let history = vec![
+        original.clone(),
+        Message::assistant_with_tools(
+            "Inspecting output".into(),
+            vec![ToolCall::function(
+                "preview-call".into(),
+                "read_file".into(),
+                "{}".into(),
+            )],
+        ),
+        Message::tool_response("preview-call".into(), format!("{} END-OF-RESULT", "older output ".repeat(8_000))),
+    ];
+    let source = SummaryHistory::bounded(&history, compaction_history_budget(&first_provider, "test"));
+    assert!(source.has_loss);
+    assert_eq!(source.messages.len(), history.len() + 1, "all source messages plus the loss notice fit");
+    assert_correlated(&source.messages);
+
+    let config = CompactionConfig { always_summarize: true, ..Default::default() };
+    let compacted = compact_history(&first_provider, "test", &history, &config)
+        .await
+        .expect("preview only");
+    let second_provider = provider(128_000);
+    let repeated = compact_history(&second_provider, "test", &compacted, &config)
+        .await
+        .expect("repeat with room");
+    let notice = Message::system(COMPACTION_LOSS_NOTICE.to_owned());
+    for output in [&compacted, &repeated] {
+        assert_eq!(output.iter().filter(|message| *message == &notice).count(), 1);
+        assert_eq!(
+            output
+                .iter()
+                .filter(|message| message.role == MessageRole::User)
+                .collect::<Vec<_>>(),
+            [&original]
+        );
+        assert_correlated(output);
+    }
+    let requests = second_provider.requests.lock().expect("requests lock");
+    assert!(requests[0].messages[0].content.as_text().contains(COMPACTION_LOSS_NOTICE));
+}
+
+#[test]
+fn compacted_history_refuses_when_only_the_protected_prompt_fits() {
+    let original = task_message("keep this instruction ".repeat(1_000), "near-full");
+    let required = original.estimate_tokens();
+    let capacity = (required..)
+        .find(|capacity| capacity - capacity / 8 >= required + 512)
+        .expect("model window");
+    let provider = provider(capacity);
+    assert_eq!(compaction_history_budget(&provider, "test"), Some(required));
+    let error = bound_compacted_history_to_context(vec![original], &provider, "test", true)
+        .expect_err("required notice must fit alongside the complete prompt");
+    assert!(error.to_string().contains("budget remains for the loss notice"));
+}
+
+#[rstest::rstest]
+#[case::flat_instructions(false, "instruction ".repeat(8_000), None)]
+#[case::hierarchical_instructions(true, "instruction ".repeat(8_000), None)]
+#[case::output_reservation(false, "Summarize".into(), Some(4_000))]
+#[tokio::test]
+async fn oversized_formatted_summary_fails_before_dispatch(
+    #[case] hierarchical: bool,
+    #[case] instructions: String,
+    #[case] max_output_tokens: Option<u32>,
+) {
+    let provider = provider(4_096);
+    let history = vec![
+        task_message("Keep the complete task".into(), "original"),
+        Message::assistant("progress".into()),
+    ];
+    let before = history.clone();
+    let config = CompactionConfig { hierarchical, ..Default::default() };
+    let options = ManualCompactionOptions {
+        instructions: Some(instructions),
+        max_output_tokens,
+        ..Default::default()
+    };
+    let error = compact_history_manual(&provider, "test", &history, &config, &options)
+        .await
+        .expect_err("formatted request exceeds the reserved window");
+    assert!(error.to_string().contains("formatted summary request exceeds"));
+    assert!(provider.requests.lock().expect("requests lock").is_empty());
+    assert_eq!(history, before);
+}
+
+#[tokio::test]
+async fn formatted_summary_charges_both_copies_of_tool_call_id() {
+    let provider = provider(4_096);
+    let budget = compaction_history_budget(&provider, "test").expect("known model window");
+    let id = crate::llm::utils::truncate_to_token_limit(&"call-".repeat(8_000), budget * 2 / 3);
+    let original = task_message("Keep the complete task".into(), "large-id-task");
+    let history = vec![
+        original.clone(),
+        Message::assistant_with_tools(
+            "Inspecting".into(),
+            vec![ToolCall::function(id.clone(), "read_file".into(), "{}".into())],
+        ),
+        Message::tool_response(id, "Result".into()),
+    ];
+    let config = CompactionConfig { always_summarize: true, ..Default::default() };
+    assert!(history.iter().map(Message::estimate_tokens).sum::<usize>() < budget);
+    let unbounded_prompt = Message::user(build_summary_prompt(&history, &config.summary_prompt, Utc::now()));
+    assert!(unbounded_prompt.estimate_tokens() > budget);
+
+    let compacted = compact_history(&provider, "test", &history, &config)
+        .await
+        .expect("optional batch can be omitted");
+    let requests = provider.requests.lock().expect("requests lock");
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].messages[0].estimate_tokens() <= budget);
+    assert!(requests[0].messages[0].content.as_text().contains(COMPACTION_LOSS_NOTICE));
+    assert_eq!(compacted.iter().find(|message| message.role == MessageRole::User), Some(&original));
     assert_correlated(&compacted);
 }

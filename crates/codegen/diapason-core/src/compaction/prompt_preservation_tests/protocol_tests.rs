@@ -96,7 +96,8 @@ fn native_noop_preserves_repeated_reads_protocol_order_and_user_metadata() {
     history.push(Message::assistant("Acknowledged".into()));
 
     let normalized = normalize_provider_compacted_history(history.clone(), &history);
-    let bounded = bound_compacted_history_to_context(normalized, &provider, "test").expect("history fits model budget");
+    let bounded =
+        bound_compacted_history_to_context(normalized, &provider, "test", false).expect("history fits model budget");
 
     assert_eq!(bounded, history, "an unchanged provider response must remain an exact no-op");
     assert_correlated(&bounded);

@@ -5,25 +5,24 @@
 //! optional-message selection stays in `bounded_history`.
 
 use super::CompactionConfig;
-use super::bounded_history::{protected_user_indices, select_bounded_history};
+use super::bounded_history::{bound_summary_source, protected_user_indices, select_bounded_history};
+use super::history::build_summary_prompt;
 use super::protocol::continuity_tail;
-use crate::llm::provider::{LLMProvider, Message};
+use crate::llm::provider::{LLMProvider, LLMRequest, Message, MessageRole};
 use anyhow::{Result, anyhow};
+use chrono::Utc;
 use std::borrow::Cow;
 
 /// Reserve model capacity for framing, memory and the next response.
 const COMPACTION_CONTEXT_OVERHEAD_FRACTION_DENOMINATOR: usize = 8;
 const COMPACTION_CONTEXT_FIXED_OVERHEAD_TOKENS: usize = 512;
+const MAX_SUMMARY_ADMISSION_ATTEMPTS: usize = 3;
+pub(super) const COMPACTION_LOSS_NOTICE: &str = "[Compaction loss: source messages were shortened or omitted before summarization; some original details are unavailable.]";
 
 /// Reserve model-window space for framing and the next response. A provider
 /// capacity of zero is unknown, so no hard history budget can be imposed here.
 pub(super) fn compaction_history_budget(provider: &dyn LLMProvider, model: &str) -> Option<usize> {
-    let context_size = provider.effective_context_size(model);
-    (context_size > 0).then(|| {
-        context_size
-            .saturating_sub(context_size / COMPACTION_CONTEXT_OVERHEAD_FRACTION_DENOMINATOR)
-            .saturating_sub(COMPACTION_CONTEXT_FIXED_OVERHEAD_TOKENS)
-    })
+    summary_request_budget(provider, model, None)
 }
 
 /// Limit optional prefix retention to capacity left after the continuity tail;
@@ -49,18 +48,67 @@ pub(super) fn context_bounded_compaction_config(
 /// calls, so retaining the tail alone is not sufficient to guarantee that the
 /// next request fits.
 pub(super) fn bound_compacted_history_to_context(
-    compacted: Vec<Message>,
+    mut compacted: Vec<Message>,
     provider: &dyn LLMProvider,
     model: &str,
+    has_loss: bool,
 ) -> Result<Vec<Message>> {
-    let Some(history_budget) = compaction_history_budget(provider, model) else {
-        return Ok(compacted);
-    };
-    ensure_protected_user_budget(&compacted, provider, model)?;
-    if compacted.iter().map(Message::estimate_tokens).sum::<usize>() <= history_budget {
-        return Ok(compacted);
+    let notice = (has_loss || history_has_loss_notice(&compacted)).then(|| {
+        compacted.retain(|message| !is_loss_notice(message));
+        Message::system(COMPACTION_LOSS_NOTICE.to_owned())
+    });
+
+    if let Some(history_budget) = compaction_history_budget(provider, model) {
+        ensure_protected_user_budget(&compacted, provider, model)?;
+        let notice_tokens = notice.as_ref().map_or(0, Message::estimate_tokens);
+        let available = history_budget.saturating_sub(notice_tokens);
+        if notice_tokens > history_budget || (notice.is_some() && protected_user_tokens(&compacted) > available) {
+            return Err(anyhow!("Cannot compact history: no context length budget remains for the loss notice"));
+        }
+        if history_tokens(&compacted) > available {
+            compacted = select_bounded_history(&compacted, available, true);
+        }
     }
-    Ok(select_bounded_history(&compacted, history_budget, true))
+
+    if let Some(notice) = notice {
+        compacted.insert(0, notice);
+    }
+    Ok(compacted)
+}
+
+pub(super) fn history_has_loss_notice(history: &[Message]) -> bool {
+    history
+        .iter()
+        .any(|message| is_loss_notice(message) || has_legacy_loss_notice(message))
+}
+
+fn is_loss_notice(message: &Message) -> bool {
+    message.role == MessageRole::System && message.content.as_text() == COMPACTION_LOSS_NOTICE
+}
+
+fn has_legacy_loss_notice(message: &Message) -> bool {
+    if message.role != MessageRole::System {
+        return false;
+    }
+    let text = message.content.as_text();
+    text.strip_prefix(super::SUMMARY_PREFIX)
+        .or_else(|| text.strip_prefix(super::DETAIL_PREFIX))
+        .and_then(|summary| summary.lines().next())
+        .is_some_and(|line| {
+            line.starts_with("[Compaction omitted ")
+                && line.ends_with(" source messages before summarization; their contents are unavailable.]")
+        })
+}
+
+fn protected_user_tokens(history: &[Message]) -> usize {
+    protected_user_indices(history)
+        .into_iter()
+        .map(|index| history[index].estimate_tokens())
+        .sum()
+}
+
+fn history_tokens(history: &[Message]) -> usize {
+    history.iter().map(Message::estimate_tokens).sum()
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -83,10 +131,7 @@ pub(crate) fn is_protected_user_budget_error(error: &anyhow::Error) -> bool {
 /// exceed the known model budget. This check never clips or mutates either turn.
 pub(super) fn ensure_protected_user_budget(history: &[Message], provider: &dyn LLMProvider, model: &str) -> Result<()> {
     if let Some(history_budget) = compaction_history_budget(provider, model) {
-        let protected_tokens = protected_user_indices(history)
-            .iter()
-            .map(|index| history[*index].estimate_tokens())
-            .sum::<usize>();
+        let protected_tokens = protected_user_tokens(history);
         if protected_tokens > history_budget {
             return Err(ProtectedUserBudgetExceeded { protected_tokens, history_budget }.into());
         }
@@ -94,60 +139,91 @@ pub(super) fn ensure_protected_user_budget(history: &[Message], provider: &dyn L
     Ok(())
 }
 
-/// Bounded summary source and an explicit record of work omitted before the
-/// model could summarize it. The notice also accompanies the retained summary.
-#[derive(Debug)]
+/// Bounded summary source and whether any earlier work was shortened or omitted.
 pub(super) struct SummaryHistory<'a> {
-    messages: Cow<'a, [Message]>,
-    omission_notice: Option<String>,
+    pub(super) messages: Cow<'a, [Message]>,
+    pub(super) has_loss: bool,
 }
 
-impl SummaryHistory<'_> {
-    pub(super) fn as_ref(&self) -> &[Message] {
-        self.messages.as_ref()
-    }
-
-    pub(super) fn annotate_summary(&self, summary: &str) -> String {
-        match &self.omission_notice {
-            Some(notice) => format!("{notice}\n{summary}"),
-            None => summary.to_string(),
+impl<'a> SummaryHistory<'a> {
+    pub(super) fn bounded(history: &'a [Message], budget: Option<usize>) -> Self {
+        let inherited_loss = history_has_loss_notice(history);
+        if let Some(budget) = budget
+            && history_tokens(history) > budget
+        {
+            let notice = Message::system(COMPACTION_LOSS_NOTICE.to_owned());
+            let selected = bound_summary_source(history, budget.saturating_sub(notice.estimate_tokens()));
+            let has_loss = selected.has_loss || inherited_loss;
+            let mut messages = selected.messages;
+            if has_loss && !messages.iter().any(is_loss_notice) {
+                messages.insert(0, notice);
+            }
+            return Self { messages: Cow::Owned(messages), has_loss };
+        }
+        Self {
+            messages: Cow::Borrowed(history),
+            has_loss: inherited_loss,
         }
     }
 }
 
-/// Borrow history that fits, or build a bounded copy for the summary request.
-/// Full original/latest instructions retain priority over optional history.
-pub(super) fn summary_history_for_request<'a>(
-    history: &'a [Message],
+#[derive(Debug)]
+pub(super) struct FlatSummaryRequest {
+    pub(super) message: Message,
+    pub(super) has_loss: bool,
+}
+
+pub(super) fn prepare_flat_summary(
+    history: &[Message],
     provider: &dyn LLMProvider,
     model: &str,
-) -> Result<SummaryHistory<'a>> {
+    instructions: &str,
+    max_output_tokens: Option<u32>,
+) -> Result<FlatSummaryRequest> {
     ensure_protected_user_budget(history, provider, model)?;
-    if let Some(budget) = compaction_history_budget(provider, model)
-        && history.iter().map(Message::estimate_tokens).sum::<usize>() > budget
-    {
-        // Reserve the notice before choosing recent units. Otherwise the
-        // marker itself could push the summary source past the model budget.
-        let provisional_notice = omission_notice(history.len());
-        let notice_budget = Message::system(provisional_notice).estimate_tokens();
-        let selected = select_bounded_history(history, budget.saturating_sub(notice_budget), true);
-        let omitted = history.len().saturating_sub(selected.len());
-        let omission_notice = (omitted > 0).then(|| omission_notice(omitted));
-        let mut messages = selected;
-        if let Some(notice) = &omission_notice {
-            messages.insert(0, Message::system(notice.clone()));
+    let request_budget = summary_request_budget(provider, model, max_output_tokens);
+    let mut source_budget = request_budget;
+    let now = Utc::now();
+    for _ in 0..MAX_SUMMARY_ADMISSION_ATTEMPTS {
+        let source = SummaryHistory::bounded(history, source_budget);
+        let message = Message::user(build_summary_prompt(&source.messages, instructions, now));
+        let Some(budget) = request_budget else {
+            return Ok(FlatSummaryRequest { message, has_loss: source.has_loss });
+        };
+        let excess = message.estimate_tokens().saturating_sub(budget);
+        if excess == 0 {
+            return Ok(FlatSummaryRequest { message, has_loss: source.has_loss });
         }
-        if messages.iter().map(Message::estimate_tokens).sum::<usize>() > budget {
-            return Err(anyhow!("Cannot compact history: no context budget remains to report omitted work"));
-        }
-        return Ok(SummaryHistory { messages: Cow::Owned(messages), omission_notice });
+        // Recover optional space without clipping user instructions or tool IDs.
+        // The formatted message must still pass admission on the next attempt.
+        source_budget =
+            source_budget.map(|current| current.min(history_tokens(&source.messages)).saturating_sub(excess));
     }
-    Ok(SummaryHistory {
-        messages: Cow::Borrowed(history),
-        omission_notice: None,
+    Err(summary_request_budget_error())
+}
+
+/// Check the exact formatted messages before dispatching a hierarchical pass.
+pub(super) fn ensure_summary_request_budget(provider: &dyn LLMProvider, request: &LLMRequest) -> Result<()> {
+    if summary_request_budget(provider, &request.model, request.max_tokens)
+        .is_some_and(|budget| history_tokens(&request.messages) > budget)
+    {
+        return Err(summary_request_budget_error());
+    }
+    Ok(())
+}
+
+fn summary_request_budget(provider: &dyn LLMProvider, model: &str, max_output_tokens: Option<u32>) -> Option<usize> {
+    let context_size = provider.effective_context_size(model);
+    // Preserve the usual response allowance unless the request asks for more.
+    let reserve =
+        (context_size / COMPACTION_CONTEXT_OVERHEAD_FRACTION_DENOMINATOR).max(max_output_tokens.unwrap_or(0) as usize);
+    (context_size > 0).then(|| {
+        context_size
+            .saturating_sub(reserve)
+            .saturating_sub(COMPACTION_CONTEXT_FIXED_OVERHEAD_TOKENS)
     })
 }
 
-fn omission_notice(count: usize) -> String {
-    format!("[Compaction omitted {count} source messages before summarization; their contents are unavailable.]")
+fn summary_request_budget_error() -> anyhow::Error {
+    anyhow!("Cannot compact history: formatted summary request exceeds the model context length budget")
 }

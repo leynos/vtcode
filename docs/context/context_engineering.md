@@ -6,8 +6,11 @@ Compaction reserves the full initial task and latest user steering.
 Intermediate turns may be optional when the continuity tail already holds the
 latest steering, but their work is offered to summarization within the model
 budget. When protected instructions exceed that budget, compaction refuses the
-candidate instead of truncating them. If earlier work cannot fit in the summary
-request, an omission notice accompanies the retained summary.
+candidate instead of truncating them. Local compaction checks the formatted
+summary request and reserves room for its response before dispatch. If the
+summary source shortens or omits earlier work, a separate loss notice survives
+subsequent compaction. Compaction refuses a candidate when the full notice and
+protected user instructions cannot fit together.
 
 ## Overview
 

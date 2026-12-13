@@ -29,12 +29,31 @@ pub(super) fn protected_user_indices(history: &[Message]) -> Vec<usize> {
 /// assistant/result units. The soft continuity allowance can expand for a user
 /// anchor; only the model-context finalizer imposes the hard admission budget.
 pub(super) fn select_bounded_history(history: &[Message], token_budget: usize, keep_summary: bool) -> Vec<Message> {
+    select_history(history, token_budget, keep_summary).into_history()
+}
+
+pub(super) struct BoundedSummarySource {
+    pub(super) messages: Vec<Message>,
+    pub(super) has_loss: bool,
+}
+
+pub(super) fn bound_summary_source(history: &[Message], token_budget: usize) -> BoundedSummarySource {
+    let selection = select_history(history, token_budget, true);
+    let has_loss = selection.selected.len() != history.len()
+        || selection
+            .selected
+            .iter()
+            .any(|entry| entry.message != history[entry.source_index]);
+    BoundedSummarySource { messages: selection.into_history(), has_loss }
+}
+
+fn select_history(history: &[Message], token_budget: usize, keep_summary: bool) -> BoundedHistorySelection {
     let mut selection = BoundedHistorySelection::with_protected_users(history, token_budget);
     if keep_summary {
         selection.retain_leading_summaries(history);
     }
     selection.retain_recent_units(history);
-    selection.into_history()
+    selection
 }
 
 struct IndexedHistoryMessage {

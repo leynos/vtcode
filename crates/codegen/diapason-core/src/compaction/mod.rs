@@ -38,8 +38,8 @@ pub use telemetry::{
 use bounded_history::{bounded_protocol_group, select_bounded_history};
 pub(super) use context_budget::is_protected_user_budget_error;
 use context_budget::{
-    bound_compacted_history_to_context, compaction_history_budget, context_bounded_compaction_config,
-    ensure_protected_user_budget, summary_history_for_request,
+    SummaryHistory, bound_compacted_history_to_context, compaction_history_budget, context_bounded_compaction_config,
+    ensure_protected_user_budget, ensure_summary_request_budget, history_has_loss_notice, prepare_flat_summary,
 };
 #[cfg(test)]
 use history::retention::{UserRetentionPolicy, coherence_tool_call_pairs, collect_retained_user_messages};
@@ -194,36 +194,11 @@ pub async fn compact_history(
             normalize_provider_compacted_history(compacted, history),
             provider,
             model,
+            history_has_loss_notice(history),
         );
     }
 
-    let effective_config = context_bounded_compaction_config(provider, model, history, config);
-    let summary_history = summary_history_for_request(history, provider, model)?;
-    let summary_prompt = build_summary_prompt(summary_history.as_ref(), &effective_config.summary_prompt, Utc::now());
-    let request = LLMRequest {
-        messages: std::sync::Arc::new(vec![Message::user(summary_prompt)]),
-        model: model.to_string(),
-        ..Default::default()
-    };
-
-    let response = provider
-        .generate(request)
-        .await
-        .context("Failed to generate compaction summary")?;
-
-    let summary = summary_history.annotate_summary(response.content.unwrap_or_default().trim());
-    bound_compacted_history_to_context(
-        build_local_compacted_history(
-            history,
-            &summary,
-            &effective_config,
-            // Keep the same protocol-safe continuity tail as the live/manual
-            // paths. Forked histories must not lose the newest working turn.
-            true,
-        ),
-        provider,
-        model,
-    )
+    summarize_locally_flat(provider, model, history, config, &ManualCompactionOptions::default()).await
 }
 
 /// How the manual `/compact` command compacts for a given provider/model.
@@ -342,6 +317,7 @@ pub async fn compact_history_manual(
                     normalize_provider_compacted_history(compacted, history),
                     provider,
                     model,
+                    history_has_loss_notice(history),
                 )?,
                 CompactionMode::Provider,
             ))
@@ -424,7 +400,10 @@ async fn compact_history_native_inline(
     {
         let effective_config = context_bounded_compaction_config(provider, model, history, config);
         let compacted = build_summary_compacted_history(history, summary, &effective_config, true);
-        return Ok((bound_compacted_history_to_context(compacted, provider, model)?, CompactionMode::Provider));
+        return Ok((
+            bound_compacted_history_to_context(compacted, provider, model, history_has_loss_notice(history))?,
+            CompactionMode::Provider,
+        ));
     }
 
     // Compaction did not fire (e.g. history below the minimum trigger threshold);
@@ -454,12 +433,22 @@ async fn summarize_locally(
         return summarize_locally_hierarchical(provider, model, history, config, options).await;
     }
 
+    summarize_locally_flat(provider, model, history, config, options).await
+}
+
+async fn summarize_locally_flat(
+    provider: &dyn LLMProvider,
+    model: &str,
+    history: &[Message],
+    config: &CompactionConfig,
+    options: &ManualCompactionOptions,
+) -> Result<Vec<Message>> {
     let effective_config =
         context_bounded_compaction_config(provider, model, history, &config.clone().with_manual_overrides(options));
-    let summary_history = summary_history_for_request(history, provider, model)?;
-    let summary_prompt = build_summary_prompt(summary_history.as_ref(), &effective_config.summary_prompt, Utc::now());
+    let prepared =
+        prepare_flat_summary(history, provider, model, &effective_config.summary_prompt, options.max_output_tokens)?;
     let request = LLMRequest {
-        messages: std::sync::Arc::new(vec![Message::user(summary_prompt)]),
+        messages: std::sync::Arc::new(vec![prepared.message]),
         model: model.to_string(),
         max_tokens: options.max_output_tokens,
         reasoning_effort: options.reasoning_effort,
@@ -472,11 +461,11 @@ async fn summarize_locally(
         .await
         .context("Failed to generate compaction summary")?;
 
-    let summary = summary_history.annotate_summary(response.content.unwrap_or_default().trim());
     bound_compacted_history_to_context(
-        build_summary_compacted_history(history, summary, &effective_config, true),
+        build_summary_compacted_history(history, response.content.unwrap_or_default(), &effective_config, true),
         provider,
         model,
+        prepared.has_loss,
     )
 }
 
@@ -500,15 +489,15 @@ async fn summarize_locally_hierarchical(
 ) -> Result<Vec<Message>> {
     let effective_config =
         context_bounded_compaction_config(provider, model, history, &config.clone().with_manual_overrides(options));
-    let summary_history = summary_history_for_request(history, provider, model)?;
+    let summary_history = SummaryHistory::bounded(history, compaction_history_budget(provider, model));
 
     // Abstract the oldest third; detail also covers the active turn.
-    let total = summary_history.as_ref().len();
+    let total = summary_history.messages.len();
     let band_size = total / 3;
     let abstract_end = band_size;
 
     // Band 1 (oldest): compress into 1-2 sentence abstract.
-    let abstract_band = &summary_history.as_ref()[..abstract_end];
+    let abstract_band = &summary_history.messages[..abstract_end];
     let abstract_prompt = format!(
         "In 1-2 sentences, what was the overall goal and major progress in this \
          portion of the conversation?\n\n{}",
@@ -522,15 +511,9 @@ async fn summarize_locally_hierarchical(
         verbosity: options.verbosity,
         ..Default::default()
     };
-    let abstract_response = provider
-        .generate(abstract_request)
-        .await
-        .context("Failed to generate abstract summary")?;
-    let abstract_summary = abstract_response.content.unwrap_or_default().trim().to_string();
-
     // Include recent work in the detail summary even when its protocol tail
     // needs a bounded preview.
-    let detail_band = &summary_history.as_ref()[abstract_end..];
+    let detail_band = &summary_history.messages[abstract_end..];
     let detail_prompt = build_summary_prompt(detail_band, &effective_config.summary_prompt, Utc::now());
     let detail_request = LLMRequest {
         messages: std::sync::Arc::new(vec![Message::user(detail_prompt)]),
@@ -540,11 +523,21 @@ async fn summarize_locally_hierarchical(
         verbosity: options.verbosity,
         ..Default::default()
     };
+    ensure_summary_request_budget(provider, &abstract_request)?;
+    ensure_summary_request_budget(provider, &detail_request)?;
+
+    let abstract_response = provider
+        .generate(abstract_request)
+        .await
+        .context("Failed to generate abstract summary")?;
+    let abstract_summary = abstract_response.content.unwrap_or_default().trim().to_string();
+
     let detail_response = provider
         .generate(detail_request)
         .await
         .context("Failed to generate detail summary")?;
-    let detail_summary = summary_history.annotate_summary(detail_response.content.unwrap_or_default().trim());
+    let detail_content = detail_response.content.unwrap_or_default();
+    let detail_summary = detail_content.trim();
 
     // Both summaries cover the active turn too; retain the authoritative user
     // instructions and bounded protocol work through the same builder as the
@@ -554,7 +547,7 @@ async fn summarize_locally_hierarchical(
     if let Some(detail) = new_history.get_mut(1) {
         detail.content = MessageContent::Text(format!("{DETAIL_PREFIX}{detail_summary}"));
     }
-    bound_compacted_history_to_context(new_history, provider, model)
+    bound_compacted_history_to_context(new_history, provider, model, summary_history.has_loss)
 }
 
 #[cfg(test)]

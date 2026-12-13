@@ -297,7 +297,7 @@ proptest! {
         let budget = capacity - capacity / 8 - 512;
         let users: Vec<_> = case.messages.iter().filter(|message| message.role == MessageRole::User).collect();
         prop_assert!(users.first().unwrap().estimate_tokens() + users.last().unwrap().estimate_tokens() <= budget);
-        let bounded = bound_compacted_history_to_context(case.messages.clone(), &provider, "test")
+        let bounded = bound_compacted_history_to_context(case.messages.clone(), &provider, "test", false)
             .map_err(|error| TestCaseError::fail(error.to_string()))?;
         prop_assert!(bounded.iter().map(Message::estimate_tokens).sum::<usize>() <= budget);
         if case.messages.iter().map(Message::estimate_tokens).sum::<usize>() <= budget {
@@ -321,10 +321,10 @@ proptest! {
         case.messages[user_index] = user_anchor(user_index, "must keep every byte ".repeat(capacity));
         let before = case.messages.clone();
         let provider = CapacityProvider(capacity);
-        let summary = summary_history_for_request(&case.messages, &provider, "test");
+        let summary = prepare_flat_summary(&case.messages, &provider, "test", "", None);
         prop_assert!(summary.is_err());
         prop_assert!(summary.unwrap_err().to_string().contains("user instructions were left unchanged"));
-        let bounded = bound_compacted_history_to_context(case.messages.clone(), &provider, "test");
+        let bounded = bound_compacted_history_to_context(case.messages.clone(), &provider, "test", false);
         prop_assert!(bounded.is_err());
         prop_assert_eq!(&case.messages, &before);
     }

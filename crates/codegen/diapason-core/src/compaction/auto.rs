@@ -185,7 +185,12 @@ async fn try_two_pass_with_prefire(
     let effective_config = crate::compaction::context_bounded_compaction_config(provider, model, history, config);
     let compacted = build_local_compacted_history(history, &note2, &effective_config, true);
 
-    Ok(Some(crate::compaction::bound_compacted_history_to_context(compacted, provider, model)?))
+    Ok(Some(crate::compaction::bound_compacted_history_to_context(
+        compacted,
+        provider,
+        model,
+        crate::compaction::history_has_loss_notice(history),
+    )?))
 }
 
 /// Record a consumed-cache fallback without cache, prompt, or model content.

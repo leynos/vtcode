@@ -337,8 +337,9 @@ publish its result.
   construction, and the public `CompactionConfig`/`ManualCompactionOptions`
   surface.
 - `context_budget.rs` owns model-window admission. It computes the effective
-  history budget, refuses protected user instructions that cannot fit, and
-  bounds the final compacted history.
+  history budget, admits formatted summary requests with room for the response,
+  and bounds the final history while reserving protected user instructions and
+  any compaction loss notice.
 - `history.rs` composes retained turns, summaries, and the continuity tail. It
   preserves the complete initial task and the latest steering messages, and
   normalizes provider-compacted output.
