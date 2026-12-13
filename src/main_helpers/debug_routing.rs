@@ -90,7 +90,9 @@ async fn resolve_archive_session_id(
 
     match &args.command {
         Some(Commands::Exec { command: Some(ExecSubcommand::Resume(resume)), .. }) => {
-            if resume.last {
+            if resume.fork {
+                reserve_fresh_archive_session_id(startup).await
+            } else if resume.last {
                 startup.latest_exec_id.clone()
             } else {
                 resume.session_or_prompt.clone()
