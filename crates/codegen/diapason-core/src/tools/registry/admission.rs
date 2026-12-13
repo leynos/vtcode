@@ -261,7 +261,8 @@ mod tests {
     #[tokio::test]
     async fn final_admission_rechecks_full_auto_after_early_allowlist_read() -> Result<()> {
         use crate::config::constants::tools;
-        use crate::tools::handlers::SessionToolsConfig;
+        use crate::config::{ToolDocumentationMode, types::CapabilityLevel};
+        use crate::tools::handlers::{SessionSurface, SessionToolsConfig, ToolModelCapabilities};
         use tokio::sync::oneshot;
 
         let directory = tempfile::tempdir()?;
@@ -289,7 +290,16 @@ mod tests {
             checked_rx.await.expect("wait for dispatch's early check");
             registry
                 .policy_gateway
-                .enable_full_auto_permission(&[tools::READ_FILE.to_owned()], &[], SessionToolsConfig::default())
+                .enable_full_auto_permission(
+                    &[tools::READ_FILE.to_owned()],
+                    &[],
+                    SessionToolsConfig::full_public(
+                        SessionSurface::Interactive,
+                        CapabilityLevel::CodeSearch,
+                        ToolDocumentationMode::Full,
+                        ToolModelCapabilities::default(),
+                    ),
+                )
                 .await;
             changed_tx.send(()).expect("release dispatch after the policy update");
         };
