@@ -121,12 +121,21 @@ inventory for audit and exposes surviving sources in catalogue order.
 
 Pass product defaults as `Root::Defaults` with an exact, non-empty inventory of
 pinned digests. Keep mandatory administrator controls in separate
-`Root::Administrator` inventories. A user replacement requires a direct
-permission from the default owner and cannot supersede an administrator
-control. The final review callback receives changed logical IDs with before and
-after values. Each value identifies the digest, owner, active status and any
-verified replacement permission. The callback runs outside the lock.
-Publication rechecks the baseline and deadline after review.
+`Root::Administrator` inventories. A user replacement requires permission from
+the default owner and cannot supersede an administrator control. The final
+review callback receives changed logical IDs with before and after values. Each
+value identifies the digest, owner, active status and any verified replacement
+permission. The callback runs outside the lock. Publication rechecks the
+baseline and deadline after review.
+
+For a two-step decision, use `install_with_authority` and supply
+`Authority::Delegated` from the host trust store. Authenticate both the product
+owner's `Mandate` and the named administrator's approval before calling the
+barrier. Both must cover the same user, exact source digests, workspace and
+current epoch. Review retains the administrator and both deadlines. The earlier
+deadline limits the entire generation. Only this two-step route and direct
+permission are representable. A direct approval confers no right to delegate.
+These records never come from a unit manifest.
 
 Use `Update::Required` at startup and after revocation. An increased trust
 epoch freezes the old generation and requires a fresh submission. A failed
