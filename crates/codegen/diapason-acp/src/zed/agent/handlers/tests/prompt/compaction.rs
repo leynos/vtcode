@@ -436,7 +436,7 @@ async fn buffered_prompt_returns_cancelled_during_compaction() {
                 .block_task();
             let cancel = async {
                 started.notified().await;
-                cx.send_notification(acp::CancelNotification::new(session_id))
+                cx.send_notification(CancelNotification::new(session_id))
             };
             let (response, cancelled) = tokio::join!(prompt, cancel);
             cancelled?;
