@@ -338,6 +338,42 @@ async fn capture_wire_response(capture: &std::path::Path, bytes: Vec<u8>) -> any
 }
 
 #[rstest::rstest]
+#[case::named("custom-named", ProbeCase::CustomNamed, 481, 509)]
+#[case::text_format("custom-text-format", ProbeCase::CustomNamedTextFormat, 343, 371)]
+#[tokio::test]
+async fn recorded_no_call_fixtures_retain_usage_through_bounded_capture(
+    capture: anyhow::Result<tempfile::TempDir>,
+    #[case] stem: &str,
+    #[case] case: ProbeCase,
+    #[case] output_tokens: u32,
+    #[case] total_tokens: u32,
+) -> anyhow::Result<()> {
+    let capture = capture?;
+    let fixture = captured_response(stem, 200, "sse")?;
+    assert!(fixture.body.len() > 16 * 1024, "exercise a response above the former limit");
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .and(wiremock::matchers::path("/responses"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_raw(fixture.body.clone(), "text/event-stream"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = build_probe_client(std::time::Duration::from_secs(5))?;
+    let response =
+        capture_case_to(&client, "synthetic-key", case, capture.path(), &format!("{}/responses", server.uri())).await?;
+    assert!(!response.capture_truncated);
+    assert!(matches!(classify(case, &response), ProbeOutcome::NoCall { .. }));
+    let usage = reported_usage(&response)?.context("capture must include terminal usage")?;
+    assert_eq!(usage["input_tokens"], 28);
+    assert_eq!(usage["output_tokens"], output_tokens);
+    assert_eq!(usage["total_tokens"], total_tokens);
+    assert_eq!(response.body, fixture.body);
+    assert_eq!(std::fs::read(capture.path().join(case.label()).join("response.body"))?, fixture.body);
+    Ok(())
+}
+
+#[rstest::rstest]
 #[tokio::test]
 async fn partial_response_is_captured_before_read_failure_is_reported(capture: anyhow::Result<tempfile::TempDir>) {
     let capture = capture.expect("capture fixture");

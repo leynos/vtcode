@@ -45,40 +45,73 @@ fn write_capture(
     case: ProbeCase,
     response: &CapturedResponse,
     outcome: &ProbeOutcome,
-) -> Result<(Option<serde_json::Value>, Option<String>)> {
+    usage: Option<&serde_json::Value>,
+    usage_error: Option<&str>,
+) -> Result<()> {
     let case_dir = directory.join(case.label());
-    let (usage, usage_error) = match reported_usage(response) {
-        Ok(usage) => (usage, None),
-        Err(error) => (None, Some(error.to_string())),
-    };
+    std::fs::write(case_dir.join("outcome.json"), serde_json::to_vec_pretty(outcome)?)
+        .context("write probe outcome")?;
     std::fs::write(
         case_dir.join("response-meta.json"),
         serde_json::to_vec_pretty(&json!({
             "status": response.status,
             "safe_headers": &response.safe_headers,
-            "usage": &usage,
-            "usage_error": &usage_error,
+            "usage": usage,
+            "usage_error": usage_error,
             "capture_truncated": response.capture_truncated,
             "transport_error": &response.transport_error,
         }))?,
-    )?;
-    std::fs::write(case_dir.join("outcome.json"), serde_json::to_vec_pretty(outcome)?)?;
-    Ok((usage, usage_error))
+    )
+    .context("write probe response metadata")?;
+    Ok(())
 }
 
-async fn run_selected_cases<F, Fut>(cases: &[ProbeCase], mut run: F) -> Result<Vec<String>>
+fn report_captured_case(
+    directory: &Path,
+    case: ProbeCase,
+    response: &CapturedResponse,
+    elapsed: Duration,
+) -> Result<ProbeOutcome> {
+    let outcome = classify(case, response);
+    let (usage, usage_error) = match reported_usage(response) {
+        Ok(usage) => (usage, None),
+        Err(error) => (None, Some(error.to_string())),
+    };
+    println!(
+        "{}",
+        json!({
+            "probe": case.label(),
+            "elapsed_ms": elapsed.as_millis(),
+            "status": response.status,
+            "usage": &usage,
+            "usage_error": &usage_error,
+            "outcome": &outcome,
+        })
+    );
+    write_capture(directory, case, response, &outcome, usage.as_ref(), usage_error.as_deref())?;
+    Ok(outcome)
+}
+
+async fn run_selected_cases<F, Fut>(cases: &[ProbeCase], mut run: F) -> Vec<String>
 where
     F: FnMut(ProbeCase) -> Fut,
     Fut: Future<Output = Result<ProbeOutcome>>,
 {
     let mut failed_cases = Vec::new();
     for &case in cases {
-        let outcome = run(case).await?;
-        if let Some(failure) = compatibility_failure(case, &outcome) {
-            failed_cases.push(failure);
+        match run(case).await {
+            Ok(outcome) => failed_cases.extend(compatibility_failure(case, &outcome)),
+            Err(error) => {
+                let detail = format!("{error:#}");
+                eprintln!(
+                    "{}",
+                    json!({"probe": case.label(), "outcome": {"kind": "case_io_failure", "error": detail}})
+                );
+                failed_cases.push(format!("{}: case I/O failure: {detail}", case.label()));
+            }
         }
     }
-    Ok(failed_cases)
+    failed_cases
 }
 
 #[tokio::test]
@@ -98,23 +131,10 @@ async fn friendli_responses_selected_compatibility_probes() -> Result<()> {
         let started = Instant::now();
         let response =
             capture_case_to(client, key, case, capture_dir, "https://api.friendli.ai/serverless/v1/responses").await?;
-        let outcome = classify(case, &response);
-        let (usage, usage_error) = write_capture(capture_dir, case, &response, &outcome)?;
-        println!(
-            "{}",
-            json!({
-                "probe": case.label(),
-                "elapsed_ms": started.elapsed().as_millis(),
-                "status": response.status,
-                "usage": usage,
-                "usage_error": usage_error,
-                "outcome": outcome,
-            })
-        );
-        Ok(outcome)
+        report_captured_case(capture_dir, case, &response, started.elapsed())
     })
-    .await?;
-    ensure!(failed_cases.is_empty(), "compatibility failures: {}", failed_cases.join("; "));
+    .await;
+    ensure!(failed_cases.is_empty(), "probe case failures: {}", failed_cases.join("; "));
     Ok(())
 }
 
@@ -139,9 +159,42 @@ async fn failed_first_case_still_runs_later_cases_offline() -> Result<()> {
             })
         }
     })
-    .await?;
+    .await;
     assert_eq!(*visited.lock().expect("visited cases lock"), selected);
     assert_eq!(failures.len(), 1);
     assert!(failures[0].starts_with("custom-required:"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn metadata_io_failure_preserves_outcome_and_runs_later_cases() -> Result<()> {
+    let capture = tempfile::tempdir()?;
+    let capture_dir = capture.path();
+    let selected = [ProbeCase::BufferedText, ProbeCase::StreamedText];
+    for case in selected {
+        std::fs::create_dir(capture_dir.join(case.label()))?;
+    }
+    std::fs::create_dir(capture_dir.join("buffered-text/response-meta.json"))?;
+
+    let failures = run_selected_cases(&selected, |case| async move {
+        let response = CapturedResponse {
+            status: Some(200),
+            safe_headers: Default::default(),
+            body: br#"{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"OK"}]}]}"#.to_vec(),
+            capture_truncated: false,
+            transport_error: None,
+        };
+        report_captured_case(capture_dir, case, &response, Duration::ZERO)
+    })
+    .await;
+
+    assert_eq!(failures.len(), 1);
+    assert!(failures[0].starts_with("buffered-text: case I/O failure: write probe response metadata"));
+    for case in selected {
+        let outcome: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(capture_dir.join(case.label()).join("outcome.json"))?)?;
+        assert_eq!(outcome["kind"], "text_success");
+    }
+    assert!(capture_dir.join("streamed-text/response-meta.json").is_file());
     Ok(())
 }

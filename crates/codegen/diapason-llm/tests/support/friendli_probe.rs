@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 
 pub(crate) const MODEL: &str = "zai-org/GLM-5.3-Flash";
 pub(crate) const OUTPUT_CAP: u32 = 2_048;
-pub(crate) const MAX_CAPTURE_BYTES: usize = 16 * 1024;
+// Leave room for the completed event in the recorded 48,496-byte response.
+pub(crate) const MAX_CAPTURE_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ProbeCase {
@@ -216,7 +217,8 @@ pub(crate) async fn capture_case_to(
     endpoint: &str,
 ) -> Result<CapturedResponse> {
     let request = case.request();
-    let mut sink = CaptureSink::start(capture_directory, case, &request)?;
+    let mut sink =
+        CaptureSink::start(capture_directory, case, &request).context("prepare case capture before request")?;
     let sent = client.post(endpoint).bearer_auth(key).json(&request).send().await;
     let response = match sent {
         Ok(response) => response,
@@ -256,7 +258,7 @@ pub(crate) async fn capture_case_to(
             Ok(chunk) => {
                 let prefix_end = chunk.len().min(MAX_CAPTURE_BYTES.saturating_sub(body.len()));
                 let prefix = chunk.get(..prefix_end).context("invalid capture prefix")?;
-                sink.append(prefix)?;
+                sink.append(prefix).context("write captured response bytes")?;
                 body.extend_from_slice(prefix);
                 if prefix_end < chunk.len() {
                     capture_truncated = true;
