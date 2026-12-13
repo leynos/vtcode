@@ -1,4 +1,6 @@
 //! Linux feasibility probe for RFC 0001. No result authorizes execution.
+#[cfg(target_os = "linux")]
+mod fixtures;
 mod graph;
 mod legacy;
 mod worker;
@@ -105,6 +107,16 @@ fn probe() -> Result<&'static str, &'static str> {
 
 fn main() -> ExitCode {
     if let Some(mode) = std::env::args_os().nth(1) {
+        #[cfg(target_os = "linux")]
+        if mode == "--check-unit" {
+            let result = std::env::args_os()
+                .nth(2)
+                .as_deref()
+                .ok_or("fault:source")
+                .and_then(fixtures::check);
+            println!("{}", result.unwrap_or_else(|fault| fault));
+            return ExitCode::from(if result.is_ok() { 2 } else { 1 });
+        }
         #[cfg(target_os = "linux")]
         if mode == "--check-manifest" {
             let result = supervise("--manifest-worker", Stdio::inherit(), Stdio::null(), 100);
