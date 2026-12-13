@@ -517,7 +517,7 @@ pub(crate) async fn send_chat_completions(
 ) -> Result<reqwest::Response, LLMError> {
     request
         .json(payload)
-        .send()
+        .send_inference()
         .await
         .map_err(|error| super::error_handling::format_reqwest_network_error(provider_name, &error))
 }
@@ -560,6 +560,7 @@ pub(crate) fn spawn_openai_compatible_stream(
     // Timeout for the entire streaming task (5 minutes).
     // Prevents indefinite hangs when upstream server stops responding.
     let stream_timeout = std::time::Duration::from_secs(300);
+    let usage = diapason_telemetry::usage_recorder();
     let handle = tokio::spawn(async move {
         let aggregator_model = model.clone();
         let mut aggregator = crate::providers::shared::StreamAggregator::new(aggregator_model);
@@ -567,6 +568,11 @@ pub(crate) fn spawn_openai_compatible_stream(
         let result = tokio::time::timeout(
             stream_timeout,
             crate::providers::shared::process_openai_stream(bytes_stream, provider_name, model, |value| {
+                if let Some(recorder) = &usage
+                    && let Some(counts) = value.get("usage")
+                {
+                    crate::providers::shared::usage::record_openai(recorder, counts, include_cache_metrics);
+                }
                 crate::providers::shared::handle_openai_compatible_chunk(
                     &value,
                     &mut aggregator,
@@ -1164,6 +1170,9 @@ pub(crate) fn parse_usage_openai_format(
     response_json: &Value,
     include_cache_metrics: bool,
 ) -> Option<crate::provider::Usage> {
+    if let Some(counts) = response_json.get("usage") {
+        crate::providers::shared::usage::openai(counts, include_cache_metrics);
+    }
     response_json.get("usage").map(|usage_value| crate::provider::Usage {
         prompt_tokens: usage_value.get("prompt_tokens").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
         completion_tokens: usage_value.get("completion_tokens").and_then(|v| v.as_u64()).unwrap_or(0) as u32,

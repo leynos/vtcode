@@ -72,7 +72,10 @@ To verify the exact token values, run
 `uv run --script scripts/acp-replay/verify_telemetry.py target/debug/diapason --decode`.
 The script uses the pinned OpenTelemetry protobuf classes to check that the
 streaming fixture reports 15 input tokens and six output tokens once in both
-the counters and the per-operation histograms.
+the counters and the per-operation histograms. A separate HTTP 400 fixture
+reports 100 input tokens. The check requires that contribution, a partial
+result, no output counter and no operation histogram. It also checks that the
+provider's error text stays out of all three signals.
 
 ## Check a paired exec turn
 

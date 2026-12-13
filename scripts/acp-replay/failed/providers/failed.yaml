@@ -1,0 +1,7 @@
+---
+name: "failed-chat"
+matcher: "^/v1/chat/completions$"
+priority: 100
+status_code: "400"
+response_body: |
+  {"error":{"message":"PROVIDER_ERROR_CANARY","type":"invalid_request_error"},"usage":{"prompt_tokens":100}}

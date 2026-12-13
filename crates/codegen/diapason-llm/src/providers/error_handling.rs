@@ -159,7 +159,7 @@ pub(crate) async fn handle_openai_http_error(
 
     let status = response.status();
     let metadata = extract_response_metadata(&response);
-    let error_text = read_provider_error_body(response).await;
+    let error_text = crate::providers::shared::usage::compatible_error_body(response).await;
 
     // Keep response bodies out of logs: providers may include customer prompts
     // or other sensitive content in their error messages.

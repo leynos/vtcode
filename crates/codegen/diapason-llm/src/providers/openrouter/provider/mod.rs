@@ -3,6 +3,7 @@
     reason = "Intentional compatibility, platform, or test-only suppression."
 )]
 
+use crate::providers::common::InferenceHttp as _;
 use tracing::warn;
 
 use crate::error_display;
@@ -227,7 +228,7 @@ impl OpenRouterProvider {
         }
 
         let fallback_status = fallback_response.status();
-        let fallback_text = crate::providers::common::read_provider_error_body(fallback_response).await;
+        let fallback_text = crate::providers::shared::usage::compatible_error_body(fallback_response).await;
 
         if fallback_status.as_u16() == 429 || fallback_text.contains("quota") {
             return Err(LLMError::RateLimit { metadata: None });
@@ -285,7 +286,7 @@ impl OpenRouterProvider {
             .header("X-OpenRouter-Title", OPENROUTER_TITLE)
             .header("X-OpenRouter-Categories", OPENROUTER_CATEGORIES)
             .json(payload)
-            .send()
+            .send_inference()
             .await
             .map_err(|e| format_network_error("OpenRouter", &e))
     }
@@ -309,7 +310,7 @@ impl OpenRouterProvider {
         }
 
         let status = response.status();
-        let error_text = crate::providers::common::read_provider_error_body(response).await;
+        let error_text = crate::providers::shared::usage::compatible_error_body(response).await;
 
         if status.as_u16() == 429 || error_text.contains("quota") {
             return Err(LLMError::RateLimit { metadata: None });
