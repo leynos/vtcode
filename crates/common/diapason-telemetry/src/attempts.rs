@@ -114,6 +114,22 @@ pub async fn observe_provider_http(
     result
 }
 
+/// Observe one generation event on an established WebSocket. Never inspect
+/// response content or error text. Dropping the future records abandonment.
+pub async fn observe_provider_websocket<T, E>(exchange: impl Future<Output = Result<T, E>>) -> Result<T, E> {
+    let mut attempt = DISPATCH.try_with(AttemptScope::start).ok().flatten();
+    let result = exchange.await;
+    if let Some(attempt) = attempt.as_mut() {
+        if result.is_ok() {
+            attempt.outcome = Outcome::Success;
+        } else {
+            attempt.outcome = Outcome::Failure;
+            attempt.class = Some("provider");
+        }
+    }
+    result
+}
+
 /// Assign local identity to one execution of the agent task. This is separate
 /// from an external orchestrator's task or invocation identifier.
 pub fn agent_attempt<F: Future>(operation: F) -> impl Future<Output = F::Output> {

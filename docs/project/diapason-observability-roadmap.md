@@ -172,7 +172,9 @@ and workflow totals rely on them. See
 - [ ] 3.1.1. Instrument provider dispatch and each physical attempt.
   - [x] Separate HTTP attempts and agent backoff in the single-response
     collector and exec adapter. Verify concurrent calls, error classes and
-    retry dimensions. WebSocket and SDK adapters still need instrumentation.
+    retry dimensions. SDK adapters still need instrumentation.
+  - [x] Include OpenAI Responses WebSocket generation and HTTP fallback in
+    the same attempt sequence, excluding non-generating warmups.
   - Record provider/model, safe transport outcome and attempt duration at the
     actual adapter call site.
   - Success: an outer task retry and a provider retry produce distinct

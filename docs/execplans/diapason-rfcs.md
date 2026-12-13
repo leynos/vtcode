@@ -264,6 +264,10 @@ inconclusive allocator results.
       example and reducer tests. All 176 policy tests passed, including mixed
       operands, nested symlinks, replacement and exhaustion. Runtime
       enforcement remains open.
+- [x] (2026-12-12 13:40Z) M2 included OpenAI Responses WebSocket generation in
+      the shared attempt sequence. All 117 telemetry, WebSocket and
+      single-response tests passed. Warmups and handshakes remain outside
+      inference counts.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
