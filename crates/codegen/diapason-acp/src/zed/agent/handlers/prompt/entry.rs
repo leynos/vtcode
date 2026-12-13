@@ -172,6 +172,9 @@ async fn run_admitted_prompt(
 ) -> AdmittedPrompt {
     let prepared = match prepare_admitted_prompt(agent, args, session).await {
         Ok(prepared) => prepared,
+        Err(_) if session.cancellation.is_cancelled() => {
+            return AdmittedPrompt::Finished(Ok(PromptResponse::new(acp::StopReason::Cancelled)));
+        }
         Err(error) => return AdmittedPrompt::Finished(Err(error)),
     };
     match prepared {
