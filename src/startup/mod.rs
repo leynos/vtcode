@@ -1,6 +1,6 @@
 //! Startup orchestration for the binary.
 //!
-//! Loads configuration, resolves resume and theme state, checks workspace trust
+//! Loads configuration, resolves resume state, checks workspace trust
 //! and dependency advisories, and assembles the runtime agent config.
 
 use std::path::{Path, PathBuf};
@@ -24,8 +24,6 @@ pub(crate) mod runtime;
 pub(crate) mod observation;
 pub(crate) mod telemetry;
 
-mod theme;
-
 mod validation;
 
 mod workspace_trust;
@@ -46,9 +44,8 @@ use diapason_core::core::agent::config::{
     RuntimeModelSelection, build_runtime_agent_config, provider_label, resolve_runtime_model_selection,
 };
 use diapason_core::core::interfaces::session::PlanningEntrySource;
-use diapason_core::{initialize_dot_folder, update_model_preference, update_theme_preference};
+use diapason_core::{initialize_dot_folder, update_model_preference};
 use resume::{resolve_session_resume, validate_resume_all_usage};
-use theme::determine_theme;
 use validation::{
     apply_cli_permission_overrides, validate_full_auto_configuration, validate_runtime_provider,
     validate_startup_configuration,
@@ -87,13 +84,13 @@ pub(crate) enum SessionResumeMode {
 ///
 /// The policy is intentionally centralized because startup has several
 /// independent side effects: environment loading, provider authentication,
-/// theme preference access, runtime security initialization,
+/// runtime security initialization,
 /// update checks, and spool cleanup. A command that does not need one of those
 /// services must not pay for it or accidentally create user state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StartupCommandKind {
-    /// Offline command metadata such as schemas, model information, and man pages.
-    Metadata,
+    /// Offline metadata and explicit project scaffolding. The command owns any writes.
+    Offline,
     /// A provider-backed, tool-free one-shot request (`ask` or `--print`).
     Ask,
     /// Interactive chat or session continuation.
@@ -133,11 +130,13 @@ impl StartupPolicy {
                 Some(Commands::Ask { .. }) => StartupCommandKind::Ask,
                 Some(
                     Commands::Telemetry { .. }
+                    | Commands::Init { .. }
+                    | Commands::InitProject { .. }
                     | Commands::Check { .. }
                     | Commands::Schema { .. }
                     | Commands::Models { .. }
                     | Commands::Man { .. },
-                ) => StartupCommandKind::Metadata,
+                ) => StartupCommandKind::Offline,
                 Some(Commands::AppServer { .. }) => StartupCommandKind::AppServer,
                 Some(
                     Commands::Chat
@@ -191,7 +190,7 @@ impl StartupPolicy {
     /// Whether `.env` loading is needed before this command starts.
     #[must_use]
     pub(crate) const fn load_dotenv(self) -> bool {
-        !matches!(self.kind, StartupCommandKind::Metadata)
+        !matches!(self.kind, StartupCommandKind::Offline)
     }
 
     /// Whether startup should resolve provider credentials and perform auth preflight.
@@ -224,37 +223,19 @@ impl StartupPolicy {
     /// Whether provider/model startup diagnostics should run for this command.
     #[must_use]
     pub(crate) const fn validate_startup_configuration(self) -> bool {
-        !matches!(self.kind, StartupCommandKind::Metadata)
+        !matches!(self.kind, StartupCommandKind::Offline)
     }
 
     /// Whether the agent-tool runtime (guardian, gatekeeper, caches, and archive settings) is required.
     #[must_use]
     pub(crate) const fn initialize_runtime(self) -> bool {
-        !matches!(self.kind, StartupCommandKind::Metadata | StartupCommandKind::Ask | StartupCommandKind::CommandOwned)
+        !matches!(self.kind, StartupCommandKind::Offline | StartupCommandKind::Ask | StartupCommandKind::CommandOwned)
     }
 
     /// Whether the process-wide user dot-folder should be initialized.
     #[must_use]
     pub(crate) const fn initialize_dot_folder(self) -> bool {
-        !matches!(self.kind, StartupCommandKind::Metadata)
-    }
-
-    /// Whether the user's persisted theme preference may be read.
-    #[must_use]
-    pub(crate) const fn read_theme_preference(self) -> bool {
-        matches!(self.kind, StartupCommandKind::Interactive)
-    }
-
-    /// Whether the selected theme may be persisted after activation.
-    #[must_use]
-    pub(crate) const fn persist_theme_preference(self) -> bool {
-        self.read_theme_preference()
-    }
-
-    /// Whether the terminal palette probe should be started before startup context resolution.
-    #[must_use]
-    pub(crate) const fn run_terminal_probe(self) -> bool {
-        matches!(self.kind, StartupCommandKind::Interactive)
+        !matches!(self.kind, StartupCommandKind::Offline)
     }
 
     /// Whether background update checks and spool cleanup belong to this launch.
@@ -368,7 +349,7 @@ impl StartupContext {
             .await?
         };
 
-        // Fail fast on an unknown provider before the terminal probe / TUI
+        // Fail fast on an unknown provider before the runtime
         // starts, so an invalid `--provider` or broken `[agent].provider` yields
         // a clean, actionable error instead of an opaque mid-session failure.
         if startup_policy.validate_provider() {
@@ -378,8 +359,8 @@ impl StartupContext {
         // --- Parallelized / gated startup fan-out -------------------------------
         // Everything below depends only on `config`/`args`/`selection` (already
         // resolved above) and is mutually independent. Join the futures so the
-        // disk I/O (dotfolder creation, guardian audit-log read, theme/config
-        // load, provider auth probe) overlaps instead of running serially.
+        // disk I/O (dotfolder creation, guardian audit-log read,
+        // provider auth probe) overlaps instead of running serially.
         // The tool-runtime initializers (gatekeeper, file/command caches, file
         // opener, session-archive, perf telemetry) remain enabled for every
         // path that can execute agent tools. AppServer intentionally skips
@@ -388,7 +369,6 @@ impl StartupContext {
         let skip_auth = !startup_policy.resolve_provider_auth();
         let skip_runtime_init = !startup_policy.initialize_runtime();
 
-        let theme_fut = determine_theme(args, &config, startup_policy.read_theme_preference());
         let dot_folder_fut = async {
             if startup_policy.initialize_dot_folder() {
                 initialize_dot_folder().await.ok();
@@ -439,30 +419,8 @@ impl StartupContext {
             }
         };
 
-        let (theme_res, _dot_folder_res, _guardian_done, _appliers_done, auth_res) =
-            tokio::join!(theme_fut, dot_folder_fut, guardian_fut, appliers_fut, auth_fut);
-
-        let theme_resolution = theme_res?;
-        let theme_selection = theme_resolution.theme;
-
-        // Only interactive sessions read or persist the user's theme
-        // preference. Other commands use CLI/config/terminal/default values
-        // without creating or changing user dot-config state.
-        if startup_policy.persist_theme_preference() {
-            let theme_changed = theme_resolution
-                .loaded_dot_config
-                .as_ref()
-                .map(|dot| dot.preferences.theme.trim() != theme_selection.as_str())
-                .unwrap_or(true);
-            if theme_changed {
-                update_theme_preference(&theme_selection).await.ok();
-            }
-        }
-        diapason_core::utils::dot_config::set_startup_user_config(if startup_policy.read_theme_preference() {
-            theme_resolution.loaded_dot_config
-        } else {
-            None
-        });
+        let (_dot_folder_res, _guardian_done, _appliers_done, auth_res) =
+            tokio::join!(dot_folder_fut, guardian_fut, appliers_fut, auth_fut);
 
         let (api_key, openai_chatgpt_auth) = auth_res?;
         diapason_commons::startup_trace::record_phase("auth", auth_phase);
@@ -473,8 +431,14 @@ impl StartupContext {
             "startup phase complete"
         );
 
-        let mut agent_config =
-            build_runtime_agent_config(args, &config, loaded.workspace.clone(), selection, api_key, theme_selection);
+        let mut agent_config = build_runtime_agent_config(
+            args,
+            &config,
+            loaded.workspace.clone(),
+            selection,
+            api_key,
+            config.agent.theme.clone(),
+        );
         agent_config.openai_chatgpt_auth = openai_chatgpt_auth;
 
         let skip_confirmations = args.dangerously_skip_permissions || args.skip_confirmations;
@@ -921,7 +885,7 @@ mod validation_tests {
         loads_dotenv: bool,
         resolves_auth: bool,
         initializes_runtime: bool,
-        reads_theme: bool,
+        interactive: bool,
         maintains: bool,
     ) {
         let policy = command_startup_policy(&args);
@@ -930,17 +894,16 @@ mod validation_tests {
         assert_eq!(policy.resolve_provider_auth(), resolves_auth, "auth policy for {args:?}");
         assert_eq!(
             policy.validate_startup_configuration(),
-            kind != StartupCommandKind::Metadata,
+            kind != StartupCommandKind::Offline,
             "startup validation policy for {args:?}"
         );
         assert_eq!(policy.initialize_runtime(), initializes_runtime, "runtime policy for {args:?}");
         assert_eq!(
             policy.initialize_dot_folder(),
-            kind != StartupCommandKind::Metadata,
+            kind != StartupCommandKind::Offline,
             "dot folder policy for {args:?}"
         );
-        assert_eq!(policy.read_theme_preference(), reads_theme, "theme read policy for {args:?}");
-        assert_eq!(policy.persist_theme_preference(), reads_theme, "theme write policy for {args:?}");
+        assert_eq!(policy.runs_interactive_session(), interactive, "interactive policy for {args:?}");
         assert_eq!(policy.run_interactive_maintenance(), maintains, "maintenance policy for {args:?}");
     }
 
@@ -948,7 +911,7 @@ mod validation_tests {
     fn startup_policy_matrix_covers_metadata_ask_interactive_and_tool_paths() {
         assert_policy(
             Cli::parse_from(["diapason", "schema", "tools"]),
-            StartupCommandKind::Metadata,
+            StartupCommandKind::Offline,
             false,
             false,
             false,
@@ -957,7 +920,7 @@ mod validation_tests {
         );
         assert_policy(
             Cli::parse_from(["diapason", "models", "list"]),
-            StartupCommandKind::Metadata,
+            StartupCommandKind::Offline,
             false,
             false,
             false,
@@ -966,7 +929,7 @@ mod validation_tests {
         );
         assert_policy(
             Cli::parse_from(["diapason", "man"]),
-            StartupCommandKind::Metadata,
+            StartupCommandKind::Offline,
             false,
             false,
             false,
@@ -975,7 +938,7 @@ mod validation_tests {
         );
         assert_policy(
             Cli::parse_from(["diapason", "check", "ast-grep"]),
-            StartupCommandKind::Metadata,
+            StartupCommandKind::Offline,
             false,
             false,
             false,

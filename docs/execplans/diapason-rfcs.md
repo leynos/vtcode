@@ -176,6 +176,9 @@ inconclusive allocator results.
   capture and isolate terminal recovery. All 153 selected binary and CLI tests
   passed, including an isolated panic. VidaiMock covered plain provider
   diagnostics, telemetry and four ACP flows.
+- [x] (2026-12-12 06:22Z) M3 presentation retirement. Removed terminal
+  palette probing, startup theme activation and the dormant init chat launcher.
+  All 163 selected tests passed, including eight migration and help checks.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries

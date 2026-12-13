@@ -112,7 +112,7 @@ The detailed maintainer notes are in
 [diapason-binary-gotchas.md](../diapason-binary-gotchas.md); startup timing
 must initialize before tracing and remain opt-in; `startup::StartupPolicy`
 keeps metadata read-only/no-auth, ask/`--print` auth-only, app-server
-security-only, and theme preference I/O interactive-only; live status config
+security-only, and startup free from theme preference I/O. Live status config
 reloads must invalidate Git/command refresh gates, and malformed live config
 must retain the last valid snapshot; blocked-tool fuses drain the current
 assistant batch then schedule one tool-free synthesis pass, blocker live
@@ -144,13 +144,12 @@ active WebMCP pairing displays the exact origin, can issue a non-replacing code
 for another configured origin, and reserves `--replace` for revocation; updater
 asset URLs must stay on HTTPS GitHub release paths, asset downloads must never
 use API credentials, and missing or invalid checksum metadata must abort
-installation; interactive palette probes must finish before startup errors
-return so OSC replies cannot leak into the shell; settings palette mutations
-are field-level writes, and custom-provider or provider endpoint/credential
-edits belong to the trusted user layer unless an explicit config file is
-selected; failure-like tool outcomes include non-zero commands, which retain
-evidence but require bounded diagnosis and a `diagnosis` ReasoningItem;
-collapsed output uses one provider-neutral typed turn-scoped notice, cleans
-duplicate legacy copies before request assembly, and uses Anthropic-native
-lifecycle fields only where supported; keep this file focused and under 30
-lines.
+installation. Startup must not query the terminal palette. Settings palette
+mutations are field-level writes, and custom-provider or provider
+endpoint/credential edits belong to the trusted user layer unless an explicit
+config file is selected; failure-like tool outcomes include non-zero commands,
+which retain evidence but require bounded diagnosis and a `diagnosis`
+ReasoningItem; collapsed output uses one provider-neutral typed turn-scoped
+notice, cleans duplicate legacy copies before request assembly, and uses
+Anthropic-native lifecycle fields only where supported; keep this file focused
+and under 30 lines.
