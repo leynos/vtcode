@@ -74,7 +74,7 @@ async fn finish_setup_step<T>(
     // Progress snapshots may coalesce identical messages. Force a terminal
     // write even though only the classification changed.
     if let Err(archive_error) = persist_child_archive(archive, &accepted, agent_name).await {
-        return Err(with_archive_failure(error, &archive_error));
+        return Err(error.context(report_archive_failure(&archive_error)));
     }
     Err(error)
 }
@@ -91,9 +91,9 @@ fn set_archive_classification(archive: &mut SessionArchive, classification: Opti
     archive.replace_metadata(metadata);
 }
 
-fn with_archive_failure(error: anyhow::Error, archive_error: &anyhow::Error) -> anyhow::Error {
-    tracing::warn!(error = %archive_error, "Failed to persist child terminal archive");
-    error.context(ChildArchivePersistenceFailure)
+fn report_archive_failure(archive_error: &anyhow::Error) -> ChildArchivePersistenceFailure {
+    tracing::warn!(error_chain_depth = archive_error.chain().count(), "Failed to persist child terminal archive");
+    ChildArchivePersistenceFailure
 }
 
 impl SubagentController {
@@ -125,7 +125,7 @@ impl SubagentController {
                         .await;
                     return Err(match persisted {
                         Ok(()) => error,
-                        Err(archive_error) => with_archive_failure(error, &archive_error),
+                        Err(archive_error) => error.context(report_archive_failure(&archive_error)),
                     });
                 }
             };
@@ -566,9 +566,9 @@ impl SubagentController {
         };
         set_archive_classification(archive, classification);
         let archive_result = persist_child_archive(archive, &messages, agent_name).await;
-        let (results, transcript_path) = match (task_result, archive_result) {
-            (Ok(results), Ok(path)) => (results, path),
-            (Ok(_), Err(archive_error)) => return Err(archive_error),
+        let (results, transcript_path, archive_warning) = match (task_result, archive_result) {
+            (Ok(results), Ok(path)) => (results, path, None),
+            (Ok(results), Err(archive_error)) => (results, None, Some(report_archive_failure(&archive_error))),
             (Err(execution_error), Ok(path)) => {
                 let mut state = self.state.write().await;
                 if let Some(record) = state.children.get_mut(child_id) {
@@ -578,7 +578,7 @@ impl SubagentController {
                 return Err(execution_error);
             }
             (Err(execution_error), Err(archive_error)) => {
-                return Err(with_archive_failure(execution_error, &archive_error));
+                return Err(execution_error.context(report_archive_failure(&archive_error)));
             }
         };
 
@@ -591,6 +591,7 @@ impl SubagentController {
             },
             outcome: results.outcome,
             transcript_path,
+            archive_warning,
         })
     }
 }

@@ -204,20 +204,18 @@ impl ChildRecord {
     pub(crate) fn apply_result(&mut self, execute: anyhow::Result<ChildRunResult>) -> bool {
         match execute {
             Ok(result) => {
-                self.status = if result.outcome.is_success() {
+                // A successful task still needs a durable archive to complete the child run.
+                self.error = match result.archive_warning {
+                    Some(warning) => Some(format!("{}; {warning}", result.outcome.description())),
+                    None if result.outcome.is_success() => None,
+                    None => Some(result.outcome.description()),
+                };
+                self.status = if self.error.is_none() {
                     SubagentStatus::Completed
                 } else {
                     SubagentStatus::Failed
                 };
                 self.summary = Some(result.summary);
-                // Store error info for all non-success outcomes, not just Failed.
-                // This ensures budget/turn/tool-loop limits and other terminations
-                // carry a diagnostic message for debugging.
-                self.error = if result.outcome.is_success() {
-                    None
-                } else {
-                    Some(result.outcome.description())
-                };
                 self.terminal_classification = ChildTerminalClassification::from_outcome(&result.outcome);
                 self.transcript_path = result.transcript_path;
                 self.stored_messages = result.messages;
@@ -286,6 +284,7 @@ pub struct ChildRunResult {
     pub(crate) summary: String,
     pub(crate) outcome: TaskOutcome,
     pub(crate) transcript_path: Option<PathBuf>,
+    pub(in crate::subagents) archive_warning: Option<ChildArchivePersistenceFailure>,
 }
 
 // Child status is projected through ACP and persisted. Error chains can contain

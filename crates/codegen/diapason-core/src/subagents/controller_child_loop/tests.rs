@@ -6,6 +6,7 @@
 //! a resumed loop live in [`graft_publication`], which this module declares.
 
 use super::*;
+use crate::core::agent::task::{TaskOutcome, TaskResults};
 use crate::core::threads::ThreadManager;
 use crate::subagents::controller_tree::ChildRuntimePublication;
 use crate::subagents::types::ChildRunRequest;
@@ -350,6 +351,88 @@ async fn child_execution_failure_status_keeps_classification_when_archive_write_
         let listing = load_session_listing(&path).await?;
         assert_eq!(listing.snapshot.metadata.child_terminal_classification(), status.terminal_classification);
     }
+    Ok(())
+}
+
+#[rstest::rstest]
+#[case::turn_limit(
+    TaskOutcome::TurnLimitReached { max_turns: 1, actual_turns: 1 },
+    Some(ChildTerminalClassification::TurnLimit),
+    "Stopped after reaching turn limit (max: 1, reached: 1)"
+)]
+#[case::loop_detected(
+    TaskOutcome::LoopDetected,
+    Some(ChildTerminalClassification::LoopDetected),
+    "Stopped due to infinite loop detection"
+)]
+#[case::successful_task(TaskOutcome::Success, None, "Task completed successfully")]
+#[tokio::test]
+#[serial_test::serial(session_dir_override)]
+async fn child_task_outcome_survives_archive_finalization_failure(
+    #[case] outcome: TaskOutcome,
+    #[case] classification: Option<ChildTerminalClassification>,
+    #[case] task_description: &str,
+) -> Result<()> {
+    let workspace = TempDir::new()?;
+    let sessions = TempDir::new()?;
+    override_sessions_dir_for_tests(sessions.path());
+    let _reset = ResetSessions;
+
+    let controller = SubagentController::new(test_controller_config(workspace.path().to_path_buf())).await?;
+    let spec = explorer_spec();
+    let child = child_record("child", "parent-session", &spec, SubagentStatus::Running, 1);
+    let metadata = build_subagent_archive_metadata(
+        workspace.path(),
+        "test-model",
+        "openai",
+        "default",
+        "medium",
+        &child.parent_thread_id,
+        false,
+    );
+    let mut archive = SessionArchive::new_with_identifier(metadata, child.session_id.clone()).await?;
+    std::fs::create_dir(archive.path())?;
+    controller.state.write().await.children.insert("child".to_owned(), child);
+
+    let task_result = TaskResults {
+        created_contexts: Vec::new(),
+        modified_files: Vec::new(),
+        executed_commands: Vec::new(),
+        summary: "runner summary".to_owned(),
+        stop_reason: None,
+        total_cost_usd: None,
+        warnings: Vec::new(),
+        thread_events: Vec::new(),
+        outcome: outcome.clone(),
+        turns_executed: 1,
+        total_duration_ms: 0,
+        average_turn_duration_ms: None,
+        max_turn_duration_ms: None,
+        turn_durations_ms: Vec::new(),
+    };
+    let result = controller
+        .finalize_child_task(
+            "child",
+            Ok(task_result),
+            &mut archive,
+            vec![Message::user("accepted task".to_owned())],
+            &spec.name,
+        )
+        .await?;
+    assert_eq!(result.outcome, outcome);
+    assert_eq!(controller.apply_child_run_result("child", Ok(result)).await, Some(false));
+
+    let status = controller.status_for(TaskOwner::Workspace, "child").await?;
+    assert_eq!(status.status, SubagentStatus::Failed);
+    assert_eq!(status.terminal_classification, classification);
+    assert_eq!(status.summary.as_deref(), Some("runner summary"));
+    let expected_error = format!("{task_description}; child archive may be incomplete: terminal persistence failed");
+    assert_eq!(status.error.as_deref(), Some(expected_error.as_str()));
+    assert!(status.transcript_path.is_none());
+    let state = controller.state.read().await;
+    let messages = &state.children["child"].stored_messages;
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].content.as_text(), "accepted task");
     Ok(())
 }
 
