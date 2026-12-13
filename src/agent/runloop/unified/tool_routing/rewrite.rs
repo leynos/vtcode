@@ -56,8 +56,13 @@ impl RewriteRules<'_> {
 mod tests {
     use super::*;
     use diapason_core::config::constants::tools;
-    use diapason_core::tool_policy::ToolPolicy;
+    use diapason_core::tool_policy::{ToolPolicy, ToolPolicyManager};
     use serde_json::json;
+
+    async fn registry_in(root: &std::path::Path) -> Result<ToolRegistry> {
+        let manager = ToolPolicyManager::new_with_config_path(root.join("policy.json")).await?;
+        Ok(ToolRegistry::new_with_custom_policy(root.to_path_buf(), manager).await)
+    }
 
     fn patch(path: &str) -> Value {
         json!({"input": format!("*** Begin Patch\n*** Add File: {path}\n+ok\n*** End Patch\n")})
@@ -81,10 +86,13 @@ mod tests {
         #[case] expected: bool,
     ) -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let registry = ToolRegistry::new(dir.path().to_path_buf()).await;
-        registry
-            .set_tool_policy(policy_evaluation_name(name, Some(&args)).as_ref(), policy)
-            .await?;
+        let registry = registry_in(dir.path()).await?;
+        registry.set_tool_policy(name, ToolPolicy::Allow).await?;
+        if policy == ToolPolicy::Prompt {
+            registry.set_enforce_safe_mode_prompts(true).await;
+            let policy_name = policy_evaluation_name(name, Some(&args));
+            assert_eq!(registry.evaluate_tool_policy(policy_name.as_ref()).await?, ToolPermissionDecision::Prompt);
+        }
         let config = PermissionsConfig {
             allow: vec!["Write(*)".to_string(), "Edit(*)".to_string(), "Bash(*)".to_string()],
             ..PermissionsConfig::default()
@@ -103,7 +111,7 @@ mod tests {
     #[tokio::test]
     async fn replacement_respects_live_bash_denial_before_permission_updates() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let registry = ToolRegistry::new(dir.path().to_path_buf()).await;
+        let registry = registry_in(dir.path()).await?;
         let config = PermissionsConfig {
             allow: vec!["Bash(*)".to_string()],
             ..PermissionsConfig::default()
