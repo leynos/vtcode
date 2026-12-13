@@ -147,7 +147,9 @@ fn telemetry_is_offline_and_redacted(#[case] options: &[&str], #[case] operation
         .env("HOME", home.path())
         .env("USER", "fixture")
         .env("OTEL_EXPORTER_OTLP_HEADERS", "key=CANARY")
+        .env("OTEL_EXPORTER_OTLP_ENDPOINT", "https://env.example/CANARY")
         .args(["-c", "trusted.toml"])
+        .args(["-c", "telemetry.otel.metrics.endpoint=https://cli.example/CANARY"])
         .args(options)
         .timeout(std::time::Duration::from_secs(5));
     let output = cmd.output()?;
@@ -158,6 +160,11 @@ fn telemetry_is_offline_and_redacted(#[case] options: &[&str], #[case] operation
     let status: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(status["operation"], operation);
     assert_eq!(status["signals"]["traces"]["origin"], "https://collector.example");
+    assert_eq!(status["sources"]["traces.endpoint"], "explicit_file");
+    assert_eq!(status["signals"]["metrics"]["origin"], "https://cli.example");
+    assert_eq!(status["sources"]["metrics.endpoint"], "cli");
+    assert_eq!(status["signals"]["logs"]["origin"], "https://env.example");
+    assert_eq!(status["sources"]["logs.endpoint"], "environment");
     assert_eq!(status["signals"]["traces"]["selected"], true);
     assert_eq!(status["export_started"], false);
     Ok(())
@@ -192,6 +199,7 @@ fn telemetry_is_offline_with_veto(#[case] options: &[&str], #[case] disabled: &s
         .env("HOME", home.path())
         .env("USER", "fixture")
         .env("OTEL_SDK_DISABLED", disabled)
+        .env("OTEL_EXPORTER_OTLP_ENDPOINT", "https://env.example/CANARY")
         .args(["-c", "trusted.toml"])
         .args(options)
         .timeout(std::time::Duration::from_secs(5));
@@ -199,6 +207,10 @@ fn telemetry_is_offline_with_veto(#[case] options: &[&str], #[case] disabled: &s
     assert!(output.status.success());
     let status: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(status["enabled"], false);
+    for signal in ["traces", "metrics", "logs"] {
+        assert!(status["signals"][signal]["origin"].is_null());
+        assert!(status["sources"].get(format!("{signal}.endpoint")).is_none());
+    }
     Ok(())
 }
 
