@@ -226,21 +226,10 @@ pub trait ToolMetrics: Send + Sync {
 
 /// Full tool registry API: the union of all subsystem traits.
 ///
-/// Use this as a bound when a consumer needs access to the complete registry
-/// surface. For narrower needs, prefer the individual traits
-/// (`ToolCatalogue`, `ToolSecurity`, etc.) to reduce coupling.
-///
-/// # Migration Guide
-///
-/// Current code passes `Arc<ToolRegistry>` or `&ToolRegistry` directly.
-/// To migrate a consumer to the trait-based interface:
-///
-/// 1. Replace `Arc<ToolRegistry>` with `Arc<dyn ToolRegistryApi>`.
-/// 2. Replace `&ToolRegistry` with `&dyn ToolRegistryApi`.
-/// 3. The consumer can now be tested with a mock that implements
-///    only the traits it actually uses.
-///
-/// `ToolRegistry` implements this supertrait automatically.
+/// Legacy compatibility bound. Migrate each consumer to the smallest
+/// capabilities it needs from [`crate::tools::consumer_ports`]. Keep registry
+/// construction and plugin registration in the host. Tests can then supply
+/// a catalogue or an executor independently.
 pub trait ToolRegistryApi:
     ToolSecurity + PtySessionControl + McpBridge + ToolResilience + ToolCatalogue + ToolMetrics + Send + Sync + 'static
 {

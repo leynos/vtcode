@@ -18,6 +18,11 @@ impl ToolCatalogue for FakeAcpCatalogue {
         Ok(name.to_string())
     }
 
+    async fn discoverable_descriptors(&self, config: SessionToolsConfig) -> Vec<ToolDescriptor> {
+        // This fixture has no profile-hidden tools.
+        self.descriptors(config).await
+    }
+
     async fn descriptors(&self, config: SessionToolsConfig) -> Vec<ToolDescriptor> {
         assert_eq!(config.surface, SessionSurface::Acp);
         vec![ToolDescriptor::basic(

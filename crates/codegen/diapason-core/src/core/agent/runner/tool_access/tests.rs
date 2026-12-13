@@ -19,7 +19,9 @@ struct FakeCatalogue;
 impl crate::tools::consumer_ports::ToolCatalogue for FakeCatalogue {
     fn resolve_public_name(&self, name: &str) -> Result<String, crate::tools::handlers::ToolCallError> {
         match name {
-            "exec_command" | "mcp__healthy__search" | "mcp__denied__search" => Ok(name.to_string()),
+            "exec_command" | "mcp__healthy__search" | "mcp__denied__search" | "mcp__hidden__search" => {
+                Ok(name.to_string())
+            }
             _ => Err(crate::tools::handlers::ToolCallError::respond("tool unavailable")),
         }
     }
@@ -39,6 +41,48 @@ impl crate::tools::consumer_ports::ToolCatalogue for FakeCatalogue {
             })
             .collect()
     }
+
+    async fn discoverable_descriptors(
+        &self,
+        config: crate::tools::handlers::SessionToolsConfig,
+    ) -> Vec<crate::tools::consumer_ports::ToolDescriptor> {
+        let mut visible = self.descriptors(config).await;
+        visible.push(crate::tools::consumer_ports::ToolDescriptor::basic(
+            "mcp__hidden__search".into(),
+            "hidden".into(),
+            serde_json::json!({"type":"object"}),
+        ));
+        visible
+    }
+}
+
+#[tokio::test]
+async fn profile_hidden_tool_is_discoverable_and_resolvable_without_advertisement() {
+    use crate::tools::consumer_ports::ToolCatalogue;
+    use crate::tools::handlers::{SessionSurface, SessionToolsConfig, ToolModelCapabilities};
+    let config = SessionToolsConfig::full_public(
+        SessionSurface::AgentRunner,
+        crate::config::types::CapabilityLevel::CodeSearch,
+        crate::config::ToolDocumentationMode::Full,
+        ToolModelCapabilities { supports_apply_patch_tool: true },
+    );
+    let hidden = "mcp__hidden__search";
+    let catalogue: &dyn ToolCatalogue = &FakeCatalogue;
+    assert!(
+        !catalogue
+            .descriptors(config.clone())
+            .await
+            .iter()
+            .any(|tool| tool.name == hidden)
+    );
+    assert!(
+        catalogue
+            .discoverable_descriptors(config)
+            .await
+            .iter()
+            .any(|tool| tool.name == hidden)
+    );
+    assert_eq!(resolve_registered_tool(catalogue, hidden).as_deref(), Some(hidden));
 }
 
 #[test]
