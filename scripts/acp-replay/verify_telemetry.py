@@ -1,3 +1,7 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["opentelemetry-proto==1.39.1"]
+# ///
 """Check one-shot OTLP export with the installed binary and local VidaiMock."""
 
 from __future__ import annotations
@@ -138,6 +142,13 @@ def trial(binary: Path, server, provider, mode: str) -> None:
                 raise RuntimeError("missing logical inference span")
             if records["/v1/traces"].count(b"diapason.provider.attempt") != 1:
                 raise RuntimeError("expected one physical provider send")
+        if mode in {"stream", "trusted"}:
+            measurements = dict(server.records)["/v1/metrics"]
+            for direction in ("input", "output"):
+                for kind in ("usage", "operation"):
+                    instrument = f"gen_ai.client.inference.{kind}.{direction}_tokens"
+                    if instrument.encode() not in measurements:
+                        raise RuntimeError(f"missing {instrument} in {mode}")
         for _, body in server.records:
             if any(
                 value in body
@@ -152,10 +163,54 @@ def trial(binary: Path, server, provider, mode: str) -> None:
         print(f"{mode} passed ({len(routes)} requests)")
 
 
+def verify_stream_usage(records: list[tuple[str, bytes]]) -> None:
+    """Decode the fixed VidaiMock terminal usage and check operation totals."""
+    from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import (
+        ExportMetricsServiceRequest,
+    )
+
+    batches = [
+        ExportMetricsServiceRequest.FromString(body)
+        for path, body in records
+        if path == "/v1/metrics"
+    ]
+    metrics = [
+        metric
+        for resource in batches[-1].resource_metrics
+        for scope in resource.scope_metrics
+        for metric in scope.metrics
+    ]
+    for direction, expected in (("input", 15), ("output", 6)):
+        prefix = "gen_ai.client.inference"
+        (counter,) = [
+            m for m in metrics if m.name == f"{prefix}.usage.{direction}_tokens"
+        ]
+        (histogram,) = [
+            m for m in metrics if m.name == f"{prefix}.operation.{direction}_tokens"
+        ]
+        (total,) = counter.sum.data_points
+        (operation,) = histogram.histogram.data_points
+        if (
+            total.as_int != expected
+            or operation.sum != expected
+            or operation.count != 1
+        ):
+            raise RuntimeError(f"incorrect {direction} token accounting")
+        labels = {kv.key: kv.value.string_value for kv in total.attributes}
+        if labels.get("gen_ai.token.modality") != "unknown":
+            raise RuntimeError("unsupported modality inference")
+    print("decoded stream passed (15 input, 6 output)")
+
+
 def main():
     """Check export and veto behaviour against a local collector."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
+    parser.add_argument(
+        "--decode",
+        action="store_true",
+        help="verify protobuf usage via the script dependencies",
+    )
     args = parser.parse_args()
     with (
         local_provider() as provider,
@@ -171,6 +226,8 @@ def main():
                 config_dir=Path(__file__).with_name("webmcp")
             ) as stream:
                 trial(args.binary.resolve(strict=True), server, stream, "stream")
+                if args.decode:
+                    verify_stream_usage(server.records)
         finally:
             server.shutdown()
             thread.join(5)

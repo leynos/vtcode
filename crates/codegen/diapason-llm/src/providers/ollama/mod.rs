@@ -609,6 +609,7 @@ impl OllamaProvider {
     }
 
     fn usage_from_counts(prompt_tokens: Option<u32>, completion_tokens: Option<u32>) -> Option<Usage> {
+        crate::providers::shared::usage::ollama(prompt_tokens, completion_tokens);
         if prompt_tokens.is_none() && completion_tokens.is_none() {
             return None;
         }
@@ -1092,6 +1093,7 @@ impl LLMProvider for OllamaProvider {
                 })?;
             }
 
+            crate::providers::shared::usage::ollama(prompt_tokens,completion_tokens);
             let mut response = aggregator.finalize();
             if let Some(pt) = prompt_tokens {
                 let mut usage = response.usage.unwrap_or_default();

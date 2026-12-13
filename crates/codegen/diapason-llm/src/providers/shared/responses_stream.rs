@@ -470,6 +470,7 @@ fn parse_responses_usage(
     include_cached_prompt_metrics: bool,
 ) -> Option<crate::provider::Usage> {
     let usage_value = final_response.get("usage")?;
+    crate::providers::shared::usage::openai(usage_value, include_cached_prompt_metrics);
     let cached_prompt_tokens = parse_cached_prompt_tokens_from_usage(usage_value, include_cached_prompt_metrics);
     Some(crate::provider::Usage {
         prompt_tokens: usage_value

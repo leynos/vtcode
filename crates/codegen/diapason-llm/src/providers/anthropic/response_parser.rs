@@ -217,6 +217,7 @@ pub fn parse_finish_reason(stop_reason: &str) -> FinishReason {
     reason = "Intentional compatibility, platform, or test-only suppression."
 )] // non-object array elements produce None iter_type but are still collected
 pub fn parse_usage(usage_value: &Value) -> Usage {
+    crate::providers::shared::usage::anthropic(usage_value);
     let cache_creation_tokens = usage_value
         .get("cache_creation_input_tokens")
         .and_then(|value| value.as_u64())

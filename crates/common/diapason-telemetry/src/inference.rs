@@ -59,6 +59,7 @@ impl Identity {
 }
 
 struct Measurement {
+    usage: crate::attempts::SharedUsage,
     identity: Identity,
     metrics: Option<Arc<Metrics>>,
     span: Option<InferenceSpan>,
@@ -87,6 +88,7 @@ impl<C: MonotonicClock> Inference<C> {
             let span = trace.and_then(|trace| trace.inference(identity));
             (metrics.is_some() || span.is_some()).then(|| Measurement {
                 start: clock.now(),
+                usage: Default::default(),
                 identity,
                 metrics,
                 span,
@@ -101,6 +103,7 @@ impl<C: MonotonicClock> Inference<C> {
         crate::AttemptScope::new(
             self.active.as_ref().and_then(|a| a.span.as_ref()),
             self.active.as_ref().and_then(|a| a.metrics.clone()),
+            self.active.as_ref().map(|a| Arc::clone(&a.usage)),
         )
     }
 
@@ -125,10 +128,13 @@ impl<C: MonotonicClock> Inference<C> {
     fn end(&mut self, outcome: Outcome) {
         if let Some(active) = self.active.take() {
             let elapsed = self.clock.elapsed_since(active.start);
+            let summary = std::mem::take(&mut active.usage.lock().ledger).finish();
             if let Some(metrics) = active.metrics {
+                metrics.tokens.record(active.identity, &summary);
                 metrics.finish_inference(active.identity, outcome, elapsed, active.first);
             }
-            if let Some(span) = active.span {
+            if let Some(mut span) = active.span {
+                span.usage(summary.status());
                 span.finish(outcome, elapsed, active.first);
             }
         }
