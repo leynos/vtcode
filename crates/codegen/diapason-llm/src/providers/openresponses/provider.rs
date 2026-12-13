@@ -1436,7 +1436,8 @@ data: [DONE]\n\n",
 data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"call_1\",\"output_index\":0,\"content_index\":0,\"sequence_number\":2,\"delta\":\"{\\\"pattern\\\":\\\"ph\"}\n\n\
 data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"call_1\",\"output_index\":0,\"content_index\":0,\"sequence_number\":3,\"delta\":\"ase\\\"}\"}\n\n\
 data: {\"type\":\"response.output_text.delta\",\"output_index\":1,\"content_index\":0,\"sequence_number\":4,\"delta\":\"done\"}\n\n\
-data: {\"type\":\"response.completed\",\"sequence_number\":5,\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n\
+data: {\"type\":\"response.function_call_arguments.done\",\"item_id\":\"call_1\",\"output_index\":0,\"sequence_number\":5,\"arguments\":\"{\\\"pattern\\\":\\\"phase\\\"}\"}\n\n\
+data: {\"type\":\"response.completed\",\"sequence_number\":6,\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n\
 data: [DONE]\n\n",
                     ),
             )
