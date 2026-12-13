@@ -1476,12 +1476,14 @@ async fn auto_compaction_replaces_history_and_clears_response_chain() {
     .expect("history should compact");
 
     assert_eq!(outcome.original_len, 12);
-    // The complete fixture fits within the continuity tail, so compaction
-    // preserves all protocol messages and only adds durable metadata.
+    // The complete fixture fits in the continuity tail. Its formatted
+    // summary request needs a bounded source, so the loss notice shifts
+    // the summary and envelope by one without dropping protocol messages.
     assert!(outcome.compacted_len >= outcome.original_len);
-    assert_local_compaction_history(&history, 10);
+    assert_local_compaction_history(&history, 11);
     assert_history_contains_messages(&history, &test_history());
-    assert!(history[0].content.as_text().contains("Previous conversation summary"));
+    assert!(history[0].content.as_text().starts_with("[Compaction loss:"));
+    assert!(history[1].content.as_text().contains("Previous conversation summary"));
     assert_eq!(session_stats.previous_response_id_for("stub", "stub-model"), None);
     assert!(context_manager.current_token_usage() <= 700);
     assert!(latest_memory_envelope_path_for_session(temp.path(), "session-alpha").is_some());
@@ -1818,7 +1820,10 @@ async fn no_envelope_written_when_dynamic_history_is_disabled() {
     .expect("compaction succeeds");
 
     assert!(latest_memory_envelope_path_for_session(temp.path(), "session-alpha").is_none());
-    assert!(history[0].content.as_text().contains("Previous conversation summary"));
+    assert!(local_compaction_history_facts(&history).envelope_positions.is_empty());
+    assert!(history[0].content.as_text().starts_with("[Compaction loss:"));
+    assert!(history[1].content.as_text().contains("Previous conversation summary"));
+    assert_history_contains_messages(&history, &test_history());
 }
 
 #[tokio::test]
@@ -1987,7 +1992,8 @@ async fn summarized_fork_history_reuses_compaction_pipeline_and_prior_envelope()
     assert!(compacted.len() >= 6);
     assert!(compacted[0].content.as_text().contains("[Session Memory Envelope]"));
     assert!(compacted[0].content.as_text().contains("src/lib.rs"));
-    assert!(compacted[1].content.as_text().contains("Previous conversation summary"));
+    assert!(compacted[1].content.as_text().starts_with("[Compaction loss:"));
+    assert!(compacted[2].content.as_text().contains("Previous conversation summary"));
     assert_eq!(compacted.iter().filter(|message| message.role == MessageRole::User).count(), 4);
     assert_history_contains_messages(&compacted, &test_history());
 }

@@ -117,10 +117,11 @@ async fn over_budget_acp_compaction_reports_refusal_without_replacing_history(
     let config = compaction_config(true);
     let agent = Arc::new(build_wire_test_agent_with_options(workspace.path(), Some(&config), None).await);
     let session = large_compaction_session(&agent, workspace.path()).await;
-    // With a 4096-token window, ACP admits at most 1638 prompt tokens.
-    // The core summary request can preserve up to 3072 tokens.
-    let steering = Message::user("one ".repeat(1_850));
-    assert!((1_640..2_800).contains(&steering.estimate_tokens()));
+    // A 32,768-token window gives the formatted summary 28,160 input
+    // tokens after reservations. The protected steering alone exceeds
+    // ACP's stricter 15,360-token admission budget for the next turn.
+    let steering = Message::user("one ".repeat(16_000));
+    assert!((15_360..17_000).contains(&steering.estimate_tokens()));
     agent.push_message(&session, steering).expect("append protected steering");
     let before = agent.resolved_messages(&session).expect("pre-compaction history");
 

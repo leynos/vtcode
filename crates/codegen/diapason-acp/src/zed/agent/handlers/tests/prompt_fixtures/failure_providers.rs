@@ -15,18 +15,14 @@ impl FailingCompactionProvider {
     }
 }
 
-/// Answers the compaction summary but reports a context window so small that
-/// no adopted history can fit its admission budget.
-///
-/// This is the only fixture that reaches the post-commit over-budget branch:
-/// the history is adopted and then rejected, so the terminal update must
-/// report both the adoption and the failure.
+/// Answers an admitted summary request whose candidate still exceeds ACP's
+/// stricter prompt budget. The candidate must be refused before publication.
 pub(in crate::zed::agent::handlers) struct OverBudgetCompactionProvider {
     started: Arc<tokio::sync::Notify>,
 }
 
 impl OverBudgetCompactionProvider {
-    /// Create a provider whose admission budget is a single token.
+    /// Create a provider that signals when the admitted summary request starts.
     pub(in crate::zed::agent::handlers) fn new(started: Arc<tokio::sync::Notify>) -> Self {
         Self { started }
     }
@@ -110,7 +106,7 @@ impl LLMProvider for OverBudgetCompactionProvider {
 
     /// Leave room for the complete protected turns before ACP reserves output space.
     fn effective_context_size(&self, _model: &str) -> usize {
-        4_096
+        32_768
     }
 
     /// Return the models this fixture serves.
@@ -124,8 +120,10 @@ impl LLMProvider for OverBudgetCompactionProvider {
     }
 
     /// Answer after signalling that the compaction request started.
-    async fn generate(&self, _request: LLMRequest) -> Result<LLMResponse, LLMError> {
+    async fn generate(&self, request: LLMRequest) -> Result<LLMResponse, LLMError> {
         self.started.notify_one();
+        assert_eq!(request.max_tokens, Some(4_096));
+        assert!(request.messages.iter().map(Message::estimate_tokens).sum::<usize>() <= 28_160);
         Ok(LLMResponse::new("wire-model", "over-budget compaction summary"))
     }
 }
