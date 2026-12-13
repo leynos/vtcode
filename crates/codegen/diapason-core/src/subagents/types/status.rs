@@ -44,6 +44,8 @@ impl SubagentStatus {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ChildTerminalClassification {
+    IsolationSetup,
+    RuntimeSetup,
     RunnerSetup,
     ToolSetup,
     MemorySetup,

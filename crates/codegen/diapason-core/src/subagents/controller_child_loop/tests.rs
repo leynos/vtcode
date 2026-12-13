@@ -99,7 +99,24 @@ fn child_record(
     }
 }
 
+struct ResetSessions;
+impl Drop for ResetSessions {
+    fn drop(&mut self) {
+        clear_sessions_dir_override_for_tests();
+    }
+}
+
 #[rstest::rstest]
+#[case::missing_isolation_checkout(
+    ChildTerminalClassification::IsolationSetup,
+    "isolation worktree is gone",
+    "child setup failed: required isolation worktree unavailable"
+)]
+#[case::runtime_resolution_failure(
+    ChildTerminalClassification::RuntimeSetup,
+    "Failed to resolve model",
+    "child setup failed: runtime resolution"
+)]
 #[case::runner_construction_failure(
     ChildTerminalClassification::RunnerSetup,
     "Failed to create client provider",
@@ -117,13 +134,6 @@ async fn child_setup_failure_keeps_accepted_prompt_discoverable(
     #[case] detail: &str,
     #[case] safe_message: &str,
 ) -> Result<()> {
-    struct ResetSessions;
-    impl Drop for ResetSessions {
-        fn drop(&mut self) {
-            clear_sessions_dir_override_for_tests();
-        }
-    }
-
     let workspace = TempDir::new()?;
     let sessions = TempDir::new()?;
     override_sessions_dir_for_tests(sessions.path());
@@ -132,18 +142,25 @@ async fn child_setup_failure_keeps_accepted_prompt_discoverable(
     let mut config = test_controller_config(workspace.path().to_path_buf());
     config.parent_model = config.vt_cfg.agent.default_model.clone();
     let mut spec = explorer_spec();
-    if expected == ChildTerminalClassification::MemorySetup {
-        spec.memory = Some(diapason_config::SubagentMemoryScope::Project);
-        std::fs::create_dir_all(
-            workspace
-                .path()
-                .join(diapason_commons::workspace_dir_name())
-                .join("agent-memory")
-                .join(&spec.name)
-                .join("MEMORY.md"),
-        )?;
-    } else {
-        config.vt_cfg.agent.provider = "unsupported-test-provider".to_string();
+    match expected {
+        ChildTerminalClassification::IsolationSetup => {
+            spec.isolation = Some(diapason_config::IsolationMode::Worktree);
+        }
+        ChildTerminalClassification::RuntimeSetup => {
+            spec.model = Some("unavailable-test-model".to_owned());
+        }
+        ChildTerminalClassification::MemorySetup => {
+            spec.memory = Some(diapason_config::SubagentMemoryScope::Project);
+            std::fs::create_dir_all(
+                workspace
+                    .path()
+                    .join(diapason_commons::workspace_dir_name())
+                    .join("agent-memory")
+                    .join(&spec.name)
+                    .join("MEMORY.md"),
+            )?;
+        }
+        _ => config.vt_cfg.agent.provider = "unsupported-test-provider".to_string(),
     }
     let controller = SubagentController::new(config).await?;
     let mut child = child_record("child", "parent-session", &spec, SubagentStatus::Running, 1);
@@ -182,6 +199,15 @@ async fn child_setup_failure_keeps_accepted_prompt_discoverable(
         .collect();
     assert_eq!(texts, ["earlier turn", "accepted request"]);
 
+    assert_eq!(listing.snapshot.metadata.parent_session_id.as_deref(), Some("parent-session"));
+    if matches!(expected, ChildTerminalClassification::IsolationSetup | ChildTerminalClassification::RuntimeSetup) {
+        let state = controller.state.read().await;
+        let record = state.children.get("child").expect("failed child record");
+        assert!(record.thread_handle.is_none());
+        assert!(record.effective_config.is_none());
+        return Ok(());
+    }
+
     let snapshot = controller.snapshot_for_thread(TaskOwner::Workspace, "child").await?;
     let live: Vec<_> = snapshot
         .snapshot
@@ -192,6 +218,66 @@ async fn child_setup_failure_keeps_accepted_prompt_discoverable(
     assert_eq!(live, texts);
     assert_eq!(snapshot.archive_path.as_deref(), Some(path.as_path()));
     assert!(snapshot.snapshot.archive_listing.is_some(), "archive retrieval loads the saved checkpoint");
+    Ok(())
+}
+
+#[rstest::rstest]
+#[case::archive_written(false, "child planning failed: provider transport")]
+#[case::archive_write_failed(
+    true,
+    "child planning failed: provider transport; child archive may be incomplete: terminal persistence failed"
+)]
+#[tokio::test]
+#[serial_test::serial(session_dir_override)]
+async fn child_execution_failure_status_keeps_classification_when_archive_write_fails(
+    #[case] block_archive: bool,
+    #[case] expected_message: &str,
+) -> Result<()> {
+    let workspace = TempDir::new()?;
+    let sessions = TempDir::new()?;
+    override_sessions_dir_for_tests(sessions.path());
+    let _reset = ResetSessions;
+
+    let controller = SubagentController::new(test_controller_config(workspace.path().to_path_buf())).await?;
+    let spec = explorer_spec();
+    let child = child_record("child", "parent-session", &spec, SubagentStatus::Running, 1);
+    let metadata = build_subagent_archive_metadata(
+        workspace.path(),
+        "test-model",
+        "openai",
+        "default",
+        "medium",
+        &child.parent_thread_id,
+        false,
+    );
+    let mut archive = SessionArchive::new_with_identifier(metadata, child.session_id.clone()).await?;
+    if block_archive {
+        std::fs::create_dir(archive.path())?;
+    }
+    controller.state.write().await.children.insert("child".to_owned(), child);
+    let failure = anyhow::Error::new(crate::core::agent::runner::PlanningDiagnostic::provider("PRIVATE_PROVIDER_BODY"));
+    let result = controller
+        .finalize_child_task(
+            "child",
+            Err(failure),
+            &mut archive,
+            vec![Message::user("accepted task".to_owned())],
+            &spec.name,
+        )
+        .await;
+    assert_eq!(controller.apply_child_run_result("child", result).await, Some(false));
+
+    let status = controller.status_for(TaskOwner::Workspace, "child").await?;
+    assert_eq!(status.status, SubagentStatus::Failed);
+    assert_eq!(status.terminal_classification, Some(ChildTerminalClassification::PlanningProviderTransport));
+    assert_eq!(status.error.as_deref(), Some(expected_message));
+    if block_archive {
+        assert!(status.transcript_path.is_none());
+    } else {
+        let path = status.transcript_path.expect("completed archive");
+        let listing = load_session_listing(&path).await?;
+        assert_eq!(listing.snapshot.metadata.child_terminal_classification(), status.terminal_classification);
+    }
     Ok(())
 }
 

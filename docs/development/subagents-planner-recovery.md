@@ -40,8 +40,13 @@ model-generated values.
 
 A failed `execute_task` remains a failed child run. Before returning that
 error, the child loop finalizes the session archive from the runner's current
-messages. If archive finalization also fails, the execution error remains the
-reported failure and the archive error is logged separately.
+messages. If archive finalization also fails, child status retains the
+execution classification and adds a fixed warning that the archive may be
+incomplete.
+
+A runtime resolution failure records the accepted prompt and typed setup
+failure in the child's archive when history is enabled. A child that loses its
+required isolation checkout stops before runner construction.
 
 The child checkpoints the accepted task before loading the memory appendix.
 This checkpoint adds the task to the saved snapshot only. Normal setup still

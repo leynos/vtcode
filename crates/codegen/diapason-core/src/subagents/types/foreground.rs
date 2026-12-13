@@ -10,6 +10,7 @@ use std::sync::Arc;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
+use super::ChildArchivePersistenceFailure;
 use super::ledger_view::BackgroundRecord;
 use super::status::{ChildTerminalClassification, SubagentStatus, SubagentStatusEntry};
 use crate::config::DiapasonConfig;
@@ -226,15 +227,14 @@ impl ChildRecord {
                 self.summary = None;
                 let (classification, safe_message) = ChildTerminalClassification::failure_status(&error);
                 self.terminal_classification = Some(classification);
-                self.error = Some(
-                    if let Some(warning) =
-                        error.downcast_ref::<crate::core::agent::runner::TerminalPersistenceFailure>()
-                    {
-                        format!("{safe_message}; {warning}")
-                    } else {
-                        safe_message.to_string()
-                    },
-                );
+                let mut message = safe_message.to_string();
+                if let Some(warning) = error.downcast_ref::<crate::core::agent::runner::TerminalPersistenceFailure>() {
+                    message.push_str(&format!("; {warning}"));
+                }
+                if let Some(warning) = error.downcast_ref::<ChildArchivePersistenceFailure>() {
+                    message.push_str(&format!("; {warning}"));
+                }
+                self.error = Some(message);
             }
         }
         let has_more_work = !self.queued_prompts.is_empty();

@@ -5,7 +5,8 @@
 //! resolving its runtime to publishing the started runner onto its record.
 
 use super::*;
-use crate::subagents::types::ChildSetupStage;
+use crate::core::agent::task::TaskResults;
+use crate::subagents::types::{ChildArchivePersistenceFailure, ChildSetupStage};
 
 use crate::subagents::controller_spawn_run::ensure_isolation_worktree;
 use crate::subagents::controller_tree::ChildRuntimePublication;
@@ -68,17 +69,31 @@ async fn finish_setup_step<T>(
         Ok(value) => return Ok(value),
         Err(error) => error.context(stage),
     };
-    let mut metadata = archive.metadata().clone();
-    metadata.set_child_terminal_classification(Some(ChildTerminalClassification::from_failure(&error)));
-    archive.replace_metadata(metadata);
+    let accepted = accepted_child_messages(previous, prompt);
+    set_archive_classification(archive, Some(ChildTerminalClassification::from_failure(&error)));
     // Progress snapshots may coalesce identical messages. Force a terminal
     // write even though only the classification changed.
-    let mut accepted = previous.to_vec();
-    accepted.push(Message::user(prompt.to_owned()));
-    if persist_child_archive(archive, &accepted, agent_name).await.is_err() {
-        return Err(error.context(crate::core::agent::runner::TerminalPersistenceFailure));
+    if let Err(archive_error) = persist_child_archive(archive, &accepted, agent_name).await {
+        return Err(with_archive_failure(error, &archive_error));
     }
     Err(error)
+}
+
+fn accepted_child_messages(previous: &[Message], prompt: &str) -> Vec<Message> {
+    let mut accepted = previous.to_vec();
+    accepted.push(Message::user(prompt.to_owned()));
+    accepted
+}
+
+fn set_archive_classification(archive: &mut SessionArchive, classification: Option<ChildTerminalClassification>) {
+    let mut metadata = archive.metadata().clone();
+    metadata.set_child_terminal_classification(classification);
+    archive.replace_metadata(metadata);
+}
+
+fn with_archive_failure(error: anyhow::Error, archive_error: &anyhow::Error) -> anyhow::Error {
+    tracing::warn!(error = %archive_error, "Failed to persist child terminal archive");
+    error.context(ChildArchivePersistenceFailure)
 }
 
 impl SubagentController {
@@ -102,7 +117,18 @@ impl SubagentController {
         request: ChildRunRequest,
     ) -> BoxFuture<'a, Result<PreparedChildExecution>> {
         Box::pin(async move {
-            let runtime = self.resolve_child_runtime(&context, &request).await?;
+            let runtime = match self.resolve_child_runtime(&context, &request).await {
+                Ok(runtime) => runtime,
+                Err(error) => {
+                    let persisted = self
+                        .persist_runtime_setup_failure(child_id, &context, &request.prompt, &error)
+                        .await;
+                    return Err(match persisted {
+                        Ok(()) => error,
+                        Err(archive_error) => with_archive_failure(error, &archive_error),
+                    });
+                }
+            };
             let ChildExecutionContext {
                 spec,
                 session_id,
@@ -126,8 +152,14 @@ impl SubagentController {
             // The accepted prompt is durable now. Publish its reference before
             // constructing the runner, which can fail without producing a
             // thread handle or reaching the runtime publication below.
-            self.record_child_archive(child_id, &session_id, &runtime.child_cfg, &archive, &prompt)
-                .await?;
+            self.record_child_archive(
+                child_id,
+                &session_id,
+                Some(&runtime.child_cfg),
+                &archive.archive,
+                accepted_child_messages(&bootstrap_messages, &prompt),
+            )
+            .await?;
             let runner = AgentRunner::new_with_bootstrap(
                 agent_type_for_spec(&spec),
                 runtime.resolved_model,
@@ -194,7 +226,8 @@ impl SubagentController {
         // launch clears the path, and an operator can remove it. Falling back
         // to the parent workspace would run the task outside the isolation its
         // spec demands, so the run fails closed instead.
-        ensure_isolation_worktree(&context.spec, context.worktree_path.as_deref(), context.session_id.as_str())?;
+        ensure_isolation_worktree(&context.spec, context.worktree_path.as_deref(), context.session_id.as_str())
+            .context(ChildSetupStage::Isolation)?;
         let effective_workspace = context
             .worktree_path
             .clone()
@@ -212,7 +245,8 @@ impl SubagentController {
             request.reasoning_override.as_deref(),
             allow_nested_delegation,
             resolve_effective_subagent_model,
-        )?;
+        )
+        .context(ChildSetupStage::Runtime)?;
         Ok(ResolvedChildRuntime {
             effective_workspace,
             allow_nested_delegation,
@@ -224,6 +258,37 @@ impl SubagentController {
             child_reasoning_effort,
             child_cfg,
         })
+    }
+
+    async fn persist_runtime_setup_failure(
+        &self,
+        child_id: &str,
+        context: &ChildExecutionContext,
+        prompt: &str,
+        error: &anyhow::Error,
+    ) -> Result<()> {
+        let mut archive = if let Some(listing) = find_session_by_identifier(&context.session_id).await? {
+            SessionArchive::resume_from_listing(&listing, listing.snapshot.metadata.clone())
+        } else {
+            // The workspace identifies the owner's history here. A missing
+            // checkout never becomes a runnable parent-workspace child.
+            let workspace = context.worktree_path.as_deref().unwrap_or(&self.config.workspace_root);
+            let metadata = build_subagent_archive_metadata(
+                workspace,
+                "unresolved",
+                "unresolved",
+                self.config.vt_cfg.agent.theme.as_str(),
+                self.config.parent_reasoning_effort.as_str(),
+                &context.parent_thread_id,
+                !context.bootstrap_messages.is_empty(),
+            );
+            SessionArchive::new_with_identifier(metadata, context.session_id.clone()).await?
+        };
+        set_archive_classification(&mut archive, Some(ChildTerminalClassification::from_failure(error)));
+        let accepted = accepted_child_messages(&context.bootstrap_messages, prompt);
+        let _path = persist_child_archive(&archive, &accepted, &context.spec.name).await?;
+        self.record_child_archive(child_id, &context.session_id, None, &archive, accepted)
+            .await
     }
 
     async fn prepare_child_archive(request: ChildArchiveRequest<'_>) -> Result<PreparedChildArchive> {
@@ -252,9 +317,9 @@ impl SubagentController {
         &self,
         child_id: &str,
         session_id: &str,
-        child_cfg: &DiapasonConfig,
-        archive: &PreparedChildArchive,
-        prompt: &str,
+        child_cfg: Option<&DiapasonConfig>,
+        archive: &SessionArchive,
+        accepted: Vec<Message>,
     ) -> Result<()> {
         let mut state = self.state.write().await;
         let record = state
@@ -267,12 +332,13 @@ impl SubagentController {
         // Prefer the accepted checkpoint over a previous turn's live handle.
         // Publish the new runner only after all fallible setup has succeeded.
         record.thread_handle = None;
-        record.stored_messages.clone_from(&archive.bootstrap.messages);
-        record.stored_messages.push(Message::user(prompt.to_owned()));
-        record.archive_metadata = Some(archive.metadata.clone());
-        record.archive_path = Some(archive.archive.path().to_path_buf());
-        record.transcript_path = Some(archive.archive.path().to_path_buf());
-        record.effective_config = Some(child_cfg.clone());
+        record.stored_messages = accepted;
+        record.archive_metadata = Some(archive.metadata().clone());
+        record.archive_path = Some(archive.path().to_path_buf());
+        record.transcript_path = record.archive_path.clone();
+        if let Some(child_cfg) = child_cfg {
+            record.effective_config = Some(child_cfg.clone());
+        }
         Ok(())
     }
 
@@ -474,51 +540,53 @@ impl SubagentController {
             task.instructions = Some(compose_subagent_instructions(&execution.spec, memory_appendix));
 
             let task_result = Box::pin(execution.runner.execute_task(&task, &[])).await;
-            // Persist the same typed classification as live status in the
-            // existing final write, before publishing a terminal record.
-            let classification = match &task_result {
-                Ok(task) => ChildTerminalClassification::from_outcome(&task.outcome),
-                Err(error) => Some(ChildTerminalClassification::from_failure(error)),
-            };
-            let mut metadata = execution.archive.metadata().clone();
-            metadata.set_child_terminal_classification(classification);
-            execution.archive.replace_metadata(metadata);
             let messages = execution.runner.session_messages();
-            let archive_result =
-                persist_child_archive(&execution.archive, &messages, execution.spec.name.as_str()).await;
-            if task_result.is_err()
-                && let Ok(transcript_path) = archive_result.as_ref()
-            {
+            self.finalize_child_task(child_id, task_result, &mut execution.archive, messages, &execution.spec.name)
+                .await
+        })
+    }
+
+    pub(super) async fn finalize_child_task(
+        &self,
+        child_id: &str,
+        task_result: Result<TaskResults>,
+        archive: &mut SessionArchive,
+        messages: Vec<Message>,
+        agent_name: &str,
+    ) -> Result<ChildRunResult> {
+        // Persist the same typed classification as live status before
+        // publishing a terminal record.
+        let classification = match &task_result {
+            Ok(task) => ChildTerminalClassification::from_outcome(&task.outcome),
+            Err(error) => Some(ChildTerminalClassification::from_failure(error)),
+        };
+        set_archive_classification(archive, classification);
+        let archive_result = persist_child_archive(archive, &messages, agent_name).await;
+        let (results, transcript_path) = match (task_result, archive_result) {
+            (Ok(results), Ok(path)) => (results, path),
+            (Ok(_), Err(archive_error)) => return Err(archive_error),
+            (Err(execution_error), Ok(path)) => {
                 let mut state = self.state.write().await;
                 if let Some(record) = state.children.get_mut(child_id) {
-                    record.transcript_path = transcript_path.clone();
-                    record.stored_messages = messages.clone();
+                    record.transcript_path = path;
+                    record.stored_messages = messages;
                 }
+                return Err(execution_error);
             }
-            let (results, transcript_path) = match (task_result, archive_result) {
-                (Ok(results), Ok(path)) => (results, path),
-                (Ok(_), Err(archive_error)) => return Err(archive_error),
-                (Err(execution_error), Ok(_)) => return Err(execution_error),
-                (Err(execution_error), Err(archive_error)) => {
-                    tracing::warn!(
-                        child_id,
-                        error = %archive_error,
-                        "Failed to finalize child archive after task execution failed"
-                    );
-                    return Err(execution_error);
-                }
-            };
+            (Err(execution_error), Err(archive_error)) => {
+                return Err(with_archive_failure(execution_error, &archive_error));
+            }
+        };
 
-            Ok(ChildRunResult {
-                messages,
-                summary: if results.summary.trim().is_empty() {
-                    results.outcome.description()
-                } else {
-                    results.summary.clone()
-                },
-                outcome: results.outcome,
-                transcript_path,
-            })
+        Ok(ChildRunResult {
+            messages,
+            summary: if results.summary.trim().is_empty() {
+                results.outcome.description()
+            } else {
+                results.summary
+            },
+            outcome: results.outcome,
+            transcript_path,
         })
     }
 }
