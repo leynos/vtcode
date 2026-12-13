@@ -633,7 +633,7 @@ pub(super) fn preflight_validate_resolved_call(
                 crate::command_safety::validate_admitted_shell_source(source)
             }
             Some(BuiltinInvocation::ExecCommand(CommandSource::Argv(words))) => {
-                commands::validate_command_safety(&shell_words::join(words))
+                crate::command_safety::validate_admitted_shell_argv(words)
             }
             _ => {
                 if let Some(command) = crate::tools::command_args::command_text(validation_args.as_ref())
@@ -1224,16 +1224,36 @@ mod tests {
         use diapason_application::{BuiltinInvocation, CommandSource};
 
         let (_temp, registry) = new_test_registry().await;
-        let rejected = registry
-            .admit_public_tool_call(tool_names::EXEC_COMMAND, &json!({"cmd": "echo ok; pwd"}))
-            .expect_err("unquoted chaining must not produce a dispatchable invocation");
-        assert!(rejected.to_string().contains("Unquoted command chaining detected"));
+        for args in [
+            json!({"cmd": "echo ok; pwd"}),
+            json!({"command": ["bash", "-c", "echo ok; pwd"], "shell": "bash"}),
+            json!({"cmd": r#"'bash' -lc 'echo ok; pwd'"#}),
+            json!({"command": ["env", "-i", "/bin/bash", "-e", "-c", "echo ok; pwd"]}),
+            json!({"command": ["sh", "-c", "bash -c 'echo ok; pwd'"]}),
+        ] {
+            let rejected = registry
+                .admit_public_tool_call(tool_names::EXEC_COMMAND, &args)
+                .expect_err("unquoted chaining must not produce a dispatchable invocation");
+            assert!(rejected.to_string().contains("Unquoted command chaining detected"), "{rejected}");
+        }
+        let dynamic = registry
+            .admit_public_tool_call(tool_names::EXEC_COMMAND, &json!({"cmd": r#"bash -c "$SCRIPT""#}))
+            .expect_err("a dynamic inline shell command cannot be validated");
+        assert!(dynamic.to_string().contains("Dynamic shell command operand"));
 
         let shell = "echo 'ok; pwd'";
         let argv = vec!["echo".to_string(), "ok; pwd".to_string()];
+        let interpreter = ["bash", "-c", shell, "fixture", "literal; $(printf ignored)"]
+            .map(str::to_owned)
+            .to_vec();
         for (args, source, dispatch_command) in [
             (json!({"cmd": shell}), CommandSource::Shell(shell.into()), json!(shell)),
             (json!({"cmd": &argv}), CommandSource::Argv(argv.clone()), json!(argv)),
+            (
+                json!({"command": &interpreter, "shell": "bash"}),
+                CommandSource::Argv(interpreter.clone()),
+                json!(interpreter),
+            ),
         ] {
             let prepared = registry.admit_public_tool_call(tool_names::EXEC_COMMAND, &args)?;
             let invocation = prepared

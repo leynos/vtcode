@@ -88,10 +88,13 @@ pub fn shell_string_might_be_dangerous(command: &str) -> bool {
 /// detection and additional dangerous-pattern checks (wget, curl, rmdir, etc.).
 /// This is the single entry point for command safety validation.
 pub fn validate_command_safety(command: &str) -> anyhow::Result<()> {
-    validate_command_safety_with_newlines(command, false)
+    validate_command_safety_with_executable_prefix(command, None)
 }
 
-fn validate_command_safety_with_newlines(command: &str, allow_newline: bool) -> anyhow::Result<()> {
+fn validate_command_safety_with_executable_prefix(
+    command: &str,
+    executable_prefix: Option<&str>,
+) -> anyhow::Result<()> {
     use anyhow::bail;
 
     if command.len() < 3 {
@@ -102,7 +105,8 @@ fn validate_command_safety_with_newlines(command: &str, allow_newline: bool) -> 
         bail!("dynamic shell expansion in find commands is not allowed");
     }
 
-    let segments = shell_parser::split_shell_segments(command, allow_newline)?;
+    let segments =
+        shell_parser::split_shell_segments(executable_prefix.unwrap_or(command), executable_prefix.is_some())?;
 
     if shell_string_might_be_dangerous(command) {
         bail!("Potential dangerous command detected");
@@ -117,10 +121,48 @@ fn validate_command_safety_with_newlines(command: &str, allow_newline: bool) -> 
     Ok(())
 }
 
-/// Validate admitted shell source. Accept line separators for simple commands
-/// ending in a parsed, quoted heredoc while scanning every line for unsafe syntax.
+/// Validate admitted shell source, including inline interpreter commands.
+/// A complete quoted heredoc permits line separators and its body is data.
 pub fn validate_admitted_shell_source(source: &str) -> anyhow::Result<()> {
-    validate_command_safety_with_newlines(source, shell_parser::has_trailing_literal_heredoc(source))
+    validate_admitted_shell_source_at_depth(source, 0)
+}
+
+/// Validate literal argv. Only an inline interpreter command operand is
+/// treated as source. The remaining words retain their literal meaning.
+pub fn validate_admitted_shell_argv(words: &[String]) -> anyhow::Result<()> {
+    validate_command_safety(&shell_words::join(words))?;
+    if let Some(index) = shell_parser::inline_shell_script_index(words, None)? {
+        let source = words
+            .get(index)
+            .ok_or_else(|| anyhow::anyhow!("Missing shell command operand"))?;
+        validate_admitted_shell_source_at_depth(source, 1)?;
+    }
+    Ok(())
+}
+
+fn validate_admitted_shell_source_at_depth(source: &str, depth: usize) -> anyhow::Result<()> {
+    anyhow::ensure!(depth <= 8, "Too many nested shell command operands");
+    let executable = shell_parser::trailing_literal_heredoc_prefix(source);
+    validate_command_safety_with_executable_prefix(source, executable)?;
+
+    for raw_words in shell_parser::parse_shell_commands(source).map_err(anyhow::Error::msg)? {
+        let words = raw_words
+            .iter()
+            .map(|word| {
+                shell_words::split(word)
+                    .ok()
+                    .and_then(|words| <[String; 1]>::try_from(words).ok())
+                    .map_or_else(|| word.clone(), |[word]| word)
+            })
+            .collect::<Vec<_>>();
+        if let Some(index) = shell_parser::inline_shell_script_index(&words, Some(&raw_words))? {
+            let script = words
+                .get(index)
+                .ok_or_else(|| anyhow::anyhow!("Missing shell command operand"))?;
+            validate_admitted_shell_source_at_depth(script, depth + 1)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -129,7 +171,11 @@ mod tests {
 
     #[test]
     fn admitted_shell_source_checks_line_and_operator_boundaries_around_heredocs() {
-        for source in ["cat <<'END'\nexample\nEND", "pwd\ncat <<'END'\nexample\nEND\n"] {
+        for source in [
+            "cat <<'END'\nexample\nEND",
+            "pwd\ncat <<'END'\na;b $(printf literal)\nEND\n",
+            "cat <<\"END\"\na;b $(printf literal)\nEND\n",
+        ] {
             validate_admitted_shell_source(source).expect("complete quoted heredoc");
         }
         for source in [
@@ -137,6 +183,8 @@ mod tests {
             "echo ok; cat <<'END'\nexample\nEND",
             "cat <<'END'\nexample\nEND\npwd",
             "cat <<'END'\nexample",
+            "cat <<'END' $(printf expanded)\nexample\nEND\n",
+            "cat <<END\na;b $(printf expanded)\nEND\n",
         ] {
             assert!(validate_admitted_shell_source(source).is_err(), "{source}");
         }

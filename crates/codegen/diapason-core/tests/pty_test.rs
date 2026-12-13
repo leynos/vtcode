@@ -49,20 +49,20 @@ fn pty_fixture_commands_config() -> CommandsConfig {
         r"^sleep 1$".to_owned(),
         r"^cat$".to_owned(),
         r"^cat \.diapason/context/tool_outputs/[A-Za-z0-9_.-]+\.txt$".to_owned(),
-        r"^bash -lc sleep 0\.75; echo done$".to_owned(),
-        r"^bash -lc sleep 0\.4; echo done$".to_owned(),
-        r#"^bash -lc sleep 0\.4; printf "<alpha>\\n"; sleep 1$"#.to_owned(),
-        r#"^bash -lc IFS= read -r line; printf '<%s>' "\$line"$"#.to_owned(),
-        // Match the exact argv display and the shell source evaluated separately.
-        r#"^(?:bash -c )?IFS= read -r line; printf '<%s>\\n' "\$line"$"#.to_owned(),
-        r"^(?:bash -c )?sleep 0\.5; printf 'abcdefghijklmnopqrstuvwxyz\\n'; sleep 2$".to_owned(),
-        r"^(?:bash -c )?sleep 0\.5; printf 'delayed-output\\n'; sleep 1\.2$".to_owned(),
-        r"^(?:bash -c )?sleep 0\.2; printf 'wait-output'; i=0; while \[ \$i -lt 9000 \]; do printf 'x'; i=\$\(\(i\+1\)\); done; printf '\\n'; sleep 2$"
-            .to_owned(),
-        r#"^(?:bash -c )?i=0; while \[ \$i -lt 20000 \]; do printf 'line-%05d\\n' "\$i"; i=\$\(\(i\+1\)\); done; sleep 1$"#
+        r"^\./pty-(?:live|inspect|prune|whitespace|poll-input|poll-cap|poll-delayed|wait-deadline|spool-volume)\.sh$"
             .to_owned(),
     ];
     config
+}
+
+#[cfg(unix)]
+fn write_pty_script(workspace: &TempDir, name: &str, script: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = workspace.path().join(name);
+    fs::write(&path, format!("#!/bin/bash\n{script}\n")).expect("write isolated PTY workload");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).expect("make PTY workload executable");
+    format!("./{name}")
 }
 
 #[cfg(unix)]
@@ -170,14 +170,15 @@ async fn test_pty_functionality_with_exit_code() {
 #[cfg(unix)]
 #[tokio::test]
 async fn test_pty_run_returns_live_session_after_yield_window() {
-    let (_temp, registry) = temp_registry().await.expect("create test registry");
+    let (temp, registry) = temp_registry().await.expect("create test registry");
 
+    let script = write_pty_script(&temp, "pty-live.sh", r#"sleep 0.75; echo done"#);
     let start = registry
         .execute_tool(
             "exec_command",
             json!({
                 "mode": "pty",
-                "command": ["bash", "-lc", "sleep 0.75; echo done"],
+                "cmd": script,
                 "yield_time_ms": 0,
             }),
         )
@@ -396,13 +397,14 @@ async fn test_read_pty_session_includes_command_context_fields() {
 #[cfg(unix)]
 #[tokio::test]
 async fn test_inspect_does_not_drain_session_output() {
-    let (_temp, registry) = temp_registry().await.expect("create test registry");
+    let (temp, registry) = temp_registry().await.expect("create test registry");
 
+    let script = write_pty_script(&temp, "pty-inspect.sh", r#"sleep 0.4; printf "<alpha>\n"; sleep 1"#);
     let start = registry
         .execute_tool(
             "exec_command",
             json!({
-                "cmd": "bash -lc 'sleep 0.4; printf \"<alpha>\\n\"; sleep 1'",
+                "cmd": script,
                 "yield_time_ms": 0,
             }),
         )
@@ -445,14 +447,15 @@ async fn test_inspect_does_not_drain_session_output() {
 #[cfg(unix)]
 #[tokio::test]
 async fn test_exited_sessions_are_pruned_after_final_poll() {
-    let (_temp, registry) = temp_registry().await.expect("create test registry");
+    let (temp, registry) = temp_registry().await.expect("create test registry");
 
+    let script = write_pty_script(&temp, "pty-prune.sh", r#"sleep 0.4; echo done"#);
     let start = registry
         .execute_tool(
             "exec_command",
             json!({
                 "mode": "pty",
-                "command": ["bash", "-lc", "sleep 0.4; echo done"],
+                "cmd": script,
                 "yield_time_ms": 0,
             }),
         )
@@ -505,14 +508,15 @@ async fn test_exited_sessions_are_pruned_after_final_poll() {
 #[cfg(unix)]
 #[tokio::test]
 async fn test_exec_command_write_preserves_whitespace() {
-    let (_temp, registry) = temp_registry().await.expect("create test registry");
+    let (temp, registry) = temp_registry().await.expect("create test registry");
 
+    let script = write_pty_script(&temp, "pty-whitespace.sh", r#"IFS= read -r line; printf '<%s>' "$line""#);
     let start = registry
         .execute_tool(
             "exec_command",
             json!({
                 "mode": "pty",
-                "command": ["bash", "-lc", "IFS= read -r line; printf '<%s>' \"$line\""],
+                "cmd": script,
                 "yield_time_ms": 0,
             }),
         )
@@ -546,13 +550,14 @@ async fn test_exec_command_write_preserves_whitespace() {
 #[cfg(unix)]
 #[tokio::test]
 async fn test_write_stdin_empty_chars_polls_without_sending_input() {
-    let (_temp, registry) = temp_registry().await.expect("create test registry");
+    let (temp, registry) = temp_registry().await.expect("create test registry");
 
+    let script = write_pty_script(&temp, "pty-poll-input.sh", r#"IFS= read -r line; printf '<%s>\n' "$line""#);
     let start = registry
         .execute_tool(
             "exec_command",
             json!({
-                "command": ["bash", "-c", "IFS= read -r line; printf '<%s>\\n' \"$line\""],
+                "cmd": script,
                 "shell": "bash",
                 "yield_time_ms": 0,
             }),
@@ -613,11 +618,13 @@ spool_max_age_secs = 12
     .await
     .expect("create test registry");
 
+    let script =
+        write_pty_script(&temp, "pty-poll-cap.sh", r#"sleep 0.5; printf 'abcdefghijklmnopqrstuvwxyz\n'; sleep 2"#);
     let start = registry
         .execute_tool(
             "exec_command",
             json!({
-                "command": ["bash", "-c", "sleep 0.5; printf 'abcdefghijklmnopqrstuvwxyz\\n'; sleep 2"],
+                "cmd": script,
                 "shell": "bash",
                 "yield_time_ms": 0,
             }),
@@ -664,13 +671,14 @@ spool_max_age_secs = 12
 #[cfg(unix)]
 #[tokio::test]
 async fn test_repeated_write_stdin_empty_polls_observe_fresh_output_and_exit() {
-    let (_temp, registry) = temp_registry().await.expect("create test registry");
+    let (temp, registry) = temp_registry().await.expect("create test registry");
 
+    let script = write_pty_script(&temp, "pty-poll-delayed.sh", r#"sleep 0.5; printf 'delayed-output\n'; sleep 1.2"#);
     let start = registry
         .execute_tool(
             "exec_command",
             json!({
-                "command": ["bash", "-c", "sleep 0.5; printf 'delayed-output\\n'; sleep 1.2"],
+                "cmd": script,
                 "shell": "bash",
                 "yield_time_ms": 0,
             }),
@@ -716,11 +724,16 @@ async fn test_repeated_write_stdin_empty_polls_observe_fresh_output_and_exit() {
 async fn test_write_stdin_wait_deadline_preserves_reusable_session() {
     let (temp, registry) = temp_registry().await.expect("create test registry");
 
+    let script = write_pty_script(
+        &temp,
+        "pty-wait-deadline.sh",
+        r#"sleep 0.2; printf 'wait-output'; i=0; while [ $i -lt 9000 ]; do printf 'x'; i=$((i+1)); done; printf '\n'; sleep 2"#,
+    );
     let start = registry
         .execute_tool(
             "exec_command",
             json!({
-                "command": ["bash", "-c", "sleep 0.2; printf 'wait-output'; i=0; while [ $i -lt 9000 ]; do printf 'x'; i=$((i+1)); done; printf '\\n'; sleep 2"],
+                "cmd": script,
                 "shell": "bash",
                 "yield_time_ms": 0,
             }),
@@ -774,12 +787,17 @@ async fn test_write_stdin_wait_deadline_preserves_reusable_session() {
 #[tokio::test]
 async fn test_write_stdin_wait_spools_high_volume_pipe_output() {
     let (temp, registry) = temp_registry().await.expect("create test registry");
+    let script = write_pty_script(
+        &temp,
+        "pty-spool-volume.sh",
+        r#"i=0; while [ $i -lt 20000 ]; do printf 'line-%05d\n' "$i"; i=$((i+1)); done; sleep 1"#,
+    );
     let start = registry
         .execute_tool(
             "exec_command",
             json!({
                 "tty": false,
-                "command": ["bash", "-c", "i=0; while [ $i -lt 20000 ]; do printf 'line-%05d\\n' \"$i\"; i=$((i+1)); done; sleep 1"],
+                "cmd": script,
                 "shell": "bash",
                 "yield_time_ms": 0,
             }),
@@ -845,12 +863,17 @@ async fn test_write_stdin_wait_spools_high_volume_pipe_output() {
 #[tokio::test]
 async fn test_reading_pipe_spool_file_does_not_create_a_second_spool_reference() {
     let (temp, registry) = temp_registry().await.expect("create test registry");
+    let script = write_pty_script(
+        &temp,
+        "pty-spool-volume.sh",
+        r#"i=0; while [ $i -lt 20000 ]; do printf 'line-%05d\n' "$i"; i=$((i+1)); done; sleep 1"#,
+    );
     let start = registry
         .execute_tool(
             "exec_command",
             json!({
                 "tty": false,
-                "command": ["bash", "-c", "i=0; while [ $i -lt 20000 ]; do printf 'line-%05d\\n' \"$i\"; i=$((i+1)); done; sleep 1"],
+                "cmd": script,
                 "shell": "bash",
                 "yield_time_ms": 0,
             }),

@@ -639,11 +639,12 @@ The application decoder distinguishes shell text from an argument vector for
 `exec_command`, and write, poll and wait operations for `write_stdin`. The
 registry projects these values into the existing executor schema before its
 safety check. Preflight and active-agent Bash permissions read the admitted
-shell source, preserving operators and quoted literals. For a simple command
-sequence ending in a complete quoted heredoc, preflight checks the original
-source with its line breaks. An argument vector remains an array until the
-command-session adapter renders it. Contradictory command aliases and write
-actions are rejected.
+shell source, preserving operators and quoted literals. Preflight checks inline
+command operands of supported POSIX shells under the same syntax rules, even
+when supplied as argv. Other argument words retain their literal meaning. For a
+simple sequence ending in a complete quoted heredoc, preflight checks the
+executable prefix and treats the body as literal data. Contradictory command
+aliases and write actions are rejected.
 
 The registry outcome records tool transport success or failure as one `Result`.
 A successful command response can still report a nonzero process exit. A

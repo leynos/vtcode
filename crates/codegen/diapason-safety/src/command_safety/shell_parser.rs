@@ -277,6 +277,100 @@ fn is_shell_command_option(argument: &str) -> bool {
     })
 }
 
+/// Locate the inline command operand of a supported POSIX interpreter.
+/// After option processing, further words are positional arguments or a file.
+pub(super) fn inline_shell_script_index(
+    words: &[String],
+    source_words: Option<&[String]>,
+) -> anyhow::Result<Option<usize>> {
+    let mut args = words.iter().enumerate().peekable();
+    while let Some((_, word)) = args.peek() {
+        let wrapper = base_command_name(word);
+        if !matches!(wrapper, "env" | "command" | "exec" | "nohup") {
+            break;
+        }
+        let _ = args.next();
+        while let Some((index, option)) = args.peek() {
+            if wrapper == "env" && is_env_assignment(option) {
+                break;
+            }
+            ensure_static_shell_word(source_words, *index)?;
+            if option == "--" {
+                let _ = args.next();
+                break;
+            }
+            match (wrapper, option.as_str()) {
+                ("env", _) if is_env_split_string_option(option) => {
+                    anyhow::bail!("Dynamic shell command operands passed to env");
+                }
+                ("env", _) if is_env_option_with_argument(option) => {
+                    let _ = args.next();
+                    let _ = args.next();
+                }
+                ("env", _) if is_env_option(option) => {
+                    let _ = args.next();
+                }
+                ("command", "-p") | ("exec", "-c" | "-l") => {
+                    let _ = args.next();
+                }
+                ("exec", "-a") => {
+                    let _ = args.next();
+                    let _ = args.next();
+                }
+                ("command", "-v" | "-V") | ("env" | "nohup", "--help" | "--version") => return Ok(None),
+                _ if option.starts_with('-') && option != "-" => {
+                    anyhow::bail!("Unsupported shell command wrapper option");
+                }
+                _ => break,
+            }
+        }
+        if wrapper == "env" {
+            while args.peek().is_some_and(|(_, word)| is_env_assignment(word)) {
+                let _ = args.next();
+            }
+        }
+    }
+    if !args.next().is_some_and(|(_, program)| is_shell_interpreter(program)) {
+        return Ok(None);
+    }
+
+    let mut inline = false;
+    while let Some((index, option)) = args.next() {
+        ensure_static_shell_word(source_words, index)?;
+        if option == "--" {
+            return if inline {
+                let (index, _) = args.next().ok_or_else(|| anyhow::anyhow!("Missing shell command operand"))?;
+                ensure_static_shell_word(source_words, index)?;
+                Ok(Some(index))
+            } else {
+                Ok(None)
+            };
+        }
+        if matches!(option.as_str(), "-o" | "+o" | "-O" | "+O" | "--rcfile" | "--init-file") {
+            if let Some((index, _)) = args.next() {
+                ensure_static_shell_word(source_words, index)?;
+            }
+            continue;
+        }
+        if option == "-" || !option.starts_with(['-', '+']) {
+            return Ok(inline.then_some(index));
+        }
+        inline |= is_shell_command_option(option);
+    }
+    anyhow::ensure!(!inline, "Missing shell command operand");
+    Ok(None)
+}
+
+fn ensure_static_shell_word(source_words: Option<&[String]>, index: usize) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !source_words
+            .and_then(|words| words.get(index))
+            .is_some_and(|word| contains_dynamic_shell_syntax(word)),
+        "Dynamic shell command operand"
+    );
+    Ok(())
+}
+
 /// Gets or initializes the bash parser
 fn get_bash_parser() -> Result<&'static Mutex<tree_sitter::Parser>, String> {
     BASH_PARSER
@@ -458,47 +552,51 @@ fn is_output_redirection(text: &str) -> bool {
     redirect.starts_with('>') && !redirect.starts_with(">&-")
 }
 
-/// Use the existing Bash grammar to identify simple command sequences ending
-/// in one quoted heredoc. The caller still scans the complete raw source.
-pub(super) fn has_trailing_literal_heredoc(script: &str) -> bool {
+/// Return the executable prefix of a simple command sequence ending in a
+/// single quoted heredoc. The redirect header remains in the prefix.
+pub(super) fn trailing_literal_heredoc_prefix(script: &str) -> Option<&str> {
     if !script.contains('\n') || !script.contains("<<") || matches_tree_sitter_bash_issue_337_shape(script) {
-        return false;
+        return None;
     }
-    (|| {
-        let tree = get_bash_parser().ok()?.lock().ok()?.parse(script, None)?;
-        let root = tree.root_node();
-        let last_index = u32::try_from(root.named_child_count().checked_sub(1)?).ok()?;
-        if root.has_error()
-            || (0..last_index).any(|index| root.named_child(index).is_none_or(|node| node.kind() != "command"))
-        {
-            return None;
-        }
+    let tree = get_bash_parser().ok()?.lock().ok()?.parse(script, None)?;
+    let root = tree.root_node();
+    let last_index = u32::try_from(root.named_child_count().checked_sub(1)?).ok()?;
+    if root.has_error()
+        || (0..last_index).any(|index| root.named_child(index).is_none_or(|node| node.kind() != "command"))
+    {
+        return None;
+    }
 
-        let statement = root.named_child(last_index)?;
-        let body = statement.child_by_field_name("body")?;
-        let redirect = statement.child_by_field_name("redirect")?;
-        if statement.kind() != "redirected_statement"
-            || body.kind() != "command"
-            || statement.named_child_count() != 2
-            || redirect.kind() != "heredoc_redirect"
-            || redirect.named_child_count() != 3
-        {
-            return None;
-        }
+    let statement = root.named_child(last_index)?;
+    let command = statement.child_by_field_name("body")?;
+    let redirect = statement.child_by_field_name("redirect")?;
+    if statement.kind() != "redirected_statement"
+        || command.kind() != "command"
+        || statement.named_child_count() != 2
+        || redirect.kind() != "heredoc_redirect"
+        || redirect.named_child_count() != 3
+    {
+        return None;
+    }
 
-        let delimiter = redirect.named_child(0)?;
-        let end = redirect.named_child(2)?;
-        let delimiter_text = delimiter.utf8_text(script.as_bytes()).ok()?;
-        let tail = script.get(end.end_byte()..)?;
-        Some(
-            delimiter.kind() == "heredoc_start"
-                && delimiter_text.starts_with('\'')
-                && delimiter_text.ends_with('\'')
-                && end.kind() == "heredoc_end"
-                && (tail.is_empty() || tail.starts_with('\n') && tail.trim_matches([' ', '\t', '\n']).is_empty()),
-        )
-    })()
-    .unwrap_or(false)
+    let delimiter = redirect.named_child(0)?;
+    let body = redirect.named_child(1)?;
+    let end = redirect.named_child(2)?;
+    let delimiter_text = delimiter.utf8_text(script.as_bytes()).ok()?;
+    let tail = script.get(end.end_byte()..)?;
+    let quoted = ['\'', '"']
+        .into_iter()
+        .any(|quote| delimiter_text.starts_with(quote) && delimiter_text.ends_with(quote));
+    if delimiter.kind() != "heredoc_start"
+        || !quoted
+        || body.kind() != "heredoc_body"
+        || end.kind() != "heredoc_end"
+        || !(tail.is_empty() || tail.starts_with('\n') && tail.trim_matches([' ', '\t', '\n']).is_empty())
+    {
+        return None;
+    }
+
+    script.get(..body.start_byte())
 }
 
 /// Parses shell script using tree-sitter bash grammar.

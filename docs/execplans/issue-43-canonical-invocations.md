@@ -148,3 +148,9 @@ rejection; the existing timeout test covers unknown effects after dispatch.
 Replacing `DISPATCH_RECEIPT` with explicit propagation would touch the registry
 dispatch API and its wrappers across this branch; it is deferred pending a
 targeted design rather than changing #44's admission surface here.
+
+Preflight applies the same syntax rules to direct shell text and inline shell
+operands. A quoted heredoc body stays literal while its command header and
+preceding commands are checked. The PTY workload tests use temporary executable
+fixtures for scripts with deliberate chaining, while separate admission
+regressions verify that inline chaining is rejected.

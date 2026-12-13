@@ -778,12 +778,13 @@ async fn prepared_heredoc_keeps_canonical_source_through_dispatch() -> Result<()
     let temp_dir = TempDir::new()?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
-    let raw = "cat <<'EOF'\ncanonical payload\nEOF\n";
+    let literal = "a;b $(printf expanded) `printf backtick`";
+    let raw = format!("cat <<'EOF'\n{literal}\nEOF\n");
     let prepared = registry.admit_public_tool_call(tools::EXEC_COMMAND, &json!({"cmd":raw}))?;
     assert!(matches!(prepared.canonical_builtin.as_deref(),
         Some(diapason_application::BuiltinInvocation::ExecCommand(
             diapason_application::CommandSource::Shell(command)
-        )) if command == raw));
+        )) if command == &raw));
     let outcome = registry
         .execute_prepared_public_tool_request(
             &prepared,
@@ -791,7 +792,7 @@ async fn prepared_heredoc_keeps_canonical_source_through_dispatch() -> Result<()
         )
         .await;
     let output = outcome.result.expect("heredoc execution");
-    assert!(output["output"].as_str().is_some_and(|text| text.contains("canonical payload")));
+    assert!(output["output"].as_str().is_some_and(|text| text.contains(literal)), "{output}");
     assert_eq!(output["exit_code"], 0);
     Ok(())
 }
