@@ -42,6 +42,7 @@ uuid = { workspace = true, features = ["v4"] }
 diapason-commons = { workspace = true }
 diapason-config = { workspace = true }
 diapason-exec-events = { workspace = true }
+diapason-telemetry.workspace = true
 diapason-macros = { workspace = true }
 diapason-safety = { workspace = true }
 diapason-utility-tool-specs = { workspace = true }

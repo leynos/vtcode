@@ -39,6 +39,26 @@ pub enum NormalizedStreamEvent {
     },
 }
 
+impl NormalizedStreamEvent {
+    /// Whether this decoded event supplies output for first-chunk timing.
+    pub fn has_output(&self) -> bool {
+        match self {
+            Self::TextDelta { delta } | Self::ReasoningDelta { delta } | Self::ToolCallDelta { delta, .. } => {
+                !delta.is_empty()
+            }
+            Self::ToolCallStart { call_id, name } => {
+                !call_id.is_empty() || name.as_ref().is_some_and(|name| !name.is_empty())
+            }
+            Self::Done { response } => {
+                response.content.as_ref().is_some_and(|text| !text.is_empty())
+                    || response.reasoning.as_ref().is_some_and(|text| !text.is_empty())
+                    || response.tool_calls.as_ref().is_some_and(|calls| !calls.is_empty())
+            }
+            Self::Usage { .. } | Self::ReasoningStage { .. } => false,
+        }
+    }
+}
+
 pub type LLMStream = Pin<Box<dyn futures::Stream<Item = Result<LLMStreamEvent, LLMError>> + Send>>;
 pub type BorrowedLLMStream<'a> = Pin<Box<dyn futures::Stream<Item = Result<LLMStreamEvent, LLMError>> + Send + 'a>>;
 pub type LLMNormalizedStream = Pin<Box<dyn futures::Stream<Item = Result<NormalizedStreamEvent, LLMError>> + Send>>;
@@ -115,5 +135,26 @@ mod tests {
             events.as_slice(),
             [NormalizedStreamEvent::ReasoningStage { stage }] if stage == "analysis"
         ));
+    }
+}
+
+#[cfg(test)]
+mod output_tests {
+    use super::NormalizedStreamEvent::*;
+    use rstest::rstest;
+
+    #[rstest]
+    #[case(TextDelta {delta:String::new()},false)]
+    #[case(TextDelta {delta:"a".into()},true)]
+    #[case(ReasoningDelta {delta:"a".into()},true)]
+    #[case(ReasoningStage {stage:"thinking".into()},false)]
+    #[case(Usage {usage:Default::default()},false)]
+    #[case(ToolCallStart {call_id:String::new(),name:None},false)]
+    #[case(ToolCallStart {call_id:"call".into(),name:None},true)]
+    #[case(ToolCallDelta {call_id:"call".into(),delta:String::new()},false)]
+    #[case(ToolCallDelta {call_id:"call".into(),delta:"{".into()},true)]
+    #[case(Done {response:Default::default()},false)]
+    fn qualifies_decoded_output(#[case] event: super::NormalizedStreamEvent, #[case] expected: bool) {
+        assert_eq!(event.has_output(), expected);
     }
 }
