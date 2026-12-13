@@ -53,12 +53,13 @@ fn pty_fixture_commands_config() -> CommandsConfig {
         r"^bash -lc sleep 0\.4; echo done$".to_owned(),
         r#"^bash -lc sleep 0\.4; printf "<alpha>\\n"; sleep 1$"#.to_owned(),
         r#"^bash -lc IFS= read -r line; printf '<%s>' "\$line"$"#.to_owned(),
-        r"^IFS= read -r line; printf <%s>(?:\\n)? \$line$".to_owned(),
-        r"^sleep 0\.5; printf abcdefghijklmnopqrstuvwxyz\\n; sleep 2$".to_owned(),
-        r"^sleep 0\.5; printf delayed-output\\n; sleep 1\.2$".to_owned(),
-        r"^sleep 0\.2; printf wait-output; i=0; while \[ \$i -lt 9000 \]; do printf x; i=\$\(\(i\+1\)\); done; printf \\n; sleep 2$"
+        // Match the exact argv display and the shell source evaluated separately.
+        r#"^(?:bash -c )?IFS= read -r line; printf '<%s>\\n' "\$line"$"#.to_owned(),
+        r"^(?:bash -c )?sleep 0\.5; printf 'abcdefghijklmnopqrstuvwxyz\\n'; sleep 2$".to_owned(),
+        r"^(?:bash -c )?sleep 0\.5; printf 'delayed-output\\n'; sleep 1\.2$".to_owned(),
+        r"^(?:bash -c )?sleep 0\.2; printf 'wait-output'; i=0; while \[ \$i -lt 9000 \]; do printf 'x'; i=\$\(\(i\+1\)\); done; printf '\\n'; sleep 2$"
             .to_owned(),
-        r"^i=0; while \[ \$i -lt 20000 \]; do printf line-%05d\\n \$i; i=\$\(\(i\+1\)\); done; sleep 1$"
+        r#"^(?:bash -c )?i=0; while \[ \$i -lt 20000 \]; do printf 'line-%05d\\n' "\$i"; i=\$\(\(i\+1\)\); done; sleep 1$"#
             .to_owned(),
     ];
     config
@@ -551,7 +552,8 @@ async fn test_write_stdin_empty_chars_polls_without_sending_input() {
         .execute_tool(
             "exec_command",
             json!({
-                "cmd": "IFS= read -r line; printf '<%s>\\n' \"$line\"",
+                "command": ["bash", "-c", "IFS= read -r line; printf '<%s>\\n' \"$line\""],
+                "shell": "bash",
                 "yield_time_ms": 0,
             }),
         )
@@ -615,7 +617,8 @@ spool_max_age_secs = 12
         .execute_tool(
             "exec_command",
             json!({
-                "cmd": "sleep 0.5; printf 'abcdefghijklmnopqrstuvwxyz\\n'; sleep 2",
+                "command": ["bash", "-c", "sleep 0.5; printf 'abcdefghijklmnopqrstuvwxyz\\n'; sleep 2"],
+                "shell": "bash",
                 "yield_time_ms": 0,
             }),
         )
@@ -667,7 +670,8 @@ async fn test_repeated_write_stdin_empty_polls_observe_fresh_output_and_exit() {
         .execute_tool(
             "exec_command",
             json!({
-                "cmd": "sleep 0.5; printf 'delayed-output\\n'; sleep 1.2",
+                "command": ["bash", "-c", "sleep 0.5; printf 'delayed-output\\n'; sleep 1.2"],
+                "shell": "bash",
                 "yield_time_ms": 0,
             }),
         )
@@ -716,7 +720,8 @@ async fn test_write_stdin_wait_deadline_preserves_reusable_session() {
         .execute_tool(
             "exec_command",
             json!({
-                "cmd": "sleep 0.2; printf 'wait-output'; i=0; while [ $i -lt 9000 ]; do printf 'x'; i=$((i+1)); done; printf '\\n'; sleep 2",
+                "command": ["bash", "-c", "sleep 0.2; printf 'wait-output'; i=0; while [ $i -lt 9000 ]; do printf 'x'; i=$((i+1)); done; printf '\\n'; sleep 2"],
+                "shell": "bash",
                 "yield_time_ms": 0,
             }),
         )
@@ -774,7 +779,8 @@ async fn test_write_stdin_wait_spools_high_volume_pipe_output() {
             "exec_command",
             json!({
                 "tty": false,
-                "cmd": "i=0; while [ $i -lt 20000 ]; do printf 'line-%05d\\n' \"$i\"; i=$((i+1)); done; sleep 1",
+                "command": ["bash", "-c", "i=0; while [ $i -lt 20000 ]; do printf 'line-%05d\\n' \"$i\"; i=$((i+1)); done; sleep 1"],
+                "shell": "bash",
                 "yield_time_ms": 0,
             }),
         )
@@ -844,7 +850,8 @@ async fn test_reading_pipe_spool_file_does_not_create_a_second_spool_reference()
             "exec_command",
             json!({
                 "tty": false,
-                "cmd": "i=0; while [ $i -lt 20000 ]; do printf 'line-%05d\\n' \"$i\"; i=$((i+1)); done; sleep 1",
+                "command": ["bash", "-c", "i=0; while [ $i -lt 20000 ]; do printf 'line-%05d\\n' \"$i\"; i=$((i+1)); done; sleep 1"],
+                "shell": "bash",
                 "yield_time_ms": 0,
             }),
         )
