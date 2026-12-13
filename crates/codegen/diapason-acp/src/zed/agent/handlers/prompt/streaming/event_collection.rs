@@ -356,7 +356,7 @@ mod tests {
 
     #[tokio::test]
     async fn failed_streaming_limit_notice_warns_without_claiming_emission() {
-        let workspace = tempfile::tempdir().expect("test workspace");
+        let workspace = assert_fs::TempDir::new().expect("test workspace");
         let agent = crate::zed::tests::build_agent(workspace.path()).await;
         let session_id = acp::SessionId::new("limit-notice");
         let message = "private limit notice";
