@@ -171,10 +171,10 @@ async fn run_admitted_prompt(
     metric_sink: ProviderMetricSink,
 ) -> AdmittedPrompt {
     let prepared = match prepare_admitted_prompt(agent, args, session).await {
-        Ok(prepared) => prepared,
-        Err(_) if session.cancellation.is_cancelled() => {
+        _ if session.cancellation.is_cancelled() => {
             return AdmittedPrompt::Finished(Ok(PromptResponse::new(acp::StopReason::Cancelled)));
         }
+        Ok(prepared) => prepared,
         Err(error) => return AdmittedPrompt::Finished(Err(error)),
     };
     match prepared {

@@ -9,6 +9,8 @@
 //! The scripted provider, temporary-workspace agent and client runner live in
 //! [`support`].
 
+#[cfg(unix)]
+mod admission;
 mod scripted_provider;
 mod support;
 
