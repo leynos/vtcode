@@ -18,7 +18,7 @@ async fn setup_registry(root: &Path) -> ToolRegistry {
     let registry = ToolRegistry::new(root.to_path_buf()).await;
     registry.initialize_async().await.unwrap();
     registry.allow_all_tools().await.unwrap();
-    registry.safety_gateway().preapprove("apply_patch");
+    registry.safety_gateway().preapprove_for_test("apply_patch");
     registry
 }
 

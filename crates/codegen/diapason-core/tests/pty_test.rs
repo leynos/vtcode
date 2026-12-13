@@ -47,7 +47,7 @@ async fn temp_registry_with_config(diapason_toml: Option<&str>) -> Result<(TempD
         "write_stdin",
         "close_pty_session",
     ] {
-        registry.safety_gateway().preapprove(name);
+        registry.safety_gateway().preapprove_for_test(name);
     }
 
     Ok((temp, registry))

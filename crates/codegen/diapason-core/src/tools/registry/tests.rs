@@ -495,7 +495,7 @@ async fn public_routing_keeps_aliases_private_and_rebuilds_on_dynamic_updates() 
         .await?;
 
     registry.allow_all_tools().await?;
-    registry.safety_gateway().preapprove(CUSTOM_TOOL_NAME);
+    registry.safety_gateway().preapprove_for_test(CUSTOM_TOOL_NAME);
 
     let public_names = registry
         .public_tool_names(SessionSurface::Interactive, CapabilityLevel::CodeSearch)
@@ -556,7 +556,7 @@ async fn allows_registering_custom_tools() -> Result<()> {
         .await?;
 
     registry.allow_all_tools().await?;
-    registry.safety_gateway().preapprove(CUSTOM_TOOL_NAME);
+    registry.safety_gateway().preapprove_for_test(CUSTOM_TOOL_NAME);
 
     let available = registry.available_tools().await;
     assert!(!available.contains(&CUSTOM_TOOL_NAME.to_string()));
@@ -670,7 +670,7 @@ async fn executes_prevalidated_tool_path() -> Result<()> {
         ))
         .await?;
     registry.allow_all_tools().await?;
-    registry.safety_gateway().preapprove(CUSTOM_TOOL_NAME);
+    registry.safety_gateway().preapprove_for_test(CUSTOM_TOOL_NAME);
 
     let args = json!({"input": "value"});
     let response = registry.execute_tool_ref_prevalidated(CUSTOM_TOOL_NAME, &args).await?;
@@ -768,7 +768,7 @@ async fn prevalidated_exec_mode_settles_noninteractive_run() -> Result<()> {
     let temp_dir = TempDir::new()?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
-    registry.safety_gateway().preapprove(tools::EXEC_COMMAND);
+    registry.safety_gateway().preapprove_for_test(tools::EXEC_COMMAND);
 
     let response = registry
         .execute_public_tool_ref_prevalidated_with_mode(
@@ -925,8 +925,8 @@ async fn prevalidated_exec_mode_keeps_interactive_runs_manual(
     let fixture = fixture_res?;
     let registry = &fixture.registry;
     registry.allow_all_tools().await?;
-    registry.safety_gateway().preapprove(tools::EXEC_COMMAND);
-    registry.safety_gateway().preapprove(tools::CLOSE_PTY_SESSION);
+    registry.safety_gateway().preapprove_for_test(tools::EXEC_COMMAND);
+    registry.safety_gateway().preapprove_for_test(tools::CLOSE_PTY_SESSION);
 
     let response = registry
         .execute_public_tool_ref_prevalidated_with_mode(
@@ -1112,7 +1112,7 @@ async fn mutating_tools_clear_recent_read_reuse_history() -> Result<()> {
     let temp_dir = TempDir::new()?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
-    registry.safety_gateway().preapprove(tools::WRITE_FILE);
+    registry.safety_gateway().preapprove_for_test(tools::WRITE_FILE);
     registry.execution_history.set_loop_detection_limits(5, 2);
 
     let test_file = temp_dir.path().join("test.txt");
@@ -1176,7 +1176,7 @@ async fn web_fetch_structured_errors_are_not_reused_as_successful_results() -> R
     let temp_dir = TempDir::new()?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
-    registry.safety_gateway().preapprove(tools::WEB_FETCH);
+    registry.safety_gateway().preapprove_for_test(tools::WEB_FETCH);
 
     let args = json!({
         "url": "http://example.com",
@@ -1682,7 +1682,7 @@ async fn persisted_approval_cache_round_trips_through_registry() -> Result<()> {
 async fn public_alias_resolution_stays_consistent_across_execution_preflight_and_policy() -> Result<()> {
     let temp_dir = TempDir::new()?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
-    registry.safety_gateway().preapprove(CUSTOM_TOOL_NAME);
+    registry.safety_gateway().preapprove_for_test(CUSTOM_TOOL_NAME);
 
     registry
         .register_tool(
@@ -1776,7 +1776,7 @@ async fn apply_patch_alias_executes_without_recursive_reentry() -> Result<()> {
     let temp_dir = TempDir::new()?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
-    registry.safety_gateway().preapprove(tools::APPLY_PATCH);
+    registry.safety_gateway().preapprove_for_test(tools::APPLY_PATCH);
 
     let patch = "*** Begin Patch\n*** Add File: patched_via_alias.txt\n+patched\n*** End Patch\n";
     let response = registry.execute_tool(tools::APPLY_PATCH, json!({ "patch": patch })).await?;
@@ -1808,7 +1808,7 @@ async fn apply_patch_response_includes_a_bounded_diff_preview() -> Result<()> {
     fs::write(temp_dir.path().join("README.md"), "before\n")?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
-    registry.safety_gateway().preapprove(tools::APPLY_PATCH);
+    registry.safety_gateway().preapprove_for_test(tools::APPLY_PATCH);
 
     let patch = "*** Begin Patch\n*** Update File: README.md\n@@\n-before\n+after\n*** End Patch\n";
     let response = registry.execute_tool(tools::APPLY_PATCH, json!({ "input": patch })).await?;
@@ -1919,7 +1919,7 @@ async fn apply_patch_reports_deduplicated_paths_for_every_successful_operation()
     let canonical_base = canonicalize(temp_dir.path())?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
-    registry.safety_gateway().preapprove(tools::APPLY_PATCH);
+    registry.safety_gateway().preapprove_for_test(tools::APPLY_PATCH);
 
     let mut expected = ["add.rs", "delete.rs", "new.rs", "old.rs"]
         .into_iter()
@@ -1977,7 +1977,7 @@ async fn apply_patch_accepts_input_payload() -> Result<()> {
     let temp_dir = TempDir::new()?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
-    registry.safety_gateway().preapprove(tools::APPLY_PATCH);
+    registry.safety_gateway().preapprove_for_test(tools::APPLY_PATCH);
 
     let patch = "*** Begin Patch\n*** Add File: patched_via_input.txt\n+patched\n*** End Patch\n";
     let response = registry.execute_tool(tools::APPLY_PATCH, json!({ "input": patch })).await?;
@@ -1995,7 +1995,7 @@ async fn public_apply_patch_accepts_raw_string_payload() -> Result<()> {
     let temp_dir = TempDir::new()?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
-    registry.safety_gateway().preapprove(tools::APPLY_PATCH);
+    registry.safety_gateway().preapprove_for_test(tools::APPLY_PATCH);
 
     let patch = "*** Begin Patch\n*** Add File: patched_via_raw_string.txt\n+patched\n*** End Patch\n";
     let response = registry.execute_public_tool_ref(tools::APPLY_PATCH, &json!(patch)).await?;
@@ -2024,7 +2024,7 @@ async fn execution_history_records_harness_context() -> Result<()> {
         ))
         .await?;
     registry.allow_all_tools().await?;
-    registry.safety_gateway().preapprove(CUSTOM_TOOL_NAME);
+    registry.safety_gateway().preapprove_for_test(CUSTOM_TOOL_NAME);
 
     let args = json!({"input": "value"});
     let response = registry.execute_tool(CUSTOM_TOOL_NAME, args.clone()).await?;
@@ -2055,7 +2055,7 @@ async fn reentrancy_guard_blocks_recursive_tool_loops() -> Result<()> {
         ))
         .await?;
     registry.allow_all_tools().await?;
-    registry.safety_gateway().preapprove(REENTRANT_TOOL_NAME);
+    registry.safety_gateway().preapprove_for_test(REENTRANT_TOOL_NAME);
 
     let err = registry
         .execute_tool(REENTRANT_TOOL_NAME, json!({"input": "loop"}))
@@ -2091,8 +2091,8 @@ async fn reentrancy_guard_blocks_cross_tool_cycles() -> Result<()> {
         ))
         .await?;
     registry.allow_all_tools().await?;
-    registry.safety_gateway().preapprove(MUTUAL_REENTRANT_TOOL_A);
-    registry.safety_gateway().preapprove(MUTUAL_REENTRANT_TOOL_B);
+    registry.safety_gateway().preapprove_for_test(MUTUAL_REENTRANT_TOOL_A);
+    registry.safety_gateway().preapprove_for_test(MUTUAL_REENTRANT_TOOL_B);
 
     let err = registry
         .execute_tool(MUTUAL_REENTRANT_TOOL_A, json!({"input": "cycle"}))
@@ -2308,7 +2308,9 @@ async fn successful_payload_error_field_is_not_a_transport_failure(#[case] diagn
         ))
         .await?;
     registry.allow_all_tools().await?;
-    registry.safety_gateway().preapprove("successful_error_field_test_tool");
+    registry
+        .safety_gateway()
+        .preapprove_for_test("successful_error_field_test_tool");
 
     let outcome = registry
         .execute_public_tool_request(ToolExecutionRequest::new("successful_error_field_test_tool", json!({})))
@@ -2387,7 +2389,7 @@ async fn mutating_call_retries_only_after_pre_dispatch_rate_limit() -> Result<()
     let path = temp_dir.path().join("after-retry.txt");
     // exec_command is model-public and mutating for a shell redirection.
     // The safety fixture handles review; the rate-limit reservation remains active.
-    gateway.preapprove(tools::EXEC_COMMAND);
+    gateway.preapprove_for_test(tools::EXEC_COMMAND);
     let command = format!("printf 'written once' > '{}'", path.display());
     let mut policy = ExecutionPolicySnapshot::default()
         .with_max_retries(1)
@@ -2422,7 +2424,7 @@ async fn timeout_errors_are_structured_and_track_failures() -> Result<()> {
         ))
         .await?;
     registry.allow_all_tools().await?;
-    registry.safety_gateway().preapprove(SLOW_TIMEOUT_TOOL_NAME);
+    registry.safety_gateway().preapprove_for_test(SLOW_TIMEOUT_TOOL_NAME);
 
     registry.apply_timeout_policy(&TimeoutsConfig {
         default_ceiling_seconds: 1,

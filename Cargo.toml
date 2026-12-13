@@ -514,6 +514,7 @@ name = "diapason"
 path = "src/main.rs"
 
 [dev-dependencies]
+diapason-core = { path = "crates/codegen/diapason-core", default-features = false, features = ["test-support"] }
 temp-env = { workspace = true }
 criterion = { workspace = true }
 rstest = { workspace = true }

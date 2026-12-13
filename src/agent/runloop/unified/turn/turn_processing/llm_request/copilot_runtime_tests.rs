@@ -628,7 +628,7 @@ async fn diapason_tool_calls_render_transcript_output_via_shared_pipeline() {
     tool_registry.allow_all_tools().await.expect("allow fixture command");
     tool_registry
         .safety_gateway()
-        .preapprove(diapason_core::config::constants::tools::EXEC_COMMAND);
+        .preapprove_for_test(diapason_core::config::constants::tools::EXEC_COMMAND);
     let tool_result_cache = Arc::new(RwLock::new(ToolResultCache::new(8)));
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
@@ -731,10 +731,10 @@ async fn copilot_blocks_mutating_tool_calls_while_verification_is_pending() {
     tool_registry.allow_all_tools().await.expect("allow fixture tools");
     tool_registry
         .safety_gateway()
-        .preapprove(diapason_core::config::constants::tools::EXEC_COMMAND);
+        .preapprove_for_test(diapason_core::config::constants::tools::EXEC_COMMAND);
     tool_registry
         .safety_gateway()
-        .preapprove(diapason_core::config::constants::tools::APPLY_PATCH);
+        .preapprove_for_test(diapason_core::config::constants::tools::APPLY_PATCH);
     let safety_gateway = tool_registry.safety_gateway();
     let tool_result_cache = Arc::new(RwLock::new(ToolResultCache::new(8)));
     let mut session = create_headless_session();

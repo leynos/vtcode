@@ -1963,6 +1963,7 @@ dependencies = [
  "diapason-bash-runner",
  "diapason-commons",
  "diapason-config",
+ "diapason-core",
  "diapason-exec-events",
  "diapason-indexer",
  "diapason-llm",

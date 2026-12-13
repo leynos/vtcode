@@ -1280,7 +1280,7 @@ async fn successful_tool_round_resets_consecutive_text_response_cap() {
         .turn_loop_context()
         .tool_registry
         .safety_gateway()
-        .preapprove(tool_names::APPLY_PATCH);
+        .preapprove_for_test(tool_names::APPLY_PATCH);
     backing.set_provider(Box::new(CommentaryWithToolProgressProvider { requests: requests.clone() }));
 
     let mut history = vec![uni::Message::user(
@@ -1452,7 +1452,7 @@ async fn anti_blind_guard_stops_outer_loop_after_two_pending_stale_plan_pause_re
         .turn_loop_context()
         .tool_registry
         .safety_gateway()
-        .preapprove(tool_names::APPLY_PATCH);
+        .preapprove_for_test(tool_names::APPLY_PATCH);
     backing.set_provider(Box::new(RepeatedTextAfterMutationsProvider {
         requests: requests.clone(),
         text_responses: text_responses.clone(),
@@ -1633,12 +1633,12 @@ async fn blocked_anti_blind_recovery_publishes_one_actionable_handoff() {
         .turn_loop_context()
         .tool_registry
         .safety_gateway()
-        .preapprove(tool_names::APPLY_PATCH);
+        .preapprove_for_test(tool_names::APPLY_PATCH);
     backing
         .turn_loop_context()
         .tool_registry
         .safety_gateway()
-        .preapprove(tool_names::EXEC_COMMAND);
+        .preapprove_for_test(tool_names::EXEC_COMMAND);
     let harness_path = backing.enable_harness_emitter();
     backing.set_provider(Box::new(VerificationRecoveryProvider { requests: requests.clone(), steps: steps.clone() }));
 
@@ -1744,7 +1744,7 @@ async fn context_capacity_blocked_recovery_publishes_one_actionable_handoff() {
         .turn_loop_context()
         .tool_registry
         .safety_gateway()
-        .preapprove(tool_names::APPLY_PATCH);
+        .preapprove_for_test(tool_names::APPLY_PATCH);
     let harness_path = backing.enable_harness_emitter();
     backing.set_provider(Box::new(ContextCapacityProvider { requests: requests.clone() }));
 

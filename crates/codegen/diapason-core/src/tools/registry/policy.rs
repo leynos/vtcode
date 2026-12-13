@@ -110,6 +110,8 @@ pub(super) struct ToolPolicyGateway {
     tool_policy: Arc<Mutex<Option<ToolPolicyManager>>>,
     policy_generation: Arc<AtomicU64>,
     initial_policy_fault: Arc<parking_lot::Mutex<Option<super::admission::PolicyFault>>>,
+    #[cfg(test)]
+    manager_replacement_pause: Arc<parking_lot::Mutex<Option<PolicyCatalogueTestPause>>>,
     preapproved_tools: Arc<Mutex<FxHashMap<String, super::admission::ApprovalBinding>>>,
     full_auto_allowlist: Arc<Mutex<Option<FxHashSet<String>>>>,
     full_auto_catalogue_config: Arc<Mutex<Option<SessionToolsConfig>>>,
@@ -127,6 +129,8 @@ impl Clone for ToolPolicyGateway {
             tool_policy: Arc::clone(&self.tool_policy),
             policy_generation: Arc::clone(&self.policy_generation),
             initial_policy_fault: Arc::clone(&self.initial_policy_fault),
+            #[cfg(test)]
+            manager_replacement_pause: Arc::clone(&self.manager_replacement_pause),
             preapproved_tools: Arc::clone(&self.preapproved_tools),
             full_auto_allowlist: self.full_auto_allowlist.clone(),
             full_auto_catalogue_config: self.full_auto_catalogue_config.clone(),
@@ -146,6 +150,8 @@ impl ToolPolicyGateway {
             policy_generation: Arc::new(AtomicU64::new(u64::from(tool_policy.is_some()))),
             initial_policy_fault: Arc::new(parking_lot::Mutex::new(None)),
             tool_policy: Arc::new(Mutex::new(tool_policy)),
+            #[cfg(test)]
+            manager_replacement_pause: Arc::new(parking_lot::Mutex::new(None)),
             preapproved_tools: Arc::new(Mutex::new(FxHashMap::default())),
             full_auto_allowlist: Arc::new(Mutex::new(None)),
             full_auto_catalogue_config: Arc::new(Mutex::new(None)),
@@ -286,9 +292,19 @@ impl ToolPolicyGateway {
     }
 
     pub async fn set_policy_manager(&self, manager: ToolPolicyManager) {
-        *self.tool_policy.lock().await = Some(manager);
+        // Revision capture takes this same lock. Publish the replacement,
+        // startup-fault reset and generation before releasing it.
+        let mut published = self.tool_policy.lock().await;
+        *published = Some(manager);
+        #[cfg(test)]
+        {
+            let pause = self.manager_replacement_pause.lock().take();
+            if let Some(pause) = pause {
+                pause.pause().await;
+            }
+        }
         *self.initial_policy_fault.lock() = None;
-        self.policy_generation.fetch_add(1, Ordering::AcqRel);
+        self.note_policy_change();
     }
 
     /// Zero means no revision can be established; callers must recheck the gateway.
@@ -301,7 +317,7 @@ impl ToolPolicyGateway {
         self.policy_generation.fetch_add(1, Ordering::AcqRel);
     }
 
-    pub(super) fn policy_generation(&self) -> Option<u64> {
+    fn policy_generation(&self) -> Option<u64> {
         match self.policy_generation.load(Ordering::Acquire) {
             0 => None,
             generation => Some(generation),
@@ -650,13 +666,13 @@ impl super::admission::PolicyRevisionSource for ToolPolicyGateway {
         if let Some(fault) = *self.admission_fault.lock() {
             return Err(fault);
         }
-        if let Some(fault) = *self.initial_policy_fault.lock() {
-            return Err(fault);
-        }
         let manager = self
             .tool_policy
             .try_lock()
             .map_err(|_busy| super::admission::PolicyFault::Timeout)?;
+        if let Some(fault) = *self.initial_policy_fault.lock() {
+            return Err(fault);
+        }
         if let Some(manager) = manager.as_ref()
             && let Some(fault) = policy_file_fault(manager.config_path())
         {
@@ -733,6 +749,54 @@ mod tests {
             .await
             .expect("policy change");
         assert!(gateway.policy_generation().expect("changed revision") > second);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn policy_replacement_blocks_capture_until_the_new_revision_is_published() -> Result<()> {
+        use super::super::{
+            ApprovalPort,
+            admission::{PolicyFault, PolicyRevisionSource},
+        };
+
+        let directory = tempfile::tempdir()?;
+        let owner = ApprovalPort::default();
+        let registry = owner.registry(directory.path().to_path_buf()).await;
+        let args = json!({"cmd": "pwd"});
+        registry.set_tool_policy(tools::EXEC_COMMAND, ToolPolicy::Allow).await?;
+        let pending = registry
+            .begin_approval(tools::EXEC_COMMAND, &args, "policy-replacement")
+            .await?;
+        let old_revision = registry.admission_policy_revision()?;
+
+        let mut replacement =
+            ToolPolicyManager::new_with_config_path(directory.path().join("replacement.json")).await?;
+        replacement.set_policy(tools::EXEC_COMMAND, ToolPolicy::Prompt).await?;
+        let gateway = Arc::clone(&registry.policy_gateway);
+        let pause = PolicyCatalogueTestPause::default();
+        *gateway.manager_replacement_pause.lock() = Some(pause.clone());
+        let publish = tokio::spawn(async move {
+            gateway.set_policy_manager(replacement).await;
+        });
+
+        pause.wait_until_reached().await;
+        assert_eq!(registry.policy_gateway.revision(), Err(PolicyFault::Timeout));
+        assert!(
+            registry.admission_policy_revision().is_err(),
+            "an in-progress replacement cannot capture a revision"
+        );
+        pause.resume();
+        publish.await?;
+
+        assert_eq!(registry.get_tool_policy(tools::EXEC_COMMAND).await, ToolPolicy::Prompt);
+        assert_ne!(registry.admission_policy_revision()?, old_revision);
+        let error = owner
+            .approve(&registry, &pending, &args)
+            .await
+            .expect_err("the old approval must be stale under the new policy");
+        assert!(error.to_string().contains("invocation changed during approval"));
+        let fresh = registry.begin_approval(tools::EXEC_COMMAND, &args, "fresh-review").await?;
+        owner.approve(&registry, &fresh, &args).await?;
+        Ok(())
     }
 
     /// Each fault is produced by a real backing policy condition, not the

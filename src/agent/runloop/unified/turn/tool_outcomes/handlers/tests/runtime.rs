@@ -918,7 +918,10 @@ async fn start_planning_clears_task_tracker_create_signatures() {
     backing.select_build_primary_agent();
     let enter_args = json!({});
     cache_tool_permission(&mut backing, tool_names::START_PLANNING, &enter_args, PermissionGrant::Permanent).await;
-    backing.tool_registry.safety_gateway().preapprove(tool_names::START_PLANNING);
+    backing
+        .tool_registry
+        .safety_gateway()
+        .preapprove_for_test(tool_names::START_PLANNING);
     backing
         .tool_registry
         .set_tool_policy(tool_names::START_PLANNING, ToolPolicy::Allow)

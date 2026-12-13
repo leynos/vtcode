@@ -8,6 +8,7 @@
 //!
 //! This provides consistent safety decisions across all tool execution paths.
 
+#[cfg(any(test, feature = "test-support"))]
 use hashbrown::HashSet;
 use parking_lot::{Mutex, RwLock};
 use std::future::Future;
@@ -231,7 +232,8 @@ pub struct SafetyGateway {
     command_policy: Option<CommandPolicyEvaluator>,
     /// Rate limiter state
     rate_state: Mutex<RateLimiterState>,
-    /// Preapproved tools for this session
+    /// Name-only approvals used by test fixtures.
+    #[cfg(any(test, feature = "test-support"))]
     preapproved: Mutex<HashSet<String>>,
     /// Dotfile guardian for protected file access
     dotfile_guardian: Option<Arc<DotfileGuardian>>,
@@ -429,6 +431,7 @@ impl SafetyGateway {
             config: RwLock::new(config),
             command_policy: None,
             rate_state: Mutex::new(RateLimiterState::default()),
+            #[cfg(any(test, feature = "test-support"))]
             preapproved: Mutex::new(HashSet::new()),
             dotfile_guardian: None,
         }
@@ -526,14 +529,16 @@ impl SafetyGateway {
         state.calls_per_minute.clear();
     }
 
-    /// Preapprove a tool for this session
-    pub fn preapprove(&self, tool_name: &str) {
+    /// Preapprove a name for fixtures that exercise post-approval behavior.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn preapprove_for_test(&self, tool_name: &str) {
         let mut preapproved = self.preapproved.lock();
         preapproved.insert(tool_name.to_string());
     }
 
-    /// Check if a tool is preapproved
-    pub fn is_preapproved(&self, tool_name: &str) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    fn is_preapproved_for_test(&self, tool_name: &str) -> bool {
         let preapproved = self.preapproved.lock();
         preapproved.contains(tool_name)
     }
@@ -754,7 +759,8 @@ impl SafetyGateway {
             return SafetyDecision::Deny(reason);
         }
 
-        if self.is_preapproved(tool_name) {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.is_preapproved_for_test(tool_name) {
             tracing::trace!(
                 invocation_id = %inv_id,
                 tool = %tool_name,
@@ -1014,7 +1020,6 @@ impl SafetyGateway {
     /// Get current session statistics
     pub fn get_stats(&self) -> SafetyStats {
         let state = self.rate_state.lock();
-        let preapproved = self.preapproved.lock();
         let config = self.config.read();
 
         SafetyStats {
@@ -1023,7 +1028,10 @@ impl SafetyGateway {
             max_per_turn: config.max_per_turn,
             max_per_session: config.max_per_session,
             planning_active: config.planning_active,
-            preapproved_count: preapproved.len(),
+            #[cfg(any(test, feature = "test-support"))]
+            preapproved_count: self.preapproved.lock().len(),
+            #[cfg(not(any(test, feature = "test-support")))]
+            preapproved_count: 0,
         }
     }
 }
@@ -1122,7 +1130,7 @@ mod tests {
     #[tokio::test]
     async fn test_preapproved_tools_allowed() {
         let gateway = SafetyGateway::new();
-        gateway.preapprove("delete_file");
+        gateway.preapprove_for_test("delete_file");
         let ctx = make_ctx();
 
         let decision = gateway
@@ -1469,7 +1477,7 @@ mod tests {
     #[tokio::test]
     async fn test_stats_tracking() {
         let gateway = SafetyGateway::new();
-        gateway.preapprove("test_tool");
+        gateway.preapprove_for_test("test_tool");
         gateway.record_execution();
         gateway.record_execution();
 

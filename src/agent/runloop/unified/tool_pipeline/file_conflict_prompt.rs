@@ -438,7 +438,7 @@ mod tests {
             .allow_all_tools()
             .await
             .expect("test registry policy should be writable");
-        registry.safety_gateway().preapprove("write_file");
+        registry.safety_gateway().preapprove_for_test("write_file");
         registry
     }
 

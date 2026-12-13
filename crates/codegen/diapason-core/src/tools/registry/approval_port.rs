@@ -183,6 +183,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn borrowing_the_gateway_cannot_grant_a_named_safety_review() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let owner = ApprovalPort::default();
+        let registry = owner.registry(directory.path().to_path_buf()).await;
+        let args = json!({"patch": "*** Begin Patch\n*** Add File: note.txt\n+example\n*** End Patch"});
+        let pending = registry.begin_approval(tools::APPLY_PATCH, &args, "reviewed-patch").await?;
+        assert!(pending.requires_safety_review()?);
+
+        let error = ApprovalPort::default()
+            .approve(&registry, &pending, &args)
+            .await
+            .expect_err("a registry borrower cannot approve for its owner");
+        assert!(error.to_string().contains("different interaction or registry"));
+        let decision = registry
+            .safety_gateway()
+            .check_safety(&SafetyContext::new("fixture-session".to_owned()), tools::APPLY_PATCH, &args)
+            .await;
+        assert!(decision.needs_approval(), "the underlying safety review remains required");
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn approvals_require_the_constructing_port_and_the_original_request() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let owner = ApprovalPort::default();

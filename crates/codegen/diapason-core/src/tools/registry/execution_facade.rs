@@ -315,6 +315,15 @@ impl ToolRegistry {
         error
     }
 
+    /// Exposes the gateway for safety checks and budget configuration.
+    /// Approval authority stays with the constructing application.
+    ///
+    /// ```compile_fail,E0599
+    /// use diapason_core::tools::ToolRegistry;
+    /// fn preapprove_by_name(registry: &ToolRegistry) {
+    ///     registry.safety_gateway().preapprove("apply_patch");
+    /// }
+    /// ```
     pub fn safety_gateway(&self) -> std::sync::Arc<crate::tools::safety_gateway::SafetyGateway> {
         std::sync::Arc::clone(&self.safety_gateway)
     }

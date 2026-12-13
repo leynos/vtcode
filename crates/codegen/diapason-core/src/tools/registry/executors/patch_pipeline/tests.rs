@@ -97,7 +97,7 @@ async fn patch_safety_events_never_carry_patch_text_paths_or_hashes() -> anyhow:
     registry.allow_all_tools().await?;
     registry
         .safety_gateway()
-        .preapprove(crate::config::constants::tools::APPLY_PATCH);
+        .preapprove_for_test(crate::config::constants::tools::APPLY_PATCH);
 
     let no_op = format!("*** Begin Patch\n*** Update File: {file_name}\n@@\n-{MARKER}\n+{MARKER}\n*** End Patch\n");
     let stale_hash = format!("sha256:{}", diapason_commons::utils::calculate_sha256(b"a different revision\n"));
@@ -153,7 +153,7 @@ async fn deleted_source_file_reports_a_null_current_hash() -> anyhow::Result<()>
     registry.allow_all_tools().await?;
     registry
         .safety_gateway()
-        .preapprove(crate::config::constants::tools::APPLY_PATCH);
+        .preapprove_for_test(crate::config::constants::tools::APPLY_PATCH);
 
     let patch = "*** Begin Patch\n*** Update File: gone.txt\n@@\n-captured\n+changed\n*** End Patch\n";
     let rejected = registry

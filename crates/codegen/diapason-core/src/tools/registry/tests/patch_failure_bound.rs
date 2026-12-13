@@ -15,7 +15,7 @@ async fn repeated_identical_precondition_failures_are_blocked() -> Result<()> {
     fs::write(&path, "current\n")?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
-    registry.safety_gateway().preapprove(tools::APPLY_PATCH);
+    registry.safety_gateway().preapprove_for_test(tools::APPLY_PATCH);
 
     let patch = "*** Begin Patch\n*** Update File: stale.txt\n@@\n-current\n+changed\n*** End Patch\n";
     let stale_hash = format!("sha256:{}", diapason_commons::utils::calculate_sha256(b"a different revision\n"));
@@ -63,7 +63,7 @@ async fn a_different_request_after_a_refusal_is_still_attempted() -> Result<()> 
     fs::write(&path, "current\n")?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
-    registry.safety_gateway().preapprove(tools::APPLY_PATCH);
+    registry.safety_gateway().preapprove_for_test(tools::APPLY_PATCH);
 
     let patch = "*** Begin Patch\n*** Update File: stale.txt\n@@\n-current\n+changed\n*** End Patch\n";
     let stale_hash = format!("sha256:{}", diapason_commons::utils::calculate_sha256(b"a different revision\n"));
@@ -98,7 +98,7 @@ async fn repeated_decode_failures_are_blocked() -> Result<()> {
     let temp_dir = TempDir::new()?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
-    registry.safety_gateway().preapprove(tools::APPLY_PATCH);
+    registry.safety_gateway().preapprove_for_test(tools::APPLY_PATCH);
     let request = json!({ "input": "base64:not-valid-base64!!" });
 
     for attempt in 1..=2 {
