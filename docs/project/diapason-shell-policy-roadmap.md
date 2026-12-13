@@ -194,6 +194,8 @@ does not yet grant workspace files authority. See design §7; RFC 0001 §§4–5
     dependency pins and replacement targets.
   - [x] Load declared Linux files beneath a trusted directory descriptor and
     hash the retained bytes in relative path order.
+  - [x] Resolve exact pins in bounded sets of retained snapshots, rejecting
+    duplicate IDs, namespaces, cycles and competing replacement requests.
   - Validate schema, declared files, path containment, symlinks, digests,
     duplicate IDs, namespace, parameters, and dependencies.
   - Success: unsafe paths, duplicate units, undeclared files, and unknown
