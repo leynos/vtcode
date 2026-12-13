@@ -109,6 +109,7 @@ class Client:
         start: int,
         *,
         deny: bool = False,
+        reader: asyncio.ReadTransport | None = None,
     ):
         """Track one process, its evidence stream and its request sequence."""
         self.process = process
@@ -116,6 +117,7 @@ class Client:
         self.start = start
         self.sequence = 0
         self.deny = deny
+        self.reader = reader
         self.permission = None
         self.updates = []
 
@@ -168,6 +170,19 @@ class Client:
             }
         )
 
+    @contextlib.contextmanager
+    def pause_reader(self, request: int):
+        """Stop OS pipe reads, including asyncio's background buffering."""
+        if self.reader is None or not self.reader.is_reading():
+            raise RuntimeError("ACP stdout transport unavailable for pause")
+        self.reader.pause_reading()
+        try:
+            self.record("reader_paused", request=request)
+            yield
+        finally:
+            self.reader.resume_reading()
+            self.record("reader_resumed", request=request)
+
     async def call(
         self, method: str, params: dict, *, pause: float = 0, cancel: bool = False
     ) -> dict:
@@ -178,19 +193,20 @@ class Client:
         request = self.sequence
         self.record("request", method=method, request=request)
         async with asyncio.timeout(30):
-            await self.send({"id": request, "method": method, "params": params})
-            if cancel:
-                # Exercise the control path even when the client is not reading.
-                await asyncio.sleep(0.025)
-                self.record("cancel", request=request)
-                await self.send(
-                    {
-                        "method": "session/cancel",
-                        "params": {"sessionId": params["sessionId"]},
-                    }
-                )
-            if pause:
-                await asyncio.sleep(pause)
+            with self.pause_reader(request) if pause else contextlib.nullcontext():
+                await self.send({"id": request, "method": method, "params": params})
+                if cancel:
+                    # Exercise the control path even when the client is not reading.
+                    await asyncio.sleep(0.025)
+                    self.record("cancel", request=request)
+                    await self.send(
+                        {
+                            "method": "session/cancel",
+                            "params": {"sessionId": params["sessionId"]},
+                        }
+                    )
+                if pause:
+                    await asyncio.sleep(pause)
             received = 0
             for _ in range(10000):
                 line = await self.process.stdout.readline()
@@ -300,7 +316,11 @@ async def run_agent(binary: Path, provider: Provider, output: Path, args):
 
 async def run_process(binary, workspace, env, evidence, start, args, previous=None):
     """Require a clean exit before a replacement process can access this archive."""
-    process = await asyncio.create_subprocess_exec(
+    loop = asyncio.get_running_loop()
+    transport, protocol = await loop.subprocess_exec(
+        lambda: asyncio.subprocess.SubprocessStreamProtocol(
+            limit=1024 * 1024, loop=loop
+        ),
         str(binary),
         "--provider",
         "openai",
@@ -317,10 +337,12 @@ async def run_process(binary, workspace, env, evidence, start, args, previous=No
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
-        limit=1024 * 1024,
         start_new_session=True,
     )
-    client = Client(process, evidence, start, deny=args.deny)
+    process = asyncio.subprocess.Process(transport, protocol, loop)
+    client = Client(
+        process, evidence, start, deny=args.deny, reader=transport.get_pipe_transport(1)
+    )
     try:
         session = await client.exercise(workspace, args, previous)
         process.stdin.close()

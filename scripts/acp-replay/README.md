@@ -21,11 +21,17 @@ synthetic prompts only. Never point it at a private workspace or reuse real
 credentials.
 
 Use `--workers 1` or `--workers 2` to set the launcher override. Omitting the
-option measures the host default. Use `--pause 0.5` to defer reads for half a
-second per prompt and `--idle` to sample the first turn immediately and after
-1, 5, 30 and 60 seconds before the second turn. Samples describe the agent
-process. They exclude tool children, shared provider overhead and cgroup
-totals. Missing memory counters remain unavailable.
+option measures the host default. Use `--pause 0.5` to stop pipe reads before
+sending each prompt and resume half a second after sending the prompt or its
+cancellation. The `reader_paused` and `reader_resumed` records bracket this
+interval. The kernel can still buffer a short reply. These records alone cannot
+establish that a writer blocked. Earlier runs postponed parsing while asyncio
+continued reading and must be kept separate.
+
+Use `--idle` to sample the first turn immediately and after 1, 5, 30 and 60
+seconds before the second turn. Samples describe the agent process. They
+exclude tool children, shared provider overhead and cgroup totals. Missing
+memory counters remain unavailable.
 
 Use `--restart` to close the first process after its successful listing and
 answer. The replacement starts with the same isolated home and workspace and
