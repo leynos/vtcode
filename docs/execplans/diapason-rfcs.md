@@ -195,6 +195,10 @@ inconclusive allocator results.
   Guarded debug trials with one worker per agent and 250 ms pauses at 1, 10 and
   50 agents yielded 61 complete cancellation and recovery traces. This
   exercises reader control without proving pipe saturation or a speedup.
+- [x] (2026-12-13 00:56Z) M2 Evolink Messages accounting. Check one
+  HTTP attempt for direct generation and streaming fallback. Decode metrics
+  from a failed request with partial input and disjoint cache evidence. All 56
+  focused tests passed. Per-attempt price provenance remains open.
 - [x] (2026-12-13 03:05Z) M3 inline previews. Retire the chat-only PTY
   preview renderer and its export. The headless source check and 77 selected
   session, screen, Unicode and command tests passed.
