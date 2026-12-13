@@ -249,6 +249,36 @@ async fn active_primary_agent_policy_filters_provider_exposure_and_execution() {
 }
 
 #[tokio::test]
+async fn active_primary_agent_patch_policy_uses_the_admitted_alias() {
+    let temp = TempDir::new().expect("tempdir");
+    for name in ["allowed.txt", "denied.txt"] {
+        fs::write(temp.path().join(name), "before\n").expect("patch fixture");
+    }
+    let session_id = "thread-primary-agent-patch-aliases";
+    let mut runner = make_runner(&temp, DiapasonConfig::default(), session_id).await;
+    let mut spec = diapason_config::builtin_primary_auto_agent();
+    spec.tools = Some(vec![tools::APPLY_PATCH.to_string()]);
+    spec.permissions = AgentPermissionsConfig::new(PermissionDefault::Deny);
+    spec.permissions.allow = vec!["Edit(/allowed.txt)".to_string()];
+    spec.permissions.deny = vec!["Edit(/denied.txt)".to_string()];
+    runner.set_active_primary_agent(ActivePrimaryAgent::from_spec(&spec));
+
+    let patch_for = |name| format!("*** Begin Patch\n*** Update File: {name}\n@@\n-before\n+after\n*** End Patch\n");
+    let allowed = patch_for("allowed.txt");
+    let denied = patch_for("denied.txt");
+    let mut session_state = AgentSessionState::new(session_id.to_string(), 1, 1, 8_000);
+
+    let error = runner
+        .admit_tool_call(tools::APPLY_PATCH, json!({"input": &denied, "patch": &allowed}), &mut session_state)
+        .expect_err("the selected patch targets a denied path");
+    assert!(error.to_string().contains("denied by active primary agent 'auto'"));
+
+    runner
+        .admit_tool_call(tools::APPLY_PATCH, json!({"input": &allowed, "patch": &denied}), &mut session_state)
+        .expect("the selected patch targets an allowed path");
+}
+
+#[tokio::test]
 async fn explicit_tool_policy_deny_filters_runtime_state_and_allowed_tools() {
     let temp = TempDir::new().expect("tempdir");
     let runner = Box::pin(AgentRunner::new_with_bootstrap(

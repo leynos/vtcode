@@ -94,21 +94,40 @@ impl AgentRunner {
         session_state: &mut AgentSessionState,
     ) -> Result<PreparedToolCall> {
         let normalized_args = self.normalize_tool_args(tool_name, args, session_state);
-        self.ensure_active_primary_agent_allows_tool_call(tool_name, &normalized_args)?;
-        self.tool_registry.admit_public_tool_call(tool_name, &normalized_args)
-    }
-
-    fn ensure_active_primary_agent_allows_tool_call(&self, tool_name: &str, args: &Value) -> Result<()> {
         let Some(active_primary_agent) = self.active_primary_agent.as_ref() else {
-            return Ok(());
+            return self.tool_registry.admit_public_tool_call(tool_name, &normalized_args);
         };
-
         let normalized_tool_name = self
             .tool_registry
             .resolve_public_tool_name(tool_name)
             .unwrap_or_else(|_| tool_name.to_string());
 
-        if !primary_agent_allows_tool(active_primary_agent, &normalized_tool_name) {
+        if normalized_tool_name == tools::APPLY_PATCH {
+            // Admission selects the single patch that dispatch will use.
+            let prepared = self.tool_registry.admit_public_tool_call(tool_name, &normalized_args)?;
+            self.ensure_active_primary_agent_allows_tool_call(
+                active_primary_agent,
+                &prepared.canonical_name,
+                &prepared.effective_args,
+            )?;
+            return Ok(prepared);
+        }
+
+        self.ensure_active_primary_agent_allows_tool_call(
+            active_primary_agent,
+            &normalized_tool_name,
+            &normalized_args,
+        )?;
+        self.tool_registry.admit_public_tool_call(tool_name, &normalized_args)
+    }
+
+    fn ensure_active_primary_agent_allows_tool_call(
+        &self,
+        active_primary_agent: &crate::primary_agent::ActivePrimaryAgent,
+        normalized_tool_name: &str,
+        args: &Value,
+    ) -> Result<()> {
+        if !primary_agent_allows_tool(active_primary_agent, normalized_tool_name) {
             bail!(
                 "Tool '{}' is not permitted by active primary agent '{}'",
                 normalized_tool_name,
@@ -118,7 +137,7 @@ impl AgentRunner {
 
         let current_dir = std::env::current_dir().unwrap_or_else(|_| self._workspace.clone());
         let permission_request =
-            build_permission_request(&self._workspace, &current_dir, &normalized_tool_name, Some(args));
+            build_permission_request(&self._workspace, &current_dir, normalized_tool_name, Some(args));
         let decision = evaluate_effective_permissions(
             &self.config().permissions,
             &active_primary_agent.permissions,
