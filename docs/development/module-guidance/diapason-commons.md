@@ -17,9 +17,8 @@ business logic — pure infrastructure.
 - Filesystem: `fs/`, `paths/`, `diapason_paths/`, `diff/`, `diff_paths/`,
   `diapasongitignore/`, `workspace_snapshot/`; text: `tokens/`, `unicode/`,
   `sanitizer/`, `slug/`, `formatting/`.
-- Async: `async_utils/`, `thread_safety/`; interjection: `interjection/`; UI
-  protocol: `ui_protocol/` (including global activity state); other: `editor/`,
-  `http/`, `project/`, `validation/`, `serde_helpers/`, `env_lock/`.
+- Async: `async_utils/`, `thread_safety/`; interjection: `interjection/`; other:
+  `editor/`, `http/`, `project/`, `validation/`, `serde_helpers/`, `env_lock/`.
 
 ## Rules
 
@@ -27,8 +26,6 @@ business logic — pure infrastructure.
   `ErrorFormatter`, `BackendKind`, etc.
 - `reference.rs` provides in-memory test adapters: `StaticWorkspacePaths`,
   `MemoryTelemetry`, `MemoryErrorReporter`.
-- `ui_protocol/` is a submodule, not a flat module.
-- `anstyle_utils` gated behind `tui` feature.
 
 ## Gotchas
 
@@ -70,13 +67,9 @@ business logic — pure infrastructure.
   (head+tail, control chars sanitized) and `truncate_path_middle`
   (separator-aware, for path display). Downstream crates delegate here — do not
   re-implement per crate.
-- `ui_protocol::SessionSurface` defaults to `Inline`; callers requiring
-  alternate-screen detection must request `Auto` or `Alternate` explicitly.
-  `diff::compute_diff` preserves CR, CRLF, and LF line records and derives hunk
+- `diff::compute_diff` preserves CR, CRLF, and LF line records and derives hunk
   starts from the first represented record; downstream formatters own newline
   normalization and EOF markers.
-- `ui_protocol::tool_summary` contains renderer-independent compact activity
-  metadata; keep grouping/output boundaries independent of TUI/runtime types
-  and out of `ThreadEvent`. `MessageMetadata.intent_id` is optional wire
+- `MessageMetadata.intent_id` is optional wire
   metadata for durable steering recovery; preserve it through message
   serialization.

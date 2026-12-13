@@ -216,15 +216,13 @@ run_ast_grep_scan() {
 
 # Run focused harness regression tests called out in docs/harness/QUALITY_SCORE.md.
 run_harness_regression_tests() {
-    print_status "Running harness PTY/TUI regression tests..."
+    print_status "Running harness PTY, pipe and CLI regression tests..."
 
-    if cargo nextest run -p diapason-core -E 'binary(/pty_tests/)' \
-        && cargo nextest run -p diapason-bash-runner -E 'binary(/pipe_tests/)' \
-        && cargo nextest run -p diapason -E 'test(/inline_events/)'; then
-        print_success "Harness PTY/TUI regression tests passed!"
+    if make test-harness; then
+        print_success "Harness PTY, pipe and CLI regression tests passed!"
         return 0
     else
-        print_error "Harness PTY/TUI regression tests failed."
+        print_error "Harness PTY, pipe and CLI regression tests failed."
         return 1
     fi
 }
@@ -411,7 +409,7 @@ case "${1:-}" in
         echo "  clippy  - Run clippy lints"
         echo "  ast-grep - Run repo ast-grep rule tests and scan via 'diapason check ast-grep'"
         echo "  test    - Run tests"
-        echo "  harness - Run focused PTY/TUI harness regression tests"
+        echo "  harness - Run focused PTY, pipe and CLI harness regression tests"
         echo "  build   - Build the project"
         echo "  docs    - Generate documentation"
         echo "  legibility - Run agent legibility hotspot checks"

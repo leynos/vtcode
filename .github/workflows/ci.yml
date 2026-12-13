@@ -421,18 +421,12 @@ jobs:
       - name: Run tests
         run: cargo nextest run --locked --profile ci --cargo-profile ci
 
-      - name: Run focused harness PTY/TUI regressions
+      - name: Run focused PTY, pipe and CLI regressions
         if: success() || failure()
-        # `--workspace` selects every member; each named target exists in one crate
-        # only (pty_tests in diapason-core, pipe_tests in diapason-bash-runner,
-        # the diapason binary in diapason), so the same tests run.
-        run: |
-          cargo test --locked --workspace --test pty_tests
-          cargo test --locked --workspace --test pipe_tests
-          cargo test --locked --workspace --bin diapason inline_events::tests
+        run: make test-harness BUILD_JOBS="--cargo-profile ci --profile ci"
 
   msrv:
-    name: MSRV Check (1.88)
+    name: MSRV Check (1.93.0)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -447,7 +441,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@efcb852328a9f50117170cc43094fb6f09eaf1ae  # nightly
         with:
-          toolchain: "1.88"
+          toolchain: "1.93.0"
       - uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16  # v2
       - run: cargo check --locked --jobs 4
 

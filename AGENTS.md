@@ -29,8 +29,6 @@ files are user-controlled context, not a security boundary.
 - Treat shell execution as an adversarial boundary. Use sandbox-aware launch
   paths and cover injection, path/symlink escape, environment leakage and
   fail-closed behaviour.
-- Built-in theme foreground and accent colours must meet WCAG AA 4.5:1 against
-  their background. Run `cargo nextest run -p diapason-ui -E 'test(theme)'`.
 - Every major feature updates relevant user docs and quick references, agent
   prompt/schema surfaces, and `ThreadEvent` contracts. Keep detailed-guide
   links valid.
@@ -59,16 +57,15 @@ files are user-controlled context, not a security boundary.
 
 ## Workspace
 
-Rust stable, MSRV 1.88, edition 2024. Cargo workspace; default members are the
-root binary, `diapason-core`, and `diapason-ui`. Put reusable logic in a small
-existing crate or a new crate; keep it out of `diapason-core` unless tightly
-coupled to the runtime.
+Rust stable, MSRV 1.93.0, edition 2024. Cargo workspace; default members are
+the root binary and `diapason-core`. Put reusable logic in a small existing
+crate or a new crate; keep it out of `diapason-core` unless tightly coupled to
+the runtime.
 
 Crate instructions:
 
 - [Binary](src/AGENTS.md)
 - [Core](crates/codegen/diapason-core/AGENTS.md)
-- [UI](crates/codegen/diapason-ui/AGENTS.md)
 - [Config](crates/codegen/diapason-config/AGENTS.md)
 - [Bash runner](crates/codegen/diapason-bash-runner/AGENTS.md)
 - [ACP](crates/codegen/diapason-acp/AGENTS.md)

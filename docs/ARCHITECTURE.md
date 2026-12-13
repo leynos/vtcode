@@ -87,10 +87,9 @@ Harness primitives in Diapason map to the runtime like this:
   `crates/codegen/diapason-core/src/prompts/`,
   `crates/codegen/diapason-core/src/core/agent/`, and the workspace instruction
   loaders.
-- **Tools**: `crates/codegen/diapason-core/src/tools/`, MCP integration, slash
-  commands, and the tool registry expose shell execution, stdin continuation,
-  patch editing, bounded syntactic code search, and protocol-backed
-  capabilities to the model.
+- **Tools**: `crates/codegen/diapason-core/src/tools/`, MCP integration, and
+  the tool registry expose shell execution, stdin continuation, patch editing,
+  bounded syntactic code search, and protocol-backed capabilities to the model.
 - **Sandbox / execution environment**: `diapason-bash-runner/`,
   `diapason-safety/` (command safety, exec policy, sandboxing), workspace
   trust, command policies, and tool allow-lists define where generated code
@@ -234,51 +233,25 @@ interoperability:
     `stderr`. This enables clean piping of machine-readable output.
 2. **Standard Argument Parsing**: Uses `clap` for POSIX/GNU compliance,
     supporting standard flags and behaviour.
-3. **Command Isolation**: Each sub-command (`ask`, `exec`, `chat`) is handled
-    by a dedicated module in `src/cli/`, sharing core logic via `diapason-core`.
+3. **Command Isolation**: CLI commands such as `ask`, `exec`, and `review` are
+    handled by dedicated modules in `src/cli/`, sharing runtime logic via
+    `diapason-core`. `acp` starts the stdio Agent Client Protocol server.
 4. **Signal Handling**: Graceful handling of `SIGINT`/`SIGTERM` to ensure
-    resource cleanup (e.g., restoring terminal state). See
+    process and child-resource cleanup. See
     [Signal Handling Architecture](signal_handling.md) for details.
 
 ## Core Architecture
 
-### TUI Architecture
+### Runtime Interfaces
 
-The terminal UI now has a dedicated crate boundary:
-
-- `diapason-ui`: public UI-facing API surface for downstream consumers (TUI,
-  design, theme)
-- `diapason-core::ui::tui`: canonical runtime type surface for Diapason
-  internals
-
-This separation allows external code to import TUI types and session APIs from
-`diapason-ui` while keeping host-specific integrations inside `diapason-core`.
-
-`diapason-ui` now exposes standalone launch primitives (`SessionOptions`,
-`SessionSurface`, `KeyboardProtocolSettings`) plus host adapters
-(`host::HostAdapter`) so downstream projects can start sessions without
-importing `diapason_core::config` types directly.
-
-The full TUI source tree is now located in:
-
-- `crates/codegen/diapason-ui/src/tui/core_tui/`
-
-`crates/codegen/diapason-core/src/ui/tui.rs` is a compatibility shim that
-compiles this migrated source tree to preserve existing
-`diapason_core::ui::tui` paths.
-
-The TUI runner is organized into focused modules:
-
-```
-crates/codegen/diapason-ui/src/tui/core_tui/runner/
- mod.rs           # Orchestration entrypoint (`run_tui`)
- drive.rs         # Main terminal/event loop drive logic
- events.rs        # Async event stream + tick scheduling
- signal.rs        # SIGINT/SIGTERM cleanup guard
- surface.rs       # Inline vs alternate screen detection
- terminal_io.rs   # Cursor/screen prep + drain helpers
- terminal_modes.rs# Raw/mouse/focus/keyboard mode management
-```
+Diapason exposes the agent runtime through headless CLI commands and the stdio
+ACP server. `diapason ask` sends one tool-free prompt; `diapason exec` runs a
+tool-enabled task and can stream JSONL events with `--json`. The ACP server
+provides IDE clients with protocol-managed sessions and updates. The WebMCP
+browser bridge is an optional feature paired to `exec`; it does not restore
+terminal chat. See the
+[ACP integration guide](acp/ACP_INTEGRATION.md), [tool specifications](tools/TOOL_SPECS.md),
+and [WebMCP development guide](development/webmcp.md).
 
 ### Modular Tools System
 

@@ -47,26 +47,9 @@ else
     exit 1
 fi
 
-# Step 4: Check transcript cache width limiting
+# Step 4: Check memory tests exist
 echo ""
-echo "4️⃣  Checking transcript cache optimization..."
-if grep -q "max_cached_widths: usize" "$PROJECT_ROOT/crates/codegen/diapason-core/src/ui/tui/session/transcript.rs"; then
-    echo "   v Transcript cache width limit implemented"
-else
-    echo "   x Transcript cache not optimized"
-    exit 1
-fi
-
-if grep -q "max_cached_widths: 3" "$PROJECT_ROOT/crates/codegen/diapason-core/src/ui/tui/session/transcript.rs"; then
-    echo "   v Transcript width limit set to 3"
-else
-    echo "   x Transcript width limit not set correctly"
-    exit 1
-fi
-
-# Step 5: Check memory tests exist
-echo ""
-echo "5️⃣  Checking memory test infrastructure..."
+echo "4️⃣  Checking memory test infrastructure..."
 if [ -f "$PROJECT_ROOT/crates/codegen/diapason-core/src/memory_tests.rs" ]; then
     echo "   v Memory tests module exists"
 
@@ -77,19 +60,19 @@ else
     exit 1
 fi
 
-# Step 6: Build and run tests
+# Step 5: Build and run tests
 echo ""
-echo "6️⃣  Running memory optimization tests..."
-if cd "$PROJECT_ROOT" && cargo test --package diapason-core --lib memory_tests:: --release 2>&1 | grep -q "test result: ok"; then
+echo "5️⃣  Running memory optimization tests..."
+if cd "$PROJECT_ROOT" && cargo nextest run --locked --package diapason-core --lib --release -E 'test(memory_tests)'; then
     echo "   v All memory tests passing"
 else
     echo "   x Memory tests failed"
     exit 1
 fi
 
-# Step 7: Check documentation
+# Step 6: Check documentation
 echo ""
-echo "7️⃣  Checking documentation..."
+echo "6️⃣  Checking documentation..."
 DOCS=(
     "docs/debugging/MEMORY_OPTIMIZATION.md"
     "docs/debugging/MEMORY_OPTIMIZATION_IMPLEMENTATION.md"
@@ -104,10 +87,10 @@ for doc in "${DOCS[@]}"; do
     fi
 done
 
-# Step 8: Verify build
+# Step 7: Verify build
 echo ""
-echo "8️⃣  Building release binary..."
-if cd "$PROJECT_ROOT" && cargo build --release 2>&1 | tail -5 | grep -q "Finished"; then
+echo "7️⃣  Building release binary..."
+if cd "$PROJECT_ROOT" && cargo build --locked --release 2>&1 | tail -5 | grep -q "Finished"; then
     echo "   v Release build successful"
 else
     echo "   x Release build failed"
@@ -123,7 +106,6 @@ echo "  • Cache TTL: 5 min → 2 min (2x faster cleanup)"
 echo "  • Cache capacity: ~10k → 1k entries (tighter bounds)"
 echo "  • Parse cache: 100 → 50 entries (50% reduction)"
 echo "  • PTY scrollback: 50MB → 25MB/session (50% reduction)"
-echo "  • Transcript cache: unbounded → max 3 width caches"
 echo ""
 echo "Estimated memory savings: 30-40% for typical dev sessions"
 echo ""

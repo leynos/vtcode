@@ -4,73 +4,41 @@
 //! or resource-intensive operations to ensure user control and efficiency.
 
 use crate::config::models::ModelId;
-use crate::ui::user_confirmation::{AgentMode, ProModelConfirmationResult, UserConfirmation};
 use crate::utils::colours::style;
 use anyhow::Result;
-use std::sync::atomic::{AtomicBool, Ordering};
 
-static PRO_MODEL_AUTO_ACCEPT: AtomicBool = AtomicBool::new(false);
+/// Execution mode used by safety recommendations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentMode {
+    /// One agent using the decision ledger.
+    SingleCoder,
+}
 
 /// Safety validation utilities for Diapason operations
 pub struct SafetyValidator;
 
 impl SafetyValidator {
-    /// Validate and potentially request confirmation for model usage
-    /// Returns the approved model to use, which may be different from the requested model
+    /// Require the caller to authorize cost-sensitive model use. Core never
+    /// consumes stdin, which may carry ACP requests or the task itself.
     pub fn validate_model_usage(
         requested_model: &str,
-        task_description: Option<&str>,
+        _task_description: Option<&str>,
         skip_confirmations: bool,
     ) -> Result<String> {
         use crate::config::constants::models;
-        // Parse the requested model
-        let model_id = match requested_model {
-            s if s == models::google::GEMINI_3_7_FLASH => Some(ModelId::Gemini37Flash),
-            s if s == models::GEMINI_3_7_FLASH => Some(ModelId::Gemini37Flash),
-            _ => None,
-        };
-
-        // Check if this is the most capable (and expensive) model
-        if let Some(ModelId::Gemini37Flash) = model_id {
-            let current_default = ModelId::default();
-
-            if skip_confirmations {
-                println!("{}", style("Using Gemini 3.1 Pro model (confirmations skipped)").cyan());
-                return Ok(requested_model.to_string());
-            }
-
-            if PRO_MODEL_AUTO_ACCEPT.load(Ordering::Relaxed) {
-                println!("{}", style("Using Gemini 3.1 Pro model (auto-accept enabled)").cyan());
-                return Ok(requested_model.to_string());
-            }
-
-            if let Some(task) = task_description {
-                println!("{}", style("Model Selection Review").cyan().bold());
-                println!("Task: {}", style(task).cyan());
-                println!();
-            }
-
-            // Ask for explicit confirmation before using the most capable model
-            match UserConfirmation::confirm_pro_model_usage(&current_default.as_str())? {
-                ProModelConfirmationResult::Yes => {}
-                ProModelConfirmationResult::YesAutoAccept => {
-                    PRO_MODEL_AUTO_ACCEPT.store(true, Ordering::Relaxed);
-                }
-                ProModelConfirmationResult::No => {
-                    println!("Falling back to default model: {}", current_default.display_name());
-                    return Ok(current_default.to_string());
-                }
-            }
-        }
-
-        Ok(requested_model.to_string())
+        let requires_confirmation = requested_model == models::GEMINI_3_7_FLASH;
+        anyhow::ensure!(
+            skip_confirmations || !requires_confirmation,
+            "model selection requires explicit confirmation from the caller"
+        );
+        Ok(requested_model.to_owned())
     }
 
     /// Validate agent mode selection based on task complexity and user preferences
     /// Returns the recommended agent mode with user confirmation if needed
     pub fn validate_agent_mode(_task_description: &str, _skip_confirmations: bool) -> Result<AgentMode> {
         // Always use single-agent mode
-        println!("{}", style("Using single-agent mode with Decision Ledger").green());
+        eprintln!("{}", style("Using single-agent mode with Decision Ledger").green());
         Ok(AgentMode::SingleCoder)
     }
 
@@ -91,30 +59,30 @@ impl SafetyValidator {
 
     /// Display safety recommendations for the current configuration
     pub fn display_safety_recommendations(model: &str, agent_mode: &AgentMode, task_description: Option<&str>) {
-        println!("{}", style(" Safety Configuration Summary").cyan().bold());
-        println!("Model: {}", style(model).green());
-        println!("Agent Mode: {}", style(format!("{agent_mode:?}")).green());
+        eprintln!("{}", style(" Safety Configuration Summary").cyan().bold());
+        eprintln!("Model: {}", style(model).green());
+        eprintln!("Agent Mode: {}", style(format!("{agent_mode:?}")).green());
 
         if let Some(task) = task_description {
-            println!("Task: {}", style(task).cyan());
+            eprintln!("Task: {}", style(task).cyan());
         }
 
-        println!();
+        eprintln!();
 
         // Model-specific recommendations
         use crate::config::constants::models;
         match model {
             s if s == models::google::GEMINI_3_FLASH_PREVIEW => {
-                println!("{}", style("[FAST] Using balanced model:").green());
-                println!("• Good quality responses");
-                println!("• Reasonable cost");
-                println!("• Fast response times");
+                eprintln!("{}", style("[FAST] Using balanced model:").green());
+                eprintln!("• Good quality responses");
+                eprintln!("• Reasonable cost");
+                eprintln!("• Fast response times");
             }
             s if s == models::google::GEMINI_3_7_FLASH => {
-                println!("{}", style("Using most capable model:").cyan());
-                println!("• Highest quality responses");
-                println!("• Higher cost per token");
-                println!("• Slower response times");
+                eprintln!("{}", style("Using most capable model:").cyan());
+                eprintln!("• Highest quality responses");
+                eprintln!("• Higher cost per token");
+                eprintln!("• Slower response times");
             }
             _ => {}
         }
@@ -122,16 +90,16 @@ impl SafetyValidator {
         // Agent mode recommendations
         match agent_mode {
             AgentMode::SingleCoder => {
-                println!("{}", style("Single-Agent System:").cyan());
-                println!("• Streamlined execution");
-                println!("• Decision Ledger tracking");
-                println!("• Lower API costs");
-                println!("• Faster task completion");
-                println!("• Best for most development tasks");
+                eprintln!("{}", style("Single-Agent System:").cyan());
+                eprintln!("• Streamlined execution");
+                eprintln!("• Decision Ledger tracking");
+                eprintln!("• Lower API costs");
+                eprintln!("• Faster task completion");
+                eprintln!("• Best for most development tasks");
             }
         }
 
-        println!();
+        eprintln!();
     }
 
     /// Validate resource usage and warn about potential costs
@@ -158,20 +126,38 @@ impl SafetyValidator {
         }
 
         if !warnings.is_empty() {
-            println!("{}", style(" Resource Usage Warning").red().bold());
+            eprintln!("{}", style(" Resource Usage Warning").red().bold());
             for warning in &warnings {
-                println!("• {warning}");
+                eprintln!("• {warning}");
             }
-            println!();
+            eprintln!();
 
-            let confirmed = UserConfirmation::confirm_action(
-                "Do you want to proceed with these resource usage implications?",
-                false,
-            )?;
-
-            return Ok(confirmed);
+            // Only the invoking client can obtain explicit approval.
+            return Ok(false);
         }
 
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AgentMode, SafetyValidator};
+    use crate::config::constants::models::google::GEMINI_3_7_FLASH;
+
+    #[rstest::rstest]
+    #[case(false)]
+    #[case(true)]
+    fn sensitive_model_requires_caller_authorization(#[case] authorized: bool) {
+        let result = SafetyValidator::validate_model_usage(GEMINI_3_7_FLASH, None, authorized);
+        assert_eq!(result.is_ok(), authorized);
+    }
+
+    #[rstest::rstest]
+    #[case(10_000, true)]
+    #[case(10_001, false)]
+    fn resource_warnings_require_client_approval(#[case] tokens: usize, #[case] allowed: bool) -> anyhow::Result<()> {
+        assert_eq!(SafetyValidator::validate_resource_usage("other", &AgentMode::SingleCoder, Some(tokens))?, allowed);
+        Ok(())
     }
 }

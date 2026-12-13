@@ -1,48 +1,25 @@
 # Diapason Async Architecture Guide
 
-This guide explains Diapason's use of async/await and tokio, based on Ratatui
-and terminal UI best practices.
+This guide describes async/await and Tokio patterns used by Diapason's headless
+runtime. The former TUI event loop examples have been removed.
 
 ## When Should Diapason Use Async?
 
-Based on the **Ratatui FAQ: "When should I use tokio and async/await?"**, VT
-Code uses async for three key reasons:
+Diapason uses async for three key reasons:
 
-### 1. Non-Blocking Event Handling
+### 1. Non-Blocking Work
 
-Diapason's main loop must handle three independent timers and one blocking I/O
-read without blocking:
-
-```
-
- Tick Timer (4 Hz)                    Update app state
- Render Timer (60 FPS)                Redraw UI
- Crossterm Event Read (blocking)      Read terminal input
- Cancellation Token                   Graceful shutdown
-
-```
-
-Without async, polling each source would require sleeping, causing latency. With
-`tokio::select!`, Diapason reacts to whichever is ready first.
-
-**File:** `crates/codegen/diapason-ui/src/tui/core_tui/runner/`
+The headless runtime multiplexes cancellation, provider streams, tools, and
+protocol I/O without blocking on any one operation. `tokio::select!` reacts to
+whichever branch is ready first:
 
 ```rust
 tokio::select! {
     _ = _cancellation_token.cancelled() => {
-        break;  // Exit immediately on cancel
+        return;
     }
-    _ = tick_interval.tick() => {
-        let _ = _event_tx.send(Event::Tick);
-    }
-    _ = render_interval.tick() => {
-        let _ = _event_tx.send(Event::Render);
-    }
-    result = tokio::task::spawn_blocking(|| {
-        crossterm::event::read()  // Blocking read
-    }) => {
-        // Process crossterm event
-    }
+    result = provider_stream.next() => handle_provider_event(result),
+    result = tool_task => handle_tool_result(result),
 }
 ```
 
@@ -73,24 +50,19 @@ Diapason streams LLM responses token-by-token without blocking:
 ```rust
 let mut stream = llm.stream(&prompt).await?;
 while let Some(token) = stream.next().await {
-    // Receive token, update UI immediately
-    // UI remains responsive during streaming
+    // Consume each streamed response without blocking other work.
 }
 ```
 
 ## Architecture: Async vs. Synchronous Paths
 
-Diapason's event loop uses two modes:
+Diapason uses two async execution modes:
 
 ### Mode 1: Single-Threaded Async (Recommended)
 
 ```
 Main tokio runtime
- Event handler task (spawned)
-   Tick interval (async)
-   Render interval (async)
-   Crossterm read (spawned_blocking)
-   Event dispatch (mpsc channel)
+ Provider and protocol event dispatch (mpsc channels)
  Agent loop (async)
    Tool execution (concurrent tasks)
    LLM streaming (async)
@@ -101,9 +73,8 @@ Main tokio runtime
 
 **Used for:**
 
-- Interactive chat mode
 - ACP protocol integration
-- Streaming responses
+- Headless exec and streaming responses
 
 ### Mode 2: Synchronous (Fallback)
 
@@ -120,46 +91,7 @@ Synchronous main
 
 ## Key Async Patterns in Diapason
 
-### Pattern 1: Spawned Event Handler
-
-**File:** `crates/codegen/diapason-ui/src/tui/core_tui/runner/`
-
-```rust
-fn start(&mut self) {
-    self.task = tokio::spawn(async move {
-        // This task runs on the tokio runtime
-        loop {
-            tokio::select! {
-                // Three independent sources
-            }
-        }
-    });
-}
-```
-
-**Why spawn separately?**
-
-- The event handler runs independently
-- It can be stopped/restarted without blocking the main loop
-- Main loop can continue processing events from the channel
-
-### Pattern 2: Blocking I/O in Async Context
-
-**File:** `crates/codegen/diapason-ui/src/tui/core_tui/runner/`
-
-```rust
-let event_fut = tokio::task::spawn_blocking(|| {
-    crossterm::event::read()  // Blocks!
-});
-```
-
-**Why `spawn_blocking`?**
-
-- `crossterm::event::read()` is a blocking syscall
-- Calling it directly in async code would block the entire runtime
-- `spawn_blocking` runs it in a thread pool (non-blocking to tokio)
-
-### Pattern 3: Multiple Concurrent Operations
+### Pattern 1: Multiple Concurrent Operations
 
 **File:** `src/agent/runloop/unified/tool_pipeline/mod.rs:6-9`
 
@@ -183,9 +115,7 @@ let tool_tasks: Vec<JoinHandle<_>> = tools
 let results = tokio::join_all(tool_tasks).await;
 ```
 
-### Pattern 4: Graceful Shutdown with CancellationToken
-
-**File:** `crates/codegen/diapason-ui/src/tui/`
+### Pattern 2: Graceful Shutdown with CancellationToken
 
 ```rust
 pub fn cancel(&self) {
@@ -342,8 +272,8 @@ The
 is right that a standalone 1:1 local pipe does not become better merely by
 adding an async runtime. Diapason still keeps Tokio at this boundary because
 the transport is embedded in a mixed async application that also multiplexes
-the TUI, provider streams, concurrent tools, and network MCP connections. We
-apply the article's reliability rules inside the async transport instead:
+provider streams, concurrent tools, and network MCP connections. We apply the
+article's reliability rules inside the async transport instead:
 
 - ACP and Copilot each have one bounded writer channel and one task that owns
   serialized stdin writes.
@@ -533,37 +463,11 @@ tokio::spawn(async move {
 cancel_clone.cancel();  // Gracefully stop the task
 ```
 
-## Integration with Event Loop
+## Integration with Headless Commands
 
-### The Main Event Loop (Async)
-
-Diapason's main loop (in chat mode) typically looks like:
-
-```rust
-#[tokio::main]
-async fn main() {
-    let mut tui = Tui::new()?;
-    tui.enter()?;  // Start event handler task
-    
-    loop {
-        match tui.next().await {
-            Some(Event::Key(key)) => {
-                // Handle key (may spawn async tasks)
-            }
-            Some(Event::Render) => {
-                // Redraw UI
-            }
-            Some(Event::Tick) => {
-                // Update state (may await)
-            }
-            Some(Event::Quit) => break,
-            _ => {}
-        }
-    }
-    
-    tui.exit()?;  // Stop event handler task
-}
-```
+Headless command entry points await provider and tool work directly. They emit
+protocol events or plain command output; the removed TUI event loop is not part
+of task execution.
 
 ### Spawning Long-Running Operations
 
@@ -674,9 +578,7 @@ events to ensure responsiveness.
 
 ## See Also
 
-- [Ratatui FAQ: Async & Tokio](https://ratatui.rs/faq/#when-should-i-use-tokio-and-async--await-)
 - [Tokio Tutorial](https://tokio.rs/tokio/tutorial)
 - [Tokio Select Documentation](https://tokio.rs/tokio/tutorial/select)
 - [Rust Async Book](https://rust-lang.github.io/async-book/)
-- `crates/codegen/diapason-ui/src/tui/` - Event loop implementation
 - `src/agent/runloop/unified/tool_pipeline/mod.rs` - Concurrent tool execution

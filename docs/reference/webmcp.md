@@ -10,7 +10,7 @@ The URL path is not part of the origin.
 For a local app on the default Vite port:
 
 ```text
-/webmcp pair http://localhost:5173
+diapason webmcp pair --origin http://localhost:5173
 ```
 
 For a remote browser, host the client and bridge behind a TLS-terminating proxy
@@ -21,11 +21,12 @@ The browser WebMCP interface and Diapason bridge are separate:
 
 - Browser WebMCP registers bounded page-scoped tools when the browser supports
   `document.modelContext`.
-- The authenticated `/webmcp` WebSocket connects the page to Diapason for
-  workspace reads, reviewed proposals, runtime events and active agent turns.
+- The authenticated WebSocket connects the page to Diapason for headless
+  workspace operations under the configured policy.
 
-A `DIAPASON TURN` requires a bridge paired with the TUI session that owns
-terminal approval.
+The former `/webmcp` slash command and TUI-owned active session bridge have
+been removed. Start the standalone bridge with `diapason webmcp serve` or pair
+it with an origin using `diapason webmcp pair --origin <ORIGIN>`.
 
 ## Verification checklist
 
@@ -36,10 +37,10 @@ For either deployment:
    registered tools, bounded results, and `get_editor_state.webmcp_context`.
 3. Start **Evidence** before a real inspector or ChatGPT in-app-browser run;
    keep the sanitized JSON beside the screenshot or recording.
-4. For workspace access, pair using the exact origin table above and paste the
-   URL/code printed by the same TUI.
-5. Confirm browser edits remain proposals and that approval, apply, checks,
-   and revert stay behind the Diapason terminal or configured headless policy.
+4. For workspace access, pair using the exact origin and enter the one-time
+   code printed by the headless bridge.
+5. Confirm browser edits remain proposals and that apply operations follow the
+   configured headless execution policy.
 
 The implementation details and test commands are in the
 [WebMCP development guide](../development/webmcp.md), the

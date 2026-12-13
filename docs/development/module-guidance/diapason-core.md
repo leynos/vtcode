@@ -53,7 +53,7 @@
   Keep WebMCP transport/runtime logic in `diapason-webmcp`; core only owns the
   CLI/config facade and prompt guidance. Layer resets go through
   `ConfigService` so path validation, cache invalidation, and effective-config
-  reload stay shared by CLI and TUI callers; repository policy persistence must
+  reload stay shared by CLI and ACP callers; repository policy persistence must
   use the repository-safe config writer. Keep `exec_policy` and
   `command_safety` as separate policy layers.
 - Session event sinks are authoritative: preserve ordering, use one bounded
@@ -172,7 +172,7 @@
   `no_spool` so inspecting a spool never creates a recursive model-visible
   spool reference. Registry `apply_patch` and `write_file` results include
   bounded canonical diff previews (with legacy compatibility fields); keep
-  lifecycle payloads and TUI rendering paths visible when changing that
+  lifecycle payloads and plain unified diffs visible when changing that
   response shape. Task-tracker `files`, `outcome`, and `verify` remain
   structured metadata; compact view rows must not reintroduce them as visible
   detail lines. Planning prompt guidance is part of the runtime contract: keep

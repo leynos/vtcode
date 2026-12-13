@@ -73,7 +73,7 @@ run_rustfmt() {
     fi
 }
 
-DEFAULT_PACKAGE_NAMES=("diapason" "diapason-core" "diapason-ui")
+DEFAULT_PACKAGE_NAMES=("diapason" "diapason-core")
 DEFAULT_MEMBERS=()
 for package_name in "${DEFAULT_PACKAGE_NAMES[@]}"; do
     DEFAULT_MEMBERS+=("-p" "$package_name")

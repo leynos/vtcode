@@ -204,6 +204,15 @@ inconclusive allocator results.
   passed 501 default tests (eight skipped) and all 13 selected WebMCP tests.
   Replayed resume, fork, telemetry, ACP approvals, cancellation, restart and
   eight matching browser events. Core still links the renderer.
+- [x] (2026-12-12 08:28Z) M3 remove the UI crate and tui feature. Keep
+  PTY tools and plain diffs. ACP lists traditional skills and templates.
+  Desktop notifications require explicit feature selection. Locked Rust 1.93.0
+  checks passed for the minimal binary, default CLI, core and ACP. Nextest
+  passed 102 selected core tests, 1,040 CLI and ACP tests (eight skipped) and
+  64 harness tests. Resume, fork, decoded telemetry, four ACP flows and eight
+  matching WebMCP events passed. Regenerated notices after removing 108 locked
+  package versions. Hosted #307 still fails the scanner because
+  verus_prettyplease has no normal version.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries

@@ -122,7 +122,7 @@ test:
 test-harness:
 	$(CARGO) nextest run --locked -p diapason-core -E 'binary(/pty_tests/)' $(BUILD_JOBS)
 	$(CARGO) nextest run --locked -p diapason-bash-runner -E 'binary(/pipe_tests/)' $(BUILD_JOBS)
-	$(CARGO) nextest run --locked -p diapason -E 'test(/inline_events/)' $(BUILD_JOBS)
+	$(CARGO) nextest run --locked -p diapason -E 'binary(=cli_smoke)' $(BUILD_JOBS)
 
 # The legacy full gate treats ast-grep as optional when it is not installed.
 check-ast-grep:

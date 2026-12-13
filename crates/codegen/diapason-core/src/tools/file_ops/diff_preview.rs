@@ -1,8 +1,7 @@
 //! Diff preview utilities for file operations.
 
 use crate::config::constants::diff;
-use crate::utils::diff::{DiffOptions, compute_diff_with_theme};
-use diapason_commons::ansi::strip_ansi;
+use crate::utils::diff::{DiffOptions, compute_plain_diff};
 use diapason_commons::diff_preview::count_diff_changes;
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -137,7 +136,7 @@ pub fn build_diff_preview(path: &str, before: Option<&str>, after: &str) -> Valu
     let old_label = format!("a/{path}");
     let new_label = format!("b/{path}");
 
-    let diff_bundle = compute_diff_with_theme(
+    let diff_bundle = compute_plain_diff(
         previous,
         after,
         DiffOptions {
@@ -151,7 +150,7 @@ pub fn build_diff_preview(path: &str, before: Option<&str>, after: &str) -> Valu
     // apply colours, gutters, and syntax highlighting after parsing the diff;
     // embedding ANSI here would hide hunk markers and line prefixes from that
     // parser and make apply_patch previews fall back to raw text.
-    let formatted = strip_ansi(&diff_bundle.formatted);
+    let formatted = diff_bundle.formatted;
 
     if formatted.trim().is_empty() {
         tracing::debug!(
