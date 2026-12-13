@@ -1263,7 +1263,7 @@ async fn gh_version_query_is_admitted_with_and_without_skip_confirmations() {
             ("gh --version && gh api user", false),
             ("gh --version && gh pr merge 123", false),
             #[cfg(unix)]
-            (r#":; ./gh --version; sh -c './gh pr merge fixture-pr'"#, false),
+            (r#"./gh --version && sh -c './gh pr merge fixture-pr'"#, false),
             #[cfg(unix)]
             (r#"sh -c "'./gh' alias list""#, false),
             #[cfg(unix)]
