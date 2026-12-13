@@ -291,6 +291,48 @@ async fn queued_steer_survives_cancel_aimed_at_the_active_turn() {
     );
 }
 
+/// A cancellation at the queued prompt's first post-acquisition await belongs
+/// to the new turn and must survive the rest of admission.
+#[tokio::test]
+async fn cancellation_after_queued_prompt_acquires_gate_prevents_provider_execution() {
+    let harness = lifecycle_harness(
+        vec![
+            ScriptedStep::Answer("first-answer"),
+            ScriptedStep::Answer("queued-answer"),
+        ],
+        true,
+    )
+    .await;
+    let agent = std::sync::Arc::clone(&harness.agent);
+    let notifications = run_client(&harness, async move |cx, workspace, provider| {
+        let session_id = initialize_and_create_session(&cx, workspace).await?;
+        let first = hold_first_prompt_until_provider_starts(
+            &provider,
+            Box::pin(cx.send_request(prompt_request(&session_id, "first prompt")).block_task()),
+        )
+        .await;
+
+        let mut queued = Box::pin(cx.send_request(prompt_request(&session_id, "queued prompt")).block_task());
+        let _first_poll = poll_once(queued.as_mut()).await;
+        wait_for_gate_waiters(&agent, &session_id, 1).await;
+        agent.checkpoint_pause.arm("prompt_gate_acquired");
+        provider.release_call();
+        agent.checkpoint_pause.reached().await;
+
+        cx.send_notification(CancelNotification::new(session_id.clone()))?;
+        wait_for_cancellation(&agent, &session_id).await;
+        agent.checkpoint_pause.release();
+
+        assert_eq!(first.await?.stop_reason, StopReason::EndTurn);
+        assert_eq!(queued.await?.stop_reason, StopReason::Cancelled);
+        Ok(())
+    })
+    .await;
+
+    assert_eq!(harness.provider.call_count(), 1, "the queued prompt must not reach the provider");
+    assert_eq!(assistant_messages(&notifications), ["first-answer"]);
+}
+
 /// A provider that completes without content must produce an explicit error,
 /// not a silent `EndTurn`.
 #[tokio::test]

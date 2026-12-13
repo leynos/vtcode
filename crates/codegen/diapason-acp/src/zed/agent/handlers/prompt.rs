@@ -209,18 +209,18 @@ impl PromptExecution {
         };
         // Include failed attempts in the process-wide Responses counters.
         self.agent.recovery_metrics().emit_responses_stream_metrics();
-        let outcome = outcome?;
         let result = match outcome {
-            ProviderTurnOutcome::StopReason(stop_reason) => self.finish(stop_reason).await,
-            ProviderTurnOutcome::Response(response) => Ok(response),
+            Ok(ProviderTurnOutcome::StopReason(stop_reason)) => self.finish(stop_reason).await,
+            Ok(ProviderTurnOutcome::Response(response)) => Ok(response),
+            Err(error) => Err(error),
         };
         // Finalizing a turn awaits checkpoint persistence. A `session/cancel`
         // that arrives during that window must still win: ACP requires the
         // prompt to answer `Cancelled` once cancellation has been observed, so
         // re-check after the last await rather than returning a stale
         // pre-cancel result to the client and the gate. This covers outcomes
-        // that never reached the cancelled path, including a failure whose
-        // notice and history were already committed.
+        // that never reached the cancelled path, including compaction errors
+        // and failures whose notice and history were already committed.
         if cancellation.is_cancelled() {
             return Ok(PromptResponse::new(acp::StopReason::Cancelled));
         }

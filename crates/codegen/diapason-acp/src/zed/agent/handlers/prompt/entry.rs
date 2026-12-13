@@ -13,7 +13,6 @@ type GateFuture = Pin<Box<dyn Future<Output = OwnedMutexGuard<()>> + Send>>;
 pub(in super::super) struct PromptGateAdmission {
     gate: GateFuture,
     ready: Option<OwnedMutexGuard<()>>,
-    cancellation_reset: Option<bool>,
     queued_prompts: usize,
     started: Instant,
 }
@@ -28,17 +27,7 @@ pub(in super::super) async fn reserve_gate_and_reset_ready_prompt(session: Sessi
         Poll::Ready(guard) => Some(guard),
         Poll::Pending => None,
     };
-    // The first turn already owns the gate. Clear stale cancellation now,
-    // before a following session/cancel can arrive on the dispatch loop. A
-    // queued steer clears it only after the prior turn releases the gate.
-    let cancellation_reset = ready.as_ref().map(|_| session.cancellation.reset());
-    PromptGateAdmission {
-        gate,
-        ready,
-        cancellation_reset,
-        queued_prompts,
-        started,
-    }
+    PromptGateAdmission { gate, ready, queued_prompts, started }
 }
 
 /// Milliseconds between two samples of the prompt-gate clock.
@@ -125,16 +114,15 @@ async fn run_prompt_inner(
             "Waiting for the ACP prompt gate"
         );
     }
-    let (_prompt_gate, cancellation_reset) = match admission {
-        Some(admission) => {
-            let gate = match admission.ready {
-                Some(gate) => gate,
-                None => admission.gate.await,
-            };
-            (gate, admission.cancellation_reset)
-        }
-        None => (session.acquire_prompt_gate().await, None),
+    let _prompt_gate = match admission {
+        Some(admission) => match admission.ready {
+            Some(gate) => gate,
+            None => admission.gate.await,
+        },
+        None => session.acquire_prompt_gate().await,
     };
+    #[cfg(test)]
+    agent.checkpoint_pause.wait_at("prompt_gate_acquired").await;
     let wait_ms = gate_wait_ms(gate_wait_started, gate_clock());
     metric_sink
         .record_prompt(PromptMetricObservation::GateQueueDepth { depth: queued_prompts })
@@ -152,7 +140,7 @@ async fn run_prompt_inner(
     // that finishes during admission never reaches `PromptExecution::run`, so
     // it is counted here under the fixed pre-initialization mode.
     let preflight_sink = metric_sink.clone();
-    match run_admitted_prompt(agent, args, &session, cancellation_reset, &retry_observed_at, metric_sink).await {
+    match run_admitted_prompt(agent, args, &session, &retry_observed_at, metric_sink).await {
         AdmittedPrompt::Turned(result) => result,
         AdmittedPrompt::Finished(result) => {
             preflight_sink
@@ -179,11 +167,10 @@ async fn run_admitted_prompt(
     agent: Arc<ZedAgent>,
     args: PromptRequest,
     session: &SessionHandle,
-    cancellation_reset: Option<bool>,
     retry_observed_at: &provider::RetryObservationClock<'_>,
     metric_sink: ProviderMetricSink,
 ) -> AdmittedPrompt {
-    let prepared = match prepare_admitted_prompt(agent, args, session, cancellation_reset).await {
+    let prepared = match prepare_admitted_prompt(agent, args, session).await {
         Ok(prepared) => prepared,
         Err(error) => return AdmittedPrompt::Finished(Err(error)),
     };
@@ -205,16 +192,13 @@ enum PreparedPrompt {
     Finished(PromptResponse),
 }
 
-/// Clears cancellation, prepares the prompt, and initializes its execution.
+/// Checks cancellation, prepares the prompt, and initializes its execution.
 async fn prepare_admitted_prompt(
     agent: Arc<ZedAgent>,
     args: PromptRequest,
     session: &SessionHandle,
-    cancellation_reset: Option<bool>,
 ) -> Result<PreparedPrompt, SdkError> {
-    // Clear cancellation only once the previous turn has fully completed. A
-    // queued steer must not clear a cancel aimed at the turn it waited for.
-    if !cancellation_reset.unwrap_or_else(|| session.cancellation.reset()) || session.cancellation.is_cancelled() {
+    if session.cancellation.is_cancelled() {
         return Ok(PreparedPrompt::Finished(PromptResponse::new(acp::StopReason::Cancelled)));
     }
     let input = match input::prepare_prompt_input(agent, args).await? {

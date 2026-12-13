@@ -5,7 +5,7 @@ use diapason_core::config::types::ReasoningEffortLevel;
 use diapason_core::core::threads::ThreadRuntimeHandle;
 use diapason_core::hooks::LifecycleHookEngine;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio::time::Instant;
 
@@ -32,11 +32,15 @@ pub(crate) struct ToolCallResult {
 pub(crate) struct SessionCancellation {
     state: Arc<AtomicU8>,
     notify: Arc<Notify>,
+    prompt_handover: Arc<Mutex<()>>,
 }
 
 impl SessionCancellation {
     pub(crate) fn cancel(&self) {
-        let _previous_state = self.state.fetch_or(CANCELLED, Ordering::AcqRel);
+        {
+            let _handover = self.lock_prompt_handover();
+            let _previous_state = self.state.fetch_or(CANCELLED, Ordering::AcqRel);
+        }
         self.notify.notify_waiters();
     }
 
@@ -45,7 +49,11 @@ impl SessionCancellation {
         self.notify.notify_waiters();
     }
 
-    pub(crate) fn reset(&self) -> bool {
+    fn lock_prompt_handover(&self) -> MutexGuard<'_, ()> {
+        self.prompt_handover.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn reset(&self) -> bool {
         loop {
             let state = self.state.load(Ordering::Acquire);
             if state & CLOSED != 0 {
@@ -200,12 +208,21 @@ impl Drop for PromptGateWaiter {
 }
 
 impl SessionHandle {
-    /// Acquires the per-session turn gate, waiting for any earlier prompt to
-    /// finish. Callers must already have distinguished an unknown session;
-    /// awaiting here is only safe inside a spawned task.
+    /// Waits for the previous prompt and clears its cancellation as part of
+    /// acquiring the gate. Only the spawned task may wait for the guard.
     pub(crate) async fn acquire_prompt_gate(&self) -> tokio::sync::OwnedMutexGuard<()> {
         let waiter = PromptGateWaiter::new(Arc::clone(&self.prompt_gate_waiters));
-        let guard = Arc::clone(&self.prompt_gate).lock_owned().await;
+        let mut gate = std::pin::pin!(Arc::clone(&self.prompt_gate).lock_owned());
+        let guard = std::future::poll_fn(|cx| {
+            // Linearize activation against session/cancel. Keep this lock for
+            // one synchronous poll, including reset if the gate became ours.
+            let _handover = self.cancellation.lock_prompt_handover();
+            gate.as_mut().poll(cx).map(|guard| {
+                let _reset = self.cancellation.reset();
+                guard
+            })
+        })
+        .await;
         drop(waiter);
         guard
     }
