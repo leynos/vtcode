@@ -19,6 +19,10 @@ impl PromptExecution {
             persist_session_checkpoint(&self.agent, &self.session, "stop_hook_blocked").await;
             return Ok(PromptResponse::new(acp::StopReason::Refusal));
         }
+        // A Stop hook can allow a buffered draft after the turn was cancelled.
+        if !self.stop_hook_checked && !self.allow_streaming && self.session.cancellation.is_cancelled() {
+            return Ok(PromptResponse::new(acp::StopReason::Cancelled));
+        }
         self.finish_assistant_turn(stop_reason).await
     }
 

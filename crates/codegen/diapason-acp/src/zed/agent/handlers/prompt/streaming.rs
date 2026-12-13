@@ -8,7 +8,7 @@ mod event_collection;
 mod tool_input_previews;
 use super::buffered::refresh_resolved_tool_state;
 use super::*;
-use event_collection::classify_stream_failure;
+use event_collection::{classify_stream_failure, emit_tool_limit_notice};
 use tool_input_previews::{StreamedToolInputPreviews, publish_preview_updates};
 
 enum StreamAttemptOutcome {
@@ -341,16 +341,7 @@ async fn process_stream_response(
             ToolRoundOutcome::LimitReached(message) => {
                 // Streaming has no final-chunk emission step, so send the
                 // synthesized limit notice here rather than ending silently.
-                drop(
-                    turn.agent
-                        .send_update(
-                            &turn.args.session_id,
-                            acp::SessionUpdate::AgentMessageChunk(text_chunk(message.clone())),
-                        )
-                        .await,
-                );
-                output.assistant_message = message;
-                output.assistant_emitted = true;
+                emit_tool_limit_notice(&turn.agent, &turn.args.session_id, output, message).await;
                 return Ok(StreamResponseOutcome::StopReason(acp::StopReason::EndTurn));
             }
             ToolRoundOutcome::Continue => {}

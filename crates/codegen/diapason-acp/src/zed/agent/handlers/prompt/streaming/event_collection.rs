@@ -298,6 +298,21 @@ fn report_assistant_update_send<E>(result: Result<(), E>, kind: &'static str, so
     }
 }
 
+/// Submits the synthesized limit notice and retains it in the turn history.
+pub(super) async fn emit_tool_limit_notice(
+    agent: &ZedAgent,
+    session_id: &acp::SessionId,
+    output: &mut ProviderOutput,
+    message: String,
+) {
+    let sent = agent
+        .send_update(session_id, acp::SessionUpdate::AgentMessageChunk(text_chunk(message.clone())))
+        .await;
+    output.assistant_emitted |= sent.is_ok();
+    output.assistant_message = message;
+    report_assistant_update_send(sent, "text", "tool_loop_limit");
+}
+
 /// Sends completion content or reasoning the stream never delivered as deltas.
 async fn emit_response_fallback(turn: &PromptExecution, output: &mut ProviderOutput, response: &LLMResponse) {
     if output.assistant_message.is_empty()
@@ -335,8 +350,35 @@ async fn emit_response_fallback(turn: &PromptExecution, output: &mut ProviderOut
 
 #[cfg(test)]
 mod tests {
-    use super::report_assistant_update_send;
-    use crate::zed::agent::test_log_capture::capturing;
+    use super::{ProviderOutput, acp, emit_tool_limit_notice, report_assistant_update_send};
+    use crate::zed::agent::test_log_capture::{capturing, capturing_async};
+    use tracing_subscriber::filter::LevelFilter;
+
+    #[tokio::test]
+    async fn failed_streaming_limit_notice_warns_without_claiming_emission() {
+        let workspace = tempfile::tempdir().expect("test workspace");
+        let agent = crate::zed::tests::build_agent(workspace.path()).await;
+        let session_id = acp::SessionId::new("limit-notice");
+        let message = "private limit notice";
+
+        for already_emitted in [false, true] {
+            let mut output = ProviderOutput::empty();
+            output.assistant_emitted = already_emitted;
+            let (_, events) = capturing_async(
+                LevelFilter::WARN,
+                emit_tool_limit_notice(&agent, &session_id, &mut output, message.to_owned()),
+            )
+            .await;
+
+            assert_eq!(output.assistant_message, message);
+            assert_eq!(output.assistant_emitted, already_emitted);
+            assert_eq!(events.len(), 1);
+            assert!(events[0].contains("Failed to send ACP assistant update"));
+            assert!(events[0].contains("kind=\"text\""));
+            assert!(events[0].contains("source=\"tool_loop_limit\""));
+            assert!(!events[0].contains(message));
+        }
+    }
 
     #[test]
     fn assistant_update_send_failures_report_channel_without_content() {

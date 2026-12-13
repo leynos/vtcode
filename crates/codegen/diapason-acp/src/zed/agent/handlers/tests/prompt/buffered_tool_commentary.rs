@@ -463,6 +463,36 @@ async fn stop_hook_blocked_draft_reasoning_reaches_the_client_before_the_retry()
 #[cfg(unix)]
 #[tokio::test]
 async fn cancellation_during_allowing_stop_hook_suppresses_buffered_updates() {
+    let run = cancel_during_allowing_stop_hook(blocked_draft_then_answer, |_| {}).await;
+
+    assert_eq!(run.calls.load(Ordering::SeqCst), 1);
+    assert!(
+        run.updates.iter().all(|notification| {
+            thought_text(&notification.update).is_none() && message_text(&notification.update).is_none()
+        }),
+        "cancellation must suppress both unsent buffered channels"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cancellation_during_tool_limit_stop_hook_suppresses_limit_notice() {
+    let run = cancel_during_allowing_stop_hook(always_tool_call, |agent| agent.tool_loop_limit = 1).await;
+    let mut commentary = run.updates.iter().filter_map(|notification| message_text(&notification.update));
+
+    assert_eq!(run.calls.load(Ordering::SeqCst), 2, "one executed round and one refused response");
+    assert!(commentary.clone().any(|text| text == "Iteration 2."), "refused commentary was already sent");
+    assert!(
+        !commentary.any(|text| text.contains("Reached maximum tool loops")),
+        "cancellation must suppress the unsent limit notice"
+    );
+}
+
+#[cfg(unix)]
+async fn cancel_during_allowing_stop_hook(
+    respond: fn(usize) -> LLMResponse,
+    configure: impl FnOnce(&mut ZedAgent),
+) -> WirePromptRun {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::unix::pipe::OpenOptions;
 
@@ -471,18 +501,18 @@ async fn cancellation_during_allowing_stop_hook_suppresses_buffered_updates() {
     let config = stop_hook_config(
         r#"printf 1 > stop-started && read -r release < stop-release && printf '%s' "$release" > stop-finished"#,
     );
-    let run = run_wire_prompt(
+    run_wire_prompt(
         Arc::new(move || {
             Box::new(ScriptedProvider {
                 calls: Arc::clone(&factory_calls),
-                respond: blocked_draft_then_answer,
+                respond,
                 streaming: false,
                 held: None,
             })
         }),
         calls,
         Some(&config),
-        |_| {},
+        configure,
         |cx, workspace, agent| async move {
             let started_path = workspace.join("stop-started");
             let release_path = workspace.join("stop-release");
@@ -524,15 +554,7 @@ async fn cancellation_during_allowing_stop_hook_suppresses_buffered_updates() {
             Ok(())
         },
     )
-    .await;
-
-    assert_eq!(run.calls.load(Ordering::SeqCst), 1);
-    assert!(
-        run.updates.iter().all(|notification| {
-            thought_text(&notification.update).is_none() && message_text(&notification.update).is_none()
-        }),
-        "cancellation must suppress both unsent buffered channels"
-    );
+    .await
 }
 
 /// A buffered tool-bearing turn cancelled while the provider request is in
