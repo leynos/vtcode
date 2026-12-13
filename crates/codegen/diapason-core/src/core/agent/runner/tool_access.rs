@@ -29,6 +29,9 @@ use tracing::{info, warn};
 
 /// The runner's injectable catalogue and admitted-execution seam.
 pub(super) struct RunnerToolPorts {
+    // Only the registry constructor binds the gateway that independently
+    // checks invocation permission before executing a prepared call.
+    has_invocation_review: bool,
     catalogue: Arc<dyn ToolCatalogue>,
     executor: Arc<dyn ToolExecutor<Admitted = PreparedToolCall>>,
 }
@@ -38,7 +41,13 @@ impl RunnerToolPorts {
         catalogue: Arc<dyn ToolCatalogue>,
         executor: Arc<dyn ToolExecutor<Admitted = PreparedToolCall>>,
     ) -> Self {
-        Self { catalogue, executor }
+        Self { catalogue, executor, has_invocation_review: false }
+    }
+
+    pub(super) fn from_registry(registry: &Arc<crate::tools::registry::ToolRegistry>) -> Self {
+        let mut ports = Self::new(registry.clone(), registry.clone());
+        ports.has_invocation_review = true;
+        ports
     }
 
     fn resolve_public_name(&self, name: &str) -> Option<String> {
@@ -376,6 +385,9 @@ impl AgentRunner {
             // prompt. This runner has no interaction port for the former.
             Ok(ToolPolicy::Prompt) if permission == ResolvedPermissionDecision::Ask => {
                 return Err(denied("explicit permission review required".into()));
+            }
+            Ok(ToolPolicy::Prompt) if !self.tool_ports.has_invocation_review => {
+                return Err(denied("invocation review required".into()));
             }
             // Leave the ordinary registry prompt to check_invocation_permission.
             // No approval token is minted or cached by the runner.

@@ -188,7 +188,7 @@ pub(super) struct RunnerToolDependencies {
 impl RunnerToolDependencies {
     pub(super) fn from_registry(registry: &Arc<ToolRegistry>) -> Self {
         Self {
-            ports: RunnerToolPorts::new(registry.clone(), registry.clone()),
+            ports: RunnerToolPorts::from_registry(registry),
             policy: registry.clone(),
             session: registry.clone(),
             verification: registry.clone(),

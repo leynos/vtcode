@@ -93,6 +93,7 @@ pub trait PtySessionControl: Send + Sync {
     async fn terminate_all_sessions(&self) -> Result<()>;
 
     /// Get the exec session manager for subprocess tracking.
+    #[deprecated(note = "Use the session control port at the consumer boundary")]
     fn exec_session_manager(&self) -> crate::tools::exec_session::ExecSessionManager;
 }
 
@@ -113,6 +114,7 @@ pub trait McpBridge: Send + Sync {
     async fn clear_mcp_client(&self);
 
     /// Get the current MCP client, if any.
+    #[deprecated(note = "Use the MCP operation port at the consumer boundary")]
     fn mcp_client(&self) -> Option<Arc<crate::mcp::McpClient>>;
 
     /// List all tools available via MCP.
@@ -217,6 +219,7 @@ pub trait ToolMetrics: Send + Sync {
     fn pty_poll_count(&self) -> u64;
 
     /// Get the shared metrics collector for external observability.
+    #[deprecated(note = "Use the observation port at the consumer boundary")]
     fn metrics_collector(&self) -> Arc<crate::metrics::MetricsCollector>;
 }
 
@@ -252,6 +255,7 @@ impl<T> ToolRegistryApi for T where
 
 /// Type alias for a shared, dynamically-dispatched tool registry.
 ///
-/// Use this in struct fields and function signatures when the concrete
-/// `ToolRegistry` type is not needed. This enables test doubles.
+/// Compatibility alias for registry composition and registration. New consumers
+/// should depend on the narrow catalogue, admission and execution ports in
+/// [`crate::tools::consumer_ports`], or the specific session operations they use.
 pub type SharedRegistry = Arc<dyn ToolRegistryApi>;

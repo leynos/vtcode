@@ -204,6 +204,7 @@ async fn runner_ports_admit_and_execute_without_registry() {
 
 #[derive(Default)]
 struct FakeToolHost {
+    prompt: std::sync::atomic::AtomicBool,
     allowlist: parking_lot::Mutex<Option<Vec<String>>>,
     shell_checks: AtomicUsize,
     verifications: AtomicUsize,
@@ -213,6 +214,7 @@ struct FakeToolHost {
 impl super::super::tool_dependencies::RunnerToolPolicy for FakeToolHost {
     async fn decide(&self, request: super::RunnerPolicyRequest<'_>) -> anyhow::Result<ToolPolicy> {
         let policy = match request.name {
+            _ if self.prompt.load(Ordering::SeqCst) => ToolPolicy::Prompt,
             "exec_command" | "mcp__healthy__search" => ToolPolicy::Allow,
             _ => ToolPolicy::Deny,
         };
@@ -388,6 +390,16 @@ async fn runner_live_tool_path_uses_injected_consumer_ports() {
 
     let requests = recorded.recorded_requests();
     assert_eq!(requests.len(), 3);
+    // The injected executor supports admission, but cannot discharge a prompt.
+    host.prompt.store(true, Ordering::SeqCst);
+    let error = runner
+        .execute_tool_internal("exec_command", &json!({"cmd": "pwd"}))
+        .await
+        .expect_err("undischarged review must stop dispatch");
+    assert!(error.to_string().contains("invocation review required"), "{error}");
+    assert_eq!(executor.executed.lock().as_slice(), ["exec_command"]);
+    assert_eq!(executor.pending.lock().len(), 1);
+
     let tools = requests[0].tools.as_ref().expect("published tool definitions");
     assert!(tools.iter().any(|tool| tool.function_name() == "exec_command"));
     assert!(!tools.iter().any(|tool| tool.function_name() == "mcp__denied__search"));
