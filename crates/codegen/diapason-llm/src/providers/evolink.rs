@@ -12,8 +12,8 @@ use diapason_config::constants::{env_vars, models, urls};
 use diapason_config::core::PromptCachingConfig;
 use diapason_config::types::ReasoningEffortLevel;
 
-use super::common::{collect_history_system_directives, merge_system_prompt_with_history_directives};
-use super::error_handling::{format_network_error, handle_openai_http_error};
+use super::common::{InferenceHttp, collect_history_system_directives, merge_system_prompt_with_history_directives};
+use super::error_handling::{format_network_error, handle_compatible_http_error};
 use super::extract_reasoning_trace;
 use super::openai_compat::{OpenAiCompatCore, OpenAiCompatSpec};
 
@@ -252,11 +252,11 @@ impl EvolinkProvider {
             .bearer_auth(&self.core.api_key)
             .header("anthropic-version", "2023-06-01")
             .json(&payload)
-            .send()
+            .send_inference()
             .await
             .map_err(|error| format_network_error(PROVIDER_NAME, &error))?;
 
-        let response = handle_openai_http_error(response, PROVIDER_NAME, PRIMARY_API_KEY_ENV).await?;
+        let response = handle_compatible_http_error(response, PROVIDER_NAME, super::shared::usage::anthropic).await?;
 
         let response_json: Value = response.json().await.map_err(|error| LLMError::Provider {
             message: error_display::format_llm_error(
@@ -266,6 +266,9 @@ impl EvolinkProvider {
             metadata: None,
         })?;
 
+        if let Some(usage) = response_json.get("usage").filter(|u| !u.is_null()) {
+            super::shared::usage::anthropic(usage);
+        }
         Self::parse_anthropic_response(response_json, model)
     }
 }
@@ -509,3 +512,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod telemetry_tests;

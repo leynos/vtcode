@@ -153,13 +153,24 @@ pub(crate) async fn handle_openai_http_error(
     provider_name: &'static str,
     _api_key_env_var: &str,
 ) -> Result<Response, LLMError> {
+    handle_compatible_http_error(response, provider_name, |value| crate::providers::shared::usage::openai(value, false))
+        .await
+}
+
+/// Keep transport error classification independent of the endpoint's token schema.
+#[cold]
+pub(crate) async fn handle_compatible_http_error(
+    response: Response,
+    provider_name: &'static str,
+    record: fn(&Value),
+) -> Result<Response, LLMError> {
     if response.status().is_success() {
         return Ok(response);
     }
 
     let status = response.status();
     let metadata = extract_response_metadata(&response);
-    let error_text = crate::providers::shared::usage::compatible_error_body(response).await;
+    let error_text = crate::providers::shared::usage::error_body_with_usage(response, record).await;
 
     // Keep response bodies out of logs: providers may include customer prompts
     // or other sensitive content in their error messages.

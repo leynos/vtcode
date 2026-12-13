@@ -70,12 +70,16 @@ pub(crate) fn failed_response(payload: &Value) {
 /// Preserve the existing bounded error path. Error text never leaves this
 /// adapter and no additional response bytes are requested.
 pub(crate) async fn compatible_error_body(response: reqwest::Response) -> String {
+    error_body_with_usage(response, |value| openai(value, false)).await
+}
+
+pub(crate) async fn error_body_with_usage(response: reqwest::Response, record: fn(&Value)) -> String {
     let body = crate::providers::common::read_provider_error_body(response).await;
-    if let Some(recorder) = usage_recorder()
+    if usage_recorder().is_some()
         && let Ok(payload) = serde_json::from_str::<Value>(&body)
         && let Some(value) = failed_counts(&payload)
     {
-        record_openai(&recorder, value, false);
+        record(value);
     }
     body
 }
