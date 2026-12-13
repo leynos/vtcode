@@ -60,7 +60,7 @@ pub(crate) fn correlate_response_calls(
     response_calls: &[ToolCall],
     streamed_calls: &[ToolCall],
     fabricated_tool_call_ids: &HashSet<String>,
-    fabricated_output_indexes: &hashbrown::HashMap<String, usize>,
+    fabricated_output_indexes: &HashMap<String, usize>,
     received_arguments: &HashSet<String>,
     final_response: &Value,
     allow_function_call_id_remap: bool,
@@ -93,7 +93,7 @@ fn strict_response_matches(
     response_calls: &[ToolCall],
     streamed_calls: &[ToolCall],
     fabricated_tool_call_ids: &HashSet<String>,
-    fabricated_output_indexes: &hashbrown::HashMap<String, usize>,
+    fabricated_output_indexes: &HashMap<String, usize>,
     final_response: &Value,
 ) -> Result<(Vec<ToolCallCorrelation>, Vec<ToolCall>), ToolCallCorrelationError> {
     let mut adjusted = streamed_calls.to_vec();

@@ -508,7 +508,9 @@ where
         if final_output_empty {
             self.completed_arguments
                 .recover_empty_output(provider_name, streamed.tool_calls.as_deref_mut(), &received_arguments)
-                .inspect_err(|_| self.recorder.record(ResponsesStreamOutcome::ToolCallReconciliationFailed))?;
+                .inspect_err(|_| {
+                    self.recorder.record(ResponsesStreamOutcome::ToolCallReconciliationFailed);
+                })?;
         }
         let mut response = match (self.parse_final_response)(final_response.clone()) {
             Ok(response) => response,
