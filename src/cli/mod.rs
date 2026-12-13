@@ -30,6 +30,7 @@ mod sessions;
 pub(crate) mod skills_index;
 mod snapshots;
 mod trajectory;
+#[cfg(feature = "webmcp")]
 mod webmcp;
 
 pub mod analyse;

@@ -265,6 +265,16 @@ pub(crate) fn command_startup_policy(args: &Cli) -> StartupPolicy {
     StartupPolicy::for_args(args)
 }
 
+pub(crate) const WEBMCP_UNAVAILABLE: &str = "This build lacks WebMCP support. Rebuild with `--features webmcp`.";
+
+/// Reject WebMCP activation when this binary was built without WebMCP support.
+pub(crate) fn ensure_webmcp_feature_available(requested: bool) -> Result<()> {
+    if requested && !cfg!(feature = "webmcp") {
+        bail!(WEBMCP_UNAVAILABLE);
+    }
+    Ok(())
+}
+
 /// Whether the invocation only needs the configuration reset service.
 ///
 /// Reset must remain usable when the layer being cleared is malformed, so it
@@ -1566,5 +1576,23 @@ mod validation_tests {
         assert!(message.contains("`$PATH`"));
         assert!(message.contains("[agent.codex_app_server].command"));
         assert!(message.contains("No authenticated fallback provider is available"));
+    }
+}
+
+#[cfg(test)]
+mod webmcp_feature_tests {
+    use super::ensure_webmcp_feature_available;
+    use rstest::rstest;
+
+    #[rstest]
+    #[case(false)]
+    #[case(true)]
+    fn explicit_activation_requires_feature(#[case] requested: bool) {
+        let result = ensure_webmcp_feature_available(requested);
+        if requested && !cfg!(feature = "webmcp") {
+            assert!(result.unwrap_err().to_string().contains("--features webmcp"));
+        } else {
+            assert!(result.is_ok());
+        }
     }
 }
