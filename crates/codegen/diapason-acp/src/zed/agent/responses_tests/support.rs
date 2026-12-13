@@ -173,6 +173,10 @@ pub(super) async fn run_acp_prompts_with_permission_mode(
         });
     let agent_task = tokio::spawn(agent_connection);
     let prompt_texts = prompts.iter().map(|prompt| (*prompt).to_string()).collect::<Vec<_>>();
+    let client_agent = Arc::clone(&agent);
+    let sandbox = runtime
+        .filter(|config| config.sandbox.enabled)
+        .map(|config| config.sandbox.clone());
     let client_connection = Client
         .builder()
         .on_receive_notification(
@@ -213,6 +217,19 @@ pub(super) async fn run_acp_prompts_with_permission_mode(
                     .await?,
             );
             let session = cx.send_request(NewSessionRequest::new(workspace_path)).block_task().await?;
+            if let Some(sandbox) = sandbox {
+                // ACP workspace setup applies commands and tools config. Install
+                // the sandbox on the session registry to exercise its active guard.
+                client_agent
+                    .session_handle(&session.session_id)
+                    .expect("Responses session lookup")
+                    .expect("Responses ACP session")
+                    .workspace_runtime()
+                    .expect("Responses workspace runtime lookup")
+                    .expect("Responses ACP workspace runtime")
+                    .local_tool_registry
+                    .apply_sandbox_config(&sandbox);
+            }
             drop(
                 cx.send_request(SetSessionConfigOptionRequest::new(
                     session.session_id.clone(),

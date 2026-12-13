@@ -397,6 +397,50 @@ async fn vidaimock_acp_gh_version_respects_command_denial(#[case] skip: bool) {
     assert!(!text.contains("gh version "));
 }
 
+/// A required external sandbox cannot fall back to unsandboxed local execution.
+#[rstest::rstest]
+#[case::normal(false)]
+#[case::skip(true)]
+#[tokio::test]
+#[ignore = "requires pinned VidaiMock 0.3.1"]
+async fn vidaimock_acp_gh_version_respects_required_external_sandbox(#[case] skip: bool) {
+    let mut runtime = diapason_core::config::DiapasonConfig::default();
+    runtime.sandbox.enabled = true;
+    runtime.sandbox.default_policy = diapason_config::SandboxPolicy::External;
+    runtime.sandbox.external.sandbox_type = diapason_config::ExternalSandboxType::Docker;
+
+    let run = run_tool_fixture_with_permission_mode(
+        "responses-gh-version",
+        "Report the installed GitHub CLI version",
+        false,
+        skip,
+        Some(&runtime),
+    )
+    .await;
+    assert_eq!(run.permission_requests, if skip { 0 } else { 1 });
+    assert!(
+        run.notifications.iter().any(|notification| matches!(
+            notification,
+            acp::AgentNotification::SessionNotification(notification)
+                if matches!(&notification.update, acp::SessionUpdate::ToolCallUpdate(update)
+                    if update.tool_call_id.0.as_ref() == "call_gh_version"
+                        && update.fields.status == Some(acp::ToolCallStatus::Failed))
+        )),
+        "ACP must report the local command as failed"
+    );
+    let result = run
+        .messages
+        .iter()
+        .find(|message| message.role == ProviderMessageRole::Tool)
+        .expect("provider must receive the sandbox rejection");
+    let text = result.content.as_text();
+    assert!(
+        text.contains("Sandbox policy 'external' is not supported by local command-session execution"),
+        "missing mandatory sandbox diagnosis: {text}"
+    );
+    assert!(!text.contains("gh version "));
+}
+
 fn assert_gh_version_reached_dispatch(run: &AcpRun) {
     assert_eq!(super::remap::executable_tool_call_ids(&run.notifications), ["call_gh_version"]);
     let result = run
