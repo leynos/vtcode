@@ -467,7 +467,7 @@ pub(super) fn has_trailing_literal_heredoc(script: &str) -> bool {
     (|| {
         let tree = get_bash_parser().ok()?.lock().ok()?.parse(script, None)?;
         let root = tree.root_node();
-        let last_index = root.named_child_count().checked_sub(1)?;
+        let last_index = u32::try_from(root.named_child_count().checked_sub(1)?).ok()?;
         if root.has_error()
             || (0..last_index).any(|index| root.named_child(index).is_none_or(|node| node.kind() != "command"))
         {
