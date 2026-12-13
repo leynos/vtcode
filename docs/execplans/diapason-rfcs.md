@@ -309,6 +309,9 @@ inconclusive allocator results.
   both records and retain both deadlines for review. The host must still
   authenticate the records. Grant and configuration authority remain separate
   work.
+- [x] (2026-12-13 02:56Z) M2 endpoint diagnostics. Report the effective
+  source for environment destinations while preserving file and CLI precedence.
+  Seven offline CLI tests passed, including redaction and both export vetoes.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
