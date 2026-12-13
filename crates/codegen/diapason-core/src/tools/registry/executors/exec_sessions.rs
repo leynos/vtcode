@@ -65,6 +65,7 @@ impl ToolRegistry {
             zsh_exec_bridge = Some(bridge);
         }
         session_env.extend(request.env_overrides);
+        let shell_stdin = crate::tools::shell::opens_shell_stdin(&request.prepared_command.requested_command);
         let session_metadata = self
             .exec_sessions
             .create_pty_session_with_sandbox(
@@ -80,6 +81,7 @@ impl ToolRegistry {
                 session_env,
                 zsh_exec_bridge,
                 request.sandbox_active,
+                shell_stdin,
             )
             .await
             .context("Maximum PTY sessions reached; cannot start new session")?;
@@ -114,6 +116,7 @@ impl ToolRegistry {
             )
             .await?;
         let session_env = self.build_pipe_session_env(&request.shell_program, request.env_overrides);
+        let shell_stdin = crate::tools::shell::opens_shell_stdin(&request.prepared_command.requested_command);
         let session_metadata = self
             .exec_sessions
             .create_pipe_session_with_sandbox(
@@ -122,6 +125,7 @@ impl ToolRegistry {
                 request.working_dir_path,
                 session_env,
                 request.sandbox_active,
+                shell_stdin,
             )
             .await?;
 

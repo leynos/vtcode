@@ -66,9 +66,10 @@ while the short `-f` remains allowed. Relaxing that regex permits the blocked
 spellings; see the `deny_regex` guidance in
 [the command security model](../development/COMMAND_SECURITY_MODEL.md).
 
-Deletion cannot be typed into an already-running session: `write_stdin`,
-`send_pty_input`, and command-session `write`/`continue` input are refused when
-they name an `rm` invocation, because that path never reaches the executor gate.
+Sessions launched as a recognised interactive shell reject input from
+`write_stdin`, `send_pty_input`, and command-session `write`/`continue`.
+Polling, waiting and PTY interrupts remain available. Use `exec_command` to
+request a deletion so it can pass confirmation and target assessment.
 
 A confirmed supported deletion still prompts in an ordinary session. Under
 `--dangerously-skip-permissions` it is auto-approved by the runloop, because

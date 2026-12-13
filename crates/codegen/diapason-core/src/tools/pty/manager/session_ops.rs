@@ -52,36 +52,33 @@ impl PtyManager {
     }
 
     pub fn send_input_to_session(&self, session_id: &str, data: &[u8], append_newline: bool) -> Result<usize> {
+        self.send_input_to_session_checked(session_id, data, append_newline, || Ok(()))
+    }
+
+    pub(crate) fn send_input_to_session_checked(
+        &self,
+        session_id: &str,
+        data: &[u8],
+        append_newline: bool,
+        check_input: impl FnOnce() -> Result<()>,
+    ) -> Result<usize> {
         let handle = self.session_handle(session_id)?;
+        let mut writer_guard = handle.writer.lock();
+        let writer = writer_guard
+            .as_mut()
+            .ok_or_else(|| anyhow!("PTY session '{session_id}' is no longer writable"))?;
+        check_input()?;
 
-        // Acquire last_input lock once and update conditionally
-        {
-            let mut last_input = handle.last_input.lock();
-            *last_input = if let Ok(input_text) = std::str::from_utf8(data) {
-                CommandEchoState::new(input_text, append_newline)
-            } else {
-                None
-            };
+        *handle.last_input.lock() = std::str::from_utf8(data)
+            .ok()
+            .and_then(|text| CommandEchoState::new(text, append_newline));
+        writer.write_all(data).context("failed to write input to PTY session")?;
+        if append_newline {
+            writer.write_all(b"\n").context("failed to write newline to PTY session")?;
         }
+        writer.flush().context("failed to flush PTY session input")?;
 
-        // Acquire writer lock once for all write operations
-        {
-            let mut writer_guard = handle.writer.lock();
-            let writer = writer_guard
-                .as_mut()
-                .ok_or_else(|| anyhow!("PTY session '{session_id}' is no longer writable"))?;
-
-            writer.write_all(data).context("failed to write input to PTY session")?;
-
-            if append_newline {
-                writer.write_all(b"\n").context("failed to write newline to PTY session")?;
-            }
-
-            writer.flush().context("failed to flush PTY session input")?;
-        }
-
-        let written = data.len() + if append_newline { 1 } else { 0 };
-        Ok(written)
+        Ok(data.len() + usize::from(append_newline))
     }
 
     pub fn resize_session(&self, session_id: &str, size: PtySize) -> Result<DiapasonPtySession> {

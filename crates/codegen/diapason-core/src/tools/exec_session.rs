@@ -20,6 +20,7 @@ use crate::sandboxing::filter_sensitive_env;
 use crate::tools::ExecSessionId;
 use crate::tools::pty::PtySize;
 use crate::tools::registry::{PtySessionGuard, PtySessionManager};
+use crate::tools::shell::opens_shell_stdin;
 use crate::tools::types::DiapasonExecSession;
 use crate::utils::path::{canonicalize_workspace, ensure_path_within_workspace};
 use crate::zsh_exec_bridge::ZshExecBridgeSession;
@@ -516,8 +517,13 @@ impl PipeSessionManager {
         })
     }
 
-    async fn send_input_to_session(&self, session_id: &str, data: &[u8], append_newline: bool) -> Result<usize> {
-        let record = self.session_record(session_id).await?;
+    async fn send_input_to_session(
+        record: &PipeSessionRecord,
+        session_id: &str,
+        data: &[u8],
+        append_newline: bool,
+        check_input: impl FnOnce() -> Result<()>,
+    ) -> Result<usize> {
         // A process that has already exited, or a writer task that has already
         // stopped, cannot accept input. Report this as the typed closed-writer
         // cause so the registry can classify it as a stale session without
@@ -525,6 +531,7 @@ impl PipeSessionManager {
         if record.handle.has_exited() || record.handle.is_writer_closed() {
             return Err(write_failure(session_id, false, None));
         }
+        check_input()?;
         record
             .handle
             .write(data.to_vec())
@@ -673,12 +680,23 @@ pub enum ExecSessionBackend {
 struct ExecSessionRecord {
     metadata: DiapasonExecSession,
     backend: ExecSessionBackend,
+    shell_stdin: bool,
     _pty_guard: Option<PtySessionGuard>,
 }
 
 impl ExecSessionRecord {
-    fn new(metadata: DiapasonExecSession, backend: ExecSessionBackend, pty_guard: Option<PtySessionGuard>) -> Self {
-        Self { metadata, backend, _pty_guard: pty_guard }
+    fn new(
+        metadata: DiapasonExecSession,
+        backend: ExecSessionBackend,
+        shell_stdin: bool,
+        pty_guard: Option<PtySessionGuard>,
+    ) -> Self {
+        Self {
+            metadata,
+            backend,
+            shell_stdin,
+            _pty_guard: pty_guard,
+        }
     }
 }
 
@@ -846,7 +864,8 @@ impl ExecSessionManager {
         working_dir: PathBuf,
         env: HashMap<String, String>,
     ) -> Result<DiapasonExecSession> {
-        self.create_pipe_session_with_sandbox(session_id, command, working_dir, env, false)
+        let shell_stdin = opens_shell_stdin(&command);
+        self.create_pipe_session_with_sandbox(session_id, command, working_dir, env, false, shell_stdin)
             .await
     }
 
@@ -857,6 +876,7 @@ impl ExecSessionManager {
         working_dir: PathBuf,
         env: HashMap<String, String>,
         sandbox_active: bool,
+        shell_stdin: bool,
     ) -> Result<DiapasonExecSession> {
         // Hold the per-session lock across check, spawn and dispatch insert so a
         // concurrent close cannot remove a record this create would replace, and
@@ -873,7 +893,8 @@ impl ExecSessionManager {
         // Armed across the dispatch registration, which is the last await of
         // the create. A caller dropped there still closes the process.
         let registration = UndispatchedSessionGuard::pipe(self.clone(), metadata.id.clone(), record);
-        self.insert_session(metadata.clone(), ExecSessionBackend::Pipe, None).await?;
+        self.insert_session(metadata.clone(), ExecSessionBackend::Pipe, shell_stdin, None)
+            .await?;
         registration.disarm();
         Ok(metadata)
     }
@@ -887,8 +908,18 @@ impl ExecSessionManager {
         extra_env: HashMap<String, String>,
         zsh_exec_bridge: Option<ZshExecBridgeSession>,
     ) -> Result<DiapasonExecSession> {
-        self.create_pty_session_with_sandbox(session_id, command, working_dir, size, extra_env, zsh_exec_bridge, false)
-            .await
+        let shell_stdin = opens_shell_stdin(&command);
+        self.create_pty_session_with_sandbox(
+            session_id,
+            command,
+            working_dir,
+            size,
+            extra_env,
+            zsh_exec_bridge,
+            false,
+            shell_stdin,
+        )
+        .await
     }
 
     pub(crate) async fn create_pty_session_with_sandbox(
@@ -900,6 +931,7 @@ impl ExecSessionManager {
         extra_env: HashMap<String, String>,
         zsh_exec_bridge: Option<ZshExecBridgeSession>,
         sandbox_active: bool,
+        shell_stdin: bool,
     ) -> Result<DiapasonExecSession> {
         // Hold the per-session lock across check, spawn and dispatch insert so a
         // concurrent close cannot remove a record this create would replace, and
@@ -922,7 +954,7 @@ impl ExecSessionManager {
         // create arms it: a dropped create must not leave a live PTY child no
         // dispatch entry names.
         let registration = UndispatchedSessionGuard::pty(self.clone(), exec_metadata.id.clone());
-        self.insert_session(exec_metadata.clone(), ExecSessionBackend::Pty, Some(pty_guard))
+        self.insert_session(exec_metadata.clone(), ExecSessionBackend::Pty, shell_stdin, Some(pty_guard))
             .await?;
         registration.disarm();
         Ok(exec_metadata)
@@ -1000,15 +1032,32 @@ impl ExecSessionManager {
         data: &[u8],
         append_newline: bool,
     ) -> Result<usize> {
+        // Keep the launch classification and backend writer tied to the same
+        // registration if this ID is concurrently closed and reused.
+        let operation = self.session_operation_lock(session_id);
+        let operation_guard = operation.lock().await;
         let record = self.session_record(session_id).await?;
+        let check_input = || {
+            let interrupt = record.backend == ExecSessionBackend::Pty && data == [3] && !append_newline;
+            anyhow::ensure!(
+                !record.shell_stdin || interrupt || (data.is_empty() && !append_newline),
+                "session input blocked by policy: interactive shell sessions do not accept writes; \
+                 use exec_command to run a command"
+            );
+            Ok(())
+        };
         match record.backend {
             ExecSessionBackend::Pipe => {
-                self.pipe_sessions.send_input_to_session(session_id, data, append_newline).await
+                let pipe = self.pipe_sessions.session_record(session_id).await?;
+                // The pipe handle is pinned now. Let close proceed even if its
+                // input channel is backpressured.
+                drop(operation_guard);
+                PipeSessionManager::send_input_to_session(&pipe, session_id, data, append_newline, check_input).await
             }
             ExecSessionBackend::Pty => {
                 self.pty_sessions
                     .manager()
-                    .send_input_to_session(session_id, data, append_newline)
+                    .send_input_to_session_checked(session_id, data, append_newline, check_input)
             }
         }
     }
@@ -1160,6 +1209,7 @@ impl ExecSessionManager {
         &self,
         metadata: DiapasonExecSession,
         backend: ExecSessionBackend,
+        shell_stdin: bool,
         pty_guard: Option<PtySessionGuard>,
     ) -> Result<()> {
         #[cfg(all(test, unix))]
@@ -1169,7 +1219,7 @@ impl ExecSessionManager {
         match sessions.entry(metadata.id.clone()) {
             Entry::Occupied(_) => Err(anyhow!("exec session '{}' already exists", metadata.id.as_str())),
             Entry::Vacant(entry) => {
-                entry.insert(Arc::new(ExecSessionRecord::new(metadata, backend, pty_guard)));
+                entry.insert(Arc::new(ExecSessionRecord::new(metadata, backend, shell_stdin, pty_guard)));
                 Ok(())
             }
         }
@@ -1355,6 +1405,83 @@ mod tests {
 
         assert_eq!(missing.session_id, "run-stale");
         assert_eq!(error.to_string(), "exec session 'run-stale' not found");
+        Ok(())
+    }
+
+    #[test]
+    fn stdin_policy_distinguishes_shell_prompts_from_fixed_workloads() {
+        for (argv, expected) in [
+            (&["/bin/sh"][..], true),
+            (&["bash", "--noprofile", "-i"][..], true),
+            (&["sh", "-s"][..], true),
+            (&["pwsh", "-Command", "-"][..], true),
+            (&["bash", "-lc", "cat"][..], false),
+            (&["cat"][..], false),
+        ] {
+            let command: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
+            assert_eq!(super::opens_shell_stdin(&command), expected, "{argv:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn pipe_shell_rejects_benign_writes_without_closing() -> anyhow::Result<()> {
+        assert_shell_input_restricted(false).await
+    }
+
+    #[cfg(feature = "tui")]
+    #[tokio::test]
+    async fn pty_shell_rejects_benign_writes_without_closing() -> anyhow::Result<()> {
+        assert_shell_input_restricted(true).await
+    }
+
+    async fn assert_shell_input_restricted(tty: bool) -> anyhow::Result<()> {
+        let temp_dir = tempdir()?;
+        let workspace = canonicalize_workspace(temp_dir.path());
+        let pty_sessions = PtySessionManager::new(workspace.clone(), PtyConfig::default());
+        let manager = ExecSessionManager::new(workspace.clone(), pty_sessions);
+        let session_id = "shell-input";
+        let command = vec!["/bin/sh".to_owned()];
+        if tty {
+            manager
+                .create_pty_session(
+                    session_id.to_owned().into(),
+                    command,
+                    workspace,
+                    PtySize {
+                        rows: 24,
+                        cols: 80,
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    },
+                    HashMap::new(),
+                    None,
+                )
+                .await?;
+        } else {
+            manager
+                .create_pipe_session(session_id.to_owned().into(), command, workspace, HashMap::new())
+                .await?;
+        }
+
+        for input in [b"printf ".as_slice(), b"hello\n".as_slice()] {
+            let error = manager
+                .send_input_to_session(session_id, input, false)
+                .await
+                .expect_err("interactive shell input should be blocked");
+            assert!(error.to_string().contains("interactive shell sessions do not accept writes"));
+        }
+        assert_eq!(manager.is_session_completed(session_id).await?, None);
+        let _output = manager.read_session_output(session_id, true).await?;
+        if tty {
+            assert_eq!(manager.send_input_to_session(session_id, &[3], false).await?, 1);
+        }
+        manager.close_session(session_id).await?;
+
+        let error = manager
+            .send_input_to_session(session_id, b"hello", false)
+            .await
+            .expect_err("closed session should remain stale");
+        assert!(error.downcast_ref::<ExecSessionNotFound>().is_some());
         Ok(())
     }
 

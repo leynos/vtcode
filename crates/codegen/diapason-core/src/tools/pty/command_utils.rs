@@ -1,5 +1,7 @@
 use std::path::Path;
 
+pub(super) use crate::tools::shell::is_shell_program;
+
 /// Check if a command uses cargo, which requires exclusive file lock access
 pub fn is_cargo_command(program: &str) -> bool {
     let name = Path::new(program)
@@ -77,39 +79,6 @@ pub fn is_long_running_command_string(command: &str) -> bool {
     }
     let first = trimmed.split_whitespace().next().unwrap_or_default();
     is_development_toolchain_command(first)
-}
-
-pub(super) fn is_shell_program(program: &str) -> bool {
-    let name = Path::new(program)
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or(program)
-        .to_ascii_lowercase();
-    matches!(
-        name.as_str(),
-        "bash"
-            | "sh"
-            | "zsh"
-            | "fish"
-            | "dash"
-            | "ash"
-            | "busybox"
-            | "ksh"
-            | "ksh93"
-            | "mksh"
-            | "tcsh"
-            | "csh"
-            | "posh"
-            | "yash"
-            | "oksh"
-            | "loksh"
-            | "oil"
-            | "osh"
-            | "nu"
-            | "nushell"
-            | "elvish"
-            | "pwsh"
-    )
 }
 
 pub(super) fn is_sandbox_wrapper_program(program: &str, args: &[String]) -> bool {

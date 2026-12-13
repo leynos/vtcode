@@ -182,6 +182,16 @@ mod headless_pty {
             Err(anyhow!("PTY support disabled in headless build"))
         }
 
+        pub(crate) fn send_input_to_session_checked(
+            &self,
+            session_id: &str,
+            data: &[u8],
+            append_newline: bool,
+            _check_input: impl FnOnce() -> Result<()>,
+        ) -> Result<usize> {
+            self.send_input_to_session(session_id, data, append_newline)
+        }
+
         pub fn is_session_completed(&self, _session_id: &str) -> Result<Option<i32>> {
             Err(anyhow!("PTY support disabled in headless build"))
         }

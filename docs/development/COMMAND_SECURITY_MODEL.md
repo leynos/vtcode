@@ -346,11 +346,13 @@ sequenceDiagram
     Executor->>RM: execute static workspace rm
 ```
 
-Deletion text typed into an already-running session (`write_stdin`,
-`send_pty_input`, or a command-session `write`/`continue` action) is refused by
-the safety gateway. That path never reaches the executor gate, so it could not
-enforce `confirm=true` or assess targets; deletion must go through
-`exec_command`.
+The shared exec-session writer rejects input to recognised interactive shell
+launches. This covers `write_stdin`, `send_pty_input`, and command-session
+`write`/`continue`. The restriction uses the requested launch before sandbox
+wrapping. It does not track descendants of other programs or fixed shell
+commands. Output polling, waiting, PTY interrupts, and stdin to other workloads
+remain available. Use `exec_command` for deletion so it can enforce
+`confirm=true` and assess targets.
 
 ## Validation Rules (Configuration Reference)
 
