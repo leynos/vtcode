@@ -28,7 +28,7 @@ impl RewriteRules<'_> {
             }
         }
         let policy_name = policy_evaluation_name(name, args);
-        if self.registry.evaluate_tool_policy(policy_name.as_ref()).await? == ToolPermissionDecision::Deny {
+        if self.registry.evaluate_tool_policy(policy_name.as_ref()).await? != ToolPermissionDecision::Allow {
             return Ok(false);
         }
         let root = self.registry.workspace_root();
@@ -56,6 +56,7 @@ impl RewriteRules<'_> {
 mod tests {
     use super::*;
     use diapason_core::config::constants::tools;
+    use diapason_core::tool_policy::ToolPolicy;
     use serde_json::json;
 
     fn patch(path: &str) -> Value {
@@ -63,21 +64,27 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case::ordinary_write(tools::APPLY_PATCH, patch("notes.txt"), true)]
-    #[case::protected_write(tools::APPLY_PATCH, patch(".diapason/settings.toml"), false)]
+    #[case::policy_prompt(tools::APPLY_PATCH, patch("notes.txt"), ToolPolicy::Prompt, false)]
+    #[case::ordinary_write(tools::APPLY_PATCH, patch("notes.txt"), ToolPolicy::Allow, true)]
+    #[case::protected_write(tools::APPLY_PATCH, patch(".diapason/settings.toml"), ToolPolicy::Allow, false)]
     #[case::shell_approval(
         tools::EXEC_COMMAND,
         json!({"cmd":"printf changed","sandbox_permissions":"require_escalated","justification":"test approval"}),
+        ToolPolicy::Allow,
         false
     )]
     #[tokio::test]
     async fn replacement_requires_independent_approval(
         #[case] name: &str,
         #[case] args: Value,
+        #[case] policy: ToolPolicy,
         #[case] expected: bool,
     ) -> Result<()> {
         let dir = tempfile::tempdir()?;
         let registry = ToolRegistry::new(dir.path().to_path_buf()).await;
+        registry
+            .set_tool_policy(policy_evaluation_name(name, Some(&args)).as_ref(), policy)
+            .await?;
         let config = PermissionsConfig {
             allow: vec!["Write(*)".to_string(), "Edit(*)".to_string(), "Bash(*)".to_string()],
             ..PermissionsConfig::default()
@@ -110,6 +117,8 @@ mod tests {
             agent: None,
         };
         let replacement = json!({"cmd": "printf changed"});
+        let policy = policy_evaluation_name(tools::EXEC_COMMAND, Some(&replacement));
+        registry.set_tool_policy(policy.as_ref(), ToolPolicy::Allow).await?;
         assert!(rules.allowed(tools::EXEC_COMMAND, &replacement).await?);
         state.write().await.deny.push("Bash(printf changed*)".to_string());
         assert!(!rules.allowed(tools::EXEC_COMMAND, &replacement).await?);

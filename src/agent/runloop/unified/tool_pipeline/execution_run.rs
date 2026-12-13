@@ -302,8 +302,8 @@ pub(crate) async fn run_tool_call_with_args(
                 let rewritten_differ = effective_args.as_ref() != &updated_args;
                 prepared = updated_prepared;
                 effective_args = std::borrow::Cow::Owned(prepared.effective_args.clone());
-                if rewritten_differ
-                    && let Err(safety_failure) = check_tool_safety(
+                if rewritten_differ {
+                    let result = check_tool_safety(
                         ctx,
                         name,
                         effective_args.as_ref(),
@@ -311,9 +311,10 @@ pub(crate) async fn run_tool_call_with_args(
                         ctrl_c_state,
                         ctrl_c_notify,
                     )
-                    .await
-                {
-                    return Ok(finish_with_status(safety_failure, false, effective_args.as_ref()));
+                    .await;
+                    if let Some(failure) = rewrite_safety_failure(name, result) {
+                        return Ok(finish_with_status(failure, false, effective_args.as_ref()));
+                    }
                 }
             }
             Ok(None) => {}
@@ -729,6 +730,24 @@ fn cache_invalidation_paths(workspace_root: &Path, changed_paths: &[String]) -> 
         .collect()
 }
 
+/// A replacement cannot inherit the original call's safety approval or
+/// trigger another PermissionRequest rewrite.
+fn rewrite_safety_failure(
+    name: &str,
+    result: Result<Option<String>, ToolExecutionStatus>,
+) -> Option<ToolExecutionStatus> {
+    match result {
+        Ok(None) => None,
+        Ok(Some(_)) => Some(ToolExecutionStatus::Failure {
+            error: structured_failure_from_message(
+                name,
+                "Rewritten tool arguments require independent safety approval",
+            ),
+        }),
+        Err(failure) => Some(failure),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -739,6 +758,14 @@ mod tests {
     use diapason_core::tools::registry::ExecSettlementMode;
     use diapason_core::{config::constants::tools, tools::ToolInvocationId};
     use serde_json::json;
+
+    #[rstest::rstest]
+    #[case(None, false)]
+    #[case(Some("needs approval".to_owned()), true)]
+    fn rewrite_requires_independent_safety_clearance(#[case] reason: Option<String>, #[case] refused: bool) {
+        let failure = super::rewrite_safety_failure(tools::EXEC_COMMAND, Ok(reason));
+        assert_eq!(matches!(failure, Some(super::ToolExecutionStatus::Failure { .. })), refused);
+    }
 
     #[test]
     fn cache_invalidation_paths_resolve_relative_edits_against_workspace() {
