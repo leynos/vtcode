@@ -111,3 +111,11 @@ against the legacy path for client-local and hosted deferral. Moving that
 projector into a provider crate requires separating its current
 `SessionToolsConfig` policy input; this pass preserves the existing provider
 request shape without adding a new cross-crate dependency.
+
+## Review correction
+
+The runner now snapshots the full profile for schema budgeting and filters
+unavailable subagents after projection. Both sides of the 4,000-token threshold
+are covered. The focused suite passed 119 tests. Moving provider-specific
+construction and injecting the runner's remaining host services are separate
+follow-ups for #45.

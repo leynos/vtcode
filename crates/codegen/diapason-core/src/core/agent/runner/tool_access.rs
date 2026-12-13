@@ -12,7 +12,7 @@ use crate::permissions::{
     evaluate_effective_permissions, evaluate_permissions,
 };
 use crate::primary_agent::primary_agent_allows_tool;
-use crate::tools::consumer_ports::{ToolCatalogue, ToolDescriptor, ToolExecutor};
+use crate::tools::consumer_ports::{ToolCatalogue, ToolExecutor};
 use crate::tools::file_ops::restore_exact_text_content;
 use crate::tools::handlers::SessionToolsConfig;
 use crate::tools::registry::{
@@ -47,8 +47,8 @@ impl RunnerToolPorts {
         self.executor.admit_public(name, args)
     }
 
-    pub(super) async fn descriptors(&self, config: SessionToolsConfig) -> Vec<ToolDescriptor> {
-        self.catalogue.descriptors(config).await
+    pub(super) async fn model_tools(&self, config: SessionToolsConfig) -> Vec<crate::llm::provider::ToolDefinition> {
+        self.catalogue.model_catalogue(config).await.into_model_tools()
     }
 
     async fn execute_budgeted(

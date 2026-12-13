@@ -330,13 +330,12 @@ impl AgentRunner {
             anthropic_native_memory_enabled,
             tool_profile: session_config.effective().tools.profile,
         };
-        let available_tools = crate::tools::handlers::session_tool_catalogue::project_model_tools(
-            tool_ports.descriptors(session_tools_config.clone()).await,
-            session_tools_config.clone(),
-        )
-        .into_iter()
-        .map(|tool| tool.function_name().to_string())
-        .collect::<Vec<_>>();
+        let available_tools = tool_ports
+            .model_tools(session_tools_config.clone())
+            .await
+            .into_iter()
+            .map(|tool| tool.function_name().to_string())
+            .collect::<Vec<_>>();
         let mut prompt_context = PromptContext::from_workspace_tools(&workspace, available_tools);
         prompt_context.load_available_skills_async().await;
         let (system_prompt, system_prompt_report) = helpers::compose_system_prompt_with_appendix(

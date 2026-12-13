@@ -7,14 +7,13 @@ use super::AgentRunner;
 use crate::config::types::CapabilityLevel;
 use crate::core::agent::harness_kernel::SessionToolCatalogueSnapshot;
 use crate::llm::provider::{LLMRequest, ToolDefinition};
-use crate::tools::handlers::session_tool_catalogue::project_model_tools;
 use crate::tools::handlers::{SessionSurface, SessionToolsConfig, ToolModelCapabilities};
 use anyhow::{Result, anyhow};
 use hashbrown::HashSet;
 
 impl AgentRunner {
     pub(super) async fn model_tools_from_catalogue(&self, config: SessionToolsConfig) -> Vec<ToolDefinition> {
-        project_model_tools(self.tool_ports.descriptors(config.clone()).await, config)
+        self.tool_ports.model_tools(config).await
     }
 
     fn session_tools_config_for_snapshot(

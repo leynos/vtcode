@@ -498,6 +498,10 @@ impl SessionToolCatalogue {
 
     /// Returns tool definitions for the LLM, including deferred loading support.
     pub fn model_tools(&self, config: SessionToolsConfig) -> Vec<ToolDefinition> {
+        self.model_catalogue(config, true).into_model_tools()
+    }
+
+    pub(crate) fn model_catalogue(&self, config: SessionToolsConfig, include_subagents: bool) -> ModelCatalogue {
         let indices = self.visible_entry_indices(&config);
         // Preserve the projection cache populated by the legacy accessor.
         let estimated_schema_tokens = (!config.deferred_tool_policy.is_enabled()
@@ -507,7 +511,12 @@ impl SessionToolCatalogue {
             .into_iter()
             .map(|index| self.descriptor_for_entry(index, &self.entries[index], &config))
             .collect();
-        project_model_tools_with_estimate(descriptors, config, estimated_schema_tokens)
+        ModelCatalogue {
+            descriptors,
+            config,
+            estimated_schema_tokens,
+            include_subagents,
+        }
     }
 
     /// Returns the schema entry for a tool by name.
@@ -596,6 +605,36 @@ impl SessionToolCatalogue {
 /// Project visible, provider-neutral tool metadata into model definitions.
 pub fn project_model_tools(descriptors: Vec<ToolDescriptor>, config: SessionToolsConfig) -> Vec<ToolDefinition> {
     project_model_tools_with_estimate(descriptors, config, None)
+}
+
+/// Opaque inputs to one projection. The schema budget covers the whole
+/// profile even when some definitions must be hidden from the final result.
+pub struct ModelCatalogue {
+    descriptors: Vec<ToolDescriptor>,
+    config: SessionToolsConfig,
+    estimated_schema_tokens: Option<usize>,
+    include_subagents: bool,
+}
+
+impl ModelCatalogue {
+    /// A consumer-supplied catalogue already contains only available tools.
+    pub fn new(descriptors: Vec<ToolDescriptor>, config: SessionToolsConfig) -> Self {
+        Self {
+            descriptors,
+            config,
+            estimated_schema_tokens: None,
+            include_subagents: true,
+        }
+    }
+
+    pub(crate) fn into_model_tools(self) -> Vec<ToolDefinition> {
+        let mut definitions =
+            project_model_tools_with_estimate(self.descriptors, self.config, self.estimated_schema_tokens);
+        if !self.include_subagents {
+            definitions.retain(|entry| !crate::subagents::is_subagent_tool(entry.function_name()));
+        }
+        definitions
+    }
 }
 
 fn project_model_tools_with_estimate(

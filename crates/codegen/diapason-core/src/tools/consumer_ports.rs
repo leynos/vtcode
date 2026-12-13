@@ -4,6 +4,7 @@
 //! through these ports: admission must produce a prepared call first.
 
 use crate::core::agent::harness_kernel::PreparedToolCall;
+use crate::tools::handlers::session_tool_catalogue::ModelCatalogue;
 use crate::tools::handlers::{SessionToolsConfig, ToolCallError};
 use crate::tools::registry::{ExecutionPolicySnapshot, ToolExecutionOutcome, ToolRegistry};
 use anyhow::Result;
@@ -78,6 +79,11 @@ pub trait ToolCatalogue: Send + Sync {
     /// Return the available metadata for this session surface.
     async fn descriptors(&self, config: SessionToolsConfig) -> Vec<ToolDescriptor>;
 
+    /// Capture the inputs for one model projection, including its visibility policy.
+    async fn model_catalogue(&self, config: SessionToolsConfig) -> ModelCatalogue {
+        ModelCatalogue::new(self.descriptors(config.clone()).await, config)
+    }
+
     /// Discover entries that can be selected later, including those hidden by
     /// the current profile. This metadata grants no execution permission.
     async fn discoverable_descriptors(&self, config: SessionToolsConfig) -> Vec<ToolDescriptor> {
@@ -124,6 +130,10 @@ impl ToolCatalogue for ToolRegistry {
 
     async fn descriptors(&self, config: SessionToolsConfig) -> Vec<ToolDescriptor> {
         self.catalogue_descriptors(config, false).await
+    }
+
+    async fn model_catalogue(&self, config: SessionToolsConfig) -> ModelCatalogue {
+        self.registry_model_catalogue(config)
     }
 
     async fn discoverable_descriptors(&self, config: SessionToolsConfig) -> Vec<ToolDescriptor> {

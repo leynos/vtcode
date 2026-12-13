@@ -55,6 +55,14 @@ impl ToolRegistry {
         entries
     }
 
+    pub(crate) fn registry_model_catalogue(
+        &self,
+        config: SessionToolsConfig,
+    ) -> crate::tools::handlers::session_tool_catalogue::ModelCatalogue {
+        let assembly = self.tool_assembly.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        assembly.catalogue().model_catalogue(config, self.has_subagent_controller())
+    }
+
     /// Metadata view for currently visible or later-selectable public tools.
     /// MCP registration identity is retained as provenance; execution still
     /// passes through the normal registry admission gateway.
