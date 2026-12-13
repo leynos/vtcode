@@ -115,6 +115,11 @@ recognized wrappers. They do not expand user-defined GitHub CLI aliases.
 
 ### GitHub CLI
 
+The configured policy checks the `gh.exe` basename under the same rules as
+`gh`. It inspects the command after a literal integer `timeout` duration,
+optionally suffixed with `s`, `m`, `h` or `d`. Unsupported timeout options are
+refused.
+
 The curated validator accepts only `gh --version` and `gh version`. The
 configured command policy recognizes these exact forms and applies deny rules
 first. Its defaults block selected operations including `gh auth token`,

@@ -58,10 +58,24 @@ impl PolicyCandidates {
             return Ok(());
         };
         let program = static_words.get(index).and_then(Option::as_deref).ok_or(AMBIGUOUS)?;
-        let name = program_basename(program);
+        let basename = program_basename(program);
+        let name = if basename.eq_ignore_ascii_case("gh.exe") || (cfg!(windows) && basename.eq_ignore_ascii_case("gh"))
+        {
+            "gh"
+        } else {
+            basename
+        };
         let args = normalized_words.get(index + 1..).ok_or(AMBIGUOUS)?;
         let static_args = static_words.get(index + 1..).ok_or(AMBIGUOUS)?;
         let normalized = std::iter::once(name).chain(args.iter().copied()).collect::<Vec<_>>().join(" ");
+        if name != basename {
+            self.denials.push(
+                std::iter::once(basename)
+                    .chain(args.iter().copied())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            );
+        }
         self.denials.push(normalized.clone());
 
         match name {
@@ -139,6 +153,22 @@ fn program_index(words: &[&str]) -> Result<Option<usize>, &'static str> {
             continue;
         }
         let program = program_basename(word);
+        if program == "timeout" {
+            index += 1;
+            if words.get(index) == Some(&"--") {
+                index += 1;
+            }
+            // Only accept the unambiguous timeout DURATION COMMAND form.
+            // Options and expanded durations require a separate parser.
+            let duration = words.get(index).ok_or(AMBIGUOUS)?;
+            let digits = duration.strip_suffix(['s', 'm', 'h', 'd']).unwrap_or(duration);
+            if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(AMBIGUOUS);
+            }
+            index += 1;
+            words.get(index).ok_or(AMBIGUOUS)?;
+            continue;
+        }
         if !matches!(program, "env" | "nohup" | "command" | "exec" | "time" | "nice") {
             return Ok(Some(index));
         }

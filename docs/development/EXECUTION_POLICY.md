@@ -24,6 +24,11 @@ tools work automatically, while dangerous operations require confirmation.
 
 ### GitHub CLI
 
+The configured policy checks the `gh.exe` basename under the same rules as
+`gh`. It inspects the command after a literal integer `timeout` duration,
+optionally suffixed with `s`, `m`, `h` or `d`. Unsupported timeout options are
+refused.
+
 The curated validator accepts only `gh --version` and `gh version`. The
 configured command policy evaluates other commands independently. Its shipped
 deny rules cover selected operations such as `gh auth token`, `gh repo delete`,

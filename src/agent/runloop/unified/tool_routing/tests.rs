@@ -1272,6 +1272,10 @@ async fn gh_version_query_is_admitted_with_and_without_skip_confirmations() {
             (r#"printf '%s' "$(sh -c './gh api fixture')""#, false),
             #[cfg(unix)]
             (r#"sh -c './gh synthetic-alias'"#, false),
+            #[cfg(unix)]
+            ("./gh.exe alias list", false),
+            #[cfg(unix)]
+            ("timeout 5 ./gh alias list", false),
         ] {
             let temp_dir = tempfile::TempDir::new().expect("temp dir");
             let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
@@ -1344,7 +1348,7 @@ async fn gh_version_query_is_admitted_with_and_without_skip_confirmations() {
             if command.contains("./gh") {
                 use std::os::unix::fs::PermissionsExt;
 
-                let stub = temp_dir.path().join("gh");
+                let stub = temp_dir.path().join(if command.contains("./gh.exe") { "gh.exe" } else { "gh" });
                 fs::write(&stub, "#!/bin/sh\nexit 73\n").expect("write inert fixture");
                 fs::set_permissions(&stub, fs::Permissions::from_mode(0o700)).expect("make fixture executable");
                 registry.allow_all_tools().await.expect("isolate configured command policy");

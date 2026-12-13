@@ -157,9 +157,28 @@ fn default_deny_regex_matches_rm_as_a_word_only() {
 #[case(r#"env -i sh -c 'gh extension list'"#)]
 #[case(r#"printf '%s' "$(gh api fixture)" "#)]
 #[case(r#"printf '%s' "$(sh -c 'gh synthetic-alias')""#)]
+#[case("gh.exe pr merge fixture-pr")]
+#[case("./bin/gh.exe pr merge fixture-pr")]
+#[case("gh --version; timeout 5 gh pr merge fixture-pr")]
+#[case("timeout -- 5s env GH_HOST=example.org ./gh.exe alias list")]
 fn nested_gh_operations_need_their_own_allow_rule(#[case] source: &str) {
     let evaluator = CommandPolicyEvaluator::from_config(&CommandsConfig::default());
     assert_eq!(evaluator.decision_text(source), CommandPolicyDecision::DeniedUnmatchedGitHubCli);
+}
+
+#[rstest::rstest]
+#[case("gh.exe --version")]
+#[case("./bin/gh.exe --version")]
+#[case("timeout 5 ./gh.exe --version")]
+fn gh_version_aliases_respect_explicit_denials(#[case] source: &str) {
+    let mut config = CommandsConfig::default();
+    assert!(CommandPolicyEvaluator::from_config(&config).allows_text(source));
+    config.deny_list.push("gh --version".into());
+    let evaluator = CommandPolicyEvaluator::from_config(&config);
+    assert_eq!(
+        evaluator.decision_text(source).denied_by_rule(),
+        Some((CommandPolicyRule::DenyList, "gh --version"))
+    );
 }
 
 #[test]
@@ -186,6 +205,8 @@ fn nested_gh_operations_apply_independent_allow_and_deny_rules() {
 #[case("bash fixture.sh")]
 #[case(r#"env -S 'sh -c echo'"#)]
 #[case(r#""$PROGRAM" --version"#)]
+#[case("timeout -k 1 5 gh version")]
+#[case("timeout $DURATION gh version")]
 fn ambiguous_shell_input_is_denied(#[case] source: &str) {
     let evaluator = CommandPolicyEvaluator::from_config(&CommandsConfig::default());
     assert_eq!(evaluator.decision_text(source), CommandPolicyDecision::DeniedUnparseableCommand);
