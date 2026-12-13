@@ -277,6 +277,11 @@ inconclusive allocator results.
       checks
   the host directory against a rooted lookup before and after inspection. All
   185 policy tests passed, including replacement and sibling cases.
+- [x] (2026-12-12 14:42Z) M3 and #42. Use one renderer catalogue for Rust
+      imports
+  and resolved Cargo packages. The five product feature combinations and three
+  headless regression tests passed. The application integration also passed all
+  five boundary tests with the same catalogue.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
