@@ -113,3 +113,137 @@ async fn collector_timeout_preserves_failure() -> Result<()> {
     assert_eq!(result.unwrap_err().to_string(), "operation failed");
     Ok(())
 }
+
+fn terminal(subtype: diapason_exec_events::ThreadCompletionSubtype) -> ThreadEvent {
+    ThreadEvent::ThreadCompleted(diapason_exec_events::ThreadCompletedEvent {
+        thread_id: "CONTENT_CANARY".into(),
+        session_id: "CONTENT_CANARY".into(),
+        subtype,
+        outcome_code: "CONTENT_CANARY".into(),
+        result: None,
+        stop_reason: None,
+        usage: Default::default(),
+        total_cost_usd: None,
+        num_turns: 1,
+    })
+}
+
+#[rstest]
+#[tokio::test]
+async fn overlapping_commands_report_their_own_thread_outcome() -> Result<()> {
+    use diapason_exec_events::ThreadCompletionSubtype::{Cancelled, ErrorDuringExecution, Success, Unknown};
+    use opentelemetry_proto::tonic::trace::v1::status::StatusCode;
+    for failure in [Cancelled, ErrorDuringExecution, Unknown] {
+        let left = MockServer::start().await;
+        let right = MockServer::start().await;
+        for server in [&left, &right] {
+            Mock::given(method("POST"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(server)
+                .await;
+        }
+        let failed = runtime(&left.uri())?;
+        let mut passed = runtime(&right.uri())?;
+        passed.logs = None;
+        let (a, b) = tokio::join!(
+            failed.run(async {
+                observe(&terminal(failure));
+                tokio::task::yield_now().await;
+                Ok(123)
+            }),
+            passed.run(async {
+                observe(&terminal(Success));
+                tokio::task::yield_now().await;
+                Ok(456)
+            }),
+        );
+        assert_eq!((a?, b?), (123, 456));
+        for (server, status, label) in [
+            (
+                &left,
+                if failure == Cancelled {
+                    StatusCode::Unset
+                } else {
+                    StatusCode::Error
+                },
+                if failure == Cancelled { "cancelled" } else { "failure" },
+            ),
+            (&right, StatusCode::Ok, "success"),
+        ] {
+            let requests = server.received_requests().await.expect("recorded requests");
+            let body = |path: &str| {
+                let bytes = &requests.iter().find(|request| request.url.path() == path).expect("signal").body;
+                assert!(!String::from_utf8_lossy(bytes).contains("CONTENT_CANARY"));
+                bytes.as_slice()
+            };
+            let traces = ExportTraceServiceRequest::decode(body("/v1/traces"))?;
+            let span = &traces.resource_spans[0].scope_spans[0].spans[0];
+            assert_eq!(span.status.as_ref().expect("status").code(), status);
+            let metrics = ExportMetricsServiceRequest::decode(body("/v1/metrics"))?;
+            assert_eq!(interaction_outcome(&metrics), label);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn interaction_outcome(request: &ExportMetricsServiceRequest) -> &str {
+    use opentelemetry_proto::tonic::{common::v1::any_value::Value, metrics::v1::metric::Data};
+    let counter = request.resource_metrics[0].scope_metrics[0]
+        .metrics
+        .iter()
+        .find(|metric| metric.name == "diapason.interaction.completed")
+        .expect("interaction counter");
+    let Some(Data::Sum(sum)) = &counter.data else {
+        panic!("expected a sum")
+    };
+    assert_eq!(sum.data_points.len(), 1);
+    let label = sum.data_points[0]
+        .attributes
+        .iter()
+        .find(|kv| kv.key == "outcome")
+        .expect("outcome");
+    let Some(Value::StringValue(text)) = label.value.as_ref().and_then(|v| v.value.as_ref()) else {
+        panic!("expected outcome text");
+    };
+    text
+}
+
+#[rstest]
+fn turn_budget_reserves_root_and_closes_each_turn_once() -> Result<()> {
+    use crate::traces::Interaction;
+    use diapason_exec_events::{TurnCompletedEvent, TurnStartedEvent};
+    let mut trace = Interaction::start("bounded", 1.0);
+    let start = ThreadEvent::TurnStarted(TurnStartedEvent::default());
+    let end = ThreadEvent::TurnCompleted(TurnCompletedEvent { usage: Default::default() });
+    trace.observe(&start);
+    for _ in 0..100 {
+        trace.observe(&start);
+        trace.observe(&end);
+        trace.observe(&end);
+    }
+    trace.end(outcome::Outcome::Success);
+    let bytes = trace.encode()?.expect("sampled");
+    let traces = ExportTraceServiceRequest::decode(bytes.as_slice())?;
+    let spans = &traces.resource_spans[0].scope_spans[0].spans;
+    assert_eq!(spans.len(), 33);
+    let root = &spans[0];
+    assert_eq!(root.name, "diapason.interaction");
+    for (index, turn) in spans[1..].iter().enumerate() {
+        assert_eq!(turn.name, "diapason.turn");
+        assert_eq!(turn.parent_span_id, root.span_id);
+        assert_eq!(turn.trace_id, root.trace_id);
+        assert!(turn.start_time_unix_nano >= root.start_time_unix_nano);
+        assert!(turn.end_time_unix_nano <= root.end_time_unix_nano);
+        let expected = if index == 0 { "abandoned" } else { "success" };
+        let attr = turn
+            .attributes
+            .iter()
+            .find(|a| a.key == "diapason.outcome")
+            .expect("safe attribute");
+        assert_eq!(
+            attr.value.as_ref().and_then(|v| v.value.clone()),
+            Some(opentelemetry_proto::tonic::common::v1::any_value::Value::StringValue(expected.into()))
+        );
+    }
+    Ok(())
+}
