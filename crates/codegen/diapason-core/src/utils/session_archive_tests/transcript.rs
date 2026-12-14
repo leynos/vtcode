@@ -21,17 +21,20 @@ async fn session_progress_transcript_skips_tool_noise_and_duplicates() -> Result
         assistant,
     ];
 
-    let path = archive.persist_progress(SessionProgressArgs {
-        total_messages: recent.len(),
-        distinct_tools: vec!["command_session".to_owned()],
-        messages: recent.clone(),
-        recent_messages: recent,
-        turn_number: 2,
-        token_usage: Some("10 tokens".to_string()),
-        max_context_tokens: Some(128),
-        loaded_skills: None,
-        turn_diagnostics: None,
-    })?;
+    let path = archive.persist_progress(
+        archive.capture_revision()?,
+        SessionProgressArgs {
+            total_messages: recent.len(),
+            distinct_tools: vec!["command_session".to_owned()],
+            messages: recent.clone(),
+            recent_messages: recent,
+            turn_number: 2,
+            token_usage: Some("10 tokens".to_string()),
+            max_context_tokens: Some(128),
+            loaded_skills: None,
+            turn_diagnostics: None,
+        },
+    )?;
 
     let stored =
         fs::read_to_string(&path).with_context(|| format!("failed to read stored session: {}", path.display()))?;

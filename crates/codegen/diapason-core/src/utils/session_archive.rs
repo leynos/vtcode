@@ -12,7 +12,10 @@ mod transcript;
 use anyhow::{Context, Result};
 #[cfg(test)]
 use archive::generate_unique_archive_path;
-pub use archive::{SessionArchive, generate_session_archive_identifier, reserve_session_archive_identifier};
+pub use archive::{
+    ArchiveRevision, PreparedCheckpoint, SessionArchive, generate_session_archive_identifier,
+    reserve_session_archive_identifier,
+};
 pub(super) use archive::{is_session_file, session_archive_path_for_identifier, validate_session_identifier};
 use diapason_commons::DiapasonPaths;
 #[cfg(test)]

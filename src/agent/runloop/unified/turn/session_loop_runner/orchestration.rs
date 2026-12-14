@@ -1361,6 +1361,7 @@ pub(crate) async fn run_single_agent_loop_unified_impl(
                 let blocked_turn = matches!(&outcome_result, RunLoopTurnLoopResult::Blocked { .. });
                 let mut checkpoint_outcome = SessionCheckpointOutcome::without_archive(blocked_turn);
                 if let Some(archive) = session_archive.as_ref() {
+                    let revision = archive.capture_revision();
                     let messages: Vec<SessionMessage> =
                         runtime.state.messages.iter().map(SessionMessage::from).collect();
                     let mut recent_messages: Vec<SessionMessage> = runtime
@@ -1387,7 +1388,8 @@ pub(crate) async fn run_single_agent_loop_unified_impl(
                         loaded_skills: Some(skill_names),
                         turn_diagnostics: Some(turn_diagnostics),
                     };
-                    checkpoint_outcome = persist_session_checkpoint(archive, checkpoint_args, blocked_turn).await;
+                    checkpoint_outcome =
+                        persist_session_checkpoint(archive, revision, checkpoint_args, blocked_turn).await;
                 }
                 let steering_update = {
                     let (_, steering) = runtime.split_mut();

@@ -6,8 +6,7 @@
 use crate::exec::events::ThreadEvent;
 use crate::llm::provider::Message;
 use crate::utils::session_archive::{
-    SessionArchive, SessionArchiveMetadata, SessionForkMode, SessionListing, find_session_by_identifier,
-    list_recent_sessions, reserve_session_archive_identifier, session_listing_matches_workspace,
+    SessionArchive, SessionArchiveMetadata, SessionForkMode, SessionListing, session_listing_matches_workspace,
 };
 use crate::utils::session_debug::runtime_archive_session_id;
 use anyhow::{Result, anyhow};
@@ -17,6 +16,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+mod repository;
+pub use repository::{FileSessionRepository, SessionRepository};
 use uuid::Uuid;
 
 const DEFAULT_EVENT_BUFFER_CAPACITY: usize = 512;
@@ -306,6 +308,7 @@ impl ThreadRuntimeHandle {
 #[derive(Clone)]
 pub struct ThreadManager {
     event_buffer_capacity: usize,
+    repository: Arc<dyn SessionRepository>,
 }
 
 impl Default for ThreadManager {
@@ -316,14 +319,23 @@ impl Default for ThreadManager {
 
 impl ThreadManager {
     pub fn new() -> Self {
+        Self::with_repository(Arc::new(FileSessionRepository))
+    }
+
+    /// Use an explicit repository for thread identifier reservation and lookup.
+    ///
+    /// The default constructor retains the existing file-backed archive behaviour.
+    pub fn with_repository(repository: Arc<dyn SessionRepository>) -> Self {
         Self {
             event_buffer_capacity: DEFAULT_EVENT_BUFFER_CAPACITY,
+            repository,
         }
     }
 
     pub fn with_event_buffer_capacity(event_buffer_capacity: usize) -> Self {
         Self {
             event_buffer_capacity: event_buffer_capacity.max(1),
+            ..Self::new()
         }
     }
 
@@ -341,20 +353,38 @@ impl ThreadManager {
         custom_suffix: Option<String>,
         bootstrap: ThreadBootstrap,
     ) -> Result<ThreadRuntimeHandle> {
-        let identifier = reserve_session_archive_identifier(workspace_label, custom_suffix).await?;
+        let identifier = self.repository.reserve_identifier(workspace_label, custom_suffix).await?;
         Ok(self.start_thread_with_identifier(identifier, bootstrap))
     }
 
     pub async fn resume_thread(&self, identifier: &str) -> Result<Option<ThreadRuntimeHandle>> {
-        let listing = find_session_by_identifier(identifier).await?;
+        let listing = self.repository.find(identifier).await?;
         Ok(listing.map(|listing| {
             self.start_thread_with_identifier(listing.identifier(), ThreadBootstrap::from_listing(listing))
         }))
     }
+
+    /// List sessions through the repository configured for this manager.
+    pub async fn list_recent_sessions_in_scope(
+        &self,
+        limit: usize,
+        scope: &SessionQueryScope,
+    ) -> Result<Vec<SessionListing>> {
+        list_recent_sessions_in_scope_with_repository(self.repository.as_ref(), limit, scope).await
+    }
 }
 
 pub async fn list_recent_sessions_in_scope(limit: usize, scope: &SessionQueryScope) -> Result<Vec<SessionListing>> {
-    let mut listings = list_recent_sessions(limit.saturating_mul(4).max(limit)).await?;
+    list_recent_sessions_in_scope_with_repository(&FileSessionRepository, limit, scope).await
+}
+
+/// Apply the existing workspace and active-session filters to repository listings.
+pub async fn list_recent_sessions_in_scope_with_repository(
+    repository: &dyn SessionRepository,
+    limit: usize,
+    scope: &SessionQueryScope,
+) -> Result<Vec<SessionListing>> {
+    let mut listings = repository.list_recent(limit.saturating_mul(4).max(limit)).await?;
     if let SessionQueryScope::CurrentWorkspace(workspace) = scope {
         listings.retain(|listing| session_listing_matches_workspace(listing, workspace));
     }
@@ -381,6 +411,35 @@ pub async fn prepare_archived_session(
     intent: ArchivedSessionIntent,
     reserved_identifier: Option<String>,
 ) -> Result<PreparedArchivedSession> {
+    prepare_archived_session_with_repository(
+        &FileSessionRepository,
+        source,
+        workspace,
+        metadata,
+        intent,
+        reserved_identifier,
+    )
+    .await
+}
+
+/// Resume or fork a listing through the same repository that discovered it.
+pub async fn prepare_archived_session_with_repository(
+    repository: &dyn SessionRepository,
+    source: SessionListing,
+    workspace: PathBuf,
+    metadata: SessionArchiveMetadata,
+    intent: ArchivedSessionIntent,
+    reserved_identifier: Option<String>,
+) -> Result<PreparedArchivedSession> {
+    anyhow::ensure!(
+        session_listing_matches_workspace(&source, &workspace)
+            && !metadata.workspace_path.trim().is_empty()
+            && session_listing_matches_workspace(&source, Path::new(&metadata.workspace_path)),
+        "archived session belongs to a different workspace"
+    );
+    // Keep the stored owner spelling stable across equivalent cwd forms.
+    let mut metadata = metadata;
+    metadata.workspace_path.clone_from(&source.snapshot.metadata.workspace_path);
     let mut metadata = preserve_prompt_cache_lineage_if_compatible(metadata, &source.snapshot.metadata);
     metadata.continuation_metadata = source.snapshot.metadata.continuation_metadata.clone();
     // Preserve the source session's primary agent ("mode") so a resume/fork keeps
@@ -397,7 +456,9 @@ pub async fn prepare_archived_session(
             if let Some(identifier) = reserved_identifier {
                 identifier
             } else {
-                reserve_session_archive_identifier(&metadata.workspace_label, custom_suffix.clone()).await?
+                repository
+                    .reserve_identifier(&metadata.workspace_label, custom_suffix.clone())
+                    .await?
             }
         }
     };
@@ -413,10 +474,8 @@ pub async fn prepare_archived_session(
     }
 
     let archive = match intent {
-        ArchivedSessionIntent::ResumeInPlace => SessionArchive::resume_from_listing(&source, metadata),
-        ArchivedSessionIntent::ForkNewArchive { .. } => {
-            SessionArchive::new_with_identifier(metadata, thread_id.clone()).await?
-        }
+        ArchivedSessionIntent::ResumeInPlace => repository.resume(&source, metadata),
+        ArchivedSessionIntent::ForkNewArchive { .. } => repository.create(metadata, thread_id.clone()).await?,
     };
 
     Ok(PreparedArchivedSession { source, workspace, bootstrap, thread_id, archive })
@@ -479,18 +538,12 @@ pub fn build_thread_archive_metadata(
 
 #[cfg(test)]
 mod tests {
+    use super::repository::test_support::MemorySessionRepository;
     use super::*;
     use crate::exec::events::{ThreadEvent, ThreadStartedEvent};
     use crate::llm::provider::MessageRole;
-    use crate::utils::session_archive::{
-        SessionArchiveMetadata, SessionMessage, SessionProgress, SessionSnapshot,
-        clear_sessions_dir_override_for_tests, override_sessions_dir_for_tests,
-    };
+    use crate::utils::session_archive::{SessionArchiveMetadata, SessionMessage, SessionProgress, SessionSnapshot};
     use chrono::Utc;
-    use std::sync::{LazyLock, Mutex};
-    use tempfile::TempDir;
-
-    static SESSION_DIR_TEST_GUARD: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
     #[test]
     fn event_store_evicts_old_records() {
@@ -609,19 +662,16 @@ mod tests {
         assert_eq!(contents, ["before", "staged", "concurrent"]);
     }
 
-    #[test]
-    #[serial_test::serial(session_dir_override)]
-    fn list_recent_sessions_in_scope_filters_by_workspace() {
-        let _guard = SESSION_DIR_TEST_GUARD.lock().expect("session dir test guard");
-        let tmp = TempDir::new().expect("temp dir");
-        override_sessions_dir_for_tests(tmp.path());
+    #[tokio::test]
+    async fn list_recent_sessions_in_scope_filters_by_workspace() {
+        let workspace = PathBuf::from("/workspace/issue-47");
 
         let listing = SessionListing {
-            path: tmp.path().join("session-alpha.json"),
+            path: Path::new("/memory").join("session-alpha.json"),
             snapshot: SessionSnapshot {
                 metadata: SessionArchiveMetadata::new(
                     "ws",
-                    tmp.path().join("workspace").display().to_string(),
+                    workspace.display().to_string(),
                     "model",
                     "provider",
                     "theme",
@@ -637,39 +687,37 @@ mod tests {
                 error_logs: Vec::new(),
             },
         };
-        std::fs::write(&listing.path, serde_json::to_string(&listing.snapshot).expect("serialize snapshot"))
-            .expect("write listing");
-
-        let runtime = tokio::runtime::Runtime::new().expect("runtime");
-        let filtered = runtime
-            .block_on(list_recent_sessions_in_scope(
-                5,
-                &SessionQueryScope::CurrentWorkspace(tmp.path().join("workspace")),
-            ))
+        let mut foreign = listing.clone();
+        foreign.path.set_file_name("session-beta.json");
+        foreign.snapshot.metadata.workspace_path = workspace.join("foreign").display().to_string();
+        let manager = ThreadManager::with_repository(Arc::new(MemorySessionRepository::with_listings([
+            listing.clone(),
+            foreign,
+        ])));
+        let filtered = manager
+            .list_recent_sessions_in_scope(5, &SessionQueryScope::CurrentWorkspace(workspace))
+            .await
             .expect("filter by workspace");
-        let all = runtime
-            .block_on(list_recent_sessions_in_scope(5, &SessionQueryScope::All))
+        let all = manager
+            .list_recent_sessions_in_scope(5, &SessionQueryScope::All)
+            .await
             .expect("list all");
 
-        clear_sessions_dir_override_for_tests();
-
         assert_eq!(filtered.len(), 1);
-        assert_eq!(all.len(), 1);
+        assert_eq!(filtered[0].identifier(), listing.identifier());
+        assert_eq!(all.len(), 2);
     }
 
-    #[test]
-    #[serial_test::serial(session_dir_override)]
-    fn prepare_archived_session_resume_reuses_source_identifier_and_archive() {
-        let _guard = SESSION_DIR_TEST_GUARD.lock().expect("session dir test guard");
-        let tmp = TempDir::new().expect("temp dir");
-        override_sessions_dir_for_tests(tmp.path());
+    #[tokio::test]
+    async fn prepare_archived_session_resume_reuses_source_identifier_and_archive() {
+        let workspace = PathBuf::from("/workspace/issue-47");
 
         let listing = SessionListing {
-            path: tmp.path().join("session-source.json"),
+            path: Path::new("/memory").join("session-source.json"),
             snapshot: SessionSnapshot {
                 metadata: SessionArchiveMetadata::new(
                     "ws",
-                    tmp.path().join("workspace").display().to_string(),
+                    workspace.display().to_string(),
                     "old-model",
                     "old-provider",
                     "old-theme",
@@ -695,25 +743,47 @@ mod tests {
             },
         };
 
-        let runtime = tokio::runtime::Runtime::new().expect("runtime");
-        let prepared = runtime
-            .block_on(prepare_archived_session(
-                listing.clone(),
-                tmp.path().join("workspace"),
-                SessionArchiveMetadata::new(
-                    "ws",
-                    tmp.path().join("workspace").display().to_string(),
-                    "new-model",
-                    "new-provider",
-                    "new-theme",
-                    "high",
-                ),
-                ArchivedSessionIntent::ResumeInPlace,
-                Some("should-not-be-used".to_string()),
-            ))
-            .expect("prepare resume");
+        let repository = MemorySessionRepository::with_listings([listing.clone()]);
+        let prepared = prepare_archived_session_with_repository(
+            &repository,
+            listing.clone(),
+            workspace.clone(),
+            SessionArchiveMetadata::new(
+                "ws",
+                workspace.join(".").display().to_string(),
+                "new-model",
+                "new-provider",
+                "new-theme",
+                "high",
+            ),
+            ArchivedSessionIntent::ResumeInPlace,
+            Some("should-not-be-used".to_string()),
+        )
+        .await
+        .expect("prepare resume");
 
-        clear_sessions_dir_override_for_tests();
+        assert_eq!(
+            prepared.bootstrap.metadata.as_ref().expect("metadata").workspace_path,
+            listing.snapshot.metadata.workspace_path
+        );
+        let foreign_workspace = workspace.join("foreign-workspace");
+        let rejected = prepare_archived_session_with_repository(
+            &repository,
+            listing.clone(),
+            foreign_workspace.clone(),
+            SessionArchiveMetadata::new(
+                "ws",
+                foreign_workspace.display().to_string(),
+                "new-model",
+                "new-provider",
+                "new-theme",
+                "high",
+            ),
+            ArchivedSessionIntent::ForkNewArchive { custom_suffix: None, summarize: false },
+            Some("session-foreign".to_string()),
+        )
+        .await;
+        assert!(rejected.is_err(), "a fork cannot change session workspace ownership");
 
         assert_eq!(prepared.thread_id, listing.identifier());
         assert_eq!(prepared.archive.path(), listing.path.as_path());
@@ -724,19 +794,16 @@ mod tests {
         assert_eq!(prepared.bootstrap.metadata.as_ref().expect("metadata").primary_agent.as_deref(), Some("plan"));
     }
 
-    #[test]
-    #[serial_test::serial(session_dir_override)]
-    fn prepare_archived_session_fork_uses_new_identifier_and_preserves_history() {
-        let _guard = SESSION_DIR_TEST_GUARD.lock().expect("session dir test guard");
-        let tmp = TempDir::new().expect("temp dir");
-        override_sessions_dir_for_tests(tmp.path());
+    #[tokio::test]
+    async fn prepare_archived_session_fork_uses_new_identifier_and_preserves_history() {
+        let workspace = PathBuf::from("/workspace/issue-47");
 
         let listing = SessionListing {
-            path: tmp.path().join("session-source.json"),
+            path: Path::new("/memory").join("session-source.json"),
             snapshot: SessionSnapshot {
                 metadata: SessionArchiveMetadata::new(
                     "ws",
-                    tmp.path().join("workspace").display().to_string(),
+                    workspace.display().to_string(),
                     "model",
                     "provider",
                     "theme",
@@ -753,28 +820,20 @@ mod tests {
             },
         };
 
-        let runtime = tokio::runtime::Runtime::new().expect("runtime");
-        let prepared = runtime
-            .block_on(prepare_archived_session(
-                listing.clone(),
-                tmp.path().join("workspace"),
-                SessionArchiveMetadata::new(
-                    "ws",
-                    tmp.path().join("workspace").display().to_string(),
-                    "model",
-                    "provider",
-                    "theme",
-                    "medium",
-                ),
-                ArchivedSessionIntent::ForkNewArchive {
-                    custom_suffix: Some("branch".to_string()),
-                    summarize: false,
-                },
-                Some("session-forked".to_string()),
-            ))
-            .expect("prepare fork");
-
-        clear_sessions_dir_override_for_tests();
+        let repository = MemorySessionRepository::with_listings([listing.clone()]);
+        let prepared = prepare_archived_session_with_repository(
+            &repository,
+            listing.clone(),
+            workspace.clone(),
+            SessionArchiveMetadata::new("ws", workspace.display().to_string(), "model", "provider", "theme", "medium"),
+            ArchivedSessionIntent::ForkNewArchive {
+                custom_suffix: Some("branch".to_string()),
+                summarize: false,
+            },
+            Some("session-forked".to_string()),
+        )
+        .await
+        .expect("prepare fork");
 
         assert_eq!(prepared.thread_id, "session-forked");
         assert_ne!(prepared.archive.path(), listing.path.as_path());
@@ -794,19 +853,16 @@ mod tests {
         );
     }
 
-    #[test]
-    #[serial_test::serial(session_dir_override)]
-    fn prepare_archived_session_preserves_prompt_cache_lineage_when_compatible() {
-        let _guard = SESSION_DIR_TEST_GUARD.lock().expect("session dir test guard");
-        let tmp = TempDir::new().expect("temp dir");
-        override_sessions_dir_for_tests(tmp.path());
+    #[tokio::test]
+    async fn prepare_archived_session_preserves_prompt_cache_lineage_when_compatible() {
+        let workspace = PathBuf::from("/workspace/issue-47");
 
         let listing = SessionListing {
-            path: tmp.path().join("session-source.json"),
+            path: Path::new("/memory").join("session-source.json"),
             snapshot: SessionSnapshot {
                 metadata: SessionArchiveMetadata::new(
                     "ws",
-                    tmp.path().join("workspace").display().to_string(),
+                    workspace.display().to_string(),
                     "model",
                     "provider",
                     "theme",
@@ -824,26 +880,18 @@ mod tests {
             },
         };
 
-        let runtime = tokio::runtime::Runtime::new().expect("runtime");
-        let prepared = runtime
-            .block_on(prepare_archived_session(
-                listing,
-                tmp.path().join("workspace"),
-                SessionArchiveMetadata::new(
-                    "ws",
-                    tmp.path().join("workspace").display().to_string(),
-                    "model",
-                    "provider",
-                    "theme",
-                    "medium",
-                )
+        let repository = MemorySessionRepository::with_listings([listing.clone()]);
+        let prepared = prepare_archived_session_with_repository(
+            &repository,
+            listing,
+            workspace.clone(),
+            SessionArchiveMetadata::new("ws", workspace.display().to_string(), "model", "provider", "theme", "medium")
                 .with_prompt_cache_lineage_id("lineage-new"),
-                ArchivedSessionIntent::ResumeInPlace,
-                None,
-            ))
-            .expect("prepare resume");
-
-        clear_sessions_dir_override_for_tests();
+            ArchivedSessionIntent::ResumeInPlace,
+            None,
+        )
+        .await
+        .expect("prepare resume");
 
         assert_eq!(
             prepared
@@ -855,19 +903,16 @@ mod tests {
         );
     }
 
-    #[test]
-    #[serial_test::serial(session_dir_override)]
-    fn prepare_archived_session_resets_prompt_cache_lineage_on_model_change() {
-        let _guard = SESSION_DIR_TEST_GUARD.lock().expect("session dir test guard");
-        let tmp = TempDir::new().expect("temp dir");
-        override_sessions_dir_for_tests(tmp.path());
+    #[tokio::test]
+    async fn prepare_archived_session_resets_prompt_cache_lineage_on_model_change() {
+        let workspace = PathBuf::from("/workspace/issue-47");
 
         let listing = SessionListing {
-            path: tmp.path().join("session-source.json"),
+            path: Path::new("/memory").join("session-source.json"),
             snapshot: SessionSnapshot {
                 metadata: SessionArchiveMetadata::new(
                     "ws",
-                    tmp.path().join("workspace").display().to_string(),
+                    workspace.display().to_string(),
                     "model-a",
                     "provider",
                     "theme",
@@ -885,26 +930,25 @@ mod tests {
             },
         };
 
-        let runtime = tokio::runtime::Runtime::new().expect("runtime");
-        let prepared = runtime
-            .block_on(prepare_archived_session(
-                listing,
-                tmp.path().join("workspace"),
-                SessionArchiveMetadata::new(
-                    "ws",
-                    tmp.path().join("workspace").display().to_string(),
-                    "model-b",
-                    "provider",
-                    "theme",
-                    "medium",
-                )
-                .with_prompt_cache_lineage_id("lineage-new"),
-                ArchivedSessionIntent::ResumeInPlace,
-                None,
-            ))
-            .expect("prepare resume");
-
-        clear_sessions_dir_override_for_tests();
+        let repository = MemorySessionRepository::with_listings([listing.clone()]);
+        let prepared = prepare_archived_session_with_repository(
+            &repository,
+            listing,
+            workspace.clone(),
+            SessionArchiveMetadata::new(
+                "ws",
+                workspace.display().to_string(),
+                "model-b",
+                "provider",
+                "theme",
+                "medium",
+            )
+            .with_prompt_cache_lineage_id("lineage-new"),
+            ArchivedSessionIntent::ResumeInPlace,
+            None,
+        )
+        .await
+        .expect("prepare resume");
 
         assert_eq!(
             prepared

@@ -21,6 +21,7 @@ pub(crate) enum RunTerminalMode {
 }
 
 pub(crate) struct ToolCallResult {
+    pub(crate) terminal_updates: Vec<acp::SessionUpdate>,
     pub(crate) tool_call_id: String,
     pub(crate) llm_response: String,
     pub(crate) audit_status: diapason_safety::audit_log::ToolAuditStatus,
@@ -162,6 +163,8 @@ impl Drop for SessionPromptGuard {
 /// `LocalSet`-less task boundary that SACP's `cx.spawn` enforces.
 #[derive(Clone)]
 pub(crate) struct SessionHandle {
+    /// Serialize snapshot capture, persistence and retention checks across handle clones.
+    pub(crate) checkpoint_gate: Arc<tokio::sync::Mutex<()>>,
     pub(crate) data: Arc<Mutex<SessionData>>,
     pub(crate) cancellation: SessionCancellation,
     pub(crate) activity: SessionActivity,

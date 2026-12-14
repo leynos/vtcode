@@ -159,6 +159,7 @@ impl ZedAgent {
             }
         });
         SessionHandle {
+            checkpoint_gate: Arc::default(),
             data: Arc::new(Mutex::new(SessionData {
                 subagent_controller,
                 session_id,

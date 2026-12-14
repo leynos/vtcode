@@ -20,7 +20,7 @@ use crate::hooks::{LifecycleHookEngine, SessionStartTrigger};
 use crate::llm::provider::Message;
 use crate::tools::exec_session::ExecSessionManager;
 use crate::tools::pty::{PtyManager, PtySize};
-use crate::utils::session_archive::{SessionArchive, find_session_by_identifier};
+use crate::utils::session_archive::{ArchiveRevision, SessionArchive, find_session_by_identifier};
 use diapason_config::SubagentSpec;
 use diapason_config::auth::OpenAIChatGptAuthHandle;
 
@@ -64,27 +64,35 @@ pub(super) async fn load_session_listing(
     Ok(crate::utils::session_archive::SessionListing { path: path.to_path_buf(), snapshot })
 }
 
-pub(super) async fn checkpoint_subagent_archive_start(archive: &SessionArchive, messages: &[Message]) -> Result<()> {
+pub(super) async fn checkpoint_subagent_archive_start(
+    archive: &SessionArchive,
+    revision: ArchiveRevision,
+    messages: &[Message],
+) -> Result<()> {
     use crate::utils::session_archive::SessionMessage;
     let recent_messages: Vec<SessionMessage> = messages.iter().map(SessionMessage::from).collect::<Vec<_>>();
     archive
-        .persist_progress_async(crate::utils::session_archive::SessionProgressArgs {
-            total_messages: recent_messages.len(),
-            distinct_tools: Vec::new(),
-            messages: recent_messages.clone(),
-            recent_messages,
-            turn_number: 1,
-            token_usage: None,
-            max_context_tokens: None,
-            loaded_skills: Some(Vec::new()),
-            turn_diagnostics: None,
-        })
+        .persist_progress_async(
+            revision,
+            crate::utils::session_archive::SessionProgressArgs {
+                total_messages: recent_messages.len(),
+                distinct_tools: Vec::new(),
+                messages: recent_messages.clone(),
+                recent_messages,
+                turn_number: 1,
+                token_usage: None,
+                max_context_tokens: None,
+                loaded_skills: Some(Vec::new()),
+                turn_diagnostics: None,
+            },
+        )
         .await?;
     Ok(())
 }
 
 pub(super) async fn persist_child_archive(
     archive: &SessionArchive,
+    revision: ArchiveRevision,
     messages: &[Message],
     agent_name: &str,
 ) -> Result<Option<PathBuf>> {
@@ -95,7 +103,8 @@ pub(super) async fn persist_child_archive(
         .take(SUBAGENT_TRANSCRIPT_LINE_LIMIT)
         .collect::<Vec<_>>();
     let stored_messages = messages.iter().map(SessionMessage::from).collect::<Vec<_>>();
-    let path = archive.finalize(transcript, stored_messages.len(), vec![agent_name.to_string()], stored_messages)?;
+    let path =
+        archive.finalize(revision, transcript, stored_messages.len(), vec![agent_name.to_string()], stored_messages)?;
     Ok(Some(path))
 }
 

@@ -7,6 +7,7 @@ use super::super::archive::{
 use super::*;
 use crate::zed::agent::session_state::{CheckpointFailure, RequiredCheckpointError};
 use assert_fs::TempDir;
+use diapason_core::core::threads::{FileSessionRepository, SessionRepository};
 use diapason_core::llm::provider::{MessageRole, ToolCall};
 use futures::future::BoxFuture;
 use std::fmt::Write as FmtWrite;
@@ -440,6 +441,7 @@ struct FailingCheckpointReader;
 impl CheckpointReader for FailingCheckpointReader {
     fn read_persisted_messages<'a>(
         &'a self,
+        _repository: &'a dyn SessionRepository,
         _persisted_path: &'a Path,
     ) -> BoxFuture<'a, anyhow::Result<Vec<SessionMessage>>> {
         Box::pin(async { Err(anyhow::anyhow!("checkpoint storage unavailable")) })
@@ -485,6 +487,146 @@ fn staged_checkpoint_handle(
             workspace_lease: None,
         },
     )
+}
+
+/// A repository whose committed checkpoint has no file behind its path.
+struct NonFileCheckpointRepository {
+    listing: Mutex<SessionListing>,
+    read_back_override: Option<SessionSnapshot>,
+    reads: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl SessionRepository for NonFileCheckpointRepository {
+    async fn reserve_identifier(&self, _workspace_label: &str, _suffix: Option<String>) -> anyhow::Result<String> {
+        anyhow::bail!("not used by this resumed-session fixture")
+    }
+
+    async fn create(&self, _metadata: SessionArchiveMetadata, _identifier: String) -> anyhow::Result<SessionArchive> {
+        anyhow::bail!("not used by this resumed-session fixture")
+    }
+
+    async fn find(&self, identifier: &str) -> anyhow::Result<Option<SessionListing>> {
+        let listing = self.listing.lock().expect("non-file listing").clone();
+        Ok((listing.identifier() == identifier).then_some(listing))
+    }
+
+    async fn list_recent(&self, _limit: usize) -> anyhow::Result<Vec<SessionListing>> {
+        Ok(vec![self.listing.lock().expect("non-file listing").clone()])
+    }
+
+    async fn commit(
+        &self,
+        archive: &SessionArchive,
+        checkpoint: diapason_core::utils::session_archive::PreparedCheckpoint,
+    ) -> anyhow::Result<std::path::PathBuf> {
+        let mut listing = self.listing.lock().expect("non-file listing");
+        anyhow::ensure!(checkpoint.archive_path() == listing.path.as_path(), "wrong checkpoint location");
+        anyhow::ensure!(checkpoint.expected_revision() == Some(&listing.snapshot), "stale non-file checkpoint");
+        let expected = listing.snapshot.clone();
+        let snapshot = checkpoint.into_snapshot();
+        archive.record_repository_revision(Some(&expected), snapshot.clone())?;
+        listing.snapshot = snapshot;
+        Ok(listing.path.clone())
+    }
+
+    async fn read_committed(&self, path: &Path) -> anyhow::Result<SessionSnapshot> {
+        let _previous = self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let listing = self.listing.lock().expect("non-file listing");
+        anyhow::ensure!(path == listing.path.as_path(), "wrong checkpoint location");
+        Ok(self.read_back_override.as_ref().unwrap_or(&listing.snapshot).clone())
+    }
+}
+
+#[rstest::rstest]
+#[case::current_revision(false)]
+#[case::older_request_reuses_id(true)]
+#[tokio::test]
+async fn required_checkpoint_verifies_an_injected_non_file_repository(#[case] stale_read_back: bool) {
+    let _history_test_lock = HISTORY_TEST_LOCK.lock().await;
+    let _history_settings = HistorySettingsGuard::set(HistoryPersistence::File, None);
+    let workspace = TempDir::new().expect("checkpoint workspace");
+    let mut agent = build_agent(workspace.path()).await;
+    let identifier = "non-file-checkpoint";
+    let archive_path = workspace.path().join("virtual-store").join(format!("{identifier}.json"));
+    let metadata =
+        SessionArchiveMetadata::new("diapason", workspace.path().to_string_lossy(), "gpt-5.4", "openai", "test", "low");
+    let mut listing = session_listing(identifier, workspace.path(), metadata.clone(), Vec::new());
+    listing.path = archive_path.clone();
+    listing.snapshot.messages = vec![
+        SessionMessage::from(&Message::assistant_with_tools(
+            String::new(),
+            vec![ToolCall::function(
+                "call-virtual".to_string(),
+                "read_file".to_string(),
+                r#"{"path":"older.txt"}"#.to_string(),
+            )],
+        )),
+        SessionMessage::from(&Message::tool_response("call-virtual".to_string(), "incomplete".to_string())),
+    ];
+    listing.snapshot.total_messages = listing.snapshot.messages.len();
+    let repository = Arc::new(NonFileCheckpointRepository {
+        listing: Mutex::new(listing.clone()),
+        read_back_override: stale_read_back.then(|| listing.snapshot.clone()),
+        reads: std::sync::atomic::AtomicUsize::new(0),
+    });
+    agent.repository = repository.clone();
+    let archive = SessionArchive::resume_from_repository_listing(&listing, metadata);
+    let thread = agent
+        .thread_manager
+        .start_thread_with_identifier(identifier, ThreadBootstrap::from_listing(listing));
+    let handle = agent.build_session_handle(
+        thread,
+        SessionHandleBootstrap {
+            subagent_controller: None,
+            session_id: acp::SessionId::new(identifier),
+            archive: Some(archive),
+            trigger: SessionStartTrigger::Resume,
+            workspace_runtime: None,
+            workspace_lease: None,
+        },
+    );
+    // The old and current batches have the same ID and placeholder. Only the
+    // request payload distinguishes an earlier read-back from the new write.
+    let current_call = ToolCall::function(
+        "call-virtual".to_string(),
+        "read_file".to_string(),
+        r#"{"path":"current.txt"}"#.to_string(),
+    );
+    agent
+        .push_message(&handle, Message::assistant_with_tools(String::new(), vec![current_call.clone()]))
+        .expect("stage the new request");
+    agent
+        .push_message(&handle, Message::tool_response("call-virtual".to_string(), "incomplete".to_string()))
+        .expect("stage the matching placeholder");
+
+    let result = agent.checkpoint_session_required(&handle).await;
+    assert_eq!(repository.reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(!archive_path.exists(), "the repository owns checkpoint storage");
+    {
+        let committed = repository.listing.lock().expect("non-file listing");
+        let latest_request = committed
+            .snapshot
+            .messages
+            .iter()
+            .rev()
+            .find_map(|message| message.tool_calls.as_deref());
+        assert_eq!(latest_request.map(Vec::as_slice), Some(std::slice::from_ref(&current_call)));
+    }
+    let data = handle.data.lock().expect("session data");
+    if stale_read_back {
+        let error = result.expect_err("a prior request with the same ID and placeholder must not verify");
+        assert_eq!(
+            error
+                .downcast_ref::<RequiredCheckpointError>()
+                .map(RequiredCheckpointError::failure),
+            Some(CheckpointFailure::RetentionDropped)
+        );
+        assert!(data.write_ahead_call_ids.is_empty());
+    } else {
+        result.expect("the current request and placeholder must verify");
+        assert_eq!(data.write_ahead_call_ids, vec!["call-virtual"]);
+    }
 }
 
 /// A read-back failure at the production checkpoint boundary is categorized.
@@ -538,14 +680,18 @@ async fn required_checkpoint_reports_a_read_back_failure_at_the_checkpoint_bound
         handle.data.lock().expect("session data lock").write_ahead_call_ids.is_empty(),
         "a checkpoint whose retention was not proven must not protect its staged batch"
     );
-    let entries = fs::read_dir(&session_dir)
+    let mut entries = fs::read_dir(&session_dir)
         .expect("list the archive directory")
         .map(|entry| entry.expect("read an archive directory entry").file_name())
         .collect::<Vec<_>>();
+    entries.sort();
     assert_eq!(
         entries,
-        vec![std::ffi::OsString::from("required-read-back-failure.json")],
-        "the write must commit before the read-back fails, leaving only the checkpoint file"
+        vec![
+            std::ffi::OsString::from("required-read-back-failure.json"),
+            std::ffi::OsString::from("required-read-back-failure.json.lock"),
+        ],
+        "the write must commit before the read-back fails, leaving only the checkpoint and its revision lock"
     );
 }
 
@@ -587,6 +733,7 @@ async fn required_checkpoint_reader_leaves_the_persisted_archive_unchanged() {
 
     verify_required_checkpoint_retention(
         &SessionArchiveCheckpointReader,
+        &FileSessionRepository,
         &archive_path,
         std::slice::from_ref(&staged_id),
         std::slice::from_ref(&staged_id),
@@ -607,7 +754,7 @@ async fn production_checkpoint_reader_reports_a_missing_archive() {
     let missing_path = temp.path().join("absent-checkpoint.json");
 
     let error = SessionArchiveCheckpointReader
-        .read_persisted_messages(&missing_path)
+        .read_persisted_messages(&FileSessionRepository, &missing_path)
         .await
         .expect_err("reading a missing checkpoint must fail");
     assert!(
@@ -631,6 +778,7 @@ async fn required_checkpoint_reports_a_production_read_back_failure() {
 
     let error = verify_required_checkpoint_retention(
         &SessionArchiveCheckpointReader,
+        &FileSessionRepository,
         &missing_path,
         &staged,
         &staged,
@@ -766,6 +914,22 @@ async fn best_effort_checkpoint_preserves_write_ahead_evidence_under_compaction(
         agent.recovery_metrics().get_tool_recovery_metrics().checkpoint_skips,
         1,
         "a skipped checkpoint must be counted as a degraded outcome"
+    );
+
+    let required_error = agent
+        .checkpoint_terminal_tool_results_required(&handle)
+        .await
+        .expect_err("an unretained terminal result must fail a required outcome commit");
+    assert_eq!(
+        required_error
+            .downcast_ref::<RequiredCheckpointError>()
+            .map(RequiredCheckpointError::failure),
+        Some(CheckpointFailure::RetentionDropped),
+    );
+    assert_eq!(
+        handle.data.lock().expect("session data lock").write_ahead_call_ids,
+        vec![staged_id.clone()],
+        "failed outcome commit retains uncertain call protection"
     );
 
     let after = fs::read(&archive_path).expect("read the archive after the skipped checkpoint");
@@ -920,6 +1084,14 @@ async fn required_checkpoint_succeeds_when_compaction_retains_the_staged_batch()
         .checkpoint_session_required(&handle)
         .await
         .expect("a batch that survives compaction must verify");
+    agent
+        .checkpoint_terminal_tool_results_required(&handle)
+        .await
+        .expect("a retained terminal outcome must commit");
+    assert!(
+        handle.data.lock().expect("session data lock").write_ahead_call_ids.is_empty(),
+        "verified outcome commit releases write-ahead protection"
+    );
 }
 
 /// Only the most recent assistant tool batch is treated as staged.
@@ -1094,4 +1266,65 @@ async fn concurrent_attach_repairs_and_registers_once() {
         .filter(|(path, original)| fs::read(path).unwrap() != **original)
         .count();
     assert_eq!(rewritten, 1, "only the winning attach may write the repair checkpoint");
+}
+
+#[derive(Default)]
+struct PausedReadBack {
+    started: tokio::sync::Notify,
+    resume: tokio::sync::Notify,
+}
+
+impl CheckpointReader for PausedReadBack {
+    fn read_persisted_messages<'a>(
+        &'a self,
+        repository: &'a dyn SessionRepository,
+        persisted_path: &'a Path,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<SessionMessage>>> {
+        Box::pin(async move {
+            self.started.notify_one();
+            self.resume.notified().await;
+            SessionArchiveCheckpointReader
+                .read_persisted_messages(repository, persisted_path)
+                .await
+        })
+    }
+}
+
+#[tokio::test]
+async fn queued_checkpoint_captures_history_only_after_previous_read_back() {
+    let _history_test_lock = HISTORY_TEST_LOCK.lock().await;
+    let _history_settings = HistorySettingsGuard::set(HistoryPersistence::File, None);
+    let temp = TempDir::new().expect("checkpoint workspace");
+    let _session_dir_guard = SessionDirGuard::set(temp.path());
+    let agent = build_agent(temp.path()).await;
+    let path = temp.path().join("serialized-checkpoint.json");
+    let handle = staged_checkpoint_handle(&agent, temp.path(), &path, "serialized-checkpoint", "call-1");
+    let other = handle.clone();
+    let reader = PausedReadBack::default();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let mut first = std::pin::pin!(agent.checkpoint_session_with_turn_diagnostics(
+            &handle,
+            None,
+            CheckpointDurability::Required,
+            &[],
+            &reader,
+        ));
+        tokio::select! {
+            () = reader.started.notified() => {}
+            _result = &mut first => panic!("first checkpoint must verify persisted evidence"),
+        }
+        let mut queued = std::pin::pin!(agent.checkpoint_terminal_tool_results_required(&other));
+        assert!(futures::poll!(&mut queued).is_pending());
+        agent
+            .push_message(&handle, Message::user("later input".to_owned()))
+            .expect("append history");
+        reader.resume.notify_one();
+        let _retained = first.await.expect("verify first checkpoint");
+        queued.await.expect("commit latest history");
+    })
+    .await
+    .expect("checkpoint operations should finish");
+    let contents = fs::read_to_string(path).expect("read archive");
+    assert!(contents.contains("later input"));
+    assert!(contents.contains("call-1"));
 }

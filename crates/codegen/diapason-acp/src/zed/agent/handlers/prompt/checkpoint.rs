@@ -24,23 +24,21 @@ pub(in crate::zed::agent::handlers) async fn persist_session_checkpoint(
     update_transcript_path(session, boundary).await;
 }
 
-/// Persists terminal tool results and releases write-ahead protection.
-///
-/// The caller has replaced every staged placeholder with a terminal result, so
-/// the batch no longer represents an uncertain effect once the archive carries
-/// it. [`ZedAgent::checkpoint_terminal_tool_results`] releases the protection
-/// only after a write that retains the whole batch, so a skipped or failed
-/// write keeps guarding the archive that still holds it.
-#[tracing::instrument(skip_all, fields(boundary = boundary))]
-pub(in crate::zed::agent::handlers) async fn persist_terminal_tool_results(
+/// A mutating turn cannot report success until its terminal result is durable.
+pub(super) async fn require_terminal_tool_results(
     agent: &ZedAgent,
     session: &SessionHandle,
     boundary: &'static str,
-) {
-    if let Err(error) = agent.checkpoint_terminal_tool_results(session).await {
+) -> Result<(), SdkError> {
+    if let Err(error) = agent.checkpoint_terminal_tool_results_required(session).await {
         record_checkpoint_failure(agent, &error, boundary);
+        return Err(SdkError::internal_error().data(format!(
+            "Failed to persist ACP session checkpoint at {boundary}: {}",
+            checkpoint_failure_label(&error)
+        )));
     }
     update_transcript_path(session, boundary).await;
+    Ok(())
 }
 
 /// Records a checkpoint failure without failing the prompt.

@@ -6,9 +6,13 @@
 
 use super::*;
 use super::{
-    assistant_tool_call_message, persist_session_checkpoint, persist_terminal_tool_results, require_session_checkpoint,
+    assistant_tool_call_message, checkpoint::require_terminal_tool_results, persist_session_checkpoint,
+    require_session_checkpoint,
 };
 use crate::zed::agent::tool_recovery::{replace_thread_tool_results, stage_thread_tool_calls};
+use crate::zed::types::ToolCallResult;
+use diapason_core::core::threads::ThreadRuntimeHandle;
+use diapason_core::durable_turn::{DurableTurn, DurableTurnError, DurableTurnPort};
 use diapason_core::metrics::ToolRecoveryEvent;
 use std::collections::HashSet;
 
@@ -112,15 +116,7 @@ pub(in crate::zed::agent::handlers) async fn execute_tool_round(
         Message::assistant_with_tools(assistant_message.to_string(), tool_calls.to_vec())
     };
     let thread = session.data.lock().map_err(|_err| SdkError::internal_error())?.thread.clone();
-    drop(stage_thread_tool_calls(&thread, assistant_tool_message));
     let tool_call_count = tool_calls.len();
-    agent
-        .recovery_metrics()
-        .record_tool_recovery_events(ToolRecoveryEvent::StagedCall, tool_call_count);
-    info!(session_id = %session_id, tool_call_count, tool_loop_count = *tool_loop_count,
-          tool_recovery_outcome = "placeholders_staged", "ACP tool recovery placeholders staged");
-    require_session_checkpoint(agent, session, "assistant_tool_calls_write_ahead").await?;
-
     let execution_span = tracing::info_span!(
         "acp_tool_execution",
         operation = "execute_tool_round",
@@ -130,53 +126,121 @@ pub(in crate::zed::agent::handlers) async fn execute_tool_round(
         finalized_tool_count = tracing::field::Empty,
         elapsed_ms = tracing::field::Empty,
     );
-    let started = timer.start();
+    let mut port = AcpDurableToolRound {
+        agent,
+        session,
+        session_id,
+        thread,
+        tool_calls,
+        tool_loop_count: *tool_loop_count,
+        timer,
+        execution_span,
+        started: None,
+    };
+    let tool_results =
+        DurableTurn::new()
+            .execute(&mut port, assistant_tool_message)
+            .await
+            .map_err(|error| match error {
+                DurableTurnError::Adapter(error) => error,
+                DurableTurnError::InvalidTransition => SdkError::internal_error(),
+            })?;
+
+    // The application returns results only after the terminal read-back.
     async {
-        let tool_results = match agent.execute_tool_calls(session, session_id, tool_calls).await {
-            Ok(results) => results,
-            Err(error) => {
-                let _ = execution_span.record("outcome", "execution_interrupted");
-                let _ = execution_span.record("elapsed_ms", timer.elapsed_ms(started));
-                agent
-                    .recovery_metrics()
-                    .record_tool_recovery_events(ToolRecoveryEvent::InterruptedCall, tool_call_count);
-                // The raw error is not logged: its message can embed client
-                // detail. A fixed category and the retry contract are enough
-                // to diagnose the interruption.
-                warn!(
-                    session_id = %session_id,
-                    tool_call_count,
-                    error_category = execution_error_category(&error),
-                    retryable = false,
-                    tool_recovery_outcome = "execution_interrupted",
-                    "Tool execution failed"
-                );
-                persist_session_checkpoint(agent, session, "interrupted_tool_results").await;
-                return Err(error);
-            }
-        };
-
-        let finalized_tool_count = replace_thread_tool_results(&thread, &tool_results);
-        agent
-            .recovery_metrics()
-            .record_tool_recovery_events(ToolRecoveryEvent::ReplacedCall, finalized_tool_count);
-        let _ = execution_span.record("outcome", "results_replaced");
-        let _ = execution_span.record("finalized_tool_count", finalized_tool_count);
-        let _ = execution_span.record("elapsed_ms", timer.elapsed_ms(started));
-        info!(session_id = %session_id, tool_call_count, tool_loop_count = *tool_loop_count,
-              finalized_tool_count, tool_recovery_outcome = "results_replaced", "ACP tool recovery results replaced");
-        // The placeholders are now terminal results, so the batch is resolved
-        // once this checkpoint proves the archive still carries it.
-        persist_terminal_tool_results(agent, session, "tool_results").await;
-
+        for update in tool_results.into_iter().flat_map(|result| result.terminal_updates) {
+            agent.send_update(session_id, update).await?;
+        }
         Ok(if session.cancellation.is_cancelled() {
             ToolRoundOutcome::Cancelled
         } else {
             ToolRoundOutcome::Continue
         })
     }
-    .instrument(execution_span.clone())
+    .instrument(port.execution_span)
     .await
+}
+
+struct AcpDurableToolRound<'a> {
+    agent: &'a ZedAgent,
+    session: &'a SessionHandle,
+    session_id: &'a acp::SessionId,
+    thread: ThreadRuntimeHandle,
+    tool_calls: &'a [LLMToolCall],
+    tool_loop_count: usize,
+    timer: &'a dyn ToolRoundTimer,
+    execution_span: Span,
+    started: Option<std::time::Instant>,
+}
+
+impl AcpDurableToolRound<'_> {
+    fn record_execution_outcome(&self, outcome: &'static str) {
+        let _ = self.execution_span.record("outcome", outcome);
+        if let Some(started) = self.started {
+            let _ = self.execution_span.record("elapsed_ms", self.timer.elapsed_ms(started));
+        }
+    }
+}
+
+impl DurableTurnPort for AcpDurableToolRound<'_> {
+    type Request = Message;
+    type Outcome = Vec<ToolCallResult>;
+    type Error = SdkError;
+
+    fn stage(&mut self, assistant: Message) {
+        drop(stage_thread_tool_calls(&self.thread, assistant));
+        let tool_call_count = self.tool_calls.len();
+        self.agent
+            .recovery_metrics()
+            .record_tool_recovery_events(ToolRecoveryEvent::StagedCall, tool_call_count);
+        info!(session_id = %self.session_id, tool_call_count, tool_loop_count = self.tool_loop_count,
+              tool_recovery_outcome = "placeholders_staged", "ACP tool recovery placeholders staged");
+    }
+
+    async fn checkpoint_staged(&mut self) -> Result<(), SdkError> {
+        require_session_checkpoint(self.agent, self.session, "assistant_tool_calls_write_ahead").await
+    }
+
+    async fn dispatch(&mut self) -> Result<Self::Outcome, SdkError> {
+        self.started = Some(self.timer.start());
+        self.agent
+            .execute_tool_calls(self.session, self.session_id, self.tool_calls)
+            .instrument(self.execution_span.clone())
+            .await
+    }
+
+    async fn checkpoint_interrupted(&mut self, error: &SdkError) {
+        self.record_execution_outcome("execution_interrupted");
+        let tool_call_count = self.tool_calls.len();
+        self.agent
+            .recovery_metrics()
+            .record_tool_recovery_events(ToolRecoveryEvent::InterruptedCall, tool_call_count);
+        // The client error may contain private details. Log a fixed category.
+        warn!(parent: &self.execution_span,
+              session_id = %self.session_id, tool_call_count, error_category = execution_error_category(error),
+              retryable = false, tool_recovery_outcome = "execution_interrupted", "Tool execution failed");
+        persist_session_checkpoint(self.agent, self.session, "interrupted_tool_results")
+            .instrument(self.execution_span.clone())
+            .await;
+    }
+
+    fn replace_results(&mut self, results: &Self::Outcome) {
+        let finalized_tool_count = replace_thread_tool_results(&self.thread, results);
+        self.agent
+            .recovery_metrics()
+            .record_tool_recovery_events(ToolRecoveryEvent::ReplacedCall, finalized_tool_count);
+        self.record_execution_outcome("results_replaced");
+        let _ = self.execution_span.record("finalized_tool_count", finalized_tool_count);
+        info!(parent: &self.execution_span,
+              session_id = %self.session_id, tool_call_count = self.tool_calls.len(), tool_loop_count = self.tool_loop_count,
+              finalized_tool_count, tool_recovery_outcome = "results_replaced", "ACP tool recovery results replaced");
+    }
+
+    async fn checkpoint_outcome(&mut self) -> Result<(), SdkError> {
+        require_terminal_tool_results(self.agent, self.session, "tool_results")
+            .instrument(self.execution_span.clone())
+            .await
+    }
 }
 
 /// Bounded category for an ACP tool-execution failure.

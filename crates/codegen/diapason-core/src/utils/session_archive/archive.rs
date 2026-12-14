@@ -2,6 +2,7 @@
 
 mod creation;
 mod persistence;
+pub use persistence::{ArchiveRevision, PreparedCheckpoint};
 
 use super::{
     SessionArchiveMetadata, SessionContinuationMetadata, SessionListing, SessionSnapshot,
@@ -159,6 +160,7 @@ pub struct SessionArchive {
     started_at: DateTime<Utc>,
     progress_throttle: Arc<Mutex<ProgressThrottle>>,
     diagnostics: Arc<Mutex<ErrorLogAccumulator>>,
+    revision: Arc<Mutex<Option<SessionSnapshot>>>,
 }
 
 #[derive(Debug)]
@@ -176,13 +178,35 @@ impl ProgressThrottle {
 }
 
 impl SessionArchive {
-    fn from_path(path: PathBuf, metadata: SessionArchiveMetadata, started_at: DateTime<Utc>) -> Self {
+    /// A non-file repository advances this handle only after its own checked
+    /// commit. The expected revision prevents an adapter from silently making
+    /// a stale handle current.
+    pub fn record_repository_revision(
+        &self,
+        expected: Option<&SessionSnapshot>,
+        snapshot: SessionSnapshot,
+    ) -> Result<()> {
+        let mut revision = self
+            .revision
+            .lock()
+            .map_err(|error| anyhow::anyhow!("session revision lock poisoned: {error}"))?;
+        anyhow::ensure!(revision.as_ref() == expected, "stale session revision");
+        anyhow::ensure!(
+            snapshot.metadata.workspace_path == self.metadata.workspace_path,
+            "session workspace ownership changed"
+        );
+        *revision = Some(snapshot);
+        Ok(())
+    }
+
+    pub(crate) fn from_path(path: PathBuf, metadata: SessionArchiveMetadata, started_at: DateTime<Utc>) -> Self {
         Self {
             path,
             metadata,
             started_at,
             progress_throttle: Arc::new(Mutex::new(ProgressThrottle::new())),
             diagnostics: Arc::new(Mutex::new(ErrorLogAccumulator::default())),
+            revision: Arc::new(Mutex::new(None)),
         }
     }
 

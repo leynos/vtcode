@@ -153,10 +153,8 @@ impl DiapasonPaths {
             file.write_all(contents)?;
             file.sync_all()?;
             drop(file);
-            #[cfg(windows)]
-            if fs::symlink_metadata(destination).is_ok() {
-                fs::remove_file(destination)?;
-            }
+            // Rename replaces an existing file on Windows too. Never
+            // unlink the prior revision before attempting replacement.
             fs::rename(&temporary, destination)
         })();
         if result.is_err() {

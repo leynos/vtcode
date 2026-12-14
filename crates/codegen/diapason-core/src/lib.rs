@@ -208,6 +208,8 @@ pub mod pods;
 pub mod primary_agent;
 pub mod project_doc;
 pub mod prompts;
+/// Application-owned durability phases shared with protocol adapters.
+pub use diapason_application::durable_turn;
 pub mod retry;
 mod retry_after;
 pub mod review;

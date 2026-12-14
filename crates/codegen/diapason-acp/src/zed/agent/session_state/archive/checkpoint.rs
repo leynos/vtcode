@@ -6,9 +6,7 @@
 use diapason_core::core::agent::snapshots::SnapshotTurnDiagnostics;
 use diapason_core::llm::provider::MessageRole;
 use diapason_core::metrics::ToolRecoveryEvent;
-use diapason_core::utils::session_archive::{
-    SessionArchive, SessionMessage, SessionProgressArgs, history_persistence_enabled,
-};
+use diapason_core::utils::session_archive::{SessionMessage, SessionProgressArgs, history_persistence_enabled};
 use tracing::{debug, warn};
 
 use crate::zed::agent::session_state::ZedAgent;
@@ -146,16 +144,25 @@ impl ZedAgent {
         &self,
         session: &SessionHandle,
     ) -> anyhow::Result<()> {
+        self.finish_checkpoint(session, CheckpointDurability::BestEffort).await
+    }
+
+    /// Commit terminal outcomes before acknowledging a mutating tool round.
+    /// The required retention check preserves both request and result; the
+    /// write-ahead guard is released only after a verified durable commit.
+    pub(in crate::zed::agent) async fn checkpoint_terminal_tool_results_required(
+        &self,
+        session: &SessionHandle,
+    ) -> anyhow::Result<()> {
+        self.finish_checkpoint(session, CheckpointDurability::Required).await
+    }
+
+    async fn finish_checkpoint(&self, session: &SessionHandle, durability: CheckpointDurability) -> anyhow::Result<()> {
+        let _guard = session.checkpoint_gate.lock().await;
         let retention = self
-            .checkpoint_session_with_turn_diagnostics(
-                session,
-                None,
-                CheckpointDurability::BestEffort,
-                &[],
-                &SessionArchiveCheckpointReader,
-            )
+            .checkpoint_locked(session, None, durability, &[], &SessionArchiveCheckpointReader)
             .await?;
-        if retention == WriteAheadRetention::Retained {
+        if durability == CheckpointDurability::Required || retention == WriteAheadRetention::Retained {
             session
                 .data
                 .lock()
@@ -206,6 +213,20 @@ impl ZedAgent {
         required_evidence: &[RetainedEvidence],
         reader: &dyn CheckpointReader,
     ) -> anyhow::Result<WriteAheadRetention> {
+        let _guard = session.checkpoint_gate.lock().await;
+        self.checkpoint_locked(session, turn_diagnostics, durability, required_evidence, reader)
+            .await
+    }
+
+    /// The caller holds the session checkpoint gate through write-ahead bookkeeping.
+    async fn checkpoint_locked(
+        &self,
+        session: &SessionHandle,
+        turn_diagnostics: Option<SnapshotTurnDiagnostics>,
+        durability: CheckpointDurability,
+        required_evidence: &[RetainedEvidence],
+        reader: &dyn CheckpointReader,
+    ) -> anyhow::Result<WriteAheadRetention> {
         trace_storage_operation_with(
             "checkpoint",
             |result: &anyhow::Result<WriteAheadRetention>| match result {
@@ -244,26 +265,39 @@ impl ZedAgent {
                 .data
                 .lock()
                 .map_err(|error| write_failure(anyhow::anyhow!("ACP session lock poisoned: {error}")))?;
+            // Capture the revision while the source history is still locked.
+            // A clone committing before preparation must not rebind this older
+            // payload to the clone's newer revision.
+            let existing_archive = data
+                .archive
+                .as_ref()
+                .map(|archive| archive.capture_revision().map(|revision| (archive.clone(), revision)))
+                .transpose()
+                .map_err(write_failure)?;
             let snapshot = data.thread.snapshot();
-            (data.archive.clone(), snapshot, data.session_id.0.to_string())
+            (existing_archive, snapshot, data.session_id.0.to_string())
         };
 
         let metadata = snapshot
             .metadata
             .clone()
             .ok_or_else(|| write_failure(anyhow::anyhow!("ACP session is missing archive metadata")))?;
-        let mut archive = match existing_archive {
-            Some(archive) => archive,
+        let (mut archive, source_revision) = match existing_archive {
+            Some(bound_archive) => bound_archive,
             None => {
-                let archive = SessionArchive::new_with_identifier(metadata.clone(), session_identifier.clone())
+                let archive = self
+                    .repository
+                    .create(metadata.clone(), session_identifier.clone())
                     .await
                     .map_err(write_failure)?;
+                // Bind the first write before publishing a clone of the new handle.
+                let revision = archive.capture_revision().map_err(write_failure)?;
                 let mut data = session
                     .data
                     .lock()
                     .map_err(|error| write_failure(anyhow::anyhow!("ACP session lock poisoned: {error}")))?;
                 data.archive = Some(archive.clone());
-                archive
+                (archive, revision)
             }
         };
         archive.replace_metadata(metadata);
@@ -277,6 +311,15 @@ impl ZedAgent {
         } else {
             Vec::new()
         };
+        let mut evidence = required_evidence.to_vec();
+        if !staged_call_ids.is_empty() {
+            evidence.extend(
+                super::retention::staged_evidence(&snapshot.messages)
+                    .into_iter()
+                    .filter(|slot| !required_evidence.contains(slot)),
+            );
+        }
+        let required_evidence = evidence.as_slice();
         let retained_call_ids = if durability == CheckpointDurability::Required {
             let mut ids = staged_call_ids.clone();
             ids.extend(
@@ -291,10 +334,9 @@ impl ZedAgent {
             Vec::new()
         };
         let messages = snapshot.messages.iter().map(SessionMessage::from).collect::<Vec<_>>();
-        // Repaired evidence is verified positionally: compaction only removes
-        // messages from the front, so this uncompacted payload fixes which
-        // persisted slot each evidence message must still occupy. Copy it only
-        // when a caller supplied evidence that needs the check.
+        // Evidence is verified positionally. Compaction only removes messages
+        // from the front, so this uncompacted payload fixes which persisted
+        // slot each evidence message must still occupy.
         let history_messages = if required_evidence.is_empty() {
             Vec::new()
         } else {
@@ -308,17 +350,20 @@ impl ZedAgent {
             .filter(|message| message.role == MessageRole::User)
             .count();
         let prepared = archive
-            .prepare_checkpoint_snapshot(SessionProgressArgs {
-                total_messages: messages.len(),
-                distinct_tools: Vec::new(),
-                messages,
-                recent_messages,
-                turn_number,
-                token_usage: None,
-                max_context_tokens: None,
-                loaded_skills: Some(snapshot.loaded_skills),
-                turn_diagnostics,
-            })
+            .prepare_checkpoint_snapshot_at(
+                source_revision,
+                SessionProgressArgs {
+                    total_messages: messages.len(),
+                    distinct_tools: Vec::new(),
+                    messages,
+                    recent_messages,
+                    turn_number,
+                    token_usage: None,
+                    max_context_tokens: None,
+                    loaded_skills: Some(snapshot.loaded_skills),
+                    turn_diagnostics,
+                },
+            )
             .map_err(write_failure)?;
         let Some(prepared_snapshot) = prepared else {
             debug!(persistence_outcome = "disabled", "Processed ACP session checkpoint");
@@ -416,8 +461,9 @@ impl ZedAgent {
             }
         }
 
-        let persisted_path = archive
-            .write_prepared_checkpoint_async(prepared_snapshot)
+        let persisted_path = self
+            .repository
+            .commit(&archive, prepared_snapshot)
             .await
             .map_err(write_failure)?;
         debug!(persistence_outcome = "persisted", "Processed ACP session checkpoint");
@@ -426,6 +472,7 @@ impl ZedAgent {
         {
             verify_required_checkpoint_retention(
                 reader,
+                self.repository.as_ref(),
                 &persisted_path,
                 &staged_call_ids,
                 &retained_call_ids,

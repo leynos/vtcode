@@ -859,16 +859,22 @@ fn persist_archive_progress(
     let archive = archive?;
 
     archive
-        .persist_progress(SessionProgressArgs {
-            total_messages: messages.len(),
-            distinct_tools: Vec::new(),
-            messages: messages.to_vec(),
-            recent_messages: messages.to_vec(),
-            turn_number,
-            token_usage: None,
-            max_context_tokens: None,
-            loaded_skills: None,
-            turn_diagnostics: None,
+        .capture_revision()
+        .and_then(|revision| {
+            archive.persist_progress(
+                revision,
+                SessionProgressArgs {
+                    total_messages: messages.len(),
+                    distinct_tools: Vec::new(),
+                    messages: messages.to_vec(),
+                    recent_messages: messages.to_vec(),
+                    turn_number,
+                    token_usage: None,
+                    max_context_tokens: None,
+                    loaded_skills: None,
+                    turn_diagnostics: None,
+                },
+            )
         })
         .err()
         .map(|err| archive_save_warning_message("after turn completion", &err))
@@ -877,21 +883,23 @@ fn persist_archive_progress(
 fn finalize_archive(archive: Option<SessionArchive>, messages: Vec<SessionMessage>) -> Option<String> {
     let archive = archive?;
 
-    let transcript = messages
-        .iter()
-        .map(|message| {
-            let role = match message.role {
-                MessageRole::User => "user",
-                MessageRole::Assistant => "assistant",
-                MessageRole::System => "system",
-                MessageRole::Tool => "tool",
-            };
-            format!("{role}: {}", message.content.as_text())
-        })
-        .collect::<Vec<_>>();
+    let saved = archive.capture_revision().and_then(|revision| {
+        let transcript = messages
+            .iter()
+            .map(|message| {
+                let role = match message.role {
+                    MessageRole::User => "user",
+                    MessageRole::Assistant => "assistant",
+                    MessageRole::System => "system",
+                    MessageRole::Tool => "tool",
+                };
+                format!("{role}: {}", message.content.as_text())
+            })
+            .collect::<Vec<_>>();
 
-    archive
-        .finalize(transcript, messages.len(), Vec::new(), messages)
+        archive.finalize(revision, transcript, messages.len(), Vec::new(), messages)
+    });
+    saved
         .err()
         .map(|err| archive_save_warning_message("during session shutdown", &err))
 }

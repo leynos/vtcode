@@ -31,6 +31,7 @@ fn tool_result(id: &str, content: &str) -> Message {
 /// Builds a successful terminal result for the given call ID.
 fn finalized_result(id: &str, content: &str) -> ToolCallResult {
     ToolCallResult {
+        terminal_updates: Vec::new(),
         tool_call_id: id.to_string(),
         llm_response: content.to_string(),
         audit_arguments: Vec::new(),

@@ -4,6 +4,7 @@ use super::ZedAgent;
 use crate::acp;
 use crate::acp::Error as SdkError;
 use crate::reports::ToolExecutionReport;
+use diapason_core::durable_turn::dispatch_durable_batch;
 use diapason_core::llm::provider::ToolCall as ProviderToolCall;
 use std::future::Future;
 
@@ -66,23 +67,27 @@ impl ZedAgent {
             return Ok(results);
         };
 
-        let mut results = Vec::with_capacity(calls.len());
-
-        for call in calls {
-            self.pace_tool_call(session).await?;
-            results.push(
-                self.execute_tool_call(ToolCallInvocation {
-                    session,
-                    session_id,
-                    turn_id: &turn_id,
-                    call,
-                    client: client.as_ref(),
-                })
-                .await?,
-            );
-        }
-
-        Ok(results)
+        let client = client.as_ref();
+        let turn_id = turn_id.as_str();
+        dispatch_durable_batch(
+            calls,
+            |call| async move {
+                self.pace_tool_call(session).await?;
+                self.execute_tool_call(ToolCallInvocation { session, session_id, turn_id, call, client })
+                    .await
+            },
+            |result| {
+                let thread = session.data.lock().map_err(|_err| SdkError::internal_error())?.thread.clone();
+                let _ = super::tool_recovery::replace_thread_tool_results(&thread, std::slice::from_ref(result));
+                Ok(())
+            },
+            || async {
+                self.checkpoint_session_required(session)
+                    .await
+                    .map_err(|_err| SdkError::internal_error())
+            },
+        )
+        .await
     }
 }
 

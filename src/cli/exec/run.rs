@@ -14,7 +14,7 @@ use diapason_core::git_info::get_head_commit_hash_async;
 use diapason_core::llm::provider::{FinishReason, LLMResponse};
 use diapason_core::review::ReviewTarget;
 use diapason_core::utils::file_utils::write_file_with_context;
-use diapason_core::utils::session_archive::{SessionMessage, SessionProgressArgs};
+use diapason_core::utils::session_archive::{ArchiveRevision, SessionArchive, SessionMessage, SessionProgressArgs};
 use std::fs::File;
 use std::io::{self, BufWriter};
 use std::path::Path;
@@ -138,22 +138,26 @@ pub(super) fn effective_exec_events_path(
 }
 
 async fn checkpoint_exec_archive(
-    archive: &diapason_core::utils::session_archive::SessionArchive,
+    archive: &SessionArchive,
+    revision: ArchiveRevision,
     session_messages: &[diapason_core::llm::provider::Message],
 ) -> Result<()> {
     let messages: Vec<SessionMessage> = session_messages.iter().map(SessionMessage::from).collect();
     archive
-        .persist_progress_async(SessionProgressArgs {
-            total_messages: session_messages.len(),
-            distinct_tools: Vec::new(),
-            messages: messages.clone(),
-            recent_messages: messages,
-            turn_number: 1,
-            token_usage: None,
-            max_context_tokens: None,
-            loaded_skills: None,
-            turn_diagnostics: None,
-        })
+        .persist_progress_async(
+            revision,
+            SessionProgressArgs {
+                total_messages: session_messages.len(),
+                distinct_tools: Vec::new(),
+                messages: messages.clone(),
+                recent_messages: messages,
+                turn_number: 1,
+                token_usage: None,
+                max_context_tokens: None,
+                loaded_skills: None,
+                turn_diagnostics: None,
+            },
+        )
         .await
         .context("Failed to checkpoint exec session archive")?;
     Ok(())
@@ -207,8 +211,9 @@ pub(super) async fn handle_exec_command_impl(
     runner.set_active_primary_agent(active_primary_agent);
 
     if let Some(archive) = archive.as_ref() {
+        let revision = archive.capture_revision()?;
         let initial_session_messages = runner.session_messages();
-        checkpoint_exec_archive(archive, &initial_session_messages).await?;
+        checkpoint_exec_archive(archive, revision, &initial_session_messages).await?;
     }
 
     let allowed_tools = match &options.command {
@@ -282,11 +287,13 @@ pub(super) async fn handle_exec_command_impl(
         }
     }
 
-    let session_messages = runner.session_messages();
-    let session_archive_messages: Vec<SessionMessage> = session_messages.iter().map(SessionMessage::from).collect();
     if let Some(archive) = archive {
+        let revision = archive.capture_revision()?;
+        let session_messages = runner.session_messages();
+        let session_archive_messages: Vec<SessionMessage> = session_messages.iter().map(SessionMessage::from).collect();
         archive
             .finalize(
+                revision,
                 exec_archive_transcript(&session_messages),
                 session_archive_messages.len(),
                 result.executed_commands.clone(),
@@ -346,6 +353,7 @@ async fn handle_codex_exec_command_impl(
     emit_canonical_event(&canonical, &turn_started, "turn.started").await?;
     event_processor.process_event(&turn_started);
 
+    let archive_revision = archive.as_ref().map(SessionArchive::capture_revision);
     let codex_result = run_codex_noninteractive_with_instructions(
         &run_config,
         Some(&run_vt_cfg),
@@ -458,9 +466,10 @@ async fn handle_codex_exec_command_impl(
         println!("{}", completed.output);
     }
 
-    if let Some(archive) = archive {
+    if let Some((archive, revision)) = archive.zip(archive_revision) {
         archive
             .finalize(
+                revision?,
                 completed
                     .messages
                     .iter()
@@ -568,7 +577,7 @@ mod tests {
         let archive = SessionArchive::resume_from_listing(&listing, metadata);
 
         let messages = vec![Message::user("hello".to_string())];
-        checkpoint_exec_archive(&archive, &messages).await?;
+        checkpoint_exec_archive(&archive, archive.capture_revision()?, &messages).await?;
 
         let snapshot: SessionSnapshot = serde_json::from_str(&std::fs::read_to_string(archive_path)?)?;
         assert_eq!(snapshot.total_messages, 1);
