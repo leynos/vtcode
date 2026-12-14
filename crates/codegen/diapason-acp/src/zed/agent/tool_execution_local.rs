@@ -15,12 +15,14 @@ use crate::zed::connection::ConnectionHandle;
 use anyhow::Result;
 use diapason_core::config::constants::tools;
 use diapason_core::llm::provider::MessageRole;
-use diapason_core::tools::registry::{ExecutionPolicySnapshot, ToolRegistry};
+use diapason_core::tools::consumer_ports::ToolExecutor;
+use diapason_core::tools::registry::{ExecutionPolicySnapshot, ToolExecutionOutcome};
 use diapason_core::utils::ansi_parser::strip_ansi;
 use serde_json::{Value, json};
 use tracing::warn;
 
 const RESTRICTED_LOCAL_TOOLS: &[&str] = &["debug_agent", "analyze_agent", "execute_code"];
+const HARNESS_FILE_TOOLS: &[&str] = &[tools::READ_FILE, tools::WRITE_FILE, tools::EDIT_FILE, tools::LIST_FILES];
 
 /// Arguments shared by local-tool dispatch paths.
 #[derive(Clone, Copy)]
@@ -32,13 +34,13 @@ pub(super) struct LocalToolInvocation<'a> {
 
 pub(super) struct SessionLocalToolRequest<'a> {
     pub(super) session: &'a SessionHandle,
-    /// Registry already scoped to this session's own subagent controller.
+    /// Executor already scoped to this session's own subagent controller.
     ///
-    /// The caller must pass the registry it resolved for the call rather than
+    /// The caller must pass the port it resolved for the call rather than
     /// letting execution re-derive one, or a prompt-driven `agent` call would
     /// run through the workspace's ownerless controller and escape session
     /// ownership.
-    pub(super) registry: &'a ToolRegistry,
+    pub(super) port: &'a dyn LocalExecutor,
     pub(super) invocation: LocalToolInvocation<'a>,
 }
 
@@ -49,25 +51,90 @@ pub(super) struct ClientFileReadRequest<'a> {
     pub(super) args: &'a Value,
 }
 
+/// Keep the admitted value inside the session executor. ACP only needs
+/// the terminal outcome, regardless of the concrete admission evidence.
+#[async_trait::async_trait]
+pub(super) trait LocalExecutor: Send + Sync {
+    async fn execute_local(&self, invocation: LocalToolInvocation<'_>) -> Result<ToolExecutionOutcome>;
+}
+
+#[async_trait::async_trait]
+impl<T: ToolExecutor> LocalExecutor for T {
+    async fn execute_local(&self, invocation: LocalToolInvocation<'_>) -> Result<ToolExecutionOutcome> {
+        let prepared = self.admit_public_with_id(invocation.tool_name, invocation.args, invocation.call_id)?;
+        let policy = ExecutionPolicySnapshot::default().with_invocation_id(Some(invocation.call_id.to_string()));
+        Ok(self.execute_admitted(&prepared, policy).await)
+    }
+}
+
+fn local_tool_rejection(tool_name: &str) -> Option<ToolExecutionReport> {
+    if RESTRICTED_LOCAL_TOOLS.contains(&tool_name) || HARNESS_FILE_TOOLS.contains(&tool_name) {
+        warn!(tool = tool_name, "Attempted execution of restricted tool from external ACP client");
+        return Some(ToolExecutionReport::failure(
+            tool_name,
+            &format!("Tool '{tool_name}' is not available to external clients"),
+        ));
+    }
+    None
+}
+
+/// Execute the ACP local consumer contract without constructing a registry or agent.
+pub(in crate::zed::agent) async fn execute_local_tool_with_port<F>(
+    port: &dyn LocalExecutor,
+    invocation: LocalToolInvocation<'_>,
+    render: F,
+) -> ToolExecutionReport
+where
+    F: Fn(&str, &Value) -> Vec<acp::ToolCallContent>,
+{
+    if let Some(rejection) = local_tool_rejection(invocation.tool_name) {
+        return rejection;
+    }
+    let outcome = match port.execute_local(invocation).await {
+        Ok(outcome) => outcome,
+        Err(error) => return ToolExecutionReport::failure(invocation.tool_name, &error.to_string()),
+    };
+    match outcome.result {
+        Ok(output) => {
+            let content = render(invocation.tool_name, &output);
+            let payload = json!({
+                TOOL_RESPONSE_KEY_STATUS: TOOL_SUCCESS_LABEL,
+                TOOL_RESPONSE_KEY_TOOL: invocation.tool_name,
+                "result": output.clone(),
+            });
+            ToolExecutionReport::success(content, Vec::new(), payload)
+        }
+        Err(error) => {
+            let message = error.user_message();
+            warn!(
+                error = %message,
+                tool = invocation.tool_name,
+                attempts = outcome.attempts,
+                "Failed to execute local tool"
+            );
+            ToolExecutionReport::structured_failure(&error)
+        }
+    }
+}
+
 impl ZedAgent {
     pub(super) async fn execute_local_tool(&self, tool_name: &str, args: &Value, call_id: &str) -> ToolExecutionReport {
         let invocation = LocalToolInvocation { tool_name, args, call_id };
-        self.execute_local_tool_with_registry(&self.local_tool_registry, invocation)
-            .await
+        self.execute_local_tool_with_port(&self.local_tool_registry, invocation).await
     }
 
     pub(super) async fn execute_session_local_tool(&self, request: SessionLocalToolRequest<'_>) -> ToolExecutionReport {
-        self.execute_session_local_invocation(request.session, request.registry, request.invocation)
+        self.execute_session_local_invocation(request.session, request.port, request.invocation)
             .await
     }
 
     async fn execute_session_local_invocation(
         &self,
         session: &SessionHandle,
-        registry: &ToolRegistry,
+        port: &dyn LocalExecutor,
         invocation: LocalToolInvocation<'_>,
     ) -> ToolExecutionReport {
-        let execution = Box::pin(self.execute_local_tool_with_registry(registry, invocation));
+        let execution = Box::pin(self.execute_local_tool_with_port(port, invocation));
         if !diapason_core::subagents::is_subagent_tool(invocation.tool_name) {
             return execution.await;
         }
@@ -102,50 +169,13 @@ impl ZedAgent {
     }
 
     /// Admit and execute one public tool call, mapping the outcome into an ACP report.
-    async fn execute_local_tool_with_registry(
+    pub(in crate::zed::agent) async fn execute_local_tool_with_port(
         &self,
-        registry: &ToolRegistry,
+        port: &dyn LocalExecutor,
         invocation: LocalToolInvocation<'_>,
     ) -> ToolExecutionReport {
-        if RESTRICTED_LOCAL_TOOLS.contains(&invocation.tool_name) {
-            warn!(tool = invocation.tool_name, "Attempted execution of restricted tool from external ACP client");
-            return ToolExecutionReport::failure(
-                invocation.tool_name,
-                &format!("Tool '{}' is not available to external clients", invocation.tool_name),
-            );
-        }
-
-        let prepared = match registry.admit_public_tool_call_with_id(
-            invocation.tool_name,
-            invocation.args,
-            Some(invocation.call_id),
-        ) {
-            Ok(prepared) => prepared,
-            Err(error) => return ToolExecutionReport::failure(invocation.tool_name, &error.to_string()),
-        };
-        let policy = ExecutionPolicySnapshot::default().with_invocation_id(Some(invocation.call_id.to_string()));
-        let outcome = registry.execute_prepared_public_tool_request(&prepared, policy).await;
-        match outcome.result {
-            Ok(output) => {
-                let content = self.render_local_tool_content(invocation.tool_name, &output);
-                let payload = json!({
-                    TOOL_RESPONSE_KEY_STATUS: TOOL_SUCCESS_LABEL,
-                    TOOL_RESPONSE_KEY_TOOL: invocation.tool_name,
-                    "result": output.clone(),
-                });
-                ToolExecutionReport::success(content, Vec::new(), payload)
-            }
-            Err(error) => {
-                let message = error.user_message();
-                warn!(
-                    error = %message,
-                    tool = invocation.tool_name,
-                    attempts = outcome.attempts,
-                    "Failed to execute local tool"
-                );
-                ToolExecutionReport::structured_failure(&error)
-            }
-        }
+        execute_local_tool_with_port(port, invocation, |name, output| self.render_local_tool_content(name, output))
+            .await
     }
 
     fn render_local_tool_content(&self, tool_name: &str, output: &Value) -> Vec<acp::ToolCallContent> {
@@ -283,5 +313,70 @@ impl ZedAgent {
         args: &Value,
     ) -> Result<ToolExecutionReport, String> {
         self.run_session_list_files_inner(session, args).await
+    }
+}
+
+#[cfg(test)]
+mod consumer_port_tests {
+    use super::*;
+    use diapason_core::tools::consumer_ports::ToolAdmission;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Default)]
+    struct FakeGateway {
+        admissions: AtomicUsize,
+        executions: AtomicUsize,
+    }
+
+    struct FakeAdmitted {
+        name: String,
+        args: Value,
+    }
+
+    impl ToolAdmission for FakeGateway {
+        type Admitted = FakeAdmitted;
+
+        fn admit_public(&self, name: &str, args: &Value) -> Result<Self::Admitted> {
+            let _ = self.admissions.fetch_add(1, Ordering::SeqCst);
+            anyhow::ensure!(name == tools::EXEC_COMMAND, "tool unavailable");
+            Ok(FakeAdmitted { name: name.to_string(), args: args.clone() })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ToolExecutor for FakeGateway {
+        async fn execute_admitted(
+            &self,
+            admitted: &FakeAdmitted,
+            policy: ExecutionPolicySnapshot,
+        ) -> ToolExecutionOutcome {
+            let _ = self.executions.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(policy.invocation_id.as_deref(), Some("call-1"));
+            assert_eq!(admitted.args["cmd"], "exit 1");
+            ToolExecutionOutcome::success(admitted.name.clone(), 1, json!({"exit_code": 1}))
+        }
+    }
+
+    #[tokio::test]
+    async fn acp_admits_before_execution_and_preserves_process_outcome() {
+        let gateway = FakeGateway::default();
+        let args = json!({"cmd": "exit 1"});
+        let invocation = LocalToolInvocation {
+            tool_name: tools::EXEC_COMMAND,
+            args: &args,
+            call_id: "call-1",
+        };
+        let outcome = gateway.execute_local(invocation).await.expect("admitted call");
+        assert_eq!(outcome.result.expect("transport success")["exit_code"], 1);
+        assert_eq!(gateway.admissions.load(Ordering::SeqCst), 1);
+        assert_eq!(gateway.executions.load(Ordering::SeqCst), 1);
+
+        let rejected = LocalToolInvocation {
+            tool_name: "missing",
+            args: &args,
+            call_id: "call-1",
+        };
+        assert!(gateway.execute_local(rejected).await.is_err());
+        assert_eq!(gateway.executions.load(Ordering::SeqCst), 1);
     }
 }

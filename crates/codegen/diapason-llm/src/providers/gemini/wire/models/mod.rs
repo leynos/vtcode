@@ -1,3 +1,8 @@
+//! Gemini wire models and provider-specific schema projection.
+//!
+//! `FunctionDeclaration::from_schema_parts` maps provider-neutral tool fields
+//! into the metadata Gemini expects on the wire.
+
 pub mod request;
 pub mod response;
 
@@ -209,6 +214,13 @@ pub struct FunctionDeclaration {
     pub name: String,
     pub description: String,
     pub parameters: Value,
+}
+
+impl FunctionDeclaration {
+    /// Project provider-neutral function schema fields into Gemini wire metadata.
+    pub fn from_schema_parts(name: String, description: String, parameters: Value) -> Self {
+        Self { name, description, parameters }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

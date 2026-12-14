@@ -7,6 +7,7 @@ use crate::config::ToolDocumentationMode as ConfigToolDocumentationMode;
 use crate::config::ToolsConfig;
 use crate::constants::tools;
 use crate::tool_policy::{ToolConstraints, ToolPolicy, ToolPolicyConfig};
+use crate::tools::consumer_ports::ToolCatalogue as ConsumerToolCatalogue;
 use crate::tools::handlers::{
     PlanningWorkflowState, SessionSurface, SessionToolsConfig, TaskTrackerTool, ToolModelCapabilities, ToolProfile,
 };
@@ -463,6 +464,148 @@ async fn get_tool_schema_uses_runtime_planning_state_for_task_tracker() -> Resul
         "^[1-9][0-9]*(\\.[1-9][0-9]*)*$"
     );
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn missing_or_stalled_mcp_refresh_keeps_healthy_public_descriptors() -> Result<()> {
+    let temp_dir = TempDir::new()?;
+    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let config = SessionToolsConfig::full_public(
+        SessionSurface::AgentRunner,
+        CapabilityLevel::CodeSearch,
+        ConfigToolDocumentationMode::Full,
+        ToolModelCapabilities::default(),
+    )
+    .with_tool_profile(ToolProfile::AdvancedDiapason);
+
+    let has_builtin = |descriptors: &[crate::tools::consumer_ports::ToolDescriptor]| {
+        descriptors.iter().any(|entry| entry.name == tools::EXEC_COMMAND)
+    };
+    assert!(has_builtin(&ConsumerToolCatalogue::descriptors(&registry, config.clone()).await));
+
+    // Missing MCP capability is partial availability, not an empty catalogue.
+    registry.refresh_mcp_tools().await?;
+    assert!(has_builtin(&ConsumerToolCatalogue::descriptors(&registry, config.clone()).await));
+
+    registry
+        .set_mcp_client(Arc::new(McpClient::new(diapason_config::mcp::McpClientConfig::default())))
+        .await;
+    let healthy_name = crate::tools::mcp::model_visible_mcp_tool_name("healthy", "search");
+    registry
+        .register_tool(
+            ToolRegistration::new("mcp::healthy::search", CapabilityLevel::Basic, false, catalogue_race_executor)
+                .with_description("Healthy MCP search")
+                .with_parameter_schema(json!({"type": "object"}))
+                .with_aliases([healthy_name.clone()])
+                .with_llm_visibility(false),
+        )
+        .await?;
+    registry
+        .mcp_tool_index
+        .write()
+        .await
+        .insert("healthy".to_string(), vec!["search".to_string()]);
+
+    let before_refresh = ConsumerToolCatalogue::descriptors(&registry, config.clone()).await;
+    assert!(has_builtin(&before_refresh));
+    assert!(before_refresh.iter().any(|entry| entry.name == healthy_name));
+
+    // Hold the real MCP index lock so refresh cannot replace the healthy
+    // registration. Timeout borrows the future: it stays alive for the read.
+    let stalled_index = registry.mcp_tool_index.write().await;
+    let mut refresh = Box::pin(registry.refresh_mcp_tools());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), refresh.as_mut())
+            .await
+            .is_err(),
+        "refresh should wait for the held MCP index"
+    );
+    let descriptors =
+        tokio::time::timeout(Duration::from_millis(50), ConsumerToolCatalogue::descriptors(&registry, config))
+            .await
+            .expect("healthy catalogue remains available during stalled discovery");
+    assert!(has_builtin(&descriptors));
+    assert!(
+        descriptors
+            .iter()
+            .any(|entry| entry.name == healthy_name && entry.description.contains("Healthy MCP search")),
+        "healthy dynamic MCP descriptor must remain visible while another refresh is pending"
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), refresh.as_mut()).await.is_err(),
+        "refresh must still be pending after the consumer reads the catalogue"
+    );
+    drop(refresh);
+    drop(stalled_index);
+    Ok(())
+}
+
+#[rstest]
+#[case::small(16, false)]
+#[case::over_schema_budget(16_000, true)]
+#[tokio::test]
+async fn registry_filters_unavailable_subagents_after_budgeting_the_catalogue(
+    #[case] schema_bytes: usize,
+    #[case] deferred: bool,
+) -> Result<()> {
+    use crate::subagents::{SubagentController, SubagentControllerConfig, is_subagent_tool};
+    use crate::tools::handlers::DeferredToolPolicy;
+
+    let temp = TempDir::new()?;
+    let registry = ToolRegistry::new_for_schema(temp.path().to_path_buf()).await;
+    let config =
+        advanced_session_tools_config().with_deferred_tool_policy(DeferredToolPolicy::client_local(Vec::new()));
+    let lookup_name = "optional_lookup";
+    // Isolate the fixture's deferral budget from the built-in catalogue.
+    let assembly = ToolAssembly::from_registrations(vec![
+        ToolRegistration::new(lookup_name, CapabilityLevel::Basic, false, catalogue_race_executor)
+            .with_description("Look up an optional resource"),
+        ToolRegistration::new(tools::SPAWN_AGENT, CapabilityLevel::Basic, false, catalogue_race_executor)
+            .with_description("Delegate")
+            .with_parameter_schema(
+                json!({"type":"object","properties":{"task":{"type":"string","enum":["x".repeat(schema_bytes)]}}}),
+            ),
+    ]);
+    *registry.tool_assembly.write().expect("registry tool assembly") = assembly;
+
+    for attached in [false, true] {
+        if attached {
+            let controller = SubagentController::new(SubagentControllerConfig {
+                workspace_root: temp.path().to_path_buf(),
+                parent_session_id: "catalogue-fixture".into(),
+                parent_model: "fixture-model".into(),
+                parent_provider: "openai".into(),
+                parent_reasoning_effort: Default::default(),
+                api_key: "fixture".into(),
+                vt_cfg: Default::default(),
+                openai_chatgpt_auth: None,
+                depth: 0,
+                workspace_gated: true,
+                exec_sessions: registry.exec_session_manager(),
+                output_reader: None,
+                pty_manager: registry.pty_manager().clone(),
+                managed_background_runtime: true,
+                lock_scope: None,
+            })
+            .await?;
+            registry.set_subagent_controller(Arc::new(controller));
+        }
+
+        let runner = registry.registry_model_catalogue(config.clone()).into_model_tools();
+        let legacy = registry.model_tools(config.clone()).await;
+        assert_eq!(runner, legacy, "the runner must match the legacy registry projection");
+        assert_eq!(runner.iter().any(|tool| is_subagent_tool(tool.function_name())), attached);
+        let lookup = runner
+            .iter()
+            .find(|tool| tool.function_name() == lookup_name)
+            .expect("optional lookup");
+        assert_eq!(lookup.defer_loading == Some(true), deferred, "budget the full catalogue before filtering");
+
+        let descriptors = registry.catalogue_descriptors(config.clone(), false).await;
+        assert_eq!(descriptors.iter().any(|tool| is_subagent_tool(&tool.name)), attached);
+        assert!(descriptors.iter().any(|tool| tool.name == lookup_name));
+    }
     Ok(())
 }
 

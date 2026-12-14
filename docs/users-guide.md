@@ -73,6 +73,11 @@ client, is in the [patch safety guide](./guides/patch-safety.md).
 
 ## ACP recovery in brief
 
+External clients should use the file operations advertised for their session.
+The generic local tool route rejects the internal names `read_file`,
+`list_files`, `write_file` and `edit_file`. See
+[ACP file operations](guides/zed-acp.md#file-operations).
+
 A tool round can be interrupted after the model has asked for tools but before
 every call has a result, for example when the editor or process exits mid-turn.
 Loading or resuming such a session repairs the history instead of replaying it:

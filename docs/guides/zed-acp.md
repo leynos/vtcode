@@ -10,6 +10,16 @@ It took the reference from the official Zed implementations
 Use the steps below to configure, launch, and validate the integration end to
 end.
 
+## File operations
+
+When a generic local call returns “not available to external clients”, check
+the tool name. The local dispatcher reserves `read_file`, `list_files`,
+`write_file` and `edit_file` for the harness. Repeating the request with
+confirmation cannot enable them. Use the public tool and argument schema
+advertised by the current session. If the operation is unavailable, use the
+editor's own file controls. Dedicated client file requests are separate from
+this generic dispatch path.
+
 ## Setup overview
 
 1. Build Diapason (`target/debug` is fine for local development;

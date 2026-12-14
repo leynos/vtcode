@@ -5,8 +5,10 @@ use diapason_config::{DiapasonConfig, SubagentDiscoveryInput, discover_subagents
 use diapason_core::config::ToolDocumentationMode;
 use diapason_core::config::types::{AgentConfig as CoreAgentConfig, CapabilityLevel};
 use diapason_core::config::{AgentClientProtocolZedConfig, CommandsConfig, ToolsConfig};
+use diapason_core::llm::provider::ToolDefinition;
 use diapason_core::metrics::MetricsCollector;
 use diapason_core::prompts::system::generate_system_instruction_with_config;
+use diapason_core::tools::consumer_ports::{ToolCatalogue, ToolDescriptor};
 use diapason_core::tools::file_ops::FileOpsTool;
 use diapason_core::tools::grep_file::GrepSearchManager;
 use diapason_core::tools::handlers::{SessionSurface, SessionToolsConfig, ToolModelCapabilities};
@@ -123,11 +125,11 @@ pub(super) trait WorkspaceFileOpsToolConstruction: Send + Sync {
     ) -> anyhow::Result<Option<FileOpsTool>>;
 }
 
-/// Port for projecting the core registry into the ACP model-facing tool surface.
+/// Port for projecting catalogue metadata into the ACP model-facing tool surface.
 pub(super) trait AcpWorkspaceToolProjection: Send + Sync {
     fn project<'a>(
         &'a self,
-        local_tool_registry: &'a CoreToolRegistry,
+        catalogue: &'a dyn ToolCatalogue,
         workspace_root: &'a Path,
         zed_config: &'a AgentClientProtocolZedConfig,
         tools_config: &'a ToolsConfig,
@@ -258,27 +260,38 @@ impl WorkspaceFileOpsToolConstruction for DefaultWorkspaceFileOpsToolConstructio
 
 struct DefaultAcpWorkspaceToolProjection;
 
+/// ACP uses its configured profile with deferral disabled and no native patch
+/// shape, so the visible descriptors map directly to function definitions.
+async fn acp_local_tool_definitions(catalogue: &dyn ToolCatalogue, tools_config: &ToolsConfig) -> Vec<ToolDefinition> {
+    catalogue
+        .descriptors(
+            SessionToolsConfig::full_public(
+                SessionSurface::Acp,
+                CapabilityLevel::CodeSearch,
+                ToolDocumentationMode::default(),
+                ToolModelCapabilities::default(),
+            )
+            .with_tool_profile(tools_config.profile),
+        )
+        .await
+        .into_iter()
+        .map(|ToolDescriptor { name, description, parameters, .. }| {
+            ToolDefinition::function(name, description, parameters)
+        })
+        .collect()
+}
+
 impl AcpWorkspaceToolProjection for DefaultAcpWorkspaceToolProjection {
     fn project<'a>(
         &'a self,
-        local_tool_registry: &'a CoreToolRegistry,
+        catalogue: &'a dyn ToolCatalogue,
         workspace_root: &'a Path,
         zed_config: &'a AgentClientProtocolZedConfig,
         tools_config: &'a ToolsConfig,
         list_files_enabled: bool,
     ) -> BoxFuture<'a, anyhow::Result<Arc<AcpToolRegistry>>> {
         Box::pin(async move {
-            let local_definitions = local_tool_registry
-                .model_tools(
-                    SessionToolsConfig::full_public(
-                        SessionSurface::Acp,
-                        CapabilityLevel::CodeSearch,
-                        ToolDocumentationMode::default(),
-                        ToolModelCapabilities::default(),
-                    )
-                    .with_tool_profile(tools_config.profile),
-                )
-                .await;
+            let local_definitions = acp_local_tool_definitions(catalogue, tools_config).await;
             Ok(Arc::new(AcpToolRegistry::new(
                 workspace_root,
                 zed_config.tools.read_file,

@@ -62,4 +62,5 @@ mod default_profiles;
 mod deferral_policy;
 mod mcp_catalogues;
 mod planning_schema;
+mod runner_deferral;
 mod schema_projections;

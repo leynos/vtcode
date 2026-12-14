@@ -43,6 +43,18 @@ inside macros but does not expand generated Rust.
 
 ## Catalogue naming
 
+Use `tools::consumer_ports::ToolCatalogue` for discovery and
+`resolve_public_name` for public names. The legacy
+`tools::registry::interfaces::ToolCatalogue` still exists, but its
+`resolve_tool_name` method is deprecated.
+
+`ToolRegistry` implements the consumer catalogue, `ToolAdmission` and
+`ToolExecutor`. The runner uses `RunnerToolPorts` to admit a request before
+executing the prepared value. ACP uses `LocalApprovals` through
+`SessionApprovals` for permission decisions and `LocalExecutor` for local
+dispatch. The registry checks admission against session policy. See the
+[port design](design/tool-catalogue-naming.md#consumer-ports).
+
 The naming and compatibility decisions are recorded in
 [Tool catalogue naming and compatibility](./design/tool-catalogue-naming.md).
 

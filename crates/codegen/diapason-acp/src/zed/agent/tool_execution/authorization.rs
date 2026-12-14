@@ -1,6 +1,8 @@
 //! Resolve ACP tool calls and apply lifecycle and permission authorization.
 
 mod admission;
+mod local_approvals;
+pub(super) use local_approvals::LocalApprovals;
 mod prompting;
 
 use self::admission::{AdmissionArguments, session_subagent_admission_error, session_subagent_controller_error};
@@ -19,7 +21,7 @@ use crate::zed::constants::SESSION_WORKSPACE_RUNTIME_UNAVAILABLE_FAILURE;
 use crate::zed::types::{SessionHandle, ToolCallResult};
 use diapason_core::hooks::PreToolHookDecision;
 use diapason_core::llm::provider::ToolCall as ProviderToolCall;
-use diapason_core::tools::registry::{ApprovalGrant, ApprovalInteraction, ApprovalRequest};
+use diapason_core::tools::registry::{ApprovalGrant, ApprovalRequest};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -54,11 +56,13 @@ impl ZedAgent {
             ));
         };
         let tool_name = func_ref.name.as_str();
+        let approvals = local_approvals::SessionApprovals(&scoped_registry);
         let context = ToolExecutionContext {
             invocation,
             acp_tool_registry,
             permission_prompter,
-            local_tool_registry: &scoped_registry,
+            local_executor: &scoped_registry,
+            approvals: &approvals,
         };
         // Resolve before admission so a rejection can announce the call it is
         // about to fail. `run_pre_tool_stage` publishes the initial tool call
@@ -199,15 +203,13 @@ impl ZedAgent {
         // the prompt instead of refreshing it after the user responds.
         let pending = match (&resolved.descriptor, &authorization.effective_args) {
             (Some(ToolDescriptor::Local), Some(args)) => Some(
-                crate::zed::agent::APPROVAL_PORT
-                    .request(
-                        context.local_tool_registry,
-                        ApprovalRequest {
-                            name: resolved.tool_name,
-                            args,
-                            call_id: &resolved.call_id.to_string(),
-                        },
-                    )
+                context
+                    .approvals
+                    .request(ApprovalRequest {
+                        name: resolved.tool_name,
+                        args,
+                        call_id: &resolved.call_id.to_string(),
+                    })
                     .await,
             ),
             _ => None,
@@ -342,11 +344,11 @@ impl ZedAgent {
             let result = match (authorization.effective_args.as_ref(), pending) {
                 (Some(args), Some(Ok(ticket))) => {
                     let grant = ApprovalGrant { pending: &ticket, args };
-                    let owner = &crate::zed::agent::APPROVAL_PORT;
+                    let owner = context.approvals;
                     if resolved.parsed_args.as_ref() == Some(args) {
-                        owner.grant(context.local_tool_registry, grant).await
+                        owner.grant(grant).await
                     } else {
-                        owner.grant_rewrite(context.local_tool_registry, grant).await
+                        owner.grant_rewrite(grant).await
                     }
                 }
                 (_, Some(Err(error))) => Err(error),
