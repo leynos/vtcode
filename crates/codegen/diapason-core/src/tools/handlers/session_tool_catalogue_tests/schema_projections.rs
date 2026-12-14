@@ -398,6 +398,7 @@ fn neutral_descriptors_preserve_mcp_provenance_and_later_profile_discovery() {
     );
     assert_eq!(projected.defer_loading, Some(true));
     assert_eq!(projected.namespace.as_ref().map(|ns| ns.name.as_str()), Some("context7"));
+    #[allow(deprecated, reason = "Tests the legacy Gemini forwarding path.")]
     let gemini = catalogue
         .function_declarations(selected)
         .into_iter()

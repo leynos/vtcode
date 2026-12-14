@@ -16,9 +16,60 @@
 //! (separate OpenAI / Anthropic / Gemini / MCP wire shapes) and §18.4.2 for the
 //! selection / routing concerns that sit above this layer.
 
+use diapason_config::constants::tools;
 use serde_json::Value;
 
-use crate::provider::{LLMError, ToolDefinition};
+use crate::provider::{FunctionDefinition, LLMError, ToolDefinition, ToolNamespace, ToolSearchAlgorithm};
+
+/// The kind of deferred tool search supported by a provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeferredToolSearchKind {
+    /// Anthropic's tool search with a specific algorithm.
+    Anthropic(ToolSearchAlgorithm),
+    /// OpenAI's hosted tool search.
+    OpenAIHosted,
+    /// Client-local MCP tool search for providers with no hosted tool search.
+    /// `mcp_search_tools` remains available while matched MCP definitions are
+    /// expanded into the next request. Deferred definitions are omitted from
+    /// the current wire payload rather than sent with `defer_loading: true`.
+    ClientLocal,
+}
+
+impl DeferredToolSearchKind {
+    /// Build the provider-hosted search tool, if discovery uses one.
+    pub fn hosted_definition(self) -> Option<ToolDefinition> {
+        match self {
+            Self::Anthropic(algorithm) => Some(ToolDefinition::tool_search(algorithm)),
+            Self::OpenAIHosted => Some(ToolDefinition::hosted_tool_search()),
+            Self::ClientLocal => None,
+        }
+    }
+}
+
+/// Project a catalogue function using the caller's model capability and
+/// deferral decisions.
+pub fn project_catalogue_tool(
+    function: FunctionDefinition,
+    native_apply_patch: bool,
+    defer_loading: bool,
+    namespace: Option<ToolNamespace>,
+) -> ToolDefinition {
+    let mut tool = if native_apply_patch {
+        ToolDefinition::apply_patch(function.description)
+    } else if function.name == tools::MEMORY {
+        ToolDefinition::anthropic_memory()
+    } else {
+        ToolDefinition::function(function.name, function.description, function.parameters)
+    };
+
+    if defer_loading {
+        tool = tool.with_defer_loading(true);
+        if !native_apply_patch && let Some(namespace) = namespace {
+            tool = tool.with_namespace(namespace);
+        }
+    }
+    tool
+}
 
 /// Identifies a provider family for the purpose of tool formatting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -268,6 +319,112 @@ mod tests {
                 "required": ["query"]
             }),
         )
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn catalogue_projection_preserves_the_selected_representation(
+            kind in 0u8..3,
+            deferred in proptest::bool::ANY,
+            namespaced in proptest::bool::ANY,
+            description in ".{0,80}",
+            field in "[a-z]{1,15}",
+        ) {
+            let name = match kind {
+                0 => "fixture_function",
+                1 => tools::MEMORY,
+                _ => tools::APPLY_PATCH,
+            };
+            let function = FunctionDefinition {
+                name: name.to_owned(),
+                description,
+                parameters: json!({"type":"object","required":[field]}),
+            };
+            let namespace = namespaced.then(|| ToolNamespace {
+                name: "fixture".into(),
+                description: "Fixture tools".into(),
+            });
+            let native = kind == 2;
+            let tool = project_catalogue_tool(function.clone(), native, deferred, namespace.clone());
+            proptest::prop_assert_eq!(tool.defer_loading, deferred.then_some(true));
+            proptest::prop_assert_eq!(tool.namespace, namespace.filter(|_| deferred && !native));
+            let expected_function = match kind {
+                0 => ToolDefinition::function(function.name, function.description, function.parameters).function,
+                1 => None,
+                _ => ToolDefinition::apply_patch(function.description).function,
+            };
+            proptest::prop_assert_eq!(tool.function, expected_function);
+            let expected = match kind {
+                0 => "function",
+                1 => "memory_20250818",
+                _ => tools::APPLY_PATCH,
+            };
+            proptest::prop_assert_eq!(tool.tool_type, expected);
+        }
+    }
+
+    #[test]
+    fn catalogue_projection_preserves_native_tools_and_deferred_namespace() {
+        let function = FunctionDefinition {
+            name: tools::APPLY_PATCH.to_owned(),
+            description: "Apply a patch".to_owned(),
+            parameters: json!({"type": "object"}),
+        };
+        let namespace = ToolNamespace {
+            name: "files".to_owned(),
+            description: "File tools".to_owned(),
+        };
+
+        let eager = project_catalogue_tool(function.clone(), false, false, Some(namespace.clone()));
+        assert_eq!(eager.function.as_ref(), Some(&function));
+        assert_eq!(eager.defer_loading, None);
+        assert_eq!(eager.namespace, None);
+
+        let deferred = project_catalogue_tool(function.clone(), false, true, Some(namespace.clone()));
+        assert_eq!(deferred.tool_type, "function");
+        assert_eq!(deferred.defer_loading, Some(true));
+        assert_eq!(deferred.namespace, Some(namespace.clone()));
+
+        let native = project_catalogue_tool(function, true, true, Some(namespace));
+        assert_eq!(native.tool_type, tools::APPLY_PATCH);
+        assert_eq!(native.defer_loading, Some(true));
+        assert_eq!(native.namespace, None);
+
+        let memory = project_catalogue_tool(
+            FunctionDefinition {
+                name: tools::MEMORY.to_owned(),
+                description: "Memory".to_owned(),
+                parameters: json!({}),
+            },
+            false,
+            false,
+            None,
+        );
+        assert_eq!(memory.tool_type, "memory_20250818");
+        assert!(memory.function.is_none());
+    }
+
+    #[test]
+    fn catalogue_search_projection_only_emits_hosted_search_tools() {
+        let anthropic = DeferredToolSearchKind::Anthropic(ToolSearchAlgorithm::default())
+            .hosted_definition()
+            .expect("Anthropic uses hosted search");
+        let anthropic_wire = AnthropicFormatter
+            .format_tools(&[anthropic], "claude-opus-4-7")
+            .expect("Anthropic search formats")
+            .expect("Anthropic search payload");
+        assert_eq!(anthropic_wire[0]["type"], "tool_search_tool_regex_20251119");
+
+        let openai = DeferredToolSearchKind::OpenAIHosted
+            .hosted_definition()
+            .expect("OpenAI uses hosted search");
+        let openai_wire = OpenAIResponsesFormatter
+            .format_tools(&[openai], "gpt-5.4")
+            .expect("OpenAI search formats")
+            .expect("OpenAI search payload");
+        assert_eq!(openai_wire, json!([{"type": "tool_search"}]));
+
+        assert!(DeferredToolSearchKind::ClientLocal.hosted_definition().is_none());
     }
 
     #[test]

@@ -939,6 +939,7 @@ mod tests {
             model_tools.len()
         );
 
+        #[allow(deprecated, reason = "Tests the legacy Gemini forwarding path.")]
         let function_declarations = catalogue.function_declarations(config);
         assert!(
             function_declarations.len() <= 14,

@@ -41,6 +41,18 @@ locked all-features graph, including optional dependencies. It also scans Rust
 sources for forbidden imports and source redirection. It can read literal paths
 inside macros but does not expand generated Rust.
 
+## Provider tool projection
+
+Core selects the tools visible to the active profile, estimates their token
+cost and decides which declarations to defer. The language-model adapter
+translates that selection into provider declarations. In
+`diapason-llm/src/providers/tool_format.rs`, `project_catalogue_tool` preserves
+ordinary function schemas, selects native patch or memory representations and
+attaches namespaces only to eligible deferred tools.
+`DeferredToolSearchKind::hosted_definition` projects hosted search. Gemini
+declarations are built by the provider adapter. Keep wire formats out of the
+consumer catalogue and test representation changes in the adapter.
+
 ## Catalogue naming
 
 Use `tools::consumer_ports::ToolCatalogue` for discovery and
