@@ -1,5 +1,6 @@
 """Focused negative controls for the scoped application ratchet."""
 
+import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,55 +10,165 @@ from scripts import check_dependency_boundary
 from scripts.check_dependency_boundary import graph_errors, import_errors, source_errors
 
 
+def _write_cargo_packages(
+    root: Path, packages: list[tuple[Path, str, str, list[str] | None]]
+) -> None:
+    """Write local manifests and lock entries for packages in the resolved graph."""
+    lockfile = ["version = 4\n"]
+    for directory, name, manifest, dependencies in packages:
+        (directory / "src").mkdir(parents=True, exist_ok=True)
+        (directory / "src/lib.rs").touch()
+        (directory / "Cargo.toml").write_text(
+            f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2024"\n'
+            f"{manifest}\n",
+            encoding="utf-8",
+        )
+        if dependencies is None:
+            continue
+        entry = f'[[package]]\nname = "{name}"\nversion = "0.1.0"\n'
+        if dependencies:
+            entries = ", ".join(f'"{dependency}"' for dependency in dependencies)
+            entry += f"dependencies = [{entries}]\n"
+        lockfile.append(entry)
+    (root / "Cargo.lock").write_text("\n".join(lockfile), encoding="utf-8")
+
+
 class DependencyBoundaryTests(unittest.TestCase):
     """Exercise the graph and source rules independently."""
 
+    def test_dev_dependency(self) -> None:
+        """A renamed HTTP client cannot enter through the application tests."""
+        self._check_renamed_client("dev-dependencies", "")
+
+    def test_transitive_dev_dependency(self) -> None:
+        """Find an adapter reached through an allowed, test-only helper."""
+        self._check_renamed_client("dev-dependencies", "", transitive=True)
+
     def test_disabled_optional_dependency(self) -> None:
-        """Resolve an unused, renamed optional dependency with Cargo itself."""
+        """Resolve an unused dependency with all features enabled."""
+        self._check_renamed_client("dependencies", ", optional = true")
+
+    def _check_renamed_client(
+        self, section: str, options: str, *, transitive: bool = False
+    ) -> None:
+        """Resolve local packages with Cargo itself."""
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for directory, name in [
-                (root, "diapason-application"),
-                (root / "dep", "reqwest"),
-            ]:
-                (directory / "src").mkdir(parents=True)
-                (directory / "src/lib.rs").touch()
-                (directory / "Cargo.toml").write_text(
-                    f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2024"\n',
-                    encoding="utf-8",
+            packages = [(root / "dep", "reqwest", "", [])]
+            if transitive:
+                packages.append(
+                    (
+                        root / "helper",
+                        "serde_json",
+                        '[dependencies]\nclient = { package = "reqwest", path = "../dep" }',
+                        ["reqwest"],
+                    )
                 )
-            with (root / "Cargo.toml").open("a", encoding="utf-8") as manifest:
-                manifest.write(
-                    "[workspace]\n[dependencies]\n"
-                    'client = { package = "reqwest", path = "dep", optional = true }\n'
+                application_dependency = (
+                    'helper = { package = "serde_json", path = "helper" }'
                 )
-            (root / "Cargo.lock").write_text(
-                'version = 4\n[[package]]\nname = "diapason-application"\n'
-                'version = "0.1.0"\ndependencies = ["reqwest"]\n'
-                '[[package]]\nname = "reqwest"\nversion = "0.1.0"\n',
-                encoding="utf-8",
+                dependency_name = "serde_json"
+            else:
+                application_dependency = (
+                    f'client = {{ package = "reqwest", path = "dep"{options} }}'
+                )
+                dependency_name = "reqwest"
+            packages.append(
+                (
+                    root,
+                    "diapason-application",
+                    f"[workspace]\n[{section}]\n{application_dependency}",
+                    [dependency_name],
+                )
             )
+
+            _write_cargo_packages(root, packages)
+
             with (
                 patch.object(check_dependency_boundary, "ROOT", root),
                 self.assertRaises(SystemExit) as failure,
             ):
                 check_dependency_boundary.main()
-            self.assertIn(
-                "unapproved direct dependency reqwest", str(failure.exception)
+            errors = str(failure.exception).splitlines()
+            expected = ["diapason-application reaches forbidden package reqwest"]
+            if not transitive:
+                expected.insert(
+                    0, "diapason-application has unapproved direct dependency reqwest"
+                )
+            self.assertEqual(errors, expected)
+
+    def test_workspace_test_features_enable_reachable_optional_dependency(self) -> None:
+        """Reject a normal edge activated by another member's tests."""
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Cargo.toml").write_text(
+                '[workspace]\nresolver = "3"\nmembers = ["app", "other"]\n'
+                'exclude = ["helper", "client"]\n',
+                encoding="utf-8",
             )
-            self.assertIn("reaches forbidden package reqwest", str(failure.exception))
+            for activate in (False, True):
+                with self.subTest(other_tests_enable_transport=activate):
+                    feature = ', features = ["transport"]' if activate else ""
+                    helper = (
+                        'helper = { package = "serde_json", path = "../helper", '
+                        "default-features = false"
+                    )
+                    packages = [
+                        (
+                            root / "app",
+                            "diapason-application",
+                            f"[dev-dependencies]\n{helper} }}",
+                            ["serde_json"],
+                        ),
+                        (
+                            root / "other",
+                            "other",
+                            f"[dev-dependencies]\n{helper}{feature} }}",
+                            ["serde_json"],
+                        ),
+                        (
+                            root / "helper",
+                            "serde_json",
+                            (
+                                '[features]\ntransport = ["dep:client"]\n'
+                                '[dependencies]\nclient = { package = "reqwest", '
+                                'path = "../client", optional = true }'
+                            ),
+                            ["reqwest"] if activate else [],
+                        ),
+                        (root / "client", "reqwest", "", [] if activate else None),
+                    ]
+                    _write_cargo_packages(root, packages)
+                    with (
+                        patch.dict(os.environ, {"CARGO_NET_OFFLINE": "true"}),
+                        patch.object(check_dependency_boundary, "ROOT", root),
+                    ):
+                        if not activate:
+                            check_dependency_boundary.main()
+                        else:
+                            with self.assertRaises(SystemExit) as failure:
+                                check_dependency_boundary.main()
+                            self.assertEqual(
+                                str(failure.exception),
+                                "diapason-application reaches forbidden package reqwest",
+                            )
 
     def test_build_cycles_and_dev_only_edges(self) -> None:
-        """Keep mixed edges visible without following dev-only cycles."""
+        """Ignore a dependency's own tests but follow normal and build edges."""
         edge = {"pkg": "http", "dep_kinds": [{"kind": "dev"}]}
         metadata = {
             "packages": [
                 {"id": "app", "name": "diapason-application"},
+                {"id": "helper", "name": "serde_json"},
                 {"id": "http", "name": "reqwest"},
             ],
             "resolve": {
                 "nodes": [
-                    {"id": "app", "deps": [edge]},
+                    {
+                        "id": "app",
+                        "deps": [{"pkg": "helper", "dep_kinds": [{"kind": "dev"}]}],
+                    },
+                    {"id": "helper", "deps": [edge]},
                     {"id": "http", "deps": [{"pkg": "app", "dep_kinds": []}]},
                 ]
             },
@@ -66,10 +177,7 @@ class DependencyBoundaryTests(unittest.TestCase):
         edge["dep_kinds"].append({"kind": "build"})
         self.assertEqual(
             graph_errors(metadata),
-            [
-                "diapason-application has unapproved direct dependency reqwest",
-                "diapason-application reaches forbidden package reqwest",
-            ],
+            ["diapason-application reaches forbidden package reqwest"],
         )
 
     def test_graph_rejects_new_direct_edge_and_transitive_adapter(self) -> None:

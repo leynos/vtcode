@@ -78,20 +78,35 @@ seed rejects source symlinks, path attributes and source inclusion with
 `include!`. The checker does not expand macros. Cargo metadata identifies build
 scripts even when they have a custom location. The seed allows none.
 
-The boundary invariant is that the application crate has only its approved
-direct dependency and no forbidden adapter in its normal/build dependency
-closure or Rust imports. `python3 scripts/check_dependency_boundary.py` checks
-the locked resolved graph and source. The synthetic graph and import tests
-inject forbidden edges as negative controls, so a passing check is not vacuous.
-Cargo metadata is treated as the graph authority. Existing core tests are the
-behaviour checks for legacy write, poll and wait decoding. Run
+The application crate allows only its approved direct dependency. The checker
+follows its normal, build and development dependencies, then follows normal and
+build edges transitively. The walker skips downstream dev-only edges. The
+locked, workspace-wide `cargo metadata --all-features` graph is deliberately
+conservative. When another workspace member enables an optional normal
+dependency of a shared helper through its own dev-dependency, the checker
+rejects that forbidden edge even if an isolated application test would leave it
+disabled. The Rust source check continues to reject outward imports.
+
+The Python tests use offline local Cargo manifests to exercise forbidden direct
+and transitive test-only dependencies, plus synthetic graphs to verify edge
+selection. The multi-package fixture passes with the feature disabled and
+reports only a transitive violation when another workspace member's tests
+enable it. The helper is outside the workspace membership, so `--all-features`
+on workspace members alone cannot activate its feature. Run the fixtures with
+`python3 -B -m unittest scripts/tests/test_check_dependency_boundary.py`. Run
+`python3 -B scripts/check_dependency_boundary.py` separately to check the
+workspace's locked resolved graph and Rust sources. Existing core tests cover
+legacy write, poll and wait decoding. Run
 `cargo nextest run --locked -p diapason-core -E 'test(write_stdin_dispatch)'`.
 
 ## Outcomes & retrospective
 
-Static verification passed:
+Static verification passed on the original seed:
 `cargo metadata --locked --format-version 1 --no-deps`,
 `python3 -m unittest scripts/tests/test_check_dependency_boundary.py`,
 `python3 scripts/check_dependency_boundary.py`, `cargo fmt --all -- --check` and
-`git diff --check`. #42 remains open until the later integrated headless
-slice, full dependency closure, and acceptance scenario are delivered.
+`git diff --check`.
+
+The follow-up passed all 17 Python checks, including the offline Cargo metadata
+fixtures. The locked workspace graph check remains part of integration
+validation. The later headless slice and acceptance scenario remain open.
