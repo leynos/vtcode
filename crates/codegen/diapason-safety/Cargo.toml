@@ -7,7 +7,6 @@ authors = ["Vinh Nguyen <vinhnguyen2308@gmail.com>", "df12 Productions"]
 description = "Command safety detection, execution policies, and sandboxing for Diapason"
 license.workspace = true
 readme = "README.md"
-homepage = "https://github.com/leynos/vtcode"
 repository = "https://github.com/leynos/vtcode"
 documentation = "https://docs.rs/diapason-safety"
 categories = ["development-tools"]

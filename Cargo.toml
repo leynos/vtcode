@@ -7,7 +7,6 @@ authors = ["Vinh Nguyen <vinhnguyen2308@gmail.com>", "df12 Productions"]
 description = "Diapason, a df12 Productions hard fork of VTCode focused on ACP control and observability (o11y)."
 license = "MIT OR Apache-2.0"
 readme = "README.md"
-homepage = "https://github.com/leynos/vtcode"
 repository = "https://github.com/leynos/vtcode"
 documentation = "https://docs.rs/diapason"
 keywords = ["ai", "coding", "agent", "llm", "cli"]
@@ -141,7 +140,6 @@ edition = "2024"
 rust-version = "1.93.0"
 license = "MIT OR Apache-2.0"
 readme = "README.md"
-homepage = "https://github.com/leynos/vtcode"
 repository = "https://github.com/leynos/vtcode"
 documentation = "https://docs.rs/diapason"
 

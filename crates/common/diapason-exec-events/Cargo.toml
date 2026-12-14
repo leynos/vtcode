@@ -6,7 +6,6 @@ rust-version = "1.93.0"
 description = "Structured execution telemetry event schema used across Diapason crates."
 license = "MIT OR Apache-2.0"
 readme = "README.md"
-homepage = "https://github.com/leynos/vtcode"
 repository = "https://github.com/leynos/vtcode"
 documentation = "https://docs.rs/diapason-exec-events"
 categories = ["development-tools", "data-structures", "database"]

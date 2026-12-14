@@ -7,7 +7,6 @@ authors = ["Vinh Nguyen <vinhnguyen2308@gmail.com>", "df12 Productions"]
 description = "Passive JSON schemas for Diapason utility, file, scheduling, and collaboration tool surfaces"
 license.workspace = true
 readme = "README.md"
-homepage = "https://github.com/leynos/vtcode"
 repository = "https://github.com/leynos/vtcode"
 documentation = "https://docs.rs/diapason-utility-tool-specs"
 keywords = ["schemas", "tools", "file", "json", "diapason"]
