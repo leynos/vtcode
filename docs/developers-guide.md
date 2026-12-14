@@ -20,6 +20,27 @@
   migration actions, including the `catalog` to `catalogue` Rust API rename and
   the external spellings that remain unchanged.
 
+## Check the application boundary
+
+Use the shared `write_stdin_dispatch` selector when classifying or executing a
+public request. Keep filesystem, process and protocol work in the adapters. The
+[architecture guide](./ARCHITECTURE.md)
+records the temporary JSON allowance and its owner. Issue #369 tracks its
+removal after #43.
+
+Install `scripts/boundary-requirements.txt` in a virtual environment. From the
+repository root, run the same checks as CI.
+
+```sh
+python3 -m unittest scripts/tests/test_check_dependency_boundary.py
+python3 scripts/check_dependency_boundary.py
+```
+
+The check follows normal and build edges from `diapason-application` in the
+locked all-features graph, including optional dependencies. It also scans Rust
+sources for forbidden imports and source redirection. It can read literal paths
+inside macros but does not expand generated Rust.
+
 ## Catalogue naming
 
 The naming and compatibility decisions are recorded in

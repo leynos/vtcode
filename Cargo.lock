@@ -1798,6 +1798,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "diapason-application"
+version = "0.156.1"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "diapason-auth"
 version = "0.156.1"
 dependencies = [
@@ -1951,6 +1958,7 @@ dependencies = [
  "dialoguer",
  "diapason-a2a",
  "diapason-agent-plugins",
+ "diapason-application",
  "diapason-auth",
  "diapason-bash-runner",
  "diapason-commons",
