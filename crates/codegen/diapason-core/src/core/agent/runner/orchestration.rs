@@ -49,7 +49,7 @@ impl AgentRunner {
     pub(super) fn harness_plan_build_evaluate_enabled(&self, full_auto_active: bool, review_like: bool) -> bool {
         full_auto_active
             && !review_like
-            && !self.tool_registry.is_planning_active()
+            && !self.planning.is_active()
             && matches!(
                 self.config().agent.harness.orchestration_mode,
                 diapason_config::core::agent::HarnessOrchestrationMode::PlanBuildEvaluate
@@ -88,7 +88,7 @@ impl AgentRunner {
             .task_title
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| task.title.clone());
-        let tracker_tool = TaskTrackerTool::new(self._workspace.clone(), self.tool_registry.planning_workflow_state());
+        let tracker_tool = TaskTrackerTool::new(self._workspace.clone(), self.planning.clone());
         tracker_tool
             .execute(json!({
                 "action": "create",

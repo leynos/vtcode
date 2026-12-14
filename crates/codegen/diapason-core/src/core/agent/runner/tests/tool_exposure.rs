@@ -100,12 +100,12 @@ async fn build_universal_tools_matches_registry_agent_runner_snapshot() {
     runner.provider_client = Box::new(RecordingQueuedProvider::new(Vec::new()));
 
     let registry_tools = runner
-        .tool_registry
+        .tool_registry()
         .model_tools(SessionToolsConfig {
             surface: SessionSurface::AgentRunner,
             capability_level: CapabilityLevel::CodeSearch,
             documentation_mode: runner.config().agent.tool_documentation_mode,
-            planning_active: runner.tool_registry.is_planning_active(),
+            planning_active: runner.tool_registry().is_planning_active(),
             request_user_input_enabled: false,
             model_capabilities: ToolModelCapabilities::for_model_name(&runner.model),
             deferred_tool_policy: crate::tools::handlers::deferred_tool_policy_for_runtime(
@@ -326,7 +326,7 @@ async fn explicit_tool_policy_deny_filters_runtime_state_and_allowed_tools() {
     .expect("runner");
 
     runner
-        .tool_registry
+        .tool_registry()
         .set_tool_policy(tools::EXEC_COMMAND, ToolPolicy::Deny)
         .await
         .expect("set policy");
@@ -505,7 +505,7 @@ async fn planning_mode_filters_provider_facing_mutating_tools() {
     assert_provider_exposes_tool(&before_planning, tools::SEARCH_TOOLS);
     assert_provider_exposes_tool(&before_planning, tools::CODE_SEARCH);
 
-    runner.tool_registry.enable_planning();
+    runner.tool_registry().enable_planning();
 
     let snapshot = runner.build_universal_tool_snapshot().await.expect("snapshot");
     assert_provider_catalogues_inactive_tool(&snapshot, tools::WRITE_STDIN);
@@ -544,7 +544,7 @@ async fn runner_task_tracker_snapshot_schema_tracks_planning_state() {
     let standard_snapshot = runner.build_universal_tool_snapshot().await.expect("standard snapshot");
     assert_task_tracker_snapshot_schema(&standard_snapshot, 0, "^[1-9][0-9]*$");
 
-    runner.tool_registry.enable_planning();
+    runner.tool_registry().enable_planning();
 
     let planning_snapshot = runner.build_universal_tool_snapshot().await.expect("planning snapshot");
     assert_task_tracker_snapshot_schema(&planning_snapshot, 1, "^[1-9][0-9]*(\\.[1-9][0-9]*)*$");

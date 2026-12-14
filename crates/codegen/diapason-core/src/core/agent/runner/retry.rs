@@ -10,7 +10,6 @@ use tracing::{info, warn};
 /// share access to the runner's mutable state without splitting borrows.
 struct AgentRetryContext<'a> {
     runner: &'a mut AgentRunner,
-    metrics: std::sync::Arc<crate::metrics::MetricsCollector>,
     policy_max_attempts: u32,
     task_id: String,
 }
@@ -30,11 +29,9 @@ impl AgentRunner {
         use std::time::Duration;
 
         let policy = RetryPolicy::from_retries(max_retries, Duration::from_secs(2), Duration::from_secs(30), 2.0);
-        let metrics = self.tool_registry.metrics_collector();
         let task_id = task.id.clone();
         let mut ctx = AgentRetryContext {
             runner: self,
-            metrics,
             policy_max_attempts: policy.max_attempts,
             task_id: task_id.clone(),
         };
@@ -52,7 +49,7 @@ impl AgentRunner {
                     );
                 }
                 RetryEvent::Success { attempt } if attempt > 0 => {
-                    ctx.metrics.record_retry_success();
+                    ctx.runner.observations.record_retry_success();
                     ctx.runner.runner_println(format_args!(
                         "{} Task succeeded after {} attempt(s)",
                         style("[✓]").green().bold(),
@@ -67,7 +64,7 @@ impl AgentRunner {
                 RetryEvent::Success { .. } => {}
                 RetryEvent::GiveUp { attempt, error, decision, category_was_retryable } => {
                     if category_was_retryable && attempt + 1 == ctx.policy_max_attempts {
-                        ctx.metrics.record_retry_exhausted();
+                        ctx.runner.observations.record_retry_exhausted();
                     }
                     warn!(
                         attempt = attempt + 1,
@@ -87,7 +84,7 @@ impl AgentRunner {
                         category = ?decision.category,
                         "agent task attempt failed"
                     );
-                    ctx.metrics.record_retry_attempt();
+                    ctx.runner.observations.record_retry_attempt();
                     ctx.runner.runner_println(format_args!(
                         "{} Task failed (attempt {}/{}), retrying in {}s...",
                         style("[Warning]").red().bold(),

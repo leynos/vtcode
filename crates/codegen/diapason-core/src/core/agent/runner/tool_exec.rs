@@ -23,31 +23,17 @@ use std::sync::Arc;
 use tokio::time::Duration;
 use tracing::{info, warn};
 
-fn snapshot_circuit_diagnostics(
-    runner: &AgentRunner,
-    tool_name: &str,
-) -> Option<crate::tools::circuit_breaker::ToolCircuitDiagnostics> {
-    runner
-        .tool_registry
-        .shared_circuit_breaker()
-        .map(|breaker| breaker.get_diagnostics(tool_name))
-}
-
 fn record_circuit_transition(
     runner: &AgentRunner,
-    error_recovery: &Arc<parking_lot::Mutex<crate::core::agent::error_recovery::ErrorRecoveryState>>,
+    error_recovery: &parking_lot::Mutex<crate::core::agent::error_recovery::ErrorRecoveryState>,
     tool_name: &str,
     before: Option<crate::tools::circuit_breaker::ToolCircuitDiagnostics>,
 ) {
-    let Some(before) = before else {
-        return;
-    };
-    let Some(breaker) = runner.tool_registry.shared_circuit_breaker() else {
-        return;
-    };
-    error_recovery
-        .lock()
-        .record_circuit_transition_from_snapshot(&breaker, tool_name, &before);
+    if let Some(before) = before {
+        runner
+            .observations
+            .record_circuit_transition(error_recovery, tool_name, &before);
+    }
 }
 
 fn automatic_fallback_allowed(error: &ToolExecutionError) -> bool {
@@ -457,7 +443,7 @@ impl AgentRunner {
             let args = prepared.effective_args.clone();
             let tool_call_item = resolve_tool_call_item(runtime, event_recorder, &name, &args, &tool_call_id);
             let runner = self;
-            let circuit_before = snapshot_circuit_diagnostics(runner, &name);
+            let circuit_before = runner.observations.circuit_diagnostics(&name);
             let sem = semaphore.clone();
             futures.push(with_tool_reentrancy_scope(async move {
                 // Acquire a concurrency slot when the cap is in force.  The permit
@@ -604,7 +590,7 @@ impl AgentRunner {
 
         let tool_call_item = resolve_tool_call_item(runtime, event_recorder, &name, &args, &call.tool_call_id);
         event_recorder.tool_output_started(&tool_call_item.call_item_id, Some(&call.tool_call_id));
-        let circuit_before = snapshot_circuit_diagnostics(self, &name);
+        let circuit_before = self.observations.circuit_diagnostics(&name);
 
         self.throttle_repeated_tool(&name).await;
 

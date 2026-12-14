@@ -93,6 +93,7 @@ pub trait PtySessionControl: Send + Sync {
     async fn terminate_all_sessions(&self) -> Result<()>;
 
     /// Get the exec session manager for subprocess tracking.
+    #[deprecated(note = "Use the session control port at the consumer boundary")]
     fn exec_session_manager(&self) -> crate::tools::exec_session::ExecSessionManager;
 }
 
@@ -113,6 +114,7 @@ pub trait McpBridge: Send + Sync {
     async fn clear_mcp_client(&self);
 
     /// Get the current MCP client, if any.
+    #[deprecated(note = "Use the MCP operation port at the consumer boundary")]
     fn mcp_client(&self) -> Option<Arc<crate::mcp::McpClient>>;
 
     /// List all tools available via MCP.
@@ -217,6 +219,7 @@ pub trait ToolMetrics: Send + Sync {
     fn pty_poll_count(&self) -> u64;
 
     /// Get the shared metrics collector for external observability.
+    #[deprecated(note = "Use the observation port at the consumer boundary")]
     fn metrics_collector(&self) -> Arc<crate::metrics::MetricsCollector>;
 }
 
@@ -226,21 +229,10 @@ pub trait ToolMetrics: Send + Sync {
 
 /// Full tool registry API: the union of all subsystem traits.
 ///
-/// Use this as a bound when a consumer needs access to the complete registry
-/// surface. For narrower needs, prefer the individual traits
-/// (`ToolCatalogue`, `ToolSecurity`, etc.) to reduce coupling.
-///
-/// # Migration Guide
-///
-/// Current code passes `Arc<ToolRegistry>` or `&ToolRegistry` directly.
-/// To migrate a consumer to the trait-based interface:
-///
-/// 1. Replace `Arc<ToolRegistry>` with `Arc<dyn ToolRegistryApi>`.
-/// 2. Replace `&ToolRegistry` with `&dyn ToolRegistryApi`.
-/// 3. The consumer can now be tested with a mock that implements
-///    only the traits it actually uses.
-///
-/// `ToolRegistry` implements this supertrait automatically.
+/// Legacy compatibility bound. Migrate each consumer to the smallest
+/// capabilities it needs from [`crate::tools::consumer_ports`]. Keep registry
+/// construction and plugin registration in the host. Tests can then supply
+/// a catalogue or an executor independently.
 pub trait ToolRegistryApi:
     ToolSecurity + PtySessionControl + McpBridge + ToolResilience + ToolCatalogue + ToolMetrics + Send + Sync + 'static
 {
@@ -263,6 +255,7 @@ impl<T> ToolRegistryApi for T where
 
 /// Type alias for a shared, dynamically-dispatched tool registry.
 ///
-/// Use this in struct fields and function signatures when the concrete
-/// `ToolRegistry` type is not needed. This enables test doubles.
+/// Compatibility alias for registry composition and registration. New consumers
+/// should depend on the narrow catalogue, admission and execution ports in
+/// [`crate::tools::consumer_ports`], or the specific session operations they use.
 pub type SharedRegistry = Arc<dyn ToolRegistryApi>;

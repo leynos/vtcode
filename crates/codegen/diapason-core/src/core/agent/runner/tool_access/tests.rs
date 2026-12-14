@@ -1,11 +1,9 @@
 //! Focused runner consumer-port and policy regressions.
 
-use super::{
-    RunnerToolPorts, execute_admitted_with_budget, resolve_registered_tool, shell_command_for_prepared,
-    wall_clock_timeout_error,
-};
+use super::{RunnerToolPorts, execute_admitted_with_budget, shell_command_for_prepared, wall_clock_timeout_error};
 use crate::core::agent::harness_kernel::PreparedToolCall;
 use crate::retry::{RetryPolicy, RetryPolicyCoreExt};
+use crate::tool_policy::ToolPolicy;
 use crate::tools::registry::{DispatchEffect, ToolErrorType};
 use diapason_application::{BuiltinInvocation, CommandSource};
 use diapason_commons::ErrorCategory;
@@ -19,7 +17,9 @@ struct FakeCatalogue;
 impl crate::tools::consumer_ports::ToolCatalogue for FakeCatalogue {
     fn resolve_public_name(&self, name: &str) -> Result<String, crate::tools::handlers::ToolCallError> {
         match name {
-            "exec_command" | "mcp__healthy__search" => Ok(name.to_string()),
+            "exec_command" | "mcp__healthy__search" | "mcp__denied__search" | "mcp__hidden__search" => {
+                Ok(name.to_string())
+            }
             _ => Err(crate::tools::handlers::ToolCallError::respond("tool unavailable")),
         }
     }
@@ -28,7 +28,7 @@ impl crate::tools::consumer_ports::ToolCatalogue for FakeCatalogue {
         &self,
         _config: crate::tools::handlers::SessionToolsConfig,
     ) -> Vec<crate::tools::consumer_ports::ToolDescriptor> {
-        ["exec_command", "mcp__healthy__search"]
+        ["exec_command", "mcp__healthy__search", "mcp__denied__search"]
             .into_iter()
             .map(|name| {
                 crate::tools::consumer_ports::ToolDescriptor::basic(
@@ -39,24 +39,40 @@ impl crate::tools::consumer_ports::ToolCatalogue for FakeCatalogue {
             })
             .collect()
     }
+
+    async fn discoverable_descriptors(
+        &self,
+        config: crate::tools::handlers::SessionToolsConfig,
+    ) -> Vec<crate::tools::consumer_ports::ToolDescriptor> {
+        let mut visible = self.descriptors(config).await;
+        visible.push(crate::tools::consumer_ports::ToolDescriptor::basic(
+            "mcp__hidden__search".into(),
+            "hidden".into(),
+            serde_json::json!({"type":"object"}),
+        ));
+        visible
+    }
 }
 
-#[test]
-fn runner_name_resolution_accepts_partial_catalogue_without_registry() {
-    let catalogue = FakeCatalogue;
-    assert_eq!(resolve_registered_tool(&catalogue, "exec_command").as_deref(), Some("exec_command"));
-    assert_eq!(resolve_registered_tool(&catalogue, "mcp__healthy__search").as_deref(), Some("mcp__healthy__search"));
-    assert_eq!(resolve_registered_tool(&catalogue, "mcp__stalled__search"), None);
-}
+mod visibility;
 
 #[derive(Default)]
-struct FakeExecutor;
+struct FakeExecutor {
+    next_id: AtomicUsize,
+    pending: parking_lot::Mutex<Vec<PreparedToolCall>>,
+    executed: parking_lot::Mutex<Vec<String>>,
+}
 
 impl crate::tools::consumer_ports::ToolAdmission for FakeExecutor {
     type Admitted = PreparedToolCall;
 
     fn admit_public(&self, name: &str, args: &serde_json::Value) -> anyhow::Result<Self::Admitted> {
-        Ok(PreparedToolCall::new(name.to_string(), false, false, args.clone()))
+        anyhow::ensure!(args["cmd"] != "rejected", "fixture refused admission");
+        let mut effective = args.clone();
+        effective["fixture_admission"] = self.next_id.fetch_add(1, Ordering::SeqCst).into();
+        let prepared = PreparedToolCall::new(name.to_string(), false, false, effective);
+        self.pending.lock().push(prepared.clone());
+        Ok(prepared)
     }
 }
 
@@ -68,24 +84,40 @@ impl crate::tools::consumer_ports::ToolExecutor for FakeExecutor {
         policy: crate::tools::registry::ExecutionPolicySnapshot,
     ) -> crate::tools::registry::ToolExecutionOutcome {
         assert_eq!(policy.max_retries, 2);
+        let mut pending = self.pending.lock();
+        let index = pending
+            .iter()
+            .position(|call| {
+                call.canonical_name == admitted.canonical_name && call.effective_args == admitted.effective_args
+            })
+            .expect("execution must consume an outstanding admission with identical arguments");
+        pending.swap_remove(index);
+        self.executed.lock().push(admitted.canonical_name.clone());
         crate::tools::registry::ToolExecutionOutcome::success(
             admitted.canonical_name.clone(),
             1,
-            serde_json::json!({"exit_code": 1}),
+            serde_json::json!({"exit_code": 1, "output": "fixture tool output"}),
         )
     }
 }
 
 #[tokio::test]
 async fn runner_execution_budget_seam_accepts_fake_without_registry() {
-    let executor = FakeExecutor;
-    let prepared = PreparedToolCall::new("exec_command".into(), false, false, serde_json::json!({"cmd": "exit 1"}));
+    let executor = FakeExecutor::default();
+    use crate::tools::consumer_ports::ToolAdmission;
+    let admit = || {
+        executor
+            .admit_public("exec_command", &serde_json::json!({"cmd": "exit 1"}))
+            .expect("admit")
+    };
+    let prepared = admit();
     let policy = crate::tools::registry::ExecutionPolicySnapshot::default().with_max_retries(2);
     let outcome = execute_admitted_with_budget(&executor, &prepared, policy, 1)
         .await
         .expect("fake responds within application time budget");
     assert_eq!(outcome.result.expect("transport succeeded")["exit_code"], 1);
 
+    let prepared = admit();
     let disabled = execute_admitted_with_budget(
         &executor,
         &prepared,
@@ -159,7 +191,7 @@ async fn runner_budget_timeout_keeps_uncertain_effect_and_does_not_replay() {
 
 #[tokio::test]
 async fn runner_ports_admit_and_execute_without_registry() {
-    let ports = RunnerToolPorts::new(Arc::new(FakeCatalogue), Arc::new(FakeExecutor));
+    let ports = RunnerToolPorts::new(Arc::new(FakeCatalogue), Arc::new(FakeExecutor::default()));
     assert_eq!(ports.resolve_public_name("mcp__healthy__search").as_deref(), Some("mcp__healthy__search"));
     assert_eq!(ports.resolve_public_name("mcp__stalled__search"), None);
     let prepared = ports
@@ -170,23 +202,212 @@ async fn runner_ports_admit_and_execute_without_registry() {
     assert_eq!(outcome.result.expect("transport succeeded")["exit_code"], 1);
 }
 
+#[derive(Default)]
+struct FakeToolHost {
+    prompt: std::sync::atomic::AtomicBool,
+    allowlist: parking_lot::Mutex<Option<Vec<String>>>,
+    shell_checks: AtomicUsize,
+    verifications: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl super::super::tool_dependencies::RunnerToolPolicy for FakeToolHost {
+    async fn decide(&self, request: super::RunnerPolicyRequest<'_>) -> anyhow::Result<ToolPolicy> {
+        let policy = match request.name {
+            _ if self.prompt.load(Ordering::SeqCst) => ToolPolicy::Prompt,
+            "exec_command" | "mcp__healthy__search" => ToolPolicy::Allow,
+            _ => ToolPolicy::Deny,
+        };
+        let outside_allowlist = self
+            .allowlist
+            .lock()
+            .as_ref()
+            .is_some_and(|allowed| !allowed.iter().any(|name| name == request.name));
+        if let Some(shell) = &request.shell {
+            anyhow::ensure!(shell.command == "pwd", "unexpected fixture command");
+            self.shell_checks.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(request.resolve(policy, outside_allowlist))
+    }
+
+    async fn current_full_auto_allowlist(&self) -> Option<Vec<String>> {
+        self.allowlist.lock().clone()
+    }
+
+    async fn enable_full_auto_permission_for_session(
+        &self,
+        allowed: &[String],
+        _config: crate::tools::handlers::SessionToolsConfig,
+    ) {
+        *self.allowlist.lock() = Some(allowed.to_vec());
+    }
+}
+
+#[async_trait::async_trait]
+impl super::super::tool_dependencies::RunnerToolSession for FakeToolHost {
+    async fn initialize(&self) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn begin_task(&self, session_id: &str, task_id: &str) {
+        assert_eq!(session_id, "runner-port-injection");
+        assert_eq!(task_id, "exec-task");
+    }
+
+    fn clear_task(&self) {}
+
+    fn set_planning(&self, _active: bool) {
+        panic!("fixture runs outside planning mode");
+    }
+
+    fn attach_subagents(&self, _controller: Arc<crate::subagents::SubagentController>) {
+        panic!("fixture runs without subagents");
+    }
+
+    async fn available_tools(&self) -> Vec<String> {
+        panic!("fixture runs without review tool discovery");
+    }
+
+    fn is_mutating_tool(&self, _name: &str) -> bool {
+        panic!("fixture runs without review tool discovery");
+    }
+}
+
+impl super::super::tool_dependencies::RunnerObservations for FakeToolHost {
+    fn record_sdk_tool_definition_tokens(&self, _tokens: u64) {}
+
+    fn record_retry_attempt(&self) {}
+
+    fn record_retry_success(&self) {}
+
+    fn record_retry_exhausted(&self) {}
+
+    fn circuit_diagnostics(&self, _tool_name: &str) -> Option<crate::tools::circuit_breaker::ToolCircuitDiagnostics> {
+        None
+    }
+
+    fn record_circuit_transition(
+        &self,
+        _recovery: &parking_lot::Mutex<crate::core::agent::error_recovery::ErrorRecoveryState>,
+        _tool_name: &str,
+        _before: &crate::tools::circuit_breaker::ToolCircuitDiagnostics,
+    ) {
+        panic!("fixture has no circuit diagnostics to compare");
+    }
+}
+
+#[async_trait::async_trait]
+impl super::super::tool_dependencies::RunnerVerification for FakeToolHost {
+    async fn verify(&self, request: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+        assert_eq!(request["action"], "run");
+        assert_eq!(request["command"], "pwd");
+        self.verifications.fetch_add(1, Ordering::SeqCst);
+        Ok(serde_json::json!({"exit_code": 0, "output": "fixture verification output"}))
+    }
+}
+
 #[tokio::test]
 async fn runner_live_tool_path_uses_injected_consumer_ports() {
+    use super::super::tests::{
+        QueuedProvider, RecordingQueuedProvider, harness_events, seed_tracker, task, text_response, tool_call_response,
+        workspace_root,
+    };
+    use super::super::tool_dependencies::RunnerToolDependencies;
+    use super::super::{AgentRunner, AgentType, RunnerAdapters, RunnerSettings, ThreadBootstrap};
+    use crate::config::models::ModelId;
+    use crate::core::agent::task::TaskOutcome;
+    use crate::exec::events::HarnessEventKind;
+    use crate::llm::client::ProviderClientAdapter;
+    use crate::llm::provider::MessageRole;
+    use diapason_config::core::agent::HarnessOrchestrationMode;
+    use serde_json::json;
+
     let temp = tempfile::TempDir::new().expect("temp dir");
+    let workspace = workspace_root(&temp);
+    seed_tracker(&workspace, json!([{"description": "Verify", "status": "completed", "verify": ["pwd"]}])).await;
+
     let mut config = crate::config::DiapasonConfig::default();
     config.agent.harness.max_tool_retries = 2;
-    let mut runner = Box::pin(super::super::tests::make_runner(&temp, config, "runner-port-injection")).await;
-    runner.tool_ports = RunnerToolPorts::new(Arc::new(FakeCatalogue), Arc::new(FakeExecutor));
+    config.agent.harness.orchestration_mode = HarnessOrchestrationMode::Single;
+    config.automation.full_auto.max_turns = 4;
+    let host = Arc::new(FakeToolHost::default());
+    let executor = Arc::new(FakeExecutor::default());
+    let mut denied = tool_call_response("mcp__denied__search", json!({}));
+    denied.tool_calls.as_mut().expect("denied call")[0].id = "denied".to_string();
+    let provider = RecordingQueuedProvider::new(vec![
+        denied,
+        tool_call_response("exec_command", json!({"cmd": "pwd"})),
+        text_response("The task is complete."),
+    ]);
+    let recorded = provider.clone();
+    let model = ModelId::default();
+    let adapters = RunnerAdapters {
+        client: Box::new(ProviderClientAdapter::new(Box::new(QueuedProvider::new(Vec::new())), model.to_string())),
+        provider_client: Box::new(provider),
+        tools: RunnerToolDependencies {
+            ports: RunnerToolPorts::new(Arc::new(FakeCatalogue), executor.clone()),
+            policy: host.clone(),
+            session: host.clone(),
+            verification: host.clone(),
+            planning: crate::tools::handlers::PlanningWorkflowState::new(workspace.clone()),
+            catalogue: Arc::new(crate::tools::registry::SessionToolCatalogueState::new()),
+            observations: host.clone(),
+        },
+        registration_registry: Box::new(|| panic!("fixture has no registry")),
+    };
+    let mut runner = Box::pin(AgentRunner::new_internal(
+        AgentType::Single,
+        model,
+        "fixture-key".to_string(),
+        workspace,
+        "runner-port-injection".to_string(),
+        RunnerSettings::default(),
+        None,
+        ThreadBootstrap::new(None),
+        Some(config),
+        None,
+        Some(adapters),
+    ))
+    .await
+    .expect("construct registry-free runner");
+    runner.set_quiet(true);
+    runner
+        .enable_full_auto(&["exec_command".to_string(), "mcp__denied__search".to_string()])
+        .await;
 
-    assert_eq!(runner.resolve_executable_tool_name("read_file").await, None);
-    let definitions = runner.model_tools_from_catalogue(runner.session_tools_config.clone()).await;
-    assert!(definitions.iter().any(|tool| tool.function_name() == "mcp__healthy__search"));
-    assert!(!definitions.iter().any(|tool| tool.function_name() == "mcp__stalled__search"));
-    let output = runner
-        .execute_tool_internal("fixture_tool", &serde_json::json!({}))
+    let result = Box::pin(runner.execute_task(&task("Tool ports", "exec-task"), &[]))
         .await
-        .expect("the fake executor supplies the result");
-    assert_eq!(output["exit_code"], 1);
+        .expect("run fake-backed task");
+    assert_eq!(result.outcome, TaskOutcome::Success);
+    let refused = runner.execute_tool_internal("exec_command", &json!({"cmd": "rejected"})).await;
+    assert!(refused.is_err());
+    assert_eq!(executor.next_id.load(Ordering::SeqCst), 1);
+    assert!(executor.pending.lock().is_empty());
+    assert_eq!(executor.executed.lock().as_slice(), ["exec_command"]);
+    assert_eq!(host.shell_checks.load(Ordering::SeqCst), 1);
+    assert_eq!(host.verifications.load(Ordering::SeqCst), 1);
+    assert!(harness_events(&result).contains(&HarnessEventKind::VerificationPassed));
+
+    let requests = recorded.recorded_requests();
+    assert_eq!(requests.len(), 3);
+    // The injected executor supports admission, but cannot discharge a prompt.
+    host.prompt.store(true, Ordering::SeqCst);
+    let error = runner
+        .execute_tool_internal("exec_command", &json!({"cmd": "pwd"}))
+        .await
+        .expect_err("undischarged review must stop dispatch");
+    assert!(error.to_string().contains("invocation review required"), "{error}");
+    assert_eq!(executor.executed.lock().as_slice(), ["exec_command"]);
+    assert_eq!(executor.pending.lock().len(), 1);
+
+    let tools = requests[0].tools.as_ref().expect("published tool definitions");
+    assert!(tools.iter().any(|tool| tool.function_name() == "exec_command"));
+    assert!(!tools.iter().any(|tool| tool.function_name() == "mcp__denied__search"));
+    assert!(requests[2].messages.iter().any(|message| {
+        message.role == MessageRole::Tool
+            && message.tool_call_id.as_deref() == Some("call-1")
+            && message.content.as_text().contains("fixture tool output")
+    }));
 }
 
 #[derive(Default)]

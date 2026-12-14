@@ -138,3 +138,15 @@ through `ToolCatalogue`.
 Run the `tool_format`, `gemini` and `session_tool_catalogue` tests to check
 native and hosted shapes, schema preservation and deferred namespaces. Keep the
 fake catalogue independent of Gemini and OpenAI wire types.
+
+## Runner construction follow-up
+
+Production builds the registry once and supplies shared planning and catalogue
+state to the runner. Task execution uses narrow policy, session, verification
+and observation operations. The registration accessor remains available to
+embedders. The fake-backed task starts without constructing a registry and
+exercises visibility, refusal, result delivery and harness verification.
+
+Run the `core::agent::runner` tests alongside the provider projection suite.
+Check that the fake receives only admitted calls and that verification stays on
+its separate harness path.

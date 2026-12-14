@@ -188,7 +188,7 @@ async fn execute_tool_internal_retries_open_circuit_breaker() {
         reset_timeout: Duration::from_millis(10),
         ..CircuitBreakerConfig::default()
     }));
-    runner.tool_registry.set_shared_circuit_breaker(breaker.clone());
+    runner.tool_registry().set_shared_circuit_breaker(breaker.clone());
     breaker.record_failure_category_for_tool(tools::EXEC_COMMAND, diapason_commons::ErrorCategory::ExecutionError);
 
     let start = Instant::now();

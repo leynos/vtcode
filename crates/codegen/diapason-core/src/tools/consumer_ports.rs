@@ -86,9 +86,7 @@ pub trait ToolCatalogue: Send + Sync {
 
     /// Discover entries that can be selected later, including those hidden by
     /// the current profile. This metadata grants no execution permission.
-    async fn discoverable_descriptors(&self, config: SessionToolsConfig) -> Vec<ToolDescriptor> {
-        self.descriptors(config).await
-    }
+    async fn discoverable_descriptors(&self, config: SessionToolsConfig) -> Vec<ToolDescriptor>;
 }
 
 /// Admit a public request through the registry's existing safety gateway.
