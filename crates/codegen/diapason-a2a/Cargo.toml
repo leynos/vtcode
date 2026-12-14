@@ -7,7 +7,6 @@ authors = ["Vinh Nguyen <vinhnguyen2308@gmail.com>", "df12 Productions"]
 description = "Agent2Agent (A2A) Protocol support for Diapason"
 license.workspace = true
 readme = "README.md"
-homepage = "https://github.com/leynos/vtcode"
 repository = "https://github.com/leynos/vtcode"
 documentation = "https://docs.rs/diapason-a2a"
 categories = ["development-tools"]

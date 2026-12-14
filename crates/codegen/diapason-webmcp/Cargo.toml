@@ -7,7 +7,6 @@ authors = ["Vinh Nguyen <vinhnguyen2308@gmail.com>", "df12 Productions"]
 description = "Authenticated WebMCP bridge and workspace adapter for Diapason"
 license.workspace = true
 readme = "README.md"
-homepage = "https://github.com/leynos/vtcode"
 repository = "https://github.com/leynos/vtcode"
 documentation = "https://docs.rs/diapason-webmcp"
 keywords = ["diapason", "webmcp", "websocket", "workspace", "security"]
