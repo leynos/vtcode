@@ -27,6 +27,12 @@ impl ExecSettlementMode {
 }
 
 /// Runtime execution policy snapshot for a single tool call.
+/// Admission is issued privately by the registry; callers cannot assert it.
+///
+/// ```compile_fail
+/// # use diapason_core::tools::registry::ExecutionPolicySnapshot;
+/// let policy = ExecutionPolicySnapshot::default().with_safety_prevalidated(true);
+/// ```
 #[derive(Debug, Clone)]
 pub struct ExecutionPolicySnapshot {
     /// Maximum retry attempts after the initial attempt.
@@ -39,14 +45,10 @@ pub struct ExecutionPolicySnapshot {
     pub retry_multiplier: f64,
     /// Retry jitter ratio in [0.0, 1.0].
     pub retry_jitter: f64,
-    /// When true, caller already ran preflight validation.
-    pub prevalidated: bool,
     /// Optional invocation id for cross-surface correlation.
     pub invocation_id: Option<String>,
     /// How command_session should settle before returning.
     pub exec_settlement_mode: ExecSettlementMode,
-    /// Whether caller already completed safety gateway admission.
-    pub safety_prevalidated: bool,
 }
 
 impl Default for ExecutionPolicySnapshot {
@@ -57,10 +59,8 @@ impl Default for ExecutionPolicySnapshot {
             retry_max_delay: Duration::from_secs(2),
             retry_multiplier: 2.0,
             retry_jitter: 0.0,
-            prevalidated: false,
             invocation_id: None,
             exec_settlement_mode: ExecSettlementMode::Manual,
-            safety_prevalidated: false,
         }
     }
 }
@@ -69,12 +69,6 @@ impl ExecutionPolicySnapshot {
     #[must_use]
     pub fn with_max_retries(mut self, max_retries: usize) -> Self {
         self.max_retries = max_retries;
-        self
-    }
-
-    #[must_use]
-    pub fn with_prevalidated(mut self, prevalidated: bool) -> Self {
-        self.prevalidated = prevalidated;
         self
     }
 
@@ -89,12 +83,6 @@ impl ExecutionPolicySnapshot {
         self.exec_settlement_mode = mode;
         self
     }
-
-    #[must_use]
-    pub fn with_safety_prevalidated(mut self, safety_prevalidated: bool) -> Self {
-        self.safety_prevalidated = safety_prevalidated;
-        self
-    }
 }
 
 /// Public compatibility request. Built-ins are decoded into application-owned
@@ -107,6 +95,7 @@ pub struct ToolExecutionRequest {
     /// at the registry entrypoint; prepared callers supply this value.
     pub(super) canonical_builtin: Option<diapason_application::BuiltinInvocation>,
     pub policy: ExecutionPolicySnapshot,
+    pub(super) dispatch_mode: super::execution_kernel::DispatchMode,
 }
 
 impl ToolExecutionRequest {
@@ -117,23 +106,26 @@ impl ToolExecutionRequest {
             args,
             canonical_builtin: None,
             policy: ExecutionPolicySnapshot::default(),
+            dispatch_mode: super::execution_kernel::DispatchMode::ModelPublic,
         }
     }
 
     /// Build an execution request from the exact invocation admitted by preflight.
     #[must_use]
-    pub fn from_prepared(prepared: &crate::core::agent::tool_batching::PreparedToolCall) -> Self {
-        Self {
-            tool_name: prepared.canonical_name.clone(),
-            args: prepared.effective_args.clone(),
-            canonical_builtin: prepared.canonical_builtin.as_deref().cloned(),
-            policy: ExecutionPolicySnapshot::default(),
-        }
+    pub(super) fn from_prepared(prepared: &crate::core::agent::tool_batching::PreparedToolCall) -> Self {
+        Self::new(prepared.canonical_name.clone(), prepared.effective_args.clone())
+            .with_canonical_builtin(prepared.canonical_builtin.as_deref().cloned())
     }
 
     #[must_use]
     pub fn with_policy(mut self, policy: ExecutionPolicySnapshot) -> Self {
         self.policy = policy;
+        self
+    }
+
+    #[must_use]
+    pub(super) fn for_harness(mut self) -> Self {
+        self.dispatch_mode = super::execution_kernel::DispatchMode::Harness;
         self
     }
 

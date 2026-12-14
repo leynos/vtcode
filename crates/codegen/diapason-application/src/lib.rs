@@ -3,6 +3,8 @@
 //! Outer runtime and protocol adapters depend inward on this crate. It has no
 //! adapter dependencies and does not define an external plugin API.
 
+pub mod approval;
+
 use serde_json::{Map, Value, json};
 
 /// Command source retains whether the caller supplied shell text or an argv vector.

@@ -1,3 +1,5 @@
+//! Checks apply_patch alias routing through the public registry execution path.
+
 #![allow(
     missing_docs,
     reason = "Intentional compatibility, platform, or test-only suppression."
@@ -14,6 +16,7 @@ async fn apply_patch_supports_patch_alias() {
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.initialize_async().await.unwrap();
     registry.allow_all_tools().await.unwrap();
+    registry.safety_gateway().preapprove_for_test("apply_patch");
 
     let result = registry
         .execute_tool("apply_patch", json!({ "patch": SAMPLE_PATCH }))

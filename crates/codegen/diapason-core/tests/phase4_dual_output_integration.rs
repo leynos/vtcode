@@ -18,6 +18,7 @@ async fn create_registry(workspace: PathBuf) -> Result<ToolRegistry> {
     let policy_manager = ToolPolicyManager::new_with_config_path(policy_dir.path().join("tool-policy.json")).await?;
     let registry = ToolRegistry::new_with_custom_policy(workspace, policy_manager).await;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(tools::APPLY_PATCH);
     Ok(registry)
 }
 

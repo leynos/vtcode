@@ -1,3 +1,5 @@
+//! Tests Copilot request context used by the turn processor.
+
 use super::{
     CopilotRuntimeHost, auto_approve_builtin_permission, bounded_output_evidence,
     copilot_failure_response_with_diagnosis, copilot_tool_result_text, denied_tool_response, filter_copilot_tools,
@@ -620,7 +622,13 @@ async fn diapason_tool_calls_render_transcript_output_via_shared_pipeline() {
     let sample_file = workspace.join("sample.txt");
     std::fs::write(&sample_file, "hello from acp\n").expect("write sample file");
 
-    let mut tool_registry = ToolRegistry::new(workspace.clone()).await;
+    let mut tool_registry = crate::agent::runloop::unified::tool_routing::APPROVAL_PORT
+        .registry(workspace.clone())
+        .await;
+    tool_registry.allow_all_tools().await.expect("allow fixture command");
+    tool_registry
+        .safety_gateway()
+        .preapprove_for_test(diapason_core::config::constants::tools::EXEC_COMMAND);
     let tool_result_cache = Arc::new(RwLock::new(ToolResultCache::new(8)));
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
@@ -717,7 +725,17 @@ async fn copilot_blocks_mutating_tool_calls_while_verification_is_pending() {
     let target = workspace.join("blocked.txt");
     let blocked_target = workspace.join("blocked-after-checkpoint.txt");
 
-    let mut tool_registry = ToolRegistry::new(workspace).await;
+    let mut tool_registry = crate::agent::runloop::unified::tool_routing::APPROVAL_PORT
+        .registry(workspace)
+        .await;
+    tool_registry.allow_all_tools().await.expect("allow fixture tools");
+    tool_registry
+        .safety_gateway()
+        .preapprove_for_test(diapason_core::config::constants::tools::EXEC_COMMAND);
+    tool_registry
+        .safety_gateway()
+        .preapprove_for_test(diapason_core::config::constants::tools::APPLY_PATCH);
+    let safety_gateway = tool_registry.safety_gateway();
     let tool_result_cache = Arc::new(RwLock::new(ToolResultCache::new(8)));
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
@@ -732,7 +750,7 @@ async fn copilot_blocks_mutating_tool_calls_while_verification_is_pending() {
     let decision_ledger = Arc::new(RwLock::new(DecisionTracker::new()));
     let tool_permission_cache = Arc::new(RwLock::new(ToolPermissionCache::new()));
     let permissions_state = Arc::new(RwLock::new(diapason_core::config::PermissionsConfig::default()));
-    let safety_validator = Arc::new(ToolCallSafetyValidator::new());
+    let safety_validator = Arc::new(ToolCallSafetyValidator::with_gateway(safety_gateway, "runloop-safety-validator"));
     safety_validator.start_turn();
     let traj = TrajectoryLogger::new(temp.path());
     let mut harness_state =

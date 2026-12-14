@@ -56,6 +56,9 @@ async fn test_exec_command_write_stdin_continues_session(
     let fixture = command_session_fixture.await?;
     let registry = &fixture.registry;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(tools::EXEC_COMMAND);
+    registry.safety_gateway().preapprove_for_test(tools::WRITE_STDIN);
+    registry.safety_gateway().preapprove_for_test(tools::CLOSE_PTY_SESSION);
 
     let start = registry
         .execute_tool(

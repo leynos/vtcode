@@ -53,6 +53,7 @@ async fn versioned_patch_example_applies_to_its_fixture() {
     let registry = ToolRegistry::new(workspace.path().to_path_buf()).await;
     registry.initialize_async().await.expect("initialize registry");
     registry.allow_all_tools().await.expect("allow tools");
+    registry.safety_gateway().preapprove_for_test(tools::APPLY_PATCH);
 
     let result = registry
         .execute_tool(tools::APPLY_PATCH, request)

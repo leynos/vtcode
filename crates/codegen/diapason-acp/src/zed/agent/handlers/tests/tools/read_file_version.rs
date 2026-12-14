@@ -1,6 +1,7 @@
 //! Covers the versioned read/patch guard flow over the official ACP transport.
 use super::*;
 use crate::zed::agent::test_log_capture::capturing_async;
+use agent_client_protocol::on_receive_request;
 use agent_client_protocol::schema::v1::{InitializeRequest, NewSessionRequest};
 use rstest::rstest;
 use std::path::PathBuf;
@@ -242,6 +243,7 @@ pub(super) async fn run_windowed_read_flow_with_bytes(
     let factory_requests = Arc::clone(&requests);
     let mutation_path = path.clone();
     let mutation_before_call = mutation_before_call.map(|mutation| (mutation, mutation_path));
+    let expects_patch_review = tool_calls.iter().any(|(name, _)| name == "apply_patch");
     let factory_guard = PromptProviderFactoryGuard::install(
         "wire-test",
         Arc::new(move || {
@@ -276,12 +278,21 @@ pub(super) async fn run_windowed_read_flow_with_bytes(
     let agent_task = tokio::spawn(agent_connection);
 
     let client_buffer = client_buffer.map(str::to_string);
+    let review_count = Arc::new(AtomicUsize::new(0));
+    let recorded_reviews = Arc::clone(&review_count);
     let client_connection = Client
         .builder()
         .on_receive_request(
             async move |request: acp::ReadTextFileRequest, responder, _connection| {
                 assert_eq!(request.path, client_workspace_path.join(&client_file_name));
                 responder.respond(windowed_read_response(&request, client_buffer.as_deref(), window_mode))
+            },
+            on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |request: acp::RequestPermissionRequest, responder, _connection| {
+                let _ = recorded_reviews.fetch_add(1, Ordering::SeqCst);
+                responder.respond(allow_once_review(request))
             },
             on_receive_request!(),
         )
@@ -316,6 +327,11 @@ pub(super) async fn run_windowed_read_flow_with_bytes(
     client_result
         .expect("client connection should finish")
         .expect("versioned patch protocol flow should succeed");
+    if expects_patch_review {
+        assert!(review_count.load(Ordering::SeqCst) > 0, "patch calls require explicit client review");
+    } else {
+        assert_eq!(review_count.load(Ordering::SeqCst), 0, "read-only calls need no client review");
+    }
 
     // Read the counters before the agent task is dropped; the session's
     // registry lives behind the handle the connection would tear down.

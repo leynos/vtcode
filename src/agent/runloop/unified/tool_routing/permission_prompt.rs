@@ -498,6 +498,7 @@ pub(super) async fn prompt_tool_permission<S: UiSession + ?Sized>(
     ctrl_c_notify: &Arc<Notify>,
     default_placeholder: Option<String>,
     approval_reason: Option<&str>,
+    safety_review_reason: Option<&str>,
     justification: Option<&diapason_core::tools::ToolJustification>,
     persistent_approval_target: Option<&PersistentApprovalTarget>,
     approval_recorder: Option<&diapason_core::tools::ApprovalRecorder>,
@@ -507,7 +508,9 @@ pub(super) async fn prompt_tool_permission<S: UiSession + ?Sized>(
     // Auto-approve if the approval recorder indicates high-frequency approval
     // history (≥3 approvals with >80% approval rate) for the exact invocation
     // OR any broader learned pattern (e.g. safe `find <subdir>` family).
-    if let Some(recorder) = approval_recorder {
+    if safety_review_reason.is_none()
+        && let Some(recorder) = approval_recorder
+    {
         for (key, _label) in learning_target.iter_keys() {
             if recorder.should_auto_approve(key).await {
                 tracing::info!(
@@ -551,6 +554,11 @@ pub(super) async fn prompt_tool_permission<S: UiSession + ?Sized>(
         }
     }
 
+    if let Some(reason) = safety_review_reason {
+        description_lines.push(String::new());
+        description_lines.push(format!("Safety review: {reason}"));
+    }
+
     if let Some(reason) = approval_reason {
         description_lines.push(String::new());
         description_lines.push(format!("Reason: {reason}"));
@@ -565,7 +573,8 @@ pub(super) async fn prompt_tool_permission<S: UiSession + ?Sized>(
         description_lines.extend(just_lines);
     }
 
-    if let Some(recorder) = approval_recorder
+    if safety_review_reason.is_none()
+        && let Some(recorder) = approval_recorder
         && let Some(suggestion) = recorder
             .get_auto_approval_suggestion(approval_learning_key, approval_learning_label)
             .await
@@ -772,6 +781,57 @@ mod tests {
         truncate_arg_preview,
     };
     use crate::agent::runloop::unified::tool_routing::shell_approval::PersistentApprovalTarget;
+
+    #[tokio::test]
+    async fn named_safety_review_displays_reason_despite_learned_approval() -> anyhow::Result<()> {
+        use super::*;
+        use diapason_ui::tui::app::{InlineCommand, InlineEvent, InlineSession, TransientEvent};
+        use tokio::sync::mpsc;
+
+        let directory = tempfile::tempdir()?;
+        let recorder = diapason_core::tools::ApprovalRecorder::new(directory.path().to_path_buf());
+        let target = ApprovalLearningTarget::new("fixture-key".to_string(), "fixture action".to_string());
+        for _ in 0..3 {
+            recorder.record_approval(&target.approval_key, None, true, None).await?;
+        }
+        assert!(recorder.should_auto_approve(&target.approval_key).await);
+
+        let (command_tx, mut commands) = mpsc::unbounded_channel();
+        let (event_tx, events) = mpsc::unbounded_channel();
+        let handle = InlineHandle::new_for_tests(command_tx);
+        let mut session = InlineSession { handle: handle.clone(), events, worker: None };
+        let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
+        assert!(event_tx.send(InlineEvent::Transient(TransientEvent::Cancelled)).is_ok());
+        let reason = "Review this exact invocation";
+        let decision = prompt_tool_permission(
+            "fixture action",
+            tools::EXEC_COMMAND,
+            None,
+            &target,
+            &mut renderer,
+            &handle,
+            &mut session,
+            &Arc::new(CtrlCState::new()),
+            &Arc::new(Notify::new()),
+            None,
+            None,
+            Some(reason),
+            None,
+            None,
+            Some(&recorder),
+            false,
+            None,
+        )
+        .await?;
+        assert!(matches!(decision, HitlDecision::Denied));
+        let prompt = std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
+            InlineCommand::ShowTransient { request } => Some(*request),
+            _ => None,
+        });
+        assert!(matches!(prompt, Some(TransientRequest::List(request))
+            if request.lines.iter().any(|line| line.contains(reason))));
+        Ok(())
+    }
 
     #[test]
     fn command_session_extracts_command_when_action_is_run() {

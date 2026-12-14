@@ -331,6 +331,9 @@ pub(crate) struct ZedAgentSetup<'a> {
     pub(crate) audit_logger: Option<Arc<AcpAuditLogger>>,
 }
 
+static APPROVAL_PORT: std::sync::LazyLock<diapason_core::tools::registry::ApprovalPort> =
+    std::sync::LazyLock::new(Default::default);
+
 impl ZedAgent {
     pub(crate) async fn new(mut setup: ZedAgentSetup<'_>) -> anyhow::Result<Self> {
         if let Ok(workspace_root) = diapason_commons::canonicalize(&setup.config.workspace) {

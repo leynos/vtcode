@@ -21,6 +21,8 @@ async fn write_stdin_losing_session_after_delivery_reports_partial_state(
     let fixture = command_session_fixture.await?;
     let registry = &fixture.registry;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(tools::EXEC_COMMAND);
+    registry.safety_gateway().preapprove_for_test(tools::WRITE_STDIN);
 
     let start = registry
         .execute_tool(
@@ -49,9 +51,7 @@ async fn write_stdin_losing_session_after_delivery_reports_partial_state(
         .await?
         .ok_or_else(|| anyhow::anyhow!("pipe session should expose an activity receiver"))?;
 
-    let policy = ExecutionPolicySnapshot::default()
-        .with_prevalidated(true)
-        .with_safety_prevalidated(true);
+    let policy = ExecutionPolicySnapshot::default();
     let write = registry.execute_public_tool_request(
         ToolExecutionRequest::new(
             tools::WRITE_STDIN,
@@ -131,6 +131,7 @@ async fn write_stdin_closed_writer_before_delivery_is_stale_without_partial_stat
     let fixture = command_session_fixture.await?;
     let registry = &fixture.registry;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(tools::WRITE_STDIN);
 
     let session_id = "run-closed-writer";
     let session_manager = registry.exec_session_manager();
@@ -159,9 +160,7 @@ async fn write_stdin_closed_writer_before_delivery_is_stale_without_partial_stat
         .get_tool_recovery_metrics()
         .count(ToolRecoveryEvent::StaleWriteStdinRequest);
 
-    let policy = ExecutionPolicySnapshot::default()
-        .with_prevalidated(true)
-        .with_safety_prevalidated(true);
+    let policy = ExecutionPolicySnapshot::default();
     let outcome = registry
         .execute_public_tool_request(
             ToolExecutionRequest::new(
@@ -298,6 +297,7 @@ async fn stale_write_stdin_modes_are_resource_not_found_without_partial_state(
     let fixture = fixture_res?;
     let registry = &fixture.registry;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(tools::WRITE_STDIN);
     let modes = [
         json!({"session_id": "run-stale", "chars": "input"}),
         json!({"action": "poll", "session_id": "run-stale"}),
@@ -309,9 +309,7 @@ async fn stale_write_stdin_modes_are_resource_not_found_without_partial_state(
         .count(ToolRecoveryEvent::StaleWriteStdinRequest);
 
     for args in modes {
-        let policy = ExecutionPolicySnapshot::default()
-            .with_prevalidated(true)
-            .with_safety_prevalidated(true);
+        let policy = ExecutionPolicySnapshot::default();
         let outcome = registry
             .execute_public_tool_request(ToolExecutionRequest::new(tools::WRITE_STDIN, args).with_policy(policy))
             .await;

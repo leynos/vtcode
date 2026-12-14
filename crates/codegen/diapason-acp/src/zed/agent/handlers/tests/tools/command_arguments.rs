@@ -40,16 +40,32 @@ async fn acp_local_exec_preserves_public_command_heredoc() {
     let agent = build_wire_test_agent(workspace.path()).await;
     let heredoc = "cat <<'EOF'\nACP heredoc output\nEOF";
 
-    for args in [
+    for (index, args) in [
         serde_json::json!({"cmd": heredoc}),
         serde_json::json!({
             "cmd": heredoc,
             "justification": "exercise ACP heredoc argument routing"
         }),
-    ] {
-        let report = agent
-            .execute_local_tool(diapason_core::config::constants::tools::EXEC_COMMAND, &args, "call-heredoc")
-            .await;
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let tool_name = diapason_core::config::constants::tools::EXEC_COMMAND;
+        let call_id = format!("call-heredoc-{index}");
+        let prepared = agent
+            .local_tool_registry
+            .admit_public_tool_call(tool_name, &args)
+            .expect("prepare public heredoc");
+        let pending = agent
+            .local_tool_registry
+            .begin_approval(tool_name, prepared.effective_args(), &call_id)
+            .await
+            .expect("capture heredoc review");
+        crate::zed::agent::APPROVAL_PORT
+            .approve(&agent.local_tool_registry, &pending, prepared.effective_args())
+            .await
+            .expect("approve exact heredoc invocation");
+        let report = agent.execute_local_tool(tool_name, &args, &call_id).await;
 
         assert_eq!(
             report.status,

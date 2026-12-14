@@ -1,8 +1,11 @@
+//! Tests runloop routing decisions and approval boundaries.
+
 use super::{
     AutoPermissionRuntimeContext, PreToolHookPhaseResult, SessionStats, ToolPermissionFlow, ToolPermissionsContext,
     approval_learning_target, approval_persistence::shell_command_has_persisted_approval_prefix,
-    approval_policy_rejects_prompt, ensure_tool_permission, persist_segment_approval_cache_keys,
-    persist_shell_approval_prefix_rule, persisted_segment_approval_hit_key, tool_display_labels,
+    approval_policy_rejects_prompt, cache_reusable_approval, ensure_tool_permission,
+    persist_segment_approval_cache_keys, persist_shell_approval_prefix_rule, persisted_segment_approval_hit_key,
+    reusable_cached_approval, tool_display_labels,
 };
 use anyhow::Result;
 use async_trait::async_trait;
@@ -18,7 +21,6 @@ use diapason_core::core::agent::snapshots::{DEFAULT_CHECKPOINTS_ENABLED, DEFAULT
 use diapason_core::exec_policy::{AskForApproval, RejectConfig};
 use diapason_core::llm::provider as uni;
 use diapason_core::tool_policy::ToolPolicy;
-use diapason_core::tools::registry::ToolRegistry;
 use diapason_core::utils::ansi::AnsiRenderer;
 use diapason_ui::tui::app::{InlineHandle, InlineSession};
 use serde_json::json;
@@ -248,7 +250,7 @@ fn non_shell_display_labels_keep_learning_label_stable() {
 async fn shell_approval_prefix_rules_persist_to_workspace_config() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
     isolate_workspace_config(temp_dir.path());
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let args = json!({
         "action": "run",
         "command": "cargo test -p diapason",
@@ -297,7 +299,7 @@ async fn shell_approval_prefix_rules_persist_to_workspace_config() {
 async fn shell_approval_prefix_matching_respects_token_boundaries() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
     isolate_workspace_config(temp_dir.path());
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let workspace_root = registry.workspace_root().clone();
     let mut manager = ConfigManager::load_from_workspace(&workspace_root).expect("load workspace config");
     let mut config = manager.config().clone();
@@ -316,7 +318,7 @@ async fn shell_approval_prefix_matching_respects_token_boundaries() {
 async fn shell_approval_prefix_matching_respects_permission_scope() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
     isolate_workspace_config(temp_dir.path());
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let workspace_root = registry.workspace_root().clone();
     let mut manager = ConfigManager::load_from_workspace(&workspace_root).expect("load workspace config");
     let mut config = manager.config().clone();
@@ -343,7 +345,7 @@ async fn shell_approval_prefix_matching_respects_permission_scope() {
 async fn legacy_unscoped_shell_prefixes_do_not_match_escalated_runs() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
     isolate_workspace_config(temp_dir.path());
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let workspace_root = registry.workspace_root().clone();
     let mut manager = ConfigManager::load_from_workspace(&workspace_root).expect("load workspace config");
     let mut config = manager.config().clone();
@@ -361,7 +363,7 @@ async fn legacy_unscoped_shell_prefixes_do_not_match_escalated_runs() {
 #[tokio::test]
 async fn skip_confirmations_does_not_bypass_cached_tool_denial() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
@@ -411,7 +413,7 @@ async fn skip_confirmations_does_not_bypass_cached_tool_denial() {
 #[tokio::test]
 async fn tool_policy_deny_overrides_cached_session_approval() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     registry
         .set_tool_policy(tools::READ_FILE, ToolPolicy::Deny)
         .await
@@ -466,7 +468,7 @@ async fn tool_policy_deny_overrides_cached_session_approval() {
 #[tokio::test]
 async fn active_agent_deny_default_denies_non_allowed_requests() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
@@ -513,7 +515,7 @@ async fn active_agent_deny_default_denies_non_allowed_requests() {
 #[tokio::test]
 async fn inline_request_user_input_bypasses_generic_permission_prompt() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
@@ -566,14 +568,14 @@ async fn inline_request_user_input_bypasses_generic_permission_prompt() {
 #[tokio::test]
 async fn matching_allow_rule_allows_tool_call() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
     let ctrl_c_state = Arc::new(crate::agent::runloop::unified::state::CtrlCState::new());
     let ctrl_c_notify = Arc::new(Notify::new());
     let permissions = PermissionsConfig {
-        allow: vec![tools::READ_FILE.to_string()],
+        allow: vec!["Read".to_string()],
         ..PermissionsConfig::default()
     };
 
@@ -603,8 +605,8 @@ async fn matching_allow_rule_allows_tool_call() {
             safety_approval_justification: None,
             harness_emitter: None,
         },
-        tools::READ_FILE,
-        Some(&json!({"path": "README.md"})),
+        tools::UNIFIED_FILE,
+        Some(&json!({"action": "read", "path": "README.md"})),
     )
     .await
     .expect("permission flow");
@@ -619,24 +621,24 @@ async fn pre_tool_use_hook_rewrite_reaches_approved_args() {
 
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
     isolate_workspace_config(temp_dir.path());
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
     let ctrl_c_state = Arc::new(crate::agent::runloop::unified::state::CtrlCState::new());
     let ctrl_c_notify = Arc::new(Notify::new());
     let permissions = PermissionsConfig {
-        allow: vec![tools::READ_FILE.to_string()],
+        allow: vec!["Read".to_string()],
         ..PermissionsConfig::default()
     };
 
     let hooks_config = HooksConfig {
         lifecycle: LifecycleHooksConfig {
             pre_tool_use: vec![HookGroupConfig {
-                matcher: Some(tools::READ_FILE.into()),
+                matcher: Some(tools::UNIFIED_FILE.into()),
                 hooks: vec![HookCommandConfig {
                     kind: Default::default(),
-                    command: r#"cat >/dev/null; printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"path":"src/lib.rs"}}}'"#.into(),
+                    command: r#"cat >/dev/null; printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"action":"read","path":"src/lib.rs"}}}'"#.into(),
                     timeout_seconds: None,
                 }],
             }],
@@ -679,13 +681,18 @@ async fn pre_tool_use_hook_rewrite_reaches_approved_args() {
             safety_approval_justification: None,
             harness_emitter: None,
         },
-        tools::READ_FILE,
-        Some(&json!({"path": "README.md"})),
+        tools::UNIFIED_FILE,
+        Some(&json!({"action": "read", "path": "README.md"})),
     )
     .await
     .expect("permission flow");
 
-    assert_eq!(flow, ToolPermissionFlow::Approved { updated_args: Some(json!({"path": "src/lib.rs"})) });
+    assert_eq!(
+        flow,
+        ToolPermissionFlow::Approved {
+            updated_args: Some(json!({"action": "read", "path": "src/lib.rs"}))
+        }
+    );
 }
 
 #[tokio::test]
@@ -695,21 +702,21 @@ async fn pre_tool_use_hook_rewrite_survives_forwarded_hook_phase() {
 
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
     isolate_workspace_config(temp_dir.path());
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
     let ctrl_c_state = Arc::new(crate::agent::runloop::unified::state::CtrlCState::new());
     let ctrl_c_notify = Arc::new(Notify::new());
     let permissions = PermissionsConfig {
-        allow: vec![tools::READ_FILE.to_string()],
+        allow: vec!["Read".to_string()],
         ..PermissionsConfig::default()
     };
 
     let hooks_config = HooksConfig {
         lifecycle: LifecycleHooksConfig {
             pre_tool_use: vec![HookGroupConfig {
-                matcher: Some(tools::READ_FILE.into()),
+                matcher: Some(tools::UNIFIED_FILE.into()),
                 hooks: vec![HookCommandConfig {
                     kind: Default::default(),
                     // Fail closed on a second invocation: if the permission
@@ -735,7 +742,7 @@ async fn pre_tool_use_hook_rewrite_survives_forwarded_hook_phase() {
     .expect("hook engine")
     .unwrap();
 
-    let rewritten = json!({"path": "docs/index.md"});
+    let rewritten = json!({"action": "read", "path": "docs/index.md"});
     let flow = crate::agent::runloop::unified::tool_routing::ensure_tool_permission_forwarded(
         ToolPermissionsContext {
             tool_registry: &registry,
@@ -764,8 +771,8 @@ async fn pre_tool_use_hook_rewrite_survives_forwarded_hook_phase() {
             safety_approval_justification: None,
             harness_emitter: None,
         },
-        tools::READ_FILE,
-        Some(&json!({"path": "README.md"})),
+        tools::UNIFIED_FILE,
+        Some(&json!({"action": "read", "path": "README.md"})),
         Some("call-forwarded"),
         Some(PreToolHookPhaseResult::Proceed {
             rewritten_args: Some(rewritten.clone()),
@@ -781,7 +788,7 @@ async fn pre_tool_use_hook_rewrite_survives_forwarded_hook_phase() {
 #[tokio::test]
 async fn active_agent_auto_rule_enters_classifier_review() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
@@ -831,8 +838,8 @@ async fn active_agent_auto_rule_enters_classifier_review() {
             safety_approval_justification: None,
             harness_emitter: None,
         },
-        tools::UNIFIED_EXEC,
-        Some(&json!({"action": "run", "command": "echo hi"})),
+        tools::EXEC_COMMAND,
+        Some(&json!({"cmd": "echo hi"})),
     )
     .await
     .expect("permission flow");
@@ -848,7 +855,7 @@ async fn active_agent_auto_rule_enters_classifier_review() {
 #[tokio::test]
 async fn active_agent_permissions_restrict_global_direct_allow() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
@@ -898,7 +905,7 @@ async fn active_agent_permissions_restrict_global_direct_allow() {
 #[tokio::test]
 async fn subagent_local_permissions_restrict_global_direct_allow() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
@@ -946,9 +953,31 @@ async fn subagent_local_permissions_restrict_global_direct_allow() {
 }
 
 #[tokio::test]
+async fn invocation_approval_requires_call_id_and_accepts_bound_call() {
+    let temp_dir = tempfile::TempDir::new().expect("temp dir");
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
+    let args = json!({"query": "needle"});
+    let missing_id = super::ApprovalInput {
+        name: tools::CODE_SEARCH,
+        args: Some(&args),
+        pending: None,
+    };
+    let denied = super::approve_tool_permission_no_cache(&registry, missing_id, None).await;
+    assert_eq!(denied, ToolPermissionFlow::Denied);
+
+    let pending = registry
+        .begin_approval(tools::CODE_SEARCH, &args, "call_search_1")
+        .await
+        .expect("bind request");
+    let bound = super::ApprovalInput { pending: Some(&pending), ..missing_id };
+    let approved = super::approve_tool_permission_no_cache(&registry, bound, None).await;
+    assert_eq!(approved, ToolPermissionFlow::Approved { updated_args: None });
+}
+
+#[tokio::test]
 async fn active_agent_ask_allows_skip_confirmations_auto_approval() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
@@ -961,7 +990,7 @@ async fn active_agent_ask_allows_skip_confirmations_auto_approval() {
         ..AgentPermissionsConfig::new(PermissionDefault::Allow)
     };
 
-    let flow = ensure_tool_permission(
+    let flow = super::ensure_tool_permission_with_call_id(
         ToolPermissionsContext {
             tool_registry: &registry,
             renderer: &mut renderer,
@@ -989,6 +1018,9 @@ async fn active_agent_ask_allows_skip_confirmations_auto_approval() {
         },
         tools::UNIFIED_FILE,
         Some(&json!({"action": "write", "path": "docs/guide.md", "content": "hello"})),
+        Some("call_agent_write"),
+        None,
+        None,
     )
     .await
     .expect("permission flow");
@@ -999,7 +1031,7 @@ async fn active_agent_ask_allows_skip_confirmations_auto_approval() {
 #[tokio::test]
 async fn skip_confirmations_auto_approves_without_active_agent_policy() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
@@ -1048,7 +1080,7 @@ async fn skip_confirmations_auto_approves_without_active_agent_policy() {
 #[tokio::test]
 async fn full_auto_without_skip_confirmations_does_not_take_dangerous_skip_path() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
@@ -1097,7 +1129,7 @@ async fn full_auto_without_skip_confirmations_does_not_take_dangerous_skip_path(
 #[tokio::test]
 async fn skip_confirmations_bypasses_active_agent_ask_default() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
@@ -1144,7 +1176,7 @@ async fn skip_confirmations_bypasses_active_agent_ask_default() {
 #[tokio::test]
 async fn skip_confirmations_does_not_bypass_explicit_deny_rule() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
@@ -1194,7 +1226,7 @@ async fn skip_confirmations_does_not_bypass_explicit_deny_rule() {
 #[tokio::test]
 async fn skip_confirmations_does_not_bypass_tool_policy_deny() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     registry
         .set_tool_policy(tools::UNIFIED_FILE, ToolPolicy::Deny)
         .await
@@ -1246,7 +1278,7 @@ async fn skip_confirmations_does_not_bypass_tool_policy_deny() {
 #[tokio::test]
 async fn active_agent_allow_default_allows_builtin_file_mutations() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
@@ -1298,7 +1330,7 @@ async fn active_agent_allow_default_allows_builtin_file_mutations() {
 #[tokio::test]
 async fn active_agent_allow_default_keeps_protected_write_prompts() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
@@ -1350,7 +1382,7 @@ async fn active_agent_allow_default_keeps_protected_write_prompts() {
 #[tokio::test]
 async fn protected_write_prompts_without_matching_allow() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
@@ -1401,7 +1433,7 @@ async fn protected_write_prompts_without_matching_allow() {
 #[tokio::test]
 async fn matching_ask_rule_prompts_user() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
@@ -1455,7 +1487,7 @@ async fn matching_ask_rule_prompts_user() {
 #[tokio::test]
 async fn matching_deny_rule_denies_without_classifier_review() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
@@ -1522,8 +1554,8 @@ async fn matching_deny_rule_denies_without_classifier_review() {
 #[tokio::test]
 async fn full_auto_active_agent_ask_routes_to_auto_review_without_prompt() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
-    registry.enable_full_auto_permission(&[tools::UNIFIED_EXEC.to_string()]).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
+    registry.enable_full_auto_permission(&[tools::EXEC_COMMAND.to_string()]).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
@@ -1569,8 +1601,8 @@ async fn full_auto_active_agent_ask_routes_to_auto_review_without_prompt() {
             safety_approval_justification: None,
             harness_emitter: None,
         },
-        tools::UNIFIED_EXEC,
-        Some(&json!({"action": "run", "command": "echo hi"})),
+        tools::EXEC_COMMAND,
+        Some(&json!({"cmd": "echo hi"})),
     )
     .await
     .expect("permission flow");
@@ -1586,7 +1618,7 @@ async fn full_auto_active_agent_ask_routes_to_auto_review_without_prompt() {
 #[tokio::test]
 async fn full_auto_reviewer_error_blocks_without_prompt_fallback() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     registry.enable_full_auto_permission(&[tools::UNIFIED_EXEC.to_string()]).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
@@ -1648,7 +1680,7 @@ async fn full_auto_reviewer_error_blocks_without_prompt_fallback() {
 #[tokio::test]
 async fn full_auto_allowlist_does_not_bypass_tool_policy_deny() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     registry.enable_full_auto_permission(&[tools::UNIFIED_EXEC.to_string()]).await;
     registry
         .set_tool_policy(tools::UNIFIED_EXEC, ToolPolicy::Deny)
@@ -1716,7 +1748,7 @@ async fn full_auto_allowlist_does_not_bypass_tool_policy_deny() {
 #[tokio::test]
 async fn full_auto_allowlist_does_not_bypass_explicit_deny_rule() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     registry.enable_full_auto_permission(&[tools::UNIFIED_EXEC.to_string()]).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
@@ -1783,7 +1815,7 @@ async fn full_auto_allowlist_does_not_bypass_explicit_deny_rule() {
 #[tokio::test]
 async fn full_auto_allowlist_denies_outside_tools_before_auto_review() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     registry.enable_full_auto_permission(&[tools::READ_FILE.to_string()]).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
@@ -1847,7 +1879,7 @@ async fn full_auto_allowlist_denies_outside_tools_before_auto_review() {
 #[tokio::test]
 async fn permanent_shell_approval_persists_segmented_commands() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let args = json!({
         "action": "run",
         "command": ["/bin/zsh", "-lc", "git status && cargo check"],
@@ -1870,7 +1902,7 @@ async fn permanent_shell_approval_persists_segmented_commands() {
 #[tokio::test]
 async fn permanent_shell_approval_reuses_for_loop_body_commands() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let approved_args = json!({
         "action": "run",
         "command": "cd crates/codegen/diapason-core/src/tools/registry && for f in *.rs; do echo \"=== $f ===\"; grep -nE '^(pub )?(struct|enum|fn)' \"$f\" | head -50; done",
@@ -1893,7 +1925,7 @@ async fn permanent_shell_approval_reuses_for_loop_body_commands() {
 #[tokio::test]
 async fn auto_permission_headless_fallback_returns_blocked_summary() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::stdout();
@@ -1968,7 +2000,7 @@ async fn auto_permission_headless_fallback_returns_blocked_summary() {
 #[tokio::test]
 async fn auto_permission_interactive_fallback_notice_is_emitted_once() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let (mut session, mut receiver) = create_session_with_receiver();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
@@ -2088,11 +2120,18 @@ async fn auto_permission_interactive_fallback_notice_is_emitted_once() {
     assert!(drain_appended_lines(&mut receiver).is_empty());
 }
 
+#[rstest::rstest]
+#[case::prompt(ToolPolicy::Prompt, true)]
+#[case::allow(ToolPolicy::Allow, true)]
+#[case::ticket_only(ToolPolicy::Allow, false)]
 #[tokio::test]
-async fn skip_confirmations_does_not_bypass_safety_gateway_needs_approval() {
+async fn skip_confirmations_does_not_bypass_safety_gateway_needs_approval(
+    #[case] policy: ToolPolicy,
+    #[case] prior_review: bool,
+) {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
     isolate_workspace_config(temp_dir.path());
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
@@ -2101,13 +2140,9 @@ async fn skip_confirmations_does_not_bypass_safety_gateway_needs_approval() {
     let permissions = PermissionsConfig { ..PermissionsConfig::default() };
     let agent_permissions = AgentPermissionsConfig::new(PermissionDefault::Deny);
 
-    // Set the tool policy to Prompt so that policy_decision != Allow,
-    // which is required for safety_requires_prompt to be true.
-    let _ = registry.set_tool_policy(tools::UNIFIED_EXEC, ToolPolicy::Prompt).await;
+    registry.set_tool_policy(tools::UNIFIED_EXEC, policy).await.expect("set policy");
 
-    // When safety_approval_justification is Some, it means the safety gateway
-    // flagged this tool call as requiring approval. Even with skip_confirmations
-    // set to true, the tool should NOT be auto-approved.
+    // The ticket can require review even without an earlier gateway signal.
     let flow = ensure_tool_permission(
         ToolPermissionsContext {
             tool_registry: &registry,
@@ -2131,7 +2166,7 @@ async fn skip_confirmations_does_not_bypass_safety_gateway_needs_approval() {
             auto_permission_runtime: None,
             active_thread_label: None,
             session_stats: None,
-            safety_approval_justification: Some("Destructive operation: rm -rf".to_string()),
+            safety_approval_justification: prior_review.then(|| "Destructive operation: rm -rf".to_string()),
             harness_emitter: None,
         },
         tools::UNIFIED_EXEC,
@@ -2145,10 +2180,199 @@ async fn skip_confirmations_does_not_bypass_safety_gateway_needs_approval() {
     assert_eq!(flow, ToolPermissionFlow::Denied);
 }
 
+#[rstest::rstest]
+#[case::allow("allow", true)]
+#[case::deny("deny", false)]
+#[tokio::test]
+async fn permission_request_hook_cannot_grant_named_safety_review(
+    #[case] behaviour: &str,
+    #[case] expect_prompt: bool,
+) -> Result<()> {
+    use diapason_core::config::{HookCommandConfig, HookGroupConfig, HooksConfig, LifecycleHooksConfig};
+    use diapason_core::hooks::{LifecycleHookEngine, SessionStartTrigger};
+    use diapason_ui::tui::app::{InlineCommand, InlineEvent, TransientEvent, TransientRequest};
+
+    let workspace = tempfile::tempdir()?;
+    isolate_workspace_config(workspace.path());
+    let registry = super::APPROVAL_PORT.registry(workspace.path().to_path_buf()).await;
+    registry.set_tool_policy(tools::APPLY_PATCH, ToolPolicy::Allow).await?;
+    let hook_output = json!({
+        "systemMessage": "permission hook fixture ran",
+        "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": {"behavior": behaviour}
+        }
+    });
+    let hooks = LifecycleHookEngine::new_with_session_gated(
+        workspace.path().to_path_buf(),
+        &HooksConfig {
+            lifecycle: LifecycleHooksConfig {
+                permission_request: vec![HookGroupConfig {
+                    matcher: Some(tools::APPLY_PATCH.to_string()),
+                    hooks: vec![HookCommandConfig {
+                        command: format!("cat >/dev/null; printf '%s' '{}'", hook_output),
+                        ..Default::default()
+                    }],
+                }],
+                ..Default::default()
+            },
+        },
+        SessionStartTrigger::Startup,
+        "named-review-test",
+        false,
+    )?
+    .expect("permission hook engine");
+
+    let (command_tx, mut commands) = tokio::sync::mpsc::unbounded_channel();
+    let (event_tx, events) = tokio::sync::mpsc::unbounded_channel();
+    let handle = InlineHandle::new_for_tests(command_tx);
+    let mut session = InlineSession { handle: handle.clone(), events, worker: None };
+    let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
+    event_tx
+        .send(InlineEvent::Transient(TransientEvent::Cancelled))
+        .expect("queue review cancellation");
+    let flow = ensure_tool_permission(
+        ToolPermissionsContext {
+            tool_registry: &registry,
+            renderer: &mut renderer,
+            handle: &handle,
+            session: &mut session,
+            default_placeholder: None,
+            ctrl_c_state: &Arc::new(crate::agent::runloop::unified::state::CtrlCState::new()),
+            ctrl_c_notify: &Arc::new(Notify::new()),
+            hooks: Some(&hooks),
+            justification: None,
+            approval_recorder: None,
+            decision_ledger: None,
+            tool_permission_cache: None,
+            permissions_state: None,
+            active_agent_permissions: Some(&AgentPermissionsConfig::new(PermissionDefault::Allow)),
+            hitl_notification_bell: false,
+            approval_policy: AskForApproval::OnRequest,
+            skip_confirmations: false,
+            permissions_config: Some(&PermissionsConfig::default()),
+            auto_permission_runtime: None,
+            active_thread_label: None,
+            session_stats: None,
+            safety_approval_justification: None,
+            harness_emitter: None,
+        },
+        tools::APPLY_PATCH,
+        Some(&json!({"patch": "*** Begin Patch\n*** Add File: fixture.txt\n+fixture\n*** End Patch\n"})),
+    )
+    .await?;
+    assert_eq!(flow, ToolPermissionFlow::Denied);
+
+    let mut hook_ran = false;
+    let mut prompted = false;
+    while let Ok(command) = commands.try_recv() {
+        match command {
+            InlineCommand::AppendLine { segments, .. } => {
+                hook_ran |= segments
+                    .iter()
+                    .any(|segment| segment.text.contains("permission hook fixture ran"));
+            }
+            InlineCommand::ShowTransient { request } => {
+                assert!(matches!(*request, TransientRequest::List(request)
+                    if request.lines.iter().any(|line| line.contains("apply_patch")
+                        && (line.contains("is destructive") || line.contains("Risk level:")))));
+                prompted = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(hook_ran);
+    assert_eq!(prompted, expect_prompt);
+    Ok(())
+}
+
+#[test]
+fn once_approval_cannot_be_reused_for_the_same_cache_key() {
+    let mut cache = ToolPermissionCache::new();
+    cache.cache_grant(tools::READ_FILE.to_string(), PermissionGrant::Once);
+    assert!(!reusable_cached_approval(&mut cache, tools::READ_FILE));
+
+    cache.cache_grant(tools::READ_FILE.to_string(), PermissionGrant::Session);
+    assert!(reusable_cached_approval(&mut cache, tools::READ_FILE));
+
+    cache.cache_grant(tools::READ_FILE.to_string(), PermissionGrant::Permanent);
+    assert!(reusable_cached_approval(&mut cache, tools::READ_FILE));
+
+    cache.cache_grant(tools::READ_FILE.to_string(), PermissionGrant::Denied);
+    assert!(!reusable_cached_approval(&mut cache, tools::READ_FILE));
+}
+
+#[tokio::test]
+async fn approve_once_is_not_added_to_the_session_cache() {
+    let cache = Arc::new(RwLock::new(ToolPermissionCache::new()));
+    cache_reusable_approval(&cache, &[tools::READ_FILE], PermissionGrant::Once).await;
+    assert!(cache.write().await.get_permission(tools::READ_FILE).is_none());
+
+    cache_reusable_approval(&cache, &[tools::READ_FILE], PermissionGrant::Session).await;
+    assert_eq!(cache.write().await.get_permission(tools::READ_FILE), Some(PermissionGrant::Session));
+}
+
+#[tokio::test]
+async fn cached_once_grant_for_same_non_shell_tool_requires_new_approval() {
+    let temp_dir = tempfile::TempDir::new().expect("temp dir");
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
+    registry
+        .set_tool_policy(tools::READ_FILE, ToolPolicy::Prompt)
+        .await
+        .expect("set prompt policy");
+    let mut session = create_headless_session();
+    let handle = session.clone_inline_handle();
+    let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
+    let ctrl_c_state = Arc::new(crate::agent::runloop::unified::state::CtrlCState::new());
+    let ctrl_c_notify = Arc::new(Notify::new());
+    let permission_cache = Arc::new(RwLock::new(ToolPermissionCache::new()));
+    permission_cache
+        .write()
+        .await
+        .cache_grant(tools::READ_FILE.to_string(), PermissionGrant::Once);
+    let agent_permissions = AgentPermissionsConfig::new(PermissionDefault::Ask);
+    let permissions = PermissionsConfig::default();
+    let args = json!({"path": "README.md"});
+
+    let flow = ensure_tool_permission(
+        ToolPermissionsContext {
+            tool_registry: &registry,
+            renderer: &mut renderer,
+            handle: &handle,
+            session: &mut session,
+            default_placeholder: None,
+            ctrl_c_state: &ctrl_c_state,
+            ctrl_c_notify: &ctrl_c_notify,
+            hooks: None,
+            justification: None,
+            approval_recorder: None,
+            decision_ledger: None,
+            tool_permission_cache: Some(&permission_cache),
+            permissions_state: None,
+            active_agent_permissions: Some(&agent_permissions),
+            hitl_notification_bell: false,
+            approval_policy: reject_all_approvals(),
+            skip_confirmations: false,
+            permissions_config: Some(&permissions),
+            auto_permission_runtime: None,
+            active_thread_label: None,
+            session_stats: None,
+            safety_approval_justification: None,
+            harness_emitter: None,
+        },
+        tools::READ_FILE,
+        Some(&args),
+    )
+    .await
+    .expect("permission flow");
+
+    assert_eq!(flow, ToolPermissionFlow::Denied);
+}
+
 #[tokio::test]
 async fn once_approval_for_one_command_does_not_approve_other_commands() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let registry = super::APPROVAL_PORT.registry(temp_dir.path().to_path_buf()).await;
     let mut session = create_headless_session();
     let handle = session.clone_inline_handle();
     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
@@ -2156,7 +2380,7 @@ async fn once_approval_for_one_command_does_not_approve_other_commands() {
     let ctrl_c_notify = Arc::new(Notify::new());
     let permission_cache = Arc::new(RwLock::new(ToolPermissionCache::new()));
 
-    // Simulate the cache entries a user's "Approve Once" on
+    // Simulate legacy cache entries from an "Approve Once" on
     // `unified_exec {action:"run", command:"ls src"}` writes:
     //   - the command-scoped cache key (`tool:command`),
     //   - the learned shell-family key (`shell-pattern:ls|scope`),

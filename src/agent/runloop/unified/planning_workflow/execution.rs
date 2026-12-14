@@ -1,3 +1,5 @@
+//! Applies planning workflow constraints before runloop tool execution.
+
 use std::sync::Arc;
 
 use diapason_core::config::constants::tools;
@@ -74,10 +76,8 @@ pub(crate) async fn handle_start_planning(
         None,
         max_tool_retries,
         ExecSettlementMode::Manual,
-        // start_planning was already safety-admitted through runloop validation
-        // before this (re-)execution; the registry must not consume the shared
-        // per-turn gateway budget a second time.
-        InvocationAdmission { safety_prevalidated: true, admitted: None },
+        // Changed planning arguments require fresh registry admission.
+        InvocationAdmission::default(),
     )
     .await;
 
@@ -197,10 +197,8 @@ async fn handle_enter_pending_confirmation(
         None,
         max_tool_retries,
         ExecSettlementMode::Manual,
-        // start_planning was already safety-admitted through runloop validation
-        // before this (re-)execution; the registry must not consume the shared
-        // per-turn gateway budget a second time.
-        InvocationAdmission { safety_prevalidated: true, admitted: None },
+        // Changed planning arguments require fresh registry admission.
+        InvocationAdmission::default(),
     )
     .await;
 

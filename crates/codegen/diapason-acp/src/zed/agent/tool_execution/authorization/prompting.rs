@@ -95,7 +95,8 @@ impl ZedAgent {
                                 resolved.tool_name,
                                 resolved.kind,
                                 resolved.initial_call.title.as_str(),
-                            ),
+                            )
+                            .with_safety_review(request.safety_review_reason),
                             request.args,
                         )
                         .await

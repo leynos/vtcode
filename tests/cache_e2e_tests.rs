@@ -7,7 +7,9 @@
 use assert_fs::TempDir;
 use diapason_commons::canonicalize;
 use diapason_core::tools::cache::FileCache;
-use diapason_core::tools::registry::{ExecSettlementMode, ToolRegistry};
+use diapason_core::tools::registry::ToolRegistry;
+#[path = "support/private_tool.rs"]
+mod private_tool;
 use serde_json::{Value, json};
 use std::fs;
 
@@ -18,11 +20,7 @@ mod e2e_tests {
     use tokio::time::sleep;
 
     async fn execute_harness_tool(registry: &ToolRegistry, name: &str, args: &Value) -> anyhow::Result<Value> {
-        let prepared = registry.admit_public_tool_call(name, args)?;
-        registry.mark_tool_preapproved(name).await;
-        registry
-            .execute_prepared_public_tool_ref_with_mode(&prepared, ExecSettlementMode::Manual)
-            .await
+        private_tool::execute(registry, name, args.clone()).await
     }
 
     /// Test end-to-end file operations with caching
@@ -38,7 +36,7 @@ mod e2e_tests {
         fs::write(&test_file, test_content).expect("Failed to write test file");
 
         // Initialize tool registry
-        let registry = ToolRegistry::new(workspace_root.clone()).await;
+        let registry = private_tool::registry(workspace_root.clone()).await;
 
         // Test 1: First read should cache the file
         let read_args = json!({
@@ -152,7 +150,7 @@ mod e2e_tests {
         fs::write(subdir.join("file1.txt"), "content1").expect("Failed to write file1");
         fs::write(subdir.join("file2.txt"), "content2").expect("Failed to write file2");
 
-        let registry = ToolRegistry::new(workspace_root.clone()).await;
+        let registry = private_tool::registry(workspace_root.clone()).await;
 
         // List directory (should cache result)
         let list_args = json!({ "path": "subdir" });
@@ -187,7 +185,7 @@ mod e2e_tests {
         let workspace_root = canonicalize(temp_dir.path()).expect("Failed to canonicalize workspace");
 
         let test_file = workspace_root.join("test.txt");
-        let registry = ToolRegistry::new(workspace_root.clone()).await;
+        let registry = private_tool::registry(workspace_root.clone()).await;
 
         // Create and read file
         fs::write(&test_file, "original").expect("Failed to write original content");
@@ -223,7 +221,7 @@ mod e2e_tests {
     async fn test_write_file_overwrite_mode() {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
         let workspace_root = canonicalize(temp_dir.path()).expect("Failed to canonicalize workspace");
-        let registry = ToolRegistry::new(workspace_root.clone()).await;
+        let registry = private_tool::registry(workspace_root.clone()).await;
         let test_file = workspace_root.join("test.txt");
 
         // Write initial content
@@ -255,7 +253,7 @@ mod e2e_tests {
     async fn test_write_file_append_mode() {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
         let workspace_root = canonicalize(temp_dir.path()).expect("Failed to canonicalize workspace");
-        let registry = ToolRegistry::new(workspace_root.clone()).await;
+        let registry = private_tool::registry(workspace_root.clone()).await;
         let test_file = workspace_root.join("test.txt");
 
         // Write initial content
@@ -290,7 +288,7 @@ mod e2e_tests {
     async fn test_write_file_skip_if_exists_mode() {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
         let workspace_root = canonicalize(temp_dir.path()).expect("Failed to canonicalize workspace");
-        let registry = ToolRegistry::new(workspace_root.clone()).await;
+        let registry = private_tool::registry(workspace_root.clone()).await;
         let test_file = workspace_root.join("test.txt");
 
         // Write initial content
@@ -325,7 +323,7 @@ mod e2e_tests {
     async fn test_file_edit_exact_match() {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
         let workspace_root = canonicalize(temp_dir.path()).expect("Failed to canonicalize workspace");
-        let registry = ToolRegistry::new(workspace_root.clone()).await;
+        let registry = private_tool::registry(workspace_root.clone()).await;
         let test_file = workspace_root.join("test.txt");
 
         // Create initial file
@@ -359,7 +357,7 @@ mod e2e_tests {
     async fn test_file_edit_replaces_first_occurrence() {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
         let workspace_root = canonicalize(temp_dir.path()).expect("Failed to canonicalize workspace");
-        let registry = ToolRegistry::new(workspace_root.clone()).await;
+        let registry = private_tool::registry(workspace_root.clone()).await;
         let test_file = workspace_root.join("test.txt");
 
         // Create initial file with multiple occurrences
@@ -393,7 +391,7 @@ mod e2e_tests {
     async fn test_file_edit_with_newlines() {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
         let workspace_root = canonicalize(temp_dir.path()).expect("Failed to canonicalize workspace");
-        let registry = ToolRegistry::new(workspace_root.clone()).await;
+        let registry = private_tool::registry(workspace_root.clone()).await;
         let test_file = workspace_root.join("test.txt");
 
         // Create initial file
@@ -427,7 +425,7 @@ mod e2e_tests {
     async fn test_write_file_creates_directories() {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
         let workspace_root = temp_dir.path().to_path_buf();
-        let registry = ToolRegistry::new(workspace_root.clone()).await;
+        let registry = private_tool::registry(workspace_root.clone()).await;
         let nested_file = temp_dir.path().join("dir").join("subdir").join("test.txt");
 
         // Write to nested path that doesn't exist

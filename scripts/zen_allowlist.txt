@@ -119,7 +119,7 @@ diapason-core/src/skills/executor.rs:954 | stream calls mutex
 diapason-core/src/skills/executor.rs:1011 | provider calls mutex
 diapason-core/src/skills/executor.rs:1052 | provider calls mutex
 diapason-core/src/skills/executor.rs:1095 | tool calls mutex
-diapason-core/src/skills/executor.rs:1736 | test fixture skill creation; test infrastructure
+diapason-core/src/skills/executor.rs:1742 | test fixture skill creation; test infrastructure
 
 # Infallible serde serialization.
 diapason-core/src/skills/skill_policy.rs:341 | sandbox permissions serialize
@@ -163,5 +163,5 @@ diapason-llm/src/providers/openai/responses_api.rs:252 | tool_call_id present wh
 
 # Binary invariants.
 src/agent/runloop/model_picker/rendering/mod.rs:54 | rendering rows are laid out before draw
-src/agent/runloop/unified/session_setup/init.rs:528 | MCP config requires a loaded DiapasonConfig
+src/agent/runloop/unified/session_setup/init.rs:530 | MCP config requires a loaded DiapasonConfig
 

@@ -87,16 +87,15 @@ async fn execute_tool_with_timeout_ref_inner(
         tokens,
         progress_reporter,
         max_tool_retries,
-        false,
         ExecSettlementMode::Manual,
         InvocationAdmission::default(),
     )
     .await
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct InvocationAdmission<'a> {
-    pub(crate) safety_prevalidated: bool,
+    pub(crate) invocation_id: Option<&'a str>,
     pub(crate) admitted: Option<&'a PreparedToolCall>,
 }
 
@@ -123,7 +122,6 @@ pub(crate) async fn execute_tool_with_timeout_ref_prevalidated(
         &tokens,
         progress_reporter,
         max_tool_retries,
-        true,
         exec_settlement_mode,
         admission,
     )
@@ -137,13 +135,12 @@ async fn execute_tool_with_timeout_ref_mode(
     tokens: &CancellationTokens,
     progress_reporter: Option<&ProgressReporter>,
     max_tool_retries: usize,
-    prevalidated: bool,
     exec_settlement_mode: ExecSettlementMode,
     admission: InvocationAdmission<'_>,
 ) -> ToolExecutionStatus {
-    let InvocationAdmission { safety_prevalidated, admitted } = admission;
+    let InvocationAdmission { admitted, .. } = admission;
     if let Some(prepared) = admitted
-        && (prepared.canonical_name != name || &prepared.effective_args != args)
+        && (prepared.canonical_name() != name || prepared.effective_args() != args)
     {
         return ToolExecutionStatus::Failure {
             error: ToolExecutionError::new(
@@ -190,10 +187,8 @@ async fn execute_tool_with_timeout_ref_mode(
         timeout_category,
         retry_allowed,
         &retry_policy,
-        prevalidated,
         exec_settlement_mode,
-        safety_prevalidated,
-        admitted,
+        admission,
     )
     .await;
 
@@ -217,10 +212,8 @@ async fn execute_tool_with_progress(
     timeout_category: ToolTimeoutCategory,
     retry_allowed: bool,
     retry_policy: &RetryPolicy,
-    prevalidated: bool,
     exec_settlement_mode: ExecSettlementMode,
-    safety_prevalidated: bool,
-    admitted: Option<&PreparedToolCall>,
+    admission: InvocationAdmission<'_>,
 ) -> ToolExecutionStatus {
     let deadline = Instant::now() + tool_timeout;
     let kernel_max_retries = if retry_allowed {
@@ -235,14 +228,12 @@ async fn execute_tool_with_progress(
         tokens,
         progress_reporter,
         deadline.saturating_duration_since(Instant::now()),
-        prevalidated,
         exec_settlement_mode,
         0,
         None,
         retry_policy,
         kernel_max_retries,
-        safety_prevalidated,
-        admitted,
+        admission,
     )
     .await;
 
@@ -283,14 +274,12 @@ async fn run_attempt_with_logging(
     tokens: &CancellationTokens,
     progress_reporter: &ProgressReporter,
     timeout: Duration,
-    prevalidated: bool,
     exec_settlement_mode: ExecSettlementMode,
     attempt: usize,
     retry_delay: Option<Duration>,
     retry_policy: &RetryPolicy,
     kernel_max_retries: usize,
-    safety_prevalidated: bool,
-    admitted: Option<&PreparedToolCall>,
+    admission: InvocationAdmission<'_>,
 ) -> ToolExecutionStatus {
     let attempt_start = Instant::now();
     let status = run_single_tool_attempt(
@@ -300,12 +289,10 @@ async fn run_attempt_with_logging(
         tokens,
         progress_reporter,
         timeout,
-        prevalidated,
         exec_settlement_mode,
         retry_policy,
         kernel_max_retries,
-        safety_prevalidated,
-        admitted,
+        admission,
     )
     .await;
 
@@ -334,12 +321,10 @@ async fn run_single_tool_attempt(
     tokens: &CancellationTokens,
     progress_reporter: &ProgressReporter,
     tool_timeout: Duration,
-    prevalidated: bool,
     exec_settlement_mode: ExecSettlementMode,
     retry_policy: &RetryPolicy,
     kernel_max_retries: usize,
-    safety_prevalidated: bool,
-    admitted: Option<&PreparedToolCall>,
+    admission: InvocationAdmission<'_>,
 ) -> ToolExecutionStatus {
     let start_time = Instant::now();
     let warning_fraction = registry.timeout_policy().warning_fraction();
@@ -381,21 +366,20 @@ async fn run_single_tool_attempt(
 
             let mut policy = ExecutionPolicySnapshot::default()
                 .with_max_retries(kernel_max_retries)
-                .with_prevalidated(prevalidated)
                 .with_exec_settlement_mode(exec_settlement_mode)
-                .with_safety_prevalidated(safety_prevalidated);
+                .with_invocation_id(admission.invocation_id.map(str::to_owned));
             policy.retry_base_delay = retry_policy.initial_delay;
             policy.retry_max_delay = retry_policy.max_delay;
             policy.retry_multiplier = retry_policy.multiplier;
             policy.retry_jitter = retry_policy.jitter;
 
-            let request = admitted
-                .map_or_else(
-                    || ToolExecutionRequest::new(name.to_string(), args.clone()),
-                    ToolExecutionRequest::from_prepared,
-                )
-                .with_policy(policy);
-            let outcome = registry.execute_public_tool_request(request).await;
+            let outcome = if let Some(prepared) = admission.admitted {
+                registry.execute_prepared_public_tool_request(prepared, policy).await
+            } else {
+                // Harness-originated calls still receive final registry admission.
+                let request = ToolExecutionRequest::new(name.to_string(), args.clone()).with_policy(policy);
+                registry.execute_harness_tool_request(request).await
+            };
 
             progress_reporter.set_message(format!("Processing {name} results...")).await;
             progress_reporter.set_progress(90).await;
@@ -623,7 +607,7 @@ mod tests {
             None,
             0,
             ExecSettlementMode::Manual,
-            InvocationAdmission { safety_prevalidated: false, admitted: None },
+            InvocationAdmission::default(),
         )
         .await;
         assert_eq!(status.error().expect("planning rejection").dispatch_effect, DispatchEffect::PreDispatch);
@@ -635,27 +619,20 @@ mod tests {
         let temp_dir = TempDir::new().expect("temp dir");
         let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
         registry.allow_all_tools().await.expect("allow fixture tools");
-        let admitted_path = temp_dir.path().join("admitted.txt");
         let different_path = temp_dir.path().join("different.txt");
-        let prepared = PreparedToolCall::new(
-            "write_file".to_string(),
-            true,
-            true,
-            json!({"path": admitted_path, "content": "admitted content"}),
-        );
+        let prepared = registry
+            .admit_public_tool_call("exec_command", &json!({"cmd": "printf admitted"}))
+            .expect("prepare public command");
         let status = execute_tool_with_timeout_ref_prevalidated(
             &registry,
-            "write_file",
-            &json!({"path": different_path, "content": "different content"}),
+            "exec_command",
+            &json!({"action":"run","command":"touch different.txt"}),
             &Arc::new(CtrlCState::new()),
             &Arc::new(Notify::new()),
             None,
             0,
             ExecSettlementMode::Manual,
-            InvocationAdmission {
-                safety_prevalidated: true,
-                admitted: Some(&prepared),
-            },
+            InvocationAdmission { invocation_id: None, admitted: Some(&prepared) },
         )
         .await;
         let error = status.error().expect("mismatched admission must fail");
@@ -666,24 +643,21 @@ mod tests {
 
         let matching = execute_tool_with_timeout_ref_prevalidated(
             &registry,
-            "write_file",
-            &json!({"path": admitted_path, "content": "admitted content"}),
+            "exec_command",
+            prepared.effective_args(),
             &Arc::new(CtrlCState::new()),
             &Arc::new(Notify::new()),
             None,
             0,
             ExecSettlementMode::Manual,
-            InvocationAdmission {
-                safety_prevalidated: true,
-                admitted: Some(&prepared),
-            },
+            InvocationAdmission { invocation_id: None, admitted: Some(&prepared) },
         )
         .await;
         assert!(
             matches!(matching, ToolExecutionStatus::Success { .. }),
             "matching admission should dispatch: {matching:?}"
         );
-        assert_eq!(std::fs::read_to_string(admitted_path).expect("matching write output"), "admitted content");
+        assert!(!different_path.exists());
     }
     #[test]
     fn first_retry_backoff_is_non_zero_and_meaningful() {
@@ -788,7 +762,51 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn prevalidated_execution_does_not_consume_safety_budget_twice() {
+    async fn exact_runloop_receipt_keeps_one_safety_budget_slot() {
+        let temp_dir = TempDir::new().expect("temp dir");
+        let workspace = diapason_commons::canonicalize(temp_dir.path()).expect("canonicalize temp dir");
+        let registry = ToolRegistry::new(workspace.clone()).await;
+        registry.set_harness_session("test-session");
+        registry.allow_all_tools().await.expect("allow tools for budget test");
+        let read_path = workspace.join("README.md");
+        tokio::fs::write(&read_path, "hello").await.expect("write file");
+        let args = json!({ "path": read_path });
+        let gateway = registry.safety_gateway();
+        gateway.set_limits(1, 10);
+        gateway.start_turn();
+        let id = ToolInvocationId::new();
+        let checked = gateway
+            .check_and_record_with_id(
+                &SafetyContext::new("test-session"),
+                diapason_core::config::constants::tools::READ_FILE,
+                &args,
+                Some(id),
+            )
+            .await;
+        assert!(!checked.decision.is_denied());
+        let ctrl_c_state = Arc::new(CtrlCState::new());
+        let ctrl_c_notify = Arc::new(Notify::new());
+        let status = execute_tool_with_timeout_ref_prevalidated(
+            &registry,
+            diapason_core::config::constants::tools::READ_FILE,
+            &args,
+            &ctrl_c_state,
+            &ctrl_c_notify,
+            None,
+            0,
+            ExecSettlementMode::Manual,
+            InvocationAdmission {
+                invocation_id: Some(&id.to_string()),
+                admitted: None,
+            },
+        )
+        .await;
+        assert!(matches!(&status, ToolExecutionStatus::Success { .. }), "{status:?}");
+        assert_eq!(gateway.get_stats().turn_count, 1);
+    }
+
+    #[tokio::test]
+    async fn harness_execution_cannot_bypass_registry_safety_limit() {
         let temp_dir = TempDir::new().expect("temp dir");
         // Canonicalize so the workspace root and file path share one prefix;
         // on macOS TempDir returns a /var/folders alias of /private/var/folders
@@ -826,11 +844,13 @@ mod tests {
             None,
             0,
             ExecSettlementMode::Manual,
-            InvocationAdmission { safety_prevalidated: true, admitted: None },
+            InvocationAdmission::default(),
         )
         .await;
 
-        assert!(matches!(status, ToolExecutionStatus::Success { .. }));
+        let error = status.error().expect("second call must fail the safety limit");
+        assert!(error.message.contains("Per-turn tool limit reached"), "{error:?}");
+        assert!(!format!("{status:?}").contains("hello"), "rejected read must not return file contents");
         assert_eq!(gateway.get_stats().turn_count, 1);
     }
 }

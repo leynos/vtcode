@@ -495,6 +495,7 @@ async fn public_routing_keeps_aliases_private_and_rebuilds_on_dynamic_updates() 
         .await?;
 
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(CUSTOM_TOOL_NAME);
 
     let public_names = registry
         .public_tool_names(SessionSurface::Interactive, CapabilityLevel::CodeSearch)
@@ -555,6 +556,7 @@ async fn allows_registering_custom_tools() -> Result<()> {
         .await?;
 
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(CUSTOM_TOOL_NAME);
 
     let available = registry.available_tools().await;
     assert!(!available.contains(&CUSTOM_TOOL_NAME.to_string()));
@@ -593,7 +595,8 @@ async fn dynamic_tool_registration_keeps_policy_catalogue_in_sync() -> Result<()
 #[tokio::test]
 async fn duplicate_registration_replaces_schema_and_runtime_dispatch() -> Result<()> {
     let temp_dir = TempDir::new()?;
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let approval = ApprovalPort::default();
+    let registry = approval.registry(temp_dir.path().to_path_buf()).await;
 
     registry
         .register_tool(
@@ -638,7 +641,17 @@ async fn duplicate_registration_replaces_schema_and_runtime_dispatch() -> Result
     assert_eq!(schema.pointer("/parameters/properties/new/type"), Some(&json!("string")));
     assert!(schema.pointer("/parameters/properties/old").is_none());
 
-    let response = registry.execute_tool(REPLACE_DISPATCH_TOOL_NAME, json!({})).await?;
+    let args = json!({});
+    let call_id = "replace-dispatch";
+    let pending = registry.begin_approval(REPLACE_DISPATCH_TOOL_NAME, &args, call_id).await?;
+    approval.approve(&registry, &pending, &args).await?;
+    let response = registry
+        .execute_public_tool_request(
+            ToolExecutionRequest::new(REPLACE_DISPATCH_TOOL_NAME, args)
+                .with_policy(ExecutionPolicySnapshot::default().with_invocation_id(Some(call_id.into()))),
+        )
+        .await
+        .result?;
     assert_eq!(response.get("version"), Some(&json!(2)));
 
     Ok(())
@@ -657,6 +670,7 @@ async fn executes_prevalidated_tool_path() -> Result<()> {
         ))
         .await?;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(CUSTOM_TOOL_NAME);
 
     let args = json!({"input": "value"});
     let response = registry.execute_tool_ref_prevalidated(CUSTOM_TOOL_NAME, &args).await?;
@@ -754,6 +768,7 @@ async fn prevalidated_exec_mode_settles_noninteractive_run() -> Result<()> {
     let temp_dir = TempDir::new()?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(tools::EXEC_COMMAND);
 
     let response = registry
         .execute_public_tool_ref_prevalidated_with_mode(
@@ -772,23 +787,30 @@ async fn prevalidated_exec_mode_settles_noninteractive_run() -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn prepared_heredoc_keeps_canonical_source_through_dispatch() -> Result<()> {
     let temp_dir = TempDir::new()?;
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let approval = ApprovalPort::default();
+    let registry = approval.registry(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
     let literal = "a;b $(printf expanded) `printf backtick`";
     let raw = format!("cat <<'EOF'\n{literal}\nEOF\n");
-    let prepared = registry.admit_public_tool_call(tools::EXEC_COMMAND, &json!({"cmd":raw}))?;
+    let call_id = "prepared-heredoc";
+    let prepared = registry.admit_public_tool_call_with_id(tools::EXEC_COMMAND, &json!({"cmd":raw}), Some(call_id))?;
     assert!(matches!(prepared.canonical_builtin.as_deref(),
         Some(diapason_application::BuiltinInvocation::ExecCommand(
             diapason_application::CommandSource::Shell(command)
         )) if command == &raw));
+    let pending = registry
+        .begin_approval(tools::EXEC_COMMAND, prepared.effective_args(), call_id)
+        .await?;
+    approval.approve(&registry, &pending, prepared.effective_args()).await?;
     let outcome = registry
         .execute_prepared_public_tool_request(
             &prepared,
-            ExecutionPolicySnapshot::default().with_exec_settlement_mode(ExecSettlementMode::SettleNonInteractive),
+            ExecutionPolicySnapshot::default()
+                .with_exec_settlement_mode(ExecSettlementMode::SettleNonInteractive)
+                .with_invocation_id(Some(call_id.into())),
         )
         .await;
     let output = outcome.result.expect("heredoc execution");
@@ -804,15 +826,15 @@ async fn prepared_heredoc_keeps_canonical_source_through_dispatch() -> Result<()
 #[case::literal_argv(json!(["bash", "-c", "printf ok", ">", "result.txt"]), Some("ok"), None)]
 #[tokio::test]
 async fn prepared_shell_dispatch_preserves_outer_syntax_and_literal_argv(
-    #[future] command_session_fixture: Result<CommandSessionFixture>,
     #[case] command: Value,
     #[case] expected_output: Option<&str>,
     #[case] expected_file: Option<&str>,
 ) -> Result<()> {
     use diapason_application::{BuiltinInvocation, CommandSource};
 
-    let fixture = command_session_fixture.await?;
-    let registry = &fixture.registry;
+    let temp_dir = TempDir::new()?;
+    let approval = ApprovalPort::default();
+    let registry = approval.registry(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
 
     let mut config = command_session_fixture_commands_config();
@@ -821,23 +843,31 @@ async fn prepared_shell_dispatch_preserves_outer_syntax_and_literal_argv(
         .push(r"^bash -c printf ok (?:> result\.txt|\| sed s/ok/piped/)$".to_owned());
     registry.apply_commands_config(&config);
 
-    let prepared = registry.admit_public_tool_call(
+    let call_id = "prepared-shell-dispatch";
+    let prepared = registry.admit_public_tool_call_with_id(
         tools::EXEC_COMMAND,
         &json!({
             "command": command,
             "shell": "bash",
             "tty": false,
         }),
+        Some(call_id),
     )?;
     let expected_source = match command {
         Value::String(text) => CommandSource::Shell(text),
         words => CommandSource::Argv(serde_json::from_value(words)?),
     };
     assert_eq!(prepared.canonical_builtin.as_deref(), Some(&BuiltinInvocation::ExecCommand(expected_source)));
+    let pending = registry
+        .begin_approval(tools::EXEC_COMMAND, prepared.effective_args(), call_id)
+        .await?;
+    approval.approve(&registry, &pending, prepared.effective_args()).await?;
     let outcome = registry
         .execute_prepared_public_tool_request(
             &prepared,
-            ExecutionPolicySnapshot::default().with_exec_settlement_mode(ExecSettlementMode::SettleNonInteractive),
+            ExecutionPolicySnapshot::default()
+                .with_exec_settlement_mode(ExecSettlementMode::SettleNonInteractive)
+                .with_invocation_id(Some(call_id.into())),
         )
         .await;
     let result = outcome.result.context("dispatch admitted command")?;
@@ -845,7 +875,7 @@ async fn prepared_shell_dispatch_preserves_outer_syntax_and_literal_argv(
     if let Some(expected) = expected_output {
         assert_eq!(result["output"].as_str().map(str::trim), Some(expected));
     }
-    let result_file = fixture._temp_dir.path().join("result.txt");
+    let result_file = temp_dir.path().join("result.txt");
     if let Some(expected) = expected_file {
         assert_eq!(fs::read_to_string(result_file)?, expected);
     } else {
@@ -903,6 +933,8 @@ async fn prevalidated_exec_mode_keeps_interactive_runs_manual(
     let fixture = fixture_res?;
     let registry = &fixture.registry;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(tools::EXEC_COMMAND);
+    registry.safety_gateway().preapprove_for_test(tools::CLOSE_PTY_SESSION);
 
     let response = registry
         .execute_public_tool_ref_prevalidated_with_mode(
@@ -1088,6 +1120,7 @@ async fn mutating_tools_clear_recent_read_reuse_history() -> Result<()> {
     let temp_dir = TempDir::new()?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(tools::WRITE_FILE);
     registry.execution_history.set_loop_detection_limits(5, 2);
 
     let test_file = temp_dir.path().join("test.txt");
@@ -1151,6 +1184,7 @@ async fn web_fetch_structured_errors_are_not_reused_as_successful_results() -> R
     let temp_dir = TempDir::new()?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(tools::WEB_FETCH);
 
     let args = json!({
         "url": "http://example.com",
@@ -1455,10 +1489,8 @@ async fn public_execution_rejects_hidden_file_helper_even_when_prevalidated() ->
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
 
-    // The prevalidated flag is a performance hint (skip re-preflight) and is
-    // independent of dispatch authority. The direct model-public entry must
-    // still refuse model-hidden file helpers even with prevalidated=true, so
-    // a stray prevalidated flag can never widen the public surface.
+    // The legacy-named helper no longer skips preflight. Model dispatch still
+    // rejects hidden file helpers regardless of caller intent.
     let err = registry
         .execute_public_tool_ref_prevalidated(
             tools::READ_FILE,
@@ -1658,6 +1690,7 @@ async fn persisted_approval_cache_round_trips_through_registry() -> Result<()> {
 async fn public_alias_resolution_stays_consistent_across_execution_preflight_and_policy() -> Result<()> {
     let temp_dir = TempDir::new()?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    registry.safety_gateway().preapprove_for_test(CUSTOM_TOOL_NAME);
 
     registry
         .register_tool(
@@ -1751,6 +1784,7 @@ async fn apply_patch_alias_executes_without_recursive_reentry() -> Result<()> {
     let temp_dir = TempDir::new()?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(tools::APPLY_PATCH);
 
     let patch = "*** Begin Patch\n*** Add File: patched_via_alias.txt\n+patched\n*** End Patch\n";
     let response = registry.execute_tool(tools::APPLY_PATCH, json!({ "patch": patch })).await?;
@@ -1782,6 +1816,7 @@ async fn apply_patch_response_includes_a_bounded_diff_preview() -> Result<()> {
     fs::write(temp_dir.path().join("README.md"), "before\n")?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(tools::APPLY_PATCH);
 
     let patch = "*** Begin Patch\n*** Update File: README.md\n@@\n-before\n+after\n*** End Patch\n";
     let response = registry.execute_tool(tools::APPLY_PATCH, json!({ "input": patch })).await?;
@@ -1803,19 +1838,28 @@ async fn apply_patch_response_includes_a_bounded_diff_preview() -> Result<()> {
 async fn write_file_response_includes_a_canonical_diff_preview() -> Result<()> {
     let temp_dir = TempDir::new()?;
     fs::write(temp_dir.path().join("README.md"), "before\n")?;
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let approval = ApprovalPort::default();
+    let registry = approval.registry(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
 
-    let response = registry
-        .execute_tool(
-            tools::WRITE_FILE,
-            json!({
-                "path": "README.md",
-                "content": "after\n",
-                "mode": "overwrite"
-            }),
-        )
+    let args = json!({
+        "path": "README.md",
+        "content": "after\n",
+        "mode": "overwrite"
+    });
+    let canonical = registry.preflight_validate_harness_call(tools::WRITE_FILE, &args)?;
+    let call_id = "write_file_response_includes_a_canonical_diff_preview";
+    let pending = registry
+        .begin_approval(tools::WRITE_FILE, &canonical.effective_args, call_id)
         .await?;
+    approval.approve(&registry, &pending, &canonical.effective_args).await?;
+    let response = registry
+        .execute_harness_tool_request(
+            ToolExecutionRequest::new(tools::WRITE_FILE, canonical.effective_args)
+                .with_policy(ExecutionPolicySnapshot::default().with_invocation_id(Some(call_id.into()))),
+        )
+        .await
+        .result?;
 
     let diff_entry = response
         .get("diff")
@@ -1840,19 +1884,28 @@ async fn write_file_response_includes_a_canonical_diff_preview() -> Result<()> {
 async fn write_file_noop_response_exposes_an_empty_canonical_diff_entry() -> Result<()> {
     let temp_dir = TempDir::new()?;
     fs::write(temp_dir.path().join("README.md"), "same\n")?;
-    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    let approval = ApprovalPort::default();
+    let registry = approval.registry(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
 
-    let response = registry
-        .execute_tool(
-            tools::WRITE_FILE,
-            json!({
-                "path": "README.md",
-                "content": "same\n",
-                "mode": "overwrite"
-            }),
-        )
+    let args = json!({
+        "path": "README.md",
+        "content": "same\n",
+        "mode": "overwrite"
+    });
+    let canonical = registry.preflight_validate_harness_call(tools::WRITE_FILE, &args)?;
+    let call_id = "write_file_noop_response_exposes_an_empty_canonical_diff_entry";
+    let pending = registry
+        .begin_approval(tools::WRITE_FILE, &canonical.effective_args, call_id)
         .await?;
+    approval.approve(&registry, &pending, &canonical.effective_args).await?;
+    let response = registry
+        .execute_harness_tool_request(
+            ToolExecutionRequest::new(tools::WRITE_FILE, canonical.effective_args)
+                .with_policy(ExecutionPolicySnapshot::default().with_invocation_id(Some(call_id.into()))),
+        )
+        .await
+        .result?;
 
     let diff_entry = response
         .get("diff")
@@ -1874,6 +1927,7 @@ async fn apply_patch_reports_deduplicated_paths_for_every_successful_operation()
     let canonical_base = canonicalize(temp_dir.path())?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(tools::APPLY_PATCH);
 
     let mut expected = ["add.rs", "delete.rs", "new.rs", "old.rs"]
         .into_iter()
@@ -1931,6 +1985,7 @@ async fn apply_patch_accepts_input_payload() -> Result<()> {
     let temp_dir = TempDir::new()?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(tools::APPLY_PATCH);
 
     let patch = "*** Begin Patch\n*** Add File: patched_via_input.txt\n+patched\n*** End Patch\n";
     let response = registry.execute_tool(tools::APPLY_PATCH, json!({ "input": patch })).await?;
@@ -1948,6 +2003,7 @@ async fn public_apply_patch_accepts_raw_string_payload() -> Result<()> {
     let temp_dir = TempDir::new()?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(tools::APPLY_PATCH);
 
     let patch = "*** Begin Patch\n*** Add File: patched_via_raw_string.txt\n+patched\n*** End Patch\n";
     let response = registry.execute_public_tool_ref(tools::APPLY_PATCH, &json!(patch)).await?;
@@ -1976,6 +2032,7 @@ async fn execution_history_records_harness_context() -> Result<()> {
         ))
         .await?;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(CUSTOM_TOOL_NAME);
 
     let args = json!({"input": "value"});
     let response = registry.execute_tool(CUSTOM_TOOL_NAME, args.clone()).await?;
@@ -2006,6 +2063,7 @@ async fn reentrancy_guard_blocks_recursive_tool_loops() -> Result<()> {
         ))
         .await?;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(REENTRANT_TOOL_NAME);
 
     let err = registry
         .execute_tool(REENTRANT_TOOL_NAME, json!({"input": "loop"}))
@@ -2041,6 +2099,8 @@ async fn reentrancy_guard_blocks_cross_tool_cycles() -> Result<()> {
         ))
         .await?;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(MUTUAL_REENTRANT_TOOL_A);
+    registry.safety_gateway().preapprove_for_test(MUTUAL_REENTRANT_TOOL_B);
 
     let err = registry
         .execute_tool(MUTUAL_REENTRANT_TOOL_A, json!({"input": "cycle"}))
@@ -2256,6 +2316,9 @@ async fn successful_payload_error_field_is_not_a_transport_failure(#[case] diagn
         ))
         .await?;
     registry.allow_all_tools().await?;
+    registry
+        .safety_gateway()
+        .preapprove_for_test("successful_error_field_test_tool");
 
     let outcome = registry
         .execute_public_tool_request(ToolExecutionRequest::new("successful_error_field_test_tool", json!({})))
@@ -2301,9 +2364,9 @@ async fn planning_rejection_keeps_pre_dispatch_effect() -> Result<()> {
     registry.planning_workflow_state().enable();
     let path = temp_dir.path().join("blocked.txt");
     let outcome = registry
-        .execute_public_tool_request(
+        .execute_harness_tool_request(
             ToolExecutionRequest::new(tools::WRITE_FILE, json!({"path": path, "content": "blocked"}))
-                .with_policy(ExecutionPolicySnapshot::default().with_prevalidated(true)),
+                .with_policy(ExecutionPolicySnapshot::default()),
         )
         .await;
     let error = outcome.result.expect_err("planning must reject the write before dispatch");
@@ -2332,18 +2395,26 @@ async fn mutating_call_retries_only_after_pre_dispatch_rate_limit() -> Result<()
     gateway.record_execution();
 
     let path = temp_dir.path().join("after-retry.txt");
-    let mut policy = ExecutionPolicySnapshot::default().with_max_retries(1);
+    // exec_command is model-public and mutating for a shell redirection.
+    // The safety fixture handles review; the rate-limit reservation remains active.
+    gateway.preapprove_for_test(tools::EXEC_COMMAND);
+    let command = format!("printf 'written once' > '{}'", path.display());
+    let mut policy = ExecutionPolicySnapshot::default()
+        .with_max_retries(1)
+        .with_exec_settlement_mode(ExecSettlementMode::SettleNonInteractive);
     policy.retry_base_delay = Duration::from_millis(1);
     policy.retry_max_delay = Duration::from_millis(1);
     let outcome = registry
         .execute_public_tool_request(
-            ToolExecutionRequest::new(tools::WRITE_FILE, json!({"path": path, "content": "written once"}))
-                .with_policy(policy),
+            ToolExecutionRequest::new(tools::EXEC_COMMAND, json!({"cmd": command})).with_policy(policy),
         )
         .await;
 
     assert_eq!(outcome.attempts, 2, "the pre-dispatch rejection should use one retry");
-    outcome.result.expect("mutating write should run after the rate limit expires");
+    let output = outcome
+        .result
+        .expect("mutating command should run after the rate limit expires");
+    assert_eq!(output["exit_code"], 0);
     assert_eq!(fs::read_to_string(path)?, "written once");
     Ok(())
 }
@@ -2361,6 +2432,7 @@ async fn timeout_errors_are_structured_and_track_failures() -> Result<()> {
         ))
         .await?;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(SLOW_TIMEOUT_TOOL_NAME);
 
     registry.apply_timeout_policy(&TimeoutsConfig {
         default_ceiling_seconds: 1,
@@ -2375,7 +2447,7 @@ async fn timeout_errors_are_structured_and_track_failures() -> Result<()> {
     policy.retry_multiplier = 1.0;
 
     let request = ToolExecutionRequest::new(SLOW_TIMEOUT_TOOL_NAME, json!({})).with_policy(policy);
-    let outcome = registry.execute_public_tool_request(request).await;
+    let outcome = registry.execute_harness_tool_request(request).await;
 
     assert!(!outcome.is_success());
     // Dispatch started, so a timeout cannot rule out side effects.
@@ -2441,5 +2513,28 @@ async fn code_search_executes_with_policy_capped_max_results() -> Result<()> {
     assert_eq!(response["filters"]["max_results"], json!(1));
     assert_eq!(response["returned"], json!(1));
     assert_eq!(response["results"].as_array().map(Vec::len), Some(1));
+    Ok(())
+}
+
+mod dispatch_admission;
+
+#[tokio::test]
+async fn prepared_public_routes_reject_changed_session_before_dispatch() -> Result<()> {
+    let root = TempDir::new()?;
+    let registry = ToolRegistry::new(root.path().to_path_buf()).await;
+    registry.allow_all_tools().await?;
+    registry.set_harness_session("original");
+    let prepared = registry.admit_public_tool_call(tools::EXEC_COMMAND, &json!({"cmd":"echo stale"}))?;
+    registry.set_harness_session("replacement");
+    let outcome = registry
+        .execute_prepared_public_tool_request(&prepared, ExecutionPolicySnapshot::default())
+        .await;
+    assert_eq!(outcome.attempts, 0);
+    assert!(outcome.result.expect_err("changed session").message.contains("stale"));
+    let error = registry
+        .execute_prepared_public_tool_ref_with_mode(&prepared, ExecSettlementMode::Manual)
+        .await
+        .expect_err("changed session");
+    assert!(error.to_string().contains("stale"));
     Ok(())
 }

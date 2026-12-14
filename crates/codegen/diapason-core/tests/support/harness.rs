@@ -1,3 +1,5 @@
+//! Shared integration fixture for registry tool admission tests.
+
 #![allow(
     missing_docs,
     reason = "Intentional compatibility, platform, or test-only suppression."
@@ -48,6 +50,9 @@ impl TestHarness {
     pub async fn registry(&self) -> ToolRegistry {
         let registry = ToolRegistry::new(self.workspace_path()).await;
         registry.set_harness_session(self.session_id.clone());
+        for name in ["run_pty_cmd", "exec_pty_cmd", "unified_exec"] {
+            registry.safety_gateway().preapprove_for_test(name);
+        }
         registry
     }
 

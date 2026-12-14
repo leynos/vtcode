@@ -41,10 +41,6 @@ impl ToolSecurity for ToolRegistry {
         self.set_tool_policy(tool_name, policy).await
     }
 
-    async fn mark_tool_preapproved(&self, tool_name: &str) {
-        self.mark_tool_preapproved(tool_name).await;
-    }
-
     async fn enable_full_auto_permission(&self, allowed_tools: &[String]) {
         self.enable_full_auto_permission(allowed_tools).await;
     }

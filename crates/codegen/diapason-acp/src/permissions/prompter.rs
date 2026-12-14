@@ -26,12 +26,23 @@ pub struct PermissionToolContext<'a> {
     name: &'a str,
     kind: acp::ToolKind,
     action_label: &'a str,
+    safety_review_reason: Option<&'a str>,
 }
 
 impl<'a> PermissionToolContext<'a> {
     #[must_use]
     pub(crate) fn new(name: &'a str, kind: acp::ToolKind, action_label: &'a str) -> Self {
-        Self { name, kind, action_label }
+        Self {
+            name,
+            kind,
+            action_label,
+            safety_review_reason: None,
+        }
+    }
+
+    pub(crate) fn with_safety_review(mut self, reason: Option<&'a str>) -> Self {
+        self.safety_review_reason = reason;
+        self
     }
 }
 
@@ -323,11 +334,14 @@ where
         client: &ConnectionHandle,
         request: NamedToolPermissionRequest<'_>,
     ) -> Result<Option<ToolExecutionReport>, SdkError> {
-        let fields = acp::ToolCallUpdateFields::default()
+        let mut fields = acp::ToolCallUpdateFields::default()
             .title(request.call.title.clone())
             .kind(request.tool.kind)
             .status(acp::ToolCallStatus::Pending)
             .raw_input(request.args.clone());
+        if let Some(reason) = request.tool.safety_review_reason {
+            fields = fields.content(vec![acp::ToolCallContent::from(reason.to_owned())]);
+        }
 
         let acp_request = acp::RequestPermissionRequest::new(
             request.session_id.clone(),

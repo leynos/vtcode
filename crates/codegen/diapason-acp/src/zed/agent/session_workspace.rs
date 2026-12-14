@@ -230,7 +230,7 @@ impl WorkspaceToolRegistrySetup for DefaultWorkspaceToolRegistrySetup {
         vt_config: Option<&'a DiapasonConfig>,
     ) -> BoxFuture<'a, anyhow::Result<CoreToolRegistry>> {
         Box::pin(async move {
-            let mut local_tool_registry = CoreToolRegistry::new(workspace_root.to_path_buf()).await;
+            let mut local_tool_registry = super::APPROVAL_PORT.registry(workspace_root.to_path_buf()).await;
             if let Some(metrics) = &self.metrics {
                 local_tool_registry.set_metrics_collector(Arc::clone(metrics));
             }

@@ -19,6 +19,7 @@ async fn fixture_registry(temp: &tempfile::TempDir, commands_config: Option<&Com
     }
     registry.initialize_async().await?;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(tools::APPLY_PATCH);
     Ok(registry)
 }
 

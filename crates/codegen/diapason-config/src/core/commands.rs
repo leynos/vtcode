@@ -4,7 +4,7 @@ use crate::constants::commands as command_constants;
 
 /// Command execution configuration
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct CommandsConfig {
     /// Commands that can be executed without prompting
     #[serde(default)]

@@ -211,9 +211,13 @@ pub(super) fn try_recover_preflight_with_fallback(
     tool_name: &str,
     args_val: &Value,
     error: &Error,
+    call_id: &str,
 ) -> Option<PreparedToolCall> {
     let (recovered_tool_name, recovered_args) = preflight_validation_fallback(tool_name, args_val, error)?;
-    match ctx.tool_registry.admit_public_tool_call(&recovered_tool_name, &recovered_args) {
+    match ctx
+        .tool_registry
+        .admit_public_tool_call_with_id(&recovered_tool_name, &recovered_args, Some(call_id))
+    {
         Ok(prepared) => Some(prepared),
         Err(recovery_err) => {
             tracing::debug!(

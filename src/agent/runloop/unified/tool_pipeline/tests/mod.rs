@@ -1,3 +1,5 @@
+//! Tests runloop tool execution and its admission-facing behaviour.
+
 use super::execution::{execute_tool_with_timeout, process_llm_tool_output};
 use super::timeout::create_timeout_error;
 use super::*;
@@ -17,7 +19,9 @@ use tokio::sync::Notify;
 
 /// Helper function to create test registry with common setup
 async fn create_test_registry(workspace: &std::path::Path) -> ToolRegistry {
-    ToolRegistry::new(workspace.to_path_buf()).await
+    crate::agent::runloop::unified::tool_routing::APPROVAL_PORT
+        .registry(workspace.to_path_buf())
+        .await
 }
 
 /// Helper function to create test renderer with default config

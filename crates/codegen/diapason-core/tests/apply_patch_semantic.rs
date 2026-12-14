@@ -1,3 +1,5 @@
+//! Checks apply_patch semantic validation through registry admission.
+
 #![allow(
     missing_docs,
     clippy::expect_used,
@@ -16,6 +18,7 @@ async fn setup_registry(root: &Path) -> ToolRegistry {
     let registry = ToolRegistry::new(root.to_path_buf()).await;
     registry.initialize_async().await.unwrap();
     registry.allow_all_tools().await.unwrap();
+    registry.safety_gateway().preapprove_for_test("apply_patch");
     registry
 }
 

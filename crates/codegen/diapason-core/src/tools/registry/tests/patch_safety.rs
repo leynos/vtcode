@@ -14,6 +14,7 @@ async fn patch_workspace() -> Result<PatchWorkspace> {
     let temp_dir = TempDir::new()?;
     let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
+    registry.safety_gateway().preapprove_for_test(tools::APPLY_PATCH);
     Ok(PatchWorkspace { registry, _temp_dir: temp_dir })
 }
 

@@ -15,7 +15,7 @@ use crate::exec::events::ToolCallStatus;
 use crate::exec::events::ToolOutcome;
 use crate::exec::events::tool_outcome_from_status;
 use crate::llm::provider::ToolCall;
-use crate::tools::registry::{ToolErrorType, ToolExecutionError, with_tool_reentrancy_scope};
+use crate::tools::registry::{DispatchEffect, ToolErrorType, ToolExecutionError, with_tool_reentrancy_scope};
 use anyhow::Result;
 use diapason_commons::ErrorCategory;
 use std::collections::VecDeque;
@@ -48,6 +48,18 @@ fn record_circuit_transition(
     error_recovery
         .lock()
         .record_circuit_transition_from_snapshot(&breaker, tool_name, &before);
+}
+
+fn automatic_fallback_allowed(error: &ToolExecutionError) -> bool {
+    error.dispatch_effect == DispatchEffect::PreDispatch
+}
+
+#[test]
+fn fallback_requires_pre_dispatch_effect() {
+    let mut error = ToolExecutionError::new("apply_patch", ToolErrorType::Timeout, "deadline");
+    assert!(automatic_fallback_allowed(&error));
+    error.dispatch_effect = DispatchEffect::UnknownAfterDispatch;
+    assert!(!automatic_fallback_allowed(&error));
 }
 
 fn resolve_tool_call_item(
@@ -245,14 +257,14 @@ impl AgentRunner {
         runtime: &mut AgentRuntime,
         agent_prefix: &str,
         name: &str,
-    ) -> Option<(serde_json::Value, String, serde_json::Value)> {
+    ) -> std::result::Result<Option<(serde_json::Value, String, serde_json::Value)>, ToolExecutionError> {
         if !fallback.is_valid() && fallback.chain.is_empty() {
             warn!(
                 agent = %agent_prefix,
                 tool = %name,
                 "Skipping fallback recommendation with empty tool name"
             );
-            return None;
+            return Ok(None);
         }
 
         info!(
@@ -281,9 +293,17 @@ impl AgentRunner {
                             fallback_tool = %step.tool_name,
                             "Fallback step succeeded"
                         );
-                        return Some((res, step.tool_name, step.args));
+                        return Ok(Some((res, step.tool_name, step.args)));
                     }
                     Err(fallback_err) => {
+                        if !automatic_fallback_allowed(&fallback_err) {
+                            warn!(
+                                agent = %agent_prefix,
+                                tool = %step.tool_name,
+                                "Fallback step may have dispatched; stopping fallback chain"
+                            );
+                            return Err(fallback_err);
+                        }
                         warn!(
                             agent = %agent_prefix,
                             tool = %step.tool_name,
@@ -308,7 +328,7 @@ impl AgentRunner {
             tool = %name,
             "All fallback steps exhausted"
         );
-        None
+        Ok(None)
     }
 
     async fn admit_runner_tool_call(
@@ -509,10 +529,16 @@ impl AgentRunner {
                         );
                     }
                     // Try fallback first before declaring failure.
-                    let fallback_outcome = if let Some(fallback) = fallback_map.get(&call_id) {
+                    let fallback_attempt = if automatic_fallback_allowed(&e)
+                        && let Some(fallback) = fallback_map.get(&call_id)
+                    {
                         self.try_execute_fallback(fallback, runtime, agent_prefix, &name).await
                     } else {
-                        None
+                        Ok(None)
+                    };
+                    let (fallback_outcome, final_error) = match fallback_attempt {
+                        Ok(outcome) => (outcome, e),
+                        Err(error) => (None, error),
                     };
 
                     if let Some((res, f_name, f_args)) = fallback_outcome {
@@ -528,7 +554,7 @@ impl AgentRunner {
                             is_gemini,
                         )?;
                     } else {
-                        let category = e.category;
+                        let category = final_error.category;
                         let should_halt = apply_tool_failure_halt_policy(&mut runtime.state, category);
                         complete_tool_invocation(
                             runtime,
@@ -548,7 +574,7 @@ impl AgentRunner {
                             Some(tool_call_item.call_item_id.as_str()),
                             is_gemini,
                         );
-                        self.record_tool_failure(&mut failure_ctx, &name, &e, Some(call_id.as_str()));
+                        self.record_tool_failure(&mut failure_ctx, &name, &final_error, Some(call_id.as_str()));
                         if should_halt {
                             halt_turn = true;
                             break;
@@ -626,10 +652,16 @@ impl AgentRunner {
                     );
                 }
                 // Try fallback first before declaring failure.
-                let fallback_outcome = if let Some(fallback) = &call.prepared.fallback_recommendation {
+                let fallback_attempt = if automatic_fallback_allowed(&e)
+                    && let Some(fallback) = &call.prepared.fallback_recommendation
+                {
                     self.try_execute_fallback(fallback, runtime, agent_prefix, &name).await
                 } else {
-                    None
+                    Ok(None)
+                };
+                let (fallback_outcome, final_error) = match fallback_attempt {
+                    Ok(outcome) => (outcome, e),
+                    Err(error) => (None, error),
                 };
 
                 if let Some((res, f_name, f_args)) = fallback_outcome {
@@ -651,7 +683,7 @@ impl AgentRunner {
                     // Main failure and fallback failed / not present
                     guard.mark_completed();
                     record_circuit_transition(self, &runtime.state.error_recovery, &name, circuit_before);
-                    let category = e.category;
+                    let category = final_error.category;
                     let should_halt = apply_tool_failure_halt_policy(&mut runtime.state, category);
 
                     complete_tool_invocation(
@@ -672,7 +704,7 @@ impl AgentRunner {
                         Some(tool_call_item.call_item_id.as_str()),
                         is_gemini,
                     );
-                    self.record_tool_failure(&mut failure_ctx, &name, &e, Some(call.tool_call_id.as_str()));
+                    self.record_tool_failure(&mut failure_ctx, &name, &final_error, Some(call.tool_call_id.as_str()));
 
                     Ok(should_halt)
                 }

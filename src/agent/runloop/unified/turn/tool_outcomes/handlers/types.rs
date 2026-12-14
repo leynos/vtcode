@@ -1,9 +1,11 @@
+//! Defines turn tool-outcome handler state shared with runloop execution.
+
 use crate::agent::runloop::unified::turn::context::{TurnHandlerOutcome, TurnProcessingContext};
 
 /// Result of a tool call validation phase.
 pub(crate) enum ValidationResult {
     /// Proceed with execution
-    Proceed(PreparedToolCall),
+    Proceed(Box<PreparedToolCall>),
     /// Tool was blocked by policy/guardrails, skip execution and track blocked-call guard
     Blocked,
     /// Tool call was intentionally handled and should not count as blocked

@@ -11,6 +11,9 @@
 //!
 //! Run with: `cargo test --test language_consistency_test -- --nocapture`
 
+#[path = "support/private_tool.rs"]
+mod private_tool;
+
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
@@ -523,21 +526,21 @@ mod integration_tests {
     #[tokio::test]
     async fn test_write_file_response_language_consistency() {
         let temp_dir = TempDir::new().unwrap();
-        let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+        let registry = private_tool::registry(temp_dir.path().to_path_buf()).await;
 
         drop(registry.allow_all_tools().await);
 
-        let response = registry
-            .execute_tool(
-                tools::WRITE_FILE,
-                json!({
-                    "path": "output.txt",
-                    "content": "Test output content",
-                    "mode": "overwrite"
-                }),
-            )
-            .await
-            .unwrap();
+        let response = private_tool::execute(
+            &registry,
+            tools::WRITE_FILE,
+            json!({
+                "path": "output.txt",
+                "content": "Test output content",
+                "mode": "overwrite"
+            }),
+        )
+        .await
+        .unwrap();
 
         assert!(
             validate_tool_response_language(tools::WRITE_FILE, &response).is_ok(),
@@ -552,47 +555,47 @@ mod integration_tests {
     #[tokio::test]
     async fn test_multi_tool_conversation_consistency() {
         let temp_dir = TempDir::new().unwrap();
-        let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+        let registry = private_tool::registry(temp_dir.path().to_path_buf()).await;
 
         drop(registry.allow_all_tools().await);
 
         let mut responses = Vec::new();
 
         // Simulate a multi-turn conversation with multiple tool calls
-        let write_response = registry
-            .execute_tool(
-                tools::WRITE_FILE,
-                json!({
-                    "path": "test.txt",
-                    "content": "Initial content",
-                    "mode": "overwrite"
-                }),
-            )
-            .await
-            .unwrap();
+        let write_response = private_tool::execute(
+            &registry,
+            tools::WRITE_FILE,
+            json!({
+                "path": "test.txt",
+                "content": "Initial content",
+                "mode": "overwrite"
+            }),
+        )
+        .await
+        .unwrap();
         responses.push(write_response);
 
-        let read_response = registry
-            .execute_tool(
-                tools::READ_FILE,
-                json!({
-                    "path": "test.txt"
-                }),
-            )
-            .await
-            .unwrap();
+        let read_response = private_tool::execute(
+            &registry,
+            tools::READ_FILE,
+            json!({
+                "path": "test.txt"
+            }),
+        )
+        .await
+        .unwrap();
         responses.push(read_response);
 
-        let list_response = registry
-            .execute_tool(
-                tools::LIST_FILES,
-                json!({
-                    "path": ".",
-                    "per_page": 10
-                }),
-            )
-            .await
-            .unwrap();
+        let list_response = private_tool::execute(
+            &registry,
+            tools::LIST_FILES,
+            json!({
+                "path": ".",
+                "per_page": 10
+            }),
+        )
+        .await
+        .unwrap();
         responses.push(list_response);
 
         // Validate all responses maintain language consistency

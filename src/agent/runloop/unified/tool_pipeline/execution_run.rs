@@ -1,3 +1,5 @@
+//! Coordinates one runloop tool execution and its result projection.
+
 use std::path::Path;
 use std::sync::Arc;
 
@@ -139,7 +141,10 @@ pub(crate) async fn run_tool_call_with_args(
     }
     let prepared = match admitted.cloned() {
         Some(prepared) => prepared,
-        None => match ctx.tool_registry.admit_public_tool_call(requested_name, args_val) {
+        None => match ctx
+            .tool_registry
+            .admit_public_tool_call_with_id(requested_name, args_val, Some(&tool_item_id))
+        {
             Ok(prepared) => prepared,
             Err(err) => {
                 return Ok(ToolPipelineOutcome::from_status(ToolExecutionStatus::Failure {
@@ -149,8 +154,8 @@ pub(crate) async fn run_tool_call_with_args(
         },
     };
     let mut prepared = prepared;
-    let mut effective_args: std::borrow::Cow<'_, Value> = std::borrow::Cow::Owned(prepared.effective_args.clone());
-    let name = prepared.canonical_name.clone();
+    let mut effective_args: std::borrow::Cow<'_, Value> = std::borrow::Cow::Owned(prepared.effective_args().clone());
+    let name = prepared.canonical_name().to_string();
     let tool_call_id = tool_item_id.as_str();
     let (safety_invocation_id, fallback_harness_item_id) = resolve_harness_item_identity(&tool_item_id);
 
@@ -213,7 +218,10 @@ pub(crate) async fn run_tool_call_with_args(
                 // original payload, so a rewrite could otherwise bypass schema
                 // checks. A hook-produced invalid payload is a hook error —
                 // block instead of executing malformed input.
-                prepared = match ctx.tool_registry.admit_public_tool_call(name, &rewritten) {
+                prepared = match ctx
+                    .tool_registry
+                    .admit_public_tool_call_with_id(name, &rewritten, Some(tool_call_id))
+                {
                     Ok(prepared) => prepared,
                     Err(err) => {
                         return Ok(finish_with_status(
@@ -228,7 +236,7 @@ pub(crate) async fn run_tool_call_with_args(
                         ));
                     }
                 };
-                effective_args = std::borrow::Cow::Owned(prepared.effective_args.clone());
+                effective_args = std::borrow::Cow::Owned(prepared.effective_args().clone());
                 // Forward the phase with the rewrite stripped so the
                 // permission flow neither re-runs hooks (double invocation,
                 // double rewrite) nor loses the Ask decision. The rewritten
@@ -274,6 +282,7 @@ pub(crate) async fn run_tool_call_with_args(
             vt_cfg,
             safety_approval_justification.as_deref(),
             hook_phase,
+            &mut prepared,
         )
         .await
         {
@@ -284,24 +293,28 @@ pub(crate) async fn run_tool_call_with_args(
                 // guards evaluated. Validate the schema and re-run the safety
                 // gateway against the final arguments so the replacement does
                 // not execute under decisions made for earlier arguments.
-                let updated_prepared = match ctx.tool_registry.admit_public_tool_call(name, &updated_args) {
-                    Ok(prepared) => prepared,
-                    Err(err) => {
-                        return Ok(finish_with_status(
-                            ToolExecutionStatus::Failure {
-                                error: structured_failure(
-                                    name,
-                                    &anyhow!("PermissionRequest hook produced invalid arguments: {err}"),
-                                ),
-                            },
-                            false,
-                            effective_args.as_ref(),
-                        ));
-                    }
-                };
+                let updated_prepared =
+                    match ctx
+                        .tool_registry
+                        .admit_public_tool_call_with_id(name, &updated_args, Some(tool_call_id))
+                    {
+                        Ok(prepared) => prepared,
+                        Err(err) => {
+                            return Ok(finish_with_status(
+                                ToolExecutionStatus::Failure {
+                                    error: structured_failure(
+                                        name,
+                                        &anyhow!("PermissionRequest hook produced invalid arguments: {err}"),
+                                    ),
+                                },
+                                false,
+                                effective_args.as_ref(),
+                            ));
+                        }
+                    };
                 let rewritten_differ = effective_args.as_ref() != &updated_args;
                 prepared = updated_prepared;
-                effective_args = std::borrow::Cow::Owned(prepared.effective_args.clone());
+                effective_args = std::borrow::Cow::Owned(prepared.effective_args().clone());
                 if rewritten_differ {
                     let result = check_tool_safety(
                         ctx,
@@ -327,19 +340,6 @@ pub(crate) async fn run_tool_call_with_args(
             warning.log_threshold_reached("Tool-call budget warning threshold reached in tool pipeline path");
         }
     }
-
-    // Safety gateway admission is always completed before registry execution
-    // in the unified runloop: the tool-outcome handlers (validate_tool_call)
-    // and the copilot runtime validate every call through the shared gateway
-    // before invoking this pipeline with prevalidated == true, and the
-    // non-prevalidated branch above runs check_tool_safety itself. Passing
-    // the negation of prevalidated here made the registry re-admit every
-    // interactive call on the SAME shared gateway, doubling the counter and
-    // halving the effective per-turn tool budget (checkpoint turn_942/943:
-    // 16 admitted calls then "Per-turn tool limit reached (max: 32)" with
-    // max_tool_calls_per_turn = 32). The registry only performs its own
-    // check when neither the caller nor this pipeline has run it.
-    let safety_prevalidated = prevalidated || ctx.safety_validator.is_some();
 
     let request_user_input_enabled = FeatureSet::from_config(vt_cfg)
         .request_user_input_enabled(ctx.tool_registry.is_planning_active(), ctx.renderer.supports_inline_ui())
@@ -419,7 +419,6 @@ pub(crate) async fn run_tool_call_with_args(
         vt_cfg,
         max_tool_retries,
         exec_settlement_mode_for_tool_call(prevalidated, name, effective_args.as_ref()),
-        safety_prevalidated,
         show_live_pty_preview,
         Some(&prepared),
     )
@@ -442,7 +441,6 @@ pub(crate) async fn run_tool_call_with_args(
         harness_emitter.cloned(),
         vt_cfg,
         max_tool_retries,
-        safety_prevalidated,
         show_live_pty_preview,
     )
     .await?;
@@ -558,6 +556,7 @@ async fn check_tool_permission(
     vt_cfg: Option<&DiapasonConfig>,
     safety_approval_justification: Option<&str>,
     hook_phase: Option<PreToolHookPhaseResult>,
+    prepared: &mut PreparedToolCall,
 ) -> Result<Option<Value>, ToolExecutionStatus> {
     // PreToolUse hooks already ran upstream (see run_tool_call_with_args), so
     // the permission flow consumes the forwarded phase result instead of
@@ -574,8 +573,15 @@ async fn check_tool_permission(
         safety_approval_justification,
     );
 
-    match ensure_tool_permission_with_call_id(permissions_ctx, name, Some(args_val), Some(tool_call_id), hook_phase)
-        .await
+    match ensure_tool_permission_with_call_id(
+        permissions_ctx,
+        name,
+        Some(args_val),
+        Some(tool_call_id),
+        hook_phase,
+        Some(prepared),
+    )
+    .await
     {
         Ok(ToolPermissionFlow::Approved { updated_args }) => Ok(updated_args),
         Ok(ToolPermissionFlow::Denied) => Err(ToolExecutionStatus::Failure {

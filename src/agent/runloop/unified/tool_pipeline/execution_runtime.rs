@@ -1,3 +1,5 @@
+//! Connects runloop execution context to admitted tool attempts.
+
 use super::execution_attempts::InvocationAdmission;
 use anstyle::Color;
 use diapason_core::config::loader::DiapasonConfig;
@@ -165,7 +167,6 @@ pub(super) async fn execute_with_cache_and_streaming(
     vt_cfg: Option<&DiapasonConfig>,
     max_tool_retries: usize,
     exec_settlement_mode: ExecSettlementMode,
-    safety_prevalidated: bool,
     show_live_pty_preview: bool,
     admitted: Option<&PreparedToolCall>,
 ) -> RuntimeToolExecution {
@@ -186,7 +187,6 @@ pub(super) async fn execute_with_cache_and_streaming(
         vt_cfg,
         max_tool_retries,
         exec_settlement_mode,
-        safety_prevalidated,
         show_live_pty_preview,
         admitted,
     )
@@ -210,7 +210,6 @@ async fn execute_with_cache_and_streaming_inner(
     vt_cfg: Option<&DiapasonConfig>,
     max_tool_retries: usize,
     exec_settlement_mode: ExecSettlementMode,
-    safety_prevalidated: bool,
     show_live_pty_preview: bool,
     admitted: Option<&PreparedToolCall>,
 ) -> RuntimeToolExecution {
@@ -298,7 +297,7 @@ async fn execute_with_cache_and_streaming_inner(
         progress_reporter.as_ref(),
         max_tool_retries,
         exec_settlement_mode,
-        InvocationAdmission { safety_prevalidated, admitted },
+        InvocationAdmission { invocation_id: Some(tool_call_id), admitted },
     )
     .await;
 
@@ -362,7 +361,7 @@ pub(crate) async fn execute_prevalidated_read_only_with_cache(
     progress_reporter: Option<&ProgressReporter>,
     max_tool_retries: usize,
     exec_settlement_mode: ExecSettlementMode,
-    safety_prevalidated: bool,
+    invocation_id: Option<&str>,
     admitted: Option<&PreparedToolCall>,
 ) -> ToolExecutionStatus {
     let is_cacheable_tool = is_tool_cacheable(name, args_val);
@@ -384,7 +383,7 @@ pub(crate) async fn execute_prevalidated_read_only_with_cache(
         progress_reporter,
         max_tool_retries,
         exec_settlement_mode,
-        InvocationAdmission { safety_prevalidated, admitted },
+        InvocationAdmission { invocation_id, admitted },
     )
     .await;
 
@@ -667,7 +666,7 @@ mod tests {
             None,
             0,
             ExecSettlementMode::Manual,
-            false,
+            None,
             None,
         )
         .await;
@@ -688,7 +687,7 @@ mod tests {
             None,
             0,
             ExecSettlementMode::Manual,
-            false,
+            None,
             None,
         )
         .await;

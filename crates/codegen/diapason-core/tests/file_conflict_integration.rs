@@ -1,3 +1,5 @@
+//! Exercises conflict handling when file tools pass through registry execution.
+
 #![allow(
     missing_docs,
     reason = "Intentional compatibility, platform, or test-only suppression."
@@ -12,6 +14,9 @@ use tempfile::TempDir;
 async fn create_registry(workspace: &TempDir) -> Result<ToolRegistry> {
     let registry = ToolRegistry::new(workspace.path().to_path_buf()).await;
     registry.allow_all_tools().await?;
+    for name in [tools::WRITE_FILE, tools::APPLY_PATCH] {
+        registry.safety_gateway().preapprove_for_test(name);
+    }
     Ok(registry)
 }
 

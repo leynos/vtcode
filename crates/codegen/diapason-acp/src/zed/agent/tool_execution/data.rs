@@ -52,6 +52,7 @@ pub(super) struct ToolPermissionPrompt<'a> {
     pub(super) descriptor: ToolDescriptor,
     pub(super) args: &'a Value,
     pub(super) force_prompt: bool,
+    pub(super) safety_review_reason: Option<&'a str>,
 }
 
 pub(super) struct ResolvedToolCall<'a> {

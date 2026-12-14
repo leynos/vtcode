@@ -1,3 +1,5 @@
+//! Tests runtime handling of admitted tool outcomes in the turn loop.
+
 #![allow(
     missing_docs,
     reason = "Intentional compatibility, platform, or test-only suppression."
@@ -417,8 +419,8 @@ async fn valid_admitted_tool_call_resets_preflight_circuit_streak() {
     }
 
     let valid_file = backing.sample_file.clone();
-    let valid_args = json!({"path": valid_file.to_string_lossy()});
-    cache_tool_permission(&mut backing, tool_names::READ_FILE, &valid_args, PermissionGrant::Permanent).await;
+    let valid_args = json!({"cmd": format!("cat {}", valid_file.display())});
+    cache_tool_permission(&mut backing, tool_names::EXEC_COMMAND, &valid_args, PermissionGrant::Permanent).await;
     let mut ctx = backing.turn_processing_context();
     let mut outcome_ctx = ToolOutcomeContext {
         ctx: &mut ctx,
@@ -426,7 +428,7 @@ async fn valid_admitted_tool_call_resets_preflight_circuit_streak() {
         turn_modified_files: &mut turn_modified_files,
     };
     assert!(
-        handle_single_tool_call(&mut outcome_ctx, "valid_call", tool_names::READ_FILE, valid_args)
+        handle_single_tool_call(&mut outcome_ctx, "valid_call", tool_names::EXEC_COMMAND, valid_args)
             .await
             .expect("valid call should execute")
             .is_none()
@@ -692,25 +694,25 @@ async fn unified_validation_ignores_preseeded_legacy_loop_detector_state() {
     let mut backing = TestContextBacking::new(2).await;
     backing.select_build_primary_agent();
     let valid_file = backing.sample_file.clone();
-    let valid_args = json!({"path": valid_file.to_string_lossy()});
-    cache_tool_permission(&mut backing, tool_names::READ_FILE, &valid_args, PermissionGrant::Permanent).await;
+    let valid_args = json!({"cmd": format!("cat {}", valid_file.display())});
+    cache_tool_permission(&mut backing, tool_names::EXEC_COMMAND, &valid_args, PermissionGrant::Permanent).await;
 
-    backing.autonomous_executor.set_loop_limit(tool_names::READ_FILE, 2);
-    let seeded_args = json!({"path": valid_file.to_string_lossy()});
+    backing.autonomous_executor.set_loop_limit(tool_names::EXEC_COMMAND, 2);
+    let seeded_args = json!({"cmd": format!("cat {}", valid_file.display())});
     assert!(
         backing
             .autonomous_executor
-            .record_tool_call(tool_names::READ_FILE, &seeded_args)
+            .record_tool_call(tool_names::EXEC_COMMAND, &seeded_args)
             .is_none()
     );
     let _ = backing
         .autonomous_executor
-        .record_tool_call(tool_names::READ_FILE, &seeded_args);
+        .record_tool_call(tool_names::EXEC_COMMAND, &seeded_args);
     let warning = backing
         .autonomous_executor
-        .record_tool_call(tool_names::READ_FILE, &seeded_args);
+        .record_tool_call(tool_names::EXEC_COMMAND, &seeded_args);
     assert!(warning.is_some());
-    assert!(backing.autonomous_executor.is_hard_limit_exceeded(tool_names::READ_FILE));
+    assert!(backing.autonomous_executor.is_hard_limit_exceeded(tool_names::EXEC_COMMAND));
 
     let mut repeated_tool_attempts = LoopTracker::new();
     let mut turn_modified_files = BTreeSet::new();
@@ -722,7 +724,7 @@ async fn unified_validation_ignores_preseeded_legacy_loop_detector_state() {
     };
 
     let outcome =
-        handle_single_tool_call(&mut outcome_ctx, "legacy_detector_seeded", tool_names::READ_FILE, valid_args)
+        handle_single_tool_call(&mut outcome_ctx, "legacy_detector_seeded", tool_names::EXEC_COMMAND, valid_args)
             .await
             .expect("unified validation should ignore legacy detector state");
 
@@ -735,22 +737,22 @@ async fn unified_validation_ignores_preseeded_legacy_loop_detector_state() {
             .iter()
             .any(|message| { message.content.as_text().contains("Loop detector stopped repeated") })
     );
-    assert!(backing.autonomous_executor.is_hard_limit_exceeded(tool_names::READ_FILE));
+    assert!(backing.autonomous_executor.is_hard_limit_exceeded(tool_names::EXEC_COMMAND));
 }
 
 #[tokio::test]
 async fn active_primary_agent_policy_blocks_hallucinated_denied_tool_call() {
     let mut backing = TestContextBacking::new(2).await;
     let mut spec = test_primary_agent_spec("reader");
-    spec.tools = Some(vec![tool_names::READ_FILE.to_string()]);
-    spec.disallowed_tools = vec![tool_names::READ_FILE.to_string()];
+    spec.tools = Some(vec![tool_names::EXEC_COMMAND.to_string()]);
+    spec.disallowed_tools = vec![tool_names::EXEC_COMMAND.to_string()];
     backing.select_primary_agent_from_specs(&[spec], "reader");
 
     let valid_file = backing.sample_file.clone();
-    let args = json!({"path": valid_file.to_string_lossy()});
+    let args = json!({"cmd": format!("cat {}", valid_file.display())});
     let mut ctx = backing.turn_processing_context();
 
-    let result = validate_tool_call(&mut ctx, "denied_read", tool_names::READ_FILE, &args)
+    let result = validate_tool_call(&mut ctx, "denied_read", tool_names::EXEC_COMMAND, &args)
         .await
         .expect("validation should complete");
 
@@ -916,6 +918,15 @@ async fn start_planning_clears_task_tracker_create_signatures() {
     backing.select_build_primary_agent();
     let enter_args = json!({});
     cache_tool_permission(&mut backing, tool_names::START_PLANNING, &enter_args, PermissionGrant::Permanent).await;
+    backing
+        .tool_registry
+        .safety_gateway()
+        .preapprove_for_test(tool_names::START_PLANNING);
+    backing
+        .tool_registry
+        .set_tool_policy(tool_names::START_PLANNING, ToolPolicy::Allow)
+        .await
+        .expect("allow planning in this fixture");
 
     let mut ctx = backing.turn_processing_context();
     let create_args = json!({
@@ -934,7 +945,11 @@ async fn start_planning_clears_task_tracker_create_signatures() {
     let result = validate_tool_call(&mut ctx, "start_planning_call", tool_names::START_PLANNING, &enter_args)
         .await
         .expect("validate start_planning");
-    assert!(matches!(result, ValidationResult::Proceed(_)));
+    assert!(
+        matches!(result, ValidationResult::Proceed(_)),
+        "planning validation failed: {:?}",
+        ctx.working_history.last()
+    );
 
     let second = enforce_duplicate_task_tracker_create_guard(
         &mut ctx,
@@ -970,9 +985,7 @@ async fn recovery_skip_step_pushes_structured_tool_message() {
 async fn repeated_identical_readonly_call_in_same_turn_reuses_recent_result() {
     let mut backing = TestContextBacking::new(4).await;
     backing.select_build_primary_agent();
-    let args = json!({
-        "path": backing.sample_file.to_string_lossy()
-    });
+    let args = json!({"query": "hello", "path": backing.sample_file.parent().expect("workspace")});
 
     let mut repeated_tool_attempts = LoopTracker::new();
     let mut turn_modified_files = BTreeSet::new();
@@ -983,7 +996,7 @@ async fn repeated_identical_readonly_call_in_same_turn_reuses_recent_result() {
         turn_modified_files: &mut turn_modified_files,
     };
 
-    let first = handle_single_tool_call(&mut outcome_ctx, "read_once", tool_names::READ_FILE, args.clone())
+    let first = handle_single_tool_call(&mut outcome_ctx, "read_once", tool_names::CODE_SEARCH, args.clone())
         .await
         .expect("first readonly call should succeed");
 
@@ -991,21 +1004,24 @@ async fn repeated_identical_readonly_call_in_same_turn_reuses_recent_result() {
     assert_eq!(outcome_ctx.ctx.harness_state.tool_calls, 1);
     assert_eq!(outcome_ctx.ctx.tool_registry.execution_history_len(), 1);
     assert!(outcome_ctx.ctx.harness_state.has_successful_readonly_signature(
-        &crate::agent::runloop::unified::turn::tool_outcomes::helpers::signature_key_for(tool_names::READ_FILE, &args,),
+        &crate::agent::runloop::unified::turn::tool_outcomes::helpers::signature_key_for(
+            tool_names::CODE_SEARCH,
+            &args,
+        ),
     ));
     assert!(
         outcome_ctx
             .ctx
             .tool_registry
             .find_recent_successful_output(
-                tool_names::READ_FILE,
+                tool_names::CODE_SEARCH,
                 &args,
                 outcome_ctx.ctx.harness_state.max_tool_wall_clock
             )
             .is_some()
     );
 
-    let second = handle_single_tool_call(&mut outcome_ctx, "read_twice", tool_names::READ_FILE, args)
+    let second = handle_single_tool_call(&mut outcome_ctx, "read_twice", tool_names::CODE_SEARCH, args)
         .await
         .expect("duplicate readonly call should be reused");
 
@@ -1060,21 +1076,15 @@ async fn repeated_same_file_paginated_reads_do_not_trip_read_family_cap() {
         turn_modified_files: &mut turn_modified_files,
     };
 
-    let build_paginated_read_args = |line: usize| {
-        json!({
-            "path": sample_path.clone(),
-            "line_start": line,
-            "line_end": line
-        })
-    };
+    let build_paginated_read_args = |line: usize| json!({"cmd": format!("sed -n '{line}p' {sample_path}")});
 
     // Paginated reads: each variant targets a different line range, so each
-    // gets a distinct family key (`file_operation::read::<path>::off=<line>`).
+    // gets a distinct family key (a distinct public `sed -n` slice).
     for idx in 1..=read_family_cap {
         let outcome = handle_single_tool_call(
             &mut outcome_ctx,
             &format!("read_variant_{idx}"),
-            tool_names::READ_FILE,
+            tool_names::EXEC_COMMAND,
             build_paginated_read_args(idx),
         )
         .await
@@ -1122,17 +1132,13 @@ async fn repeated_identical_slice_read_trips_read_family_cap() {
     };
 
     // Identical slice every time -> same family key -> streak accumulates.
-    let identical_args = json!({
-        "path": sample_path.clone(),
-        "offset": 0,
-        "limit": 4
-    });
+    let identical_args = json!({"cmd": format!("sed -n '1,4p' {sample_path}")});
 
     for idx in 1..read_family_cap {
         let outcome = handle_single_tool_call(
             &mut outcome_ctx,
             &format!("read_repeat_{idx}"),
-            tool_names::READ_FILE,
+            tool_names::EXEC_COMMAND,
             identical_args.clone(),
         )
         .await
@@ -1144,10 +1150,14 @@ async fn repeated_identical_slice_read_trips_read_family_cap() {
     let execution_history_len_before_block = outcome_ctx.ctx.tool_registry.execution_history_len();
     let tool_calls_before_block = outcome_ctx.ctx.harness_state.tool_calls;
 
-    let blocked =
-        handle_single_tool_call(&mut outcome_ctx, "read_repeat_blocked", tool_names::READ_FILE, identical_args.clone())
-            .await
-            .expect("read-family cap attempt should be handled");
+    let blocked = handle_single_tool_call(
+        &mut outcome_ctx,
+        "read_repeat_blocked",
+        tool_names::EXEC_COMMAND,
+        identical_args.clone(),
+    )
+    .await
+    .expect("read-family cap attempt should be handled");
 
     assert!(matches!(blocked, Some(TurnHandlerOutcome::Continue)));
     assert_eq!(outcome_ctx.ctx.tool_registry.execution_history_len(), execution_history_len_before_block);
@@ -1222,8 +1232,8 @@ async fn denied_tool_permission_emits_policy_response_without_budget_burn() {
     let mut backing = TestContextBacking::new(2).await;
     backing.select_build_primary_agent();
     let valid_file = backing.sample_file.clone();
-    let denial_args = json!({"path": valid_file.to_string_lossy()});
-    cache_tool_permission(&mut backing, tool_names::READ_FILE, &denial_args, PermissionGrant::Denied).await;
+    let denial_args = json!({"cmd": format!("cat {}", valid_file.display())});
+    cache_tool_permission(&mut backing, tool_names::EXEC_COMMAND, &denial_args, PermissionGrant::Denied).await;
 
     let mut repeated_tool_attempts = LoopTracker::new();
     let mut turn_modified_files = BTreeSet::new();
@@ -1234,7 +1244,7 @@ async fn denied_tool_permission_emits_policy_response_without_budget_burn() {
         turn_modified_files: &mut turn_modified_files,
     };
 
-    let outcome = handle_single_tool_call(&mut outcome_ctx, "denied", tool_names::READ_FILE, denial_args)
+    let outcome = handle_single_tool_call(&mut outcome_ctx, "denied", tool_names::EXEC_COMMAND, denial_args)
         .await
         .expect("denied permission should be handled");
 
@@ -1254,12 +1264,12 @@ async fn prepared_tool_calls_respect_unlimited_budget_when_cap_disabled() {
     let mut backing = TestContextBacking::new(0).await;
     backing.select_build_primary_agent();
     let valid_file = backing.sample_file.clone();
-    let valid_args = json!({"path": valid_file.to_string_lossy()});
-    cache_tool_permission(&mut backing, tool_names::READ_FILE, &valid_args, PermissionGrant::Permanent).await;
+    let valid_args = json!({"cmd": format!("cat {}", valid_file.display())});
+    cache_tool_permission(&mut backing, tool_names::EXEC_COMMAND, &valid_args, PermissionGrant::Permanent).await;
 
     let tool_call = PreparedAssistantToolCall::new(uni::ToolCall::function(
         "prepared_read".to_string(),
-        tool_names::READ_FILE.to_string(),
+        tool_names::EXEC_COMMAND.to_string(),
         serde_json::to_string(&valid_args).expect("serialize tool args"),
     ));
 
@@ -1298,17 +1308,17 @@ async fn multiple_prepared_tool_calls_respect_unlimited_budget_when_cap_disabled
     let tool_calls = vec![
         PreparedAssistantToolCall::new(uni::ToolCall::function(
             "prepared_read_1".to_string(),
-            tool_names::READ_FILE.to_string(),
+            tool_names::EXEC_COMMAND.to_string(),
             serde_json::to_string(&json!({
-                "path": backing.sample_file.to_string_lossy()
+                "cmd": format!("cat {}", backing.sample_file.display())
             }))
             .expect("serialize tool args"),
         )),
         PreparedAssistantToolCall::new(uni::ToolCall::function(
             "prepared_read_2".to_string(),
-            tool_names::READ_FILE.to_string(),
+            tool_names::EXEC_COMMAND.to_string(),
             serde_json::to_string(&json!({
-                "path": second_file.to_string_lossy()
+                "cmd": format!("cat {}", second_file.display())
             }))
             .expect("serialize tool args"),
         )),
@@ -1344,8 +1354,8 @@ async fn end_to_end_blocked_calls_do_not_burn_budget_before_valid_call() {
     let mut backing = TestContextBacking::new(1).await;
     backing.select_build_primary_agent();
     let valid_file = backing.sample_file.clone();
-    let valid_args = json!({"path": valid_file.to_string_lossy()});
-    cache_tool_permission(&mut backing, tool_names::READ_FILE, &valid_args, PermissionGrant::Permanent).await;
+    let valid_args = json!({"cmd": format!("cat {}", valid_file.display())});
+    cache_tool_permission(&mut backing, tool_names::EXEC_COMMAND, &valid_args, PermissionGrant::Permanent).await;
 
     let mut turn_modified_files: BTreeSet<std::path::PathBuf> = BTreeSet::new();
     let mut repeated_tool_attempts = LoopTracker::new();
@@ -1357,27 +1367,27 @@ async fn end_to_end_blocked_calls_do_not_burn_budget_before_valid_call() {
         turn_modified_files: &mut turn_modified_files,
     };
 
-    let blocked_args = json!({"path":"/var/db/shadow"});
-    let first = handle_single_tool_call(&mut outcome_ctx, "blocked_1", tool_names::READ_FILE, blocked_args.clone())
+    let blocked_args = json!({"cmd": false});
+    let first = handle_single_tool_call(&mut outcome_ctx, "blocked_1", tool_names::EXEC_COMMAND, blocked_args.clone())
         .await
         .expect("first blocked call should not fail hard");
     assert!(first.is_none());
 
-    let second = handle_single_tool_call(&mut outcome_ctx, "blocked_2", tool_names::READ_FILE, blocked_args)
+    let second = handle_single_tool_call(&mut outcome_ctx, "blocked_2", tool_names::EXEC_COMMAND, blocked_args)
         .await
         .expect("second blocked call should not fail hard");
     assert!(second.is_none());
     assert_eq!(outcome_ctx.ctx.harness_state.tool_calls, 0);
     assert!(!outcome_ctx.ctx.harness_state.tool_budget_exhausted());
 
-    let third = handle_single_tool_call(&mut outcome_ctx, "valid_1", tool_names::READ_FILE, valid_args.clone())
+    let third = handle_single_tool_call(&mut outcome_ctx, "valid_1", tool_names::EXEC_COMMAND, valid_args.clone())
         .await
         .expect("valid call should execute");
     assert!(third.is_none());
     assert_eq!(outcome_ctx.ctx.harness_state.tool_calls, 1);
     assert!(outcome_ctx.ctx.harness_state.tool_budget_exhausted());
 
-    let exhausted = handle_single_tool_call(&mut outcome_ctx, "exhausted", tool_names::READ_FILE, valid_args)
+    let exhausted = handle_single_tool_call(&mut outcome_ctx, "exhausted", tool_names::EXEC_COMMAND, valid_args)
         .await
         .expect("exhausted-budget call should return structured outcome");
     // Tool-call budget exhaustion must NOT break the turn as `Blocked` — that
@@ -1456,9 +1466,7 @@ async fn repeated_read_only_guard_dedups_plan_file_in_planning_mode() {
     let mut ctx = backing.turn_processing_context();
     ctx.tool_registry.enable_planning();
 
-    let args = json!({
-        "path": plan_path.to_string_lossy()
-    });
+    let args = json!({"query": "planning-mode clarity", "path": plans_dir});
 
     let mut repeated_tool_attempts = LoopTracker::new();
     let mut turn_modified_files = BTreeSet::new();
@@ -1468,12 +1476,12 @@ async fn repeated_read_only_guard_dedups_plan_file_in_planning_mode() {
         turn_modified_files: &mut turn_modified_files,
     };
 
-    let first = handle_single_tool_call(&mut outcome_ctx, "read_plan_1", tool_names::READ_FILE, args.clone())
+    let first = handle_single_tool_call(&mut outcome_ctx, "read_plan_1", tool_names::CODE_SEARCH, args.clone())
         .await
         .expect("first plan-file read should succeed");
     assert!(first.is_none(), "first read should execute normally");
 
-    let second = handle_single_tool_call(&mut outcome_ctx, "read_plan_2", tool_names::READ_FILE, args)
+    let second = handle_single_tool_call(&mut outcome_ctx, "read_plan_2", tool_names::CODE_SEARCH, args)
         .await
         .expect("second plan-file read should be deduplicated");
     assert!(second.is_none(), "duplicate read should be handled by guard");
@@ -1622,8 +1630,8 @@ async fn single_tool_call_dispatch_records_requested_tool_calls() {
     // counts identically.
     let mut backing = TestContextBacking::new(4).await;
     let valid_file = backing.sample_file.clone();
-    let valid_args = json!({"path": valid_file.to_string_lossy()});
-    cache_tool_permission(&mut backing, tool_names::READ_FILE, &valid_args, PermissionGrant::Permanent).await;
+    let valid_args = json!({"cmd": format!("cat {}", valid_file.display())});
+    cache_tool_permission(&mut backing, tool_names::EXEC_COMMAND, &valid_args, PermissionGrant::Permanent).await;
 
     let mut ctx = backing.turn_processing_context();
     let mut repeated_tool_attempts = LoopTracker::new();
@@ -1635,7 +1643,7 @@ async fn single_tool_call_dispatch_records_requested_tool_calls() {
     };
     let call = PreparedAssistantToolCall::new(uni::ToolCall::function(
         "single_call".to_string(),
-        tool_names::READ_FILE.to_string(),
+        tool_names::EXEC_COMMAND.to_string(),
         valid_args.to_string(),
     ));
     handle_tool_calls(&mut outcome_ctx, &[call])

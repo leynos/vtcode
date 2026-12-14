@@ -1,5 +1,6 @@
 //! Exercises model-issued `exec_command` calls through the ACP protocol harness.
 use super::*;
+use agent_client_protocol::on_receive_request;
 use agent_client_protocol::schema::v1::{InitializeRequest, NewSessionRequest};
 
 const MULTILINE_HEREDOC_COMMAND: &str = "pwd\ncat <<'EOF'\nACP heredoc output\nEOF";
@@ -11,6 +12,8 @@ struct ExecCommandWireResult {
     notifications: Vec<acp::SessionNotification>,
     requests: Vec<LLMRequest>,
     provider_calls: usize,
+    review_count: usize,
+    review_text: Vec<String>,
 }
 
 async fn run_exec_command_wire_case(arguments: serde_json::Value) -> ExecCommandWireResult {
@@ -36,6 +39,7 @@ async fn run_exec_command_wire_case(arguments: serde_json::Value) -> ExecCommand
     let session_workspace = TempDir::new().expect("wire test requested session workspace");
     let session_workspace_path = session_workspace.path().to_path_buf();
     let agent = Arc::new(build_wire_test_agent(launch_workspace.path()).await);
+    let review_count = Arc::new(AtomicUsize::new(0));
     let (agent_channel, client_channel) = Channel::duplex();
     let (updates_tx, mut updates_rx) = mpsc::unbounded_channel();
     let session_id = Arc::new(Mutex::new(None));
@@ -53,8 +57,22 @@ async fn run_exec_command_wire_case(arguments: serde_json::Value) -> ExecCommand
     });
     let agent_task = tokio::spawn(agent_connection);
 
+    let recorded_reviews = Arc::clone(&review_count);
+    let review_text = Arc::new(Mutex::new(Vec::new()));
+    let client_review_text = Arc::clone(&review_text);
     let client_connection = Client
         .builder()
+        .on_receive_request(
+            async move |request: acp::RequestPermissionRequest, responder, _cx| {
+                let _ = recorded_reviews.fetch_add(1, Ordering::SeqCst);
+                client_review_text
+                    .lock()
+                    .expect("capture review reason")
+                    .push(tool_update_text(&request.tool_call));
+                responder.respond(allow_once_review(request))
+            },
+            on_receive_request!(),
+        )
         .on_receive_notification(
             async move |notification: acp::SessionNotification, _cx| {
                 drop(updates_tx.send(notification));
@@ -113,6 +131,8 @@ async fn run_exec_command_wire_case(arguments: serde_json::Value) -> ExecCommand
     let notifications = std::iter::from_fn(|| updates_rx.try_recv().ok()).collect();
     let requests = requests.lock().expect("read provider requests").clone();
 
+    let review_text = review_text.lock().expect("read review reason").clone();
+
     ExecCommandWireResult {
         launch_workspace,
         session_workspace,
@@ -120,6 +140,8 @@ async fn run_exec_command_wire_case(arguments: serde_json::Value) -> ExecCommand
         notifications,
         requests,
         provider_calls: calls.load(Ordering::SeqCst),
+        review_count: review_count.load(Ordering::SeqCst),
+        review_text,
     }
 }
 
@@ -154,7 +176,7 @@ fn tool_update_text(update: &agent_client_protocol::schema::v1::ToolCallUpdate) 
         .join("\n")
 }
 
-fn assert_session_routing(result: &ExecCommandWireResult) {
+fn assert_session_routing(result: &ExecCommandWireResult, expect_in_progress: bool) {
     assert!(
         !result.notifications.is_empty(),
         "the ACP client should receive session notifications for the model tool call"
@@ -166,13 +188,14 @@ fn assert_session_routing(result: &ExecCommandWireResult) {
             .all(|notification| notification.session_id == result.session_id),
         "every ACP update must be routed to the client-created session"
     );
-    assert!(
+    assert_eq!(
         result.notifications.iter().any(|notification| matches!(
             &notification.update,
             acp::SessionUpdate::ToolCallUpdate(update)
                 if update.fields.status == Some(acp::ToolCallStatus::InProgress)
         )),
-        "the authorized tool call should enter the ACP in-progress state"
+        expect_in_progress,
+        "only admitted commands should enter the ACP in-progress state"
     );
     assert_eq!(result.provider_calls, 2, "the tool result must return to the provider");
     assert!(
@@ -196,7 +219,16 @@ async fn model_exec_command_multiline_heredoc_flows_through_acp_without_justific
     let _test_lock = PROMPT_PROVIDER_TEST_LOCK.lock().await;
     let result = run_exec_command_wire_case(serde_json::json!({ "cmd": MULTILINE_HEREDOC_COMMAND })).await;
 
-    assert_session_routing(&result);
+    assert_session_routing(&result, true);
+    assert_eq!(result.review_count, 1, "a valid command needs one explicit named review");
+    assert!(
+        result
+            .review_text
+            .iter()
+            .any(|text| text.contains("Risk level:") || text.contains("is destructive")),
+        "the ACP permission request must carry the named safety review"
+    );
+
     let update = tool_update_for(&result.notifications);
     assert_eq!(update.fields.status, Some(acp::ToolCallStatus::Completed));
     let output = tool_update_text(update);
@@ -220,7 +252,8 @@ async fn model_exec_command_multiline_heredoc_flows_through_acp_with_justificati
     }))
     .await;
 
-    assert_session_routing(&result);
+    assert_session_routing(&result, true);
+    assert_eq!(result.review_count, 1, "a valid command needs one explicit named review");
     let update = tool_update_for(&result.notifications);
     assert_eq!(update.fields.status, Some(acp::ToolCallStatus::Completed));
     let output = tool_update_text(update);
@@ -243,7 +276,9 @@ async fn model_exec_command_empty_arguments_return_missing_command_failure_over_
     let _test_lock = PROMPT_PROVIDER_TEST_LOCK.lock().await;
     let result = run_exec_command_wire_case(serde_json::json!({})).await;
 
-    assert_session_routing(&result);
+    // Empty arguments fail while binding approval, before any dispatch.
+    assert_session_routing(&result, false);
+    assert_eq!(result.review_count, 0, "reject missing arguments before permission review");
     let update = tool_update_for(&result.notifications);
     assert_eq!(update.fields.status, Some(acp::ToolCallStatus::Failed));
     assert!(tool_update_text(update).contains("Missing required argument: command"));
