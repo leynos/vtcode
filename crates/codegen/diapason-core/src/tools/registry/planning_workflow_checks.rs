@@ -207,6 +207,11 @@ mod tests {
             )
         );
         assert!(!registry.is_retry_safe_call(tools::UNIFIED_EXEC, &json!({"action": "run", "command": "cargo build"})));
+        assert!(registry.is_retry_safe_call(tools::EXEC_COMMAND, &json!({"cmd": "sed -n '1p' file.txt"})));
+        assert!(!registry.is_retry_safe_call(
+            tools::EXEC_COMMAND,
+            &json!({"cmd": "sed -n '1p' file.txt", "args": ["-i", "s/a/b/", "file.txt"]})
+        ));
         assert!(!registry.is_retry_safe_call(tools::WRITE_FILE, &json!({"path": "foo.txt", "content": "x"})));
 
         Ok(())

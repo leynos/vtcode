@@ -633,6 +633,35 @@ cargo run -- ask "list safe commands"
 RUST_LOG=debug cargo run
 ```
 
+## Canonical built-in requests
+
+The application decoder distinguishes shell text from an argument vector for
+`exec_command`, and write, poll and wait operations for `write_stdin`. The
+registry projects these values into the existing executor schema before its
+safety check. Preflight and active-agent Bash permissions read the admitted
+shell source, preserving operators and quoted literals. Preflight checks inline
+command operands of supported POSIX shells under the same syntax rules, even
+when supplied as argv. Other argument words retain their literal meaning. For a
+simple sequence ending in a complete quoted heredoc, preflight checks the
+executable prefix and treats the body as literal data. Contradictory command
+aliases and write actions are rejected.
+
+The registry outcome records tool transport success or failure as one `Result`.
+A successful command response can still report a nonzero process exit. A
+failure after dispatch of a mutating tool has unknown effects and is not
+automatically retried, even if its transport category is retryable.
+
+When a permission hook changes the arguments, the replacement must
+independently satisfy the permission rules. Protected writes still require a
+prompt. An outstanding shell approval must also be resolved before dispatch.
+
+A successful poll completes its own invocation and output events. The command
+can still be running, so the event omits the exit code and the process verdict
+remains pending. Fields named `command`, `session_id` or `exit_code` in an
+ordinary data result do not establish process state. A structured diagnostic
+under `error` can also be successful data. Producers reporting an in-band
+failure must explicitly set `success` to `false`.
+
 ## See Also
 
 - [docs/development/EXECUTION_POLICY.md](./EXECUTION_POLICY.md) - Overall

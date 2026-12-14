@@ -122,10 +122,10 @@ impl ZedAgent {
         let policy = ExecutionPolicySnapshot::default()
             .with_invocation_id(Some(invocation.call_id.to_string()))
             .with_prevalidated(prepared.already_preflighted);
-        let request = ToolExecutionRequest::new(prepared.canonical_name, prepared.effective_args).with_policy(policy);
+        let request = ToolExecutionRequest::from_prepared(&prepared).with_policy(policy);
         let outcome = registry.execute_public_tool_request(request).await;
-        match (outcome.output, outcome.error) {
-            (Some(output), None) => {
+        match outcome.result {
+            Ok(output) => {
                 let content = self.render_local_tool_content(invocation.tool_name, &output);
                 let payload = json!({
                     TOOL_RESPONSE_KEY_STATUS: TOOL_SUCCESS_LABEL,
@@ -134,7 +134,7 @@ impl ZedAgent {
                 });
                 ToolExecutionReport::success(content, Vec::new(), payload)
             }
-            (_, Some(error)) => {
+            Err(error) => {
                 let message = error.user_message();
                 warn!(
                     error = %message,
@@ -143,9 +143,6 @@ impl ZedAgent {
                     "Failed to execute local tool"
                 );
                 ToolExecutionReport::structured_failure(&error)
-            }
-            (None, None) => {
-                ToolExecutionReport::failure(invocation.tool_name, "Tool execution finished without output or error")
             }
         }
     }

@@ -14,6 +14,7 @@ use crate::config::constants::tools;
 use crate::tools::command_args;
 use crate::tools::mcp::{MCP_QUALIFIED_TOOL_PREFIX, parse_canonical_mcp_tool_name};
 use crate::tools::tool_intent;
+use diapason_application::{BuiltinInvocation, CommandSource};
 use diapason_config::core::permissions::{AgentPermissionsConfig, PermissionDefault, normalize_permission_rule};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -468,7 +469,11 @@ fn build_request_kind(
     };
 
     if normalized_tool_name == tools::EXEC_COMMAND {
-        let command = command_args::command_text(args).ok().flatten().unwrap_or_default();
+        let command = match diapason_application::decode_builtin(normalized_tool_name, args) {
+            Ok(Some(BuiltinInvocation::ExecCommand(CommandSource::Shell(source)))) => source,
+            Ok(Some(BuiltinInvocation::ExecCommand(CommandSource::Argv(words)))) => shell_words::join(words),
+            _ => String::new(),
+        };
         return PermissionRequestKind::Bash { command };
     }
 

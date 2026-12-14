@@ -1,3 +1,8 @@
+//! Classifies canonical tool operations for mutation, retries and planning.
+//!
+//! This supplies shared intent facts to policy and accounting without granting
+//! permission independently of registry admission.
+
 use serde_json::Value;
 
 use crate::config::constants::tools;
@@ -223,7 +228,10 @@ fn command_session_intent(args: &Value) -> ToolIntent {
 }
 
 fn exec_command_intent(args: &Value) -> ToolIntent {
-    if is_readonly_command_session_command(args) {
+    let Ok(Some(invocation)) = diapason_application::decode_builtin(tools::EXEC_COMMAND, args) else {
+        return ToolIntent::mutating();
+    };
+    if is_readonly_command_session_command(&invocation.executor_args(args)) {
         ToolIntent::read_only_unified_action()
     } else {
         ToolIntent::mutating()

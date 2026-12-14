@@ -859,9 +859,13 @@ pub(crate) fn update_repetition_tracker(
                 loop_tracker.record_navigation_signal(is_low_signal_navigation);
             }
             ShellActivity::Verification => {
-                if matches!(&outcome.status, ToolExecutionStatus::Success { command_success: true, .. }) {
+                if matches!(&outcome.status, ToolExecutionStatus::Success { .. })
+                    && outcome.status.completion_verdict() == Some(true)
+                {
                     loop_tracker.mark_verification_complete();
-                } else if matches!(&outcome.status, ToolExecutionStatus::Success { command_success: false, .. }) {
+                } else if matches!(&outcome.status, ToolExecutionStatus::Success { .. })
+                    && outcome.status.completion_verdict() == Some(false)
+                {
                     // Only a verifier that actually ran and reported non-zero
                     // opens the fix-up window. Tool-level Failure/Timeout (never
                     // executed, e.g. argument errors) must not grant edits.
@@ -879,8 +883,8 @@ pub(crate) fn update_repetition_tracker(
                 // verifier prefix are rejected by the admission predicate and
                 // take the blind-edit path below.
                 if shell_command_is_admitted_verification_attempt(args) {
-                    let ran_and_failed =
-                        matches!(&outcome.status, ToolExecutionStatus::Success { command_success: false, .. });
+                    let ran_and_failed = matches!(&outcome.status, ToolExecutionStatus::Success { .. })
+                        && outcome.status.completion_verdict() == Some(false);
                     if ran_and_failed {
                         loop_tracker.record_failed_verification();
                     }

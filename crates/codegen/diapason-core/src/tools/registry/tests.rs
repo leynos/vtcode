@@ -124,6 +124,23 @@ async fn await_harness_exec_session_exit_and_collect_output(
 
 struct CustomEchoTool;
 
+struct SuccessfulErrorFieldTool(Value);
+
+#[async_trait]
+impl Tool for SuccessfulErrorFieldTool {
+    async fn execute(&self, _args: Value) -> Result<Value> {
+        Ok(json!({"error": self.0, "status": "running"}))
+    }
+
+    fn name(&self) -> &str {
+        "successful_error_field_test_tool"
+    }
+
+    fn description(&self) -> &str {
+        "Returns a successful payload with an error-named field"
+    }
+}
+
 struct SlowTimeoutTool;
 
 #[async_trait]
@@ -752,6 +769,88 @@ async fn prevalidated_exec_mode_settles_noninteractive_run() -> Result<()> {
     assert_eq!(response["exit_code"], 0);
     assert!(response.get("next_continue_args").is_none());
 
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn prepared_heredoc_keeps_canonical_source_through_dispatch() -> Result<()> {
+    let temp_dir = TempDir::new()?;
+    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    registry.allow_all_tools().await?;
+    let literal = "a;b $(printf expanded) `printf backtick`";
+    let raw = format!("cat <<'EOF'\n{literal}\nEOF\n");
+    let prepared = registry.admit_public_tool_call(tools::EXEC_COMMAND, &json!({"cmd":raw}))?;
+    assert!(matches!(prepared.canonical_builtin.as_deref(),
+        Some(diapason_application::BuiltinInvocation::ExecCommand(
+            diapason_application::CommandSource::Shell(command)
+        )) if command == &raw));
+    let outcome = registry
+        .execute_prepared_public_tool_request(
+            &prepared,
+            ExecutionPolicySnapshot::default().with_exec_settlement_mode(ExecSettlementMode::SettleNonInteractive),
+        )
+        .await;
+    let output = outcome.result.expect("heredoc execution");
+    assert!(output["output"].as_str().is_some_and(|text| text.contains(literal)), "{output}");
+    assert_eq!(output["exit_code"], 0);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[rstest]
+#[case::redirect(json!("bash -c 'printf ok' > result.txt"), None, Some("ok"))]
+#[case::pipeline(json!("bash -c 'printf ok' | sed s/ok/piped/"), Some("piped"), None)]
+#[case::literal_argv(json!(["bash", "-c", "printf ok", ">", "result.txt"]), Some("ok"), None)]
+#[tokio::test]
+async fn prepared_shell_dispatch_preserves_outer_syntax_and_literal_argv(
+    #[future] command_session_fixture: Result<CommandSessionFixture>,
+    #[case] command: Value,
+    #[case] expected_output: Option<&str>,
+    #[case] expected_file: Option<&str>,
+) -> Result<()> {
+    use diapason_application::{BuiltinInvocation, CommandSource};
+
+    let fixture = command_session_fixture.await?;
+    let registry = &fixture.registry;
+    registry.allow_all_tools().await?;
+
+    let mut config = command_session_fixture_commands_config();
+    config
+        .allow_regex
+        .push(r"^bash -c printf ok (?:> result\.txt|\| sed s/ok/piped/)$".to_owned());
+    registry.apply_commands_config(&config);
+
+    let prepared = registry.admit_public_tool_call(
+        tools::EXEC_COMMAND,
+        &json!({
+            "command": command,
+            "shell": "bash",
+            "tty": false,
+        }),
+    )?;
+    let expected_source = match command {
+        Value::String(text) => CommandSource::Shell(text),
+        words => CommandSource::Argv(serde_json::from_value(words)?),
+    };
+    assert_eq!(prepared.canonical_builtin.as_deref(), Some(&BuiltinInvocation::ExecCommand(expected_source)));
+    let outcome = registry
+        .execute_prepared_public_tool_request(
+            &prepared,
+            ExecutionPolicySnapshot::default().with_exec_settlement_mode(ExecSettlementMode::SettleNonInteractive),
+        )
+        .await;
+    let result = outcome.result.context("dispatch admitted command")?;
+    assert_eq!(result["exit_code"], 0, "{result}");
+    if let Some(expected) = expected_output {
+        assert_eq!(result["output"].as_str().map(str::trim), Some(expected));
+    }
+    let result_file = fixture._temp_dir.path().join("result.txt");
+    if let Some(expected) = expected_file {
+        assert_eq!(fs::read_to_string(result_file)?, expected);
+    } else {
+        assert!(!result_file.try_exists()?);
+    }
     Ok(())
 }
 
@@ -1815,11 +1914,11 @@ async fn failed_apply_patch_does_not_report_modified_files() -> Result<()> {
         .await;
 
     assert!(!outcome.is_success());
-    assert!(outcome.output.is_none());
+    assert!(outcome.result.is_err());
     assert!(
         outcome
-            .error
-            .expect("failed patch should expose an error")
+            .result
+            .expect_err("failed patch should expose an error")
             .to_json_value()
             .get("modified_files")
             .is_none()
@@ -2141,6 +2240,114 @@ fn timeout_policy_derives_from_config() {
     assert!((policy.warning_fraction() - 0.75).abs() < f32::EPSILON);
 }
 
+#[rstest]
+#[case(json!("diagnostic field"))]
+#[case(json!({"category": "validation", "message": "diagnostic"}))]
+#[case(json!({"error_type": "ExecutionError", "message": "diagnostic"}))]
+#[tokio::test]
+async fn successful_payload_error_field_is_not_a_transport_failure(#[case] diagnostic: Value) -> Result<()> {
+    let temp_dir = TempDir::new()?;
+    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    registry
+        .register_tool(ToolRegistration::from_tool_instance(
+            "successful_error_field_test_tool",
+            CapabilityLevel::CodeSearch,
+            SuccessfulErrorFieldTool(diagnostic.clone()),
+        ))
+        .await?;
+    registry.allow_all_tools().await?;
+
+    let outcome = registry
+        .execute_public_tool_request(ToolExecutionRequest::new("successful_error_field_test_tool", json!({})))
+        .await;
+    assert!(outcome.is_success());
+    let payload = outcome.result.expect("the handler returned a successful payload");
+    assert_eq!(payload["error"], diagnostic);
+    assert_eq!(payload["success"], true, "a diagnostic error field must not force failure normalization");
+    assert_eq!(payload["status"], "running");
+    assert!(payload.get("exit_code").is_none(), "running has no successful exit status");
+    let records = registry.get_recent_tool_records(1);
+    assert!(records.first().expect("execution record").success);
+    Ok(())
+}
+
+#[test]
+fn in_band_failure_requires_an_explicit_failure_flag() {
+    use super::execution_facade::structured_tool_output_error;
+
+    let typed = ToolExecutionError::new("fixture", ToolErrorType::ExecutionError, "typed failure").to_json_value();
+    assert!(structured_tool_output_error(&typed).is_none());
+    assert!(structured_tool_output_error(&json!({"success": true, "error": typed})).is_none());
+    assert_eq!(
+        structured_tool_output_error(&json!({"success": false, "error": "failed"})).as_deref(),
+        Some("failed")
+    );
+    assert_eq!(
+        structured_tool_output_error(&json!({"success": false, "error": {"message": "failed"}})).as_deref(),
+        Some("failed")
+    );
+    assert_eq!(
+        structured_tool_output_error(&json!({"success": false})).as_deref(),
+        Some("tool reported success=false")
+    );
+}
+
+#[tokio::test]
+async fn planning_rejection_keeps_pre_dispatch_effect() -> Result<()> {
+    let temp_dir = TempDir::new()?;
+    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    registry.allow_all_tools().await?;
+    registry.enable_planning();
+    registry.planning_workflow_state().enable();
+    let path = temp_dir.path().join("blocked.txt");
+    let outcome = registry
+        .execute_public_tool_request(
+            ToolExecutionRequest::new(tools::WRITE_FILE, json!({"path": path, "content": "blocked"}))
+                .with_policy(ExecutionPolicySnapshot::default().with_prevalidated(true)),
+        )
+        .await;
+    let error = outcome.result.expect_err("planning must reject the write before dispatch");
+    assert_eq!(error.dispatch_effect, DispatchEffect::PreDispatch);
+    assert!(!path.exists());
+    Ok(())
+}
+
+#[rstest]
+#[case(Duration::ZERO, 1)]
+#[case(Duration::from_nanos(999_999), 1)]
+#[case(Duration::from_millis(1), 2)]
+#[case(Duration::from_micros(999_999), 1_000)]
+#[case(Duration::MAX, u64::MAX)]
+fn gateway_retry_excludes_the_inclusive_window(#[case] remaining: Duration, #[case] expected: u64) {
+    assert_eq!(execution_facade::gateway_retry_delay_ms(remaining), expected);
+}
+
+#[tokio::test]
+async fn mutating_call_retries_only_after_pre_dispatch_rate_limit() -> Result<()> {
+    let temp_dir = TempDir::new()?;
+    let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+    registry.allow_all_tools().await?;
+    let gateway = registry.safety_gateway();
+    gateway.set_rate_limits(1, None);
+    gateway.record_execution();
+
+    let path = temp_dir.path().join("after-retry.txt");
+    let mut policy = ExecutionPolicySnapshot::default().with_max_retries(1);
+    policy.retry_base_delay = Duration::from_millis(1);
+    policy.retry_max_delay = Duration::from_millis(1);
+    let outcome = registry
+        .execute_public_tool_request(
+            ToolExecutionRequest::new(tools::WRITE_FILE, json!({"path": path, "content": "written once"}))
+                .with_policy(policy),
+        )
+        .await;
+
+    assert_eq!(outcome.attempts, 2, "the pre-dispatch rejection should use one retry");
+    outcome.result.expect("mutating write should run after the rate limit expires");
+    assert_eq!(fs::read_to_string(path)?, "written once");
+    Ok(())
+}
+
 #[tokio::test]
 async fn timeout_errors_are_structured_and_track_failures() -> Result<()> {
     let temp_dir = TempDir::new()?;
@@ -2171,14 +2378,16 @@ async fn timeout_errors_are_structured_and_track_failures() -> Result<()> {
     let outcome = registry.execute_public_tool_request(request).await;
 
     assert!(!outcome.is_success());
-    assert_eq!(outcome.attempts, 5);
+    // Dispatch started, so a timeout cannot rule out side effects.
+    assert_eq!(outcome.attempts, 1);
 
-    let error = outcome.error.expect("timeout outcome should include error");
+    let error = outcome.result.expect_err("timeout outcome should include error");
     assert_eq!(error.tool_name, SLOW_TIMEOUT_TOOL_NAME);
+    assert_eq!(error.dispatch_effect, DispatchEffect::UnknownAfterDispatch);
     assert!(matches!(error.error_type, ToolErrorType::Timeout));
     assert_eq!(error.category, ErrorCategory::Timeout);
     assert!(error.is_recoverable);
-    assert!(error.retry_after_ms.is_some());
+    assert_eq!(error.retry_after_ms, None);
     assert!(error.message.contains("exceeded the standard timeout ceiling"));
     assert_eq!(error.debug_context.as_ref().and_then(|ctx| ctx.surface.as_deref()), Some("tool_registry"));
 
@@ -2194,7 +2403,7 @@ async fn timeout_errors_are_structured_and_track_failures() -> Result<()> {
         .get(&ToolTimeoutCategory::Default)
         .map(|tracker| tracker.consecutive_failures)
         .unwrap_or(0);
-    assert_eq!(consecutive_failures, 5);
+    assert_eq!(consecutive_failures, 1);
 
     Ok(())
 }

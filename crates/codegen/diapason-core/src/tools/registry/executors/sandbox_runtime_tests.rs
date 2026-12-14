@@ -468,7 +468,7 @@ fn prepare_exec_command_wraps_when_shell_is_missing() {
 }
 
 #[test]
-fn prepare_exec_command_keeps_existing_shell_invocation() {
+fn prepare_exec_command_keeps_existing_shell_argv() {
     let payload = json!({});
     let payload = payload.as_object().expect("payload object");
     let command = vec!["/bin/zsh".to_string(), "-c".to_string(), "echo hi".to_string()];
@@ -479,6 +479,18 @@ fn prepare_exec_command_keeps_existing_shell_invocation() {
     assert_eq!(prepared.command, command);
     assert_eq!(prepared.requested_command_display, "/bin/zsh -c 'echo hi'");
     assert_eq!(prepared.display_command, "/bin/zsh -c 'echo hi'");
+}
+
+#[test]
+fn prepare_exec_command_preserves_interactive_shell_policy_input() {
+    let payload = json!({"command": "bash -i"});
+    let payload = payload.as_object().expect("payload object");
+    let (command, shell_source) = parse_command_parts(payload, "missing command", "empty command").unwrap();
+    let prepared = prepare_exec_command(payload, "bash", false, command, shell_source);
+
+    assert_eq!(prepared.command, ["bash", "-c", "bash -i"]);
+    assert_eq!(prepared.display_command, "bash -i");
+    assert!(super::enforce_pty_command_policy(&prepared.display_command, false).is_err());
 }
 
 #[test]

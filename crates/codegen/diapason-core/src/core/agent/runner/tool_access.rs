@@ -8,9 +8,10 @@ use crate::permissions::{
 };
 use crate::primary_agent::primary_agent_allows_tool;
 use crate::tools::file_ops::restore_exact_text_content;
-use crate::tools::registry::{ExecutionPolicySnapshot, ToolErrorType, ToolExecutionError};
+use crate::tools::registry::{DispatchEffect, ExecutionPolicySnapshot, ToolErrorType, ToolExecutionError};
 use crate::tools::{command_args, tool_intent};
 use anyhow::{Result, bail};
+use diapason_application::{BuiltinInvocation, CommandSource};
 use serde_json::Value;
 use tracing::{info, warn};
 
@@ -47,6 +48,38 @@ fn restore_exact_file_read_output(mut output: Value) -> Value {
     output
 }
 
+fn shell_command_for_prepared(prepared: &PreparedToolCall) -> Option<String> {
+    let resolved_tool_name = prepared.canonical_name.as_str();
+    let args = &prepared.effective_args;
+    if let Some(BuiltinInvocation::ExecCommand(source)) = prepared.canonical_builtin.as_deref() {
+        return match source {
+            CommandSource::Shell(text) => Some(text.clone()),
+            CommandSource::Argv(words) => Some(shell_words::join(words)),
+        };
+    }
+    let implicit_run = resolved_tool_name == tools::UNIFIED_EXEC && tool_intent::command_session_action(args).is_none();
+    if implicit_run || tool_intent::is_command_run_tool_call(resolved_tool_name, args) {
+        command_args::command_text(args).ok().flatten()
+    } else {
+        None
+    }
+}
+
+fn wall_clock_timeout_error(tool_name: &str, wall_clock_secs: u64) -> ToolExecutionError {
+    let mut error = ToolExecutionError::new(
+        tool_name.to_string(),
+        ToolErrorType::Timeout,
+        format!("tool execution exceeded the harness wall-clock budget of {wall_clock_secs}s"),
+    )
+    .with_surface("agent_runner");
+    // The deadline wraps dispatch. A mutating executor may already have
+    // changed external state, so outer recovery must not replay the call.
+    error.dispatch_effect = DispatchEffect::UnknownAfterDispatch;
+    error.partial_state_possible = true;
+    error.retryable = false;
+    error
+}
+
 impl AgentRunner {
     pub(super) async fn resolve_executable_tool_name(&self, tool_name: &str) -> Option<String> {
         let canonical_name = self.tool_registry.resolve_public_tool_name(tool_name).ok()?;
@@ -61,21 +94,40 @@ impl AgentRunner {
         session_state: &mut AgentSessionState,
     ) -> Result<PreparedToolCall> {
         let normalized_args = self.normalize_tool_args(tool_name, args, session_state);
-        self.ensure_active_primary_agent_allows_tool_call(tool_name, &normalized_args)?;
-        self.tool_registry.admit_public_tool_call(tool_name, &normalized_args)
-    }
-
-    fn ensure_active_primary_agent_allows_tool_call(&self, tool_name: &str, args: &Value) -> Result<()> {
         let Some(active_primary_agent) = self.active_primary_agent.as_ref() else {
-            return Ok(());
+            return self.tool_registry.admit_public_tool_call(tool_name, &normalized_args);
         };
-
         let normalized_tool_name = self
             .tool_registry
             .resolve_public_tool_name(tool_name)
             .unwrap_or_else(|_| tool_name.to_string());
 
-        if !primary_agent_allows_tool(active_primary_agent, &normalized_tool_name) {
+        if matches!(normalized_tool_name.as_str(), tools::EXEC_COMMAND | tools::APPLY_PATCH) {
+            // Admission selects the command or patch that dispatch will use.
+            let prepared = self.tool_registry.admit_public_tool_call(tool_name, &normalized_args)?;
+            self.ensure_active_primary_agent_allows_tool_call(
+                active_primary_agent,
+                &prepared.canonical_name,
+                &prepared.effective_args,
+            )?;
+            return Ok(prepared);
+        }
+
+        self.ensure_active_primary_agent_allows_tool_call(
+            active_primary_agent,
+            &normalized_tool_name,
+            &normalized_args,
+        )?;
+        self.tool_registry.admit_public_tool_call(tool_name, &normalized_args)
+    }
+
+    fn ensure_active_primary_agent_allows_tool_call(
+        &self,
+        active_primary_agent: &crate::primary_agent::ActivePrimaryAgent,
+        normalized_tool_name: &str,
+        args: &Value,
+    ) -> Result<()> {
+        if !primary_agent_allows_tool(active_primary_agent, normalized_tool_name) {
             bail!(
                 "Tool '{}' is not permitted by active primary agent '{}'",
                 normalized_tool_name,
@@ -85,7 +137,7 @@ impl AgentRunner {
 
         let current_dir = std::env::current_dir().unwrap_or_else(|_| self._workspace.clone());
         let permission_request =
-            build_permission_request(&self._workspace, &current_dir, &normalized_tool_name, Some(args));
+            build_permission_request(&self._workspace, &current_dir, normalized_tool_name, Some(args));
         let decision = evaluate_effective_permissions(
             &self.config().permissions,
             &active_primary_agent.permissions,
@@ -198,14 +250,7 @@ impl AgentRunner {
         prepared: &PreparedToolCall,
     ) -> std::result::Result<(Value, u32), ToolExecutionError> {
         let resolved_tool_name = prepared.canonical_name.as_str();
-        let args = &prepared.effective_args;
-        let shell_command = if tool_intent::is_command_run_tool_call(resolved_tool_name, args)
-            || (resolved_tool_name == tools::UNIFIED_EXEC && tool_intent::command_session_action(args).is_none())
-        {
-            command_args::command_text(args).ok().flatten()
-        } else {
-            None
-        };
+        let shell_command = shell_command_for_prepared(prepared);
 
         // Enforce per-agent shell policies for shell-executed commands.
         if let Some(cmd_text) = shell_command {
@@ -240,8 +285,8 @@ impl AgentRunner {
 
         // Enforce the harness tool wall-clock budget per call. This is the
         // single chokepoint for both parallel and sequential batch paths. On
-        // elapsed, surface a `Timeout` error so the call flows through the
-        // existing retry/fallback handling — no new state type is introduced.
+        // elapsed, preserve uncertain dispatch effects so recovery cannot
+        // replay a potentially mutating call.
         // `0` disables the bound and preserves the previous unbounded behaviour.
         let wall_clock_secs = self.config().agent.harness.max_tool_wall_clock_secs;
         let outcome = if wall_clock_secs > 0 {
@@ -260,26 +305,16 @@ impl AgentRunner {
                         budget_secs = wall_clock_secs,
                         "tool execution exceeded the harness wall-clock budget; aborting"
                     );
-                    return Err(ToolExecutionError::new(
-                        resolved_tool_name.to_string(),
-                        ToolErrorType::Timeout,
-                        format!("tool execution exceeded the harness wall-clock budget of {wall_clock_secs}s"),
-                    )
-                    .with_surface("agent_runner"));
+                    return Err(wall_clock_timeout_error(resolved_tool_name, wall_clock_secs));
                 }
             }
         } else {
             self.tool_registry.execute_prepared_public_tool_request(prepared, policy).await
         };
         let attempts = outcome.attempts;
-        match (outcome.output, outcome.error) {
-            (Some(output), None) => Ok((restore_exact_file_read_output(output), attempts)),
-            (_, Some(error)) => Err(error.with_surface("agent_runner")),
-            _ => Err(ToolExecutionError::policy_violation(
-                resolved_tool_name.to_string(),
-                "tool execution failed without output or error",
-            )
-            .with_surface("agent_runner")),
+        match outcome.result {
+            Ok(output) => Ok((restore_exact_file_read_output(output), attempts)),
+            Err(error) => Err(error.with_surface("agent_runner")),
         }
     }
 
@@ -309,9 +344,36 @@ impl AgentRunner {
 
 #[cfg(test)]
 mod tests {
+    use super::{shell_command_for_prepared, wall_clock_timeout_error};
+    use crate::core::agent::harness_kernel::PreparedToolCall;
     use crate::retry::{RetryPolicy, RetryPolicyCoreExt};
+    use crate::tools::registry::{DispatchEffect, ToolErrorType};
+    use diapason_application::{BuiltinInvocation, CommandSource};
     use diapason_commons::ErrorCategory;
     use std::time::Duration;
+
+    #[test]
+    fn mutating_runner_timeout_keeps_uncertain_effects_without_replay() {
+        let error = wall_clock_timeout_error("apply_patch", 1);
+        assert_eq!(error.error_type, ToolErrorType::Timeout);
+        assert_eq!(error.dispatch_effect, DispatchEffect::UnknownAfterDispatch);
+        assert!(error.partial_state_possible);
+        assert!(!error.retryable, "an uncertain mutation must not be replayed automatically");
+    }
+
+    #[test]
+    fn prepared_shell_policy_sees_exact_multiline_source() {
+        let source = "cat <<'EOF'\nhello world\nEOF\n";
+        let mut prepared = PreparedToolCall::new(
+            "exec_command".into(),
+            false,
+            false,
+            serde_json::json!({"action":"run", "command":source}),
+        );
+        prepared.canonical_builtin =
+            Some(Box::new(BuiltinInvocation::ExecCommand(CommandSource::Shell(source.into()))));
+        assert_eq!(shell_command_for_prepared(&prepared).as_deref(), Some(source));
+    }
 
     /// Verify that the canonical retry policy correctly identifies transient
     /// errors as retryable via the `ErrorCategory` classifier.

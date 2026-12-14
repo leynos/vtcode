@@ -559,7 +559,8 @@ async fn handle_tool_call_inner<'a, 'b, 'tool>(
         t_ctx.turn_modified_files,
         tool_call_id.to_string(),
         &prepared.canonical_name,
-        prepared.effective_args,
+        prepared.effective_args.clone(),
+        Some(prepared.clone()),
         None,
         None,
     )

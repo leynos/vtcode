@@ -14,7 +14,9 @@ use crate::agent::runloop::unified::run_loop_context::RunLoopContext;
 use crate::agent::runloop::unified::state::CtrlCState;
 
 use crate::agent::runloop::unified::planning_workflow::{StartPlanningDecision, present_start_planning_confirmation};
-use crate::agent::runloop::unified::tool_pipeline::execution_attempts::execute_tool_with_timeout_ref_prevalidated;
+use crate::agent::runloop::unified::tool_pipeline::execution_attempts::{
+    InvocationAdmission, execute_tool_with_timeout_ref_prevalidated,
+};
 use crate::agent::runloop::unified::tool_pipeline::status::{ToolExecutionStatus, ToolPipelineOutcome};
 
 /// Canonical plan-lifecycle status strings returned by the `start_planning`
@@ -75,7 +77,7 @@ pub(crate) async fn handle_start_planning(
         // start_planning was already safety-admitted through runloop validation
         // before this (re-)execution; the registry must not consume the shared
         // per-turn gateway budget a second time.
-        true,
+        InvocationAdmission { safety_prevalidated: true, admitted: None },
     )
     .await;
 
@@ -198,7 +200,7 @@ async fn handle_enter_pending_confirmation(
         // start_planning was already safety-admitted through runloop validation
         // before this (re-)execution; the registry must not consume the shared
         // per-turn gateway budget a second time.
-        true,
+        InvocationAdmission { safety_prevalidated: true, admitted: None },
     )
     .await;
 

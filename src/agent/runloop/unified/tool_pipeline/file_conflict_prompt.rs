@@ -181,6 +181,7 @@ where
                     ExecSettlementMode::Manual,
                     safety_prevalidated,
                     show_live_pty_preview,
+                    None,
                 )
                 .await;
             }

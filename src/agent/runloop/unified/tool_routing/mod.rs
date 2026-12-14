@@ -10,6 +10,7 @@ mod limit_prompts;
 mod permission_events;
 mod permission_prompt;
 mod preflight;
+mod rewrite;
 mod shell_approval;
 
 use std::borrow::Cow;
@@ -1350,6 +1351,25 @@ pub(crate) async fn ensure_tool_permission_with_call_id<S: UiSession + ?Sized>(
             Ok(outcome) => {
                 render_hook_messages(renderer, &outcome.messages)?;
                 if let Some(decision) = outcome.decision {
+                    if matches!(decision.behaviour, PermissionDecisionBehaviour::Allow)
+                        && let Some(replacement) = decision.updated_input.as_ref()
+                        && Some(replacement) != tool_args
+                    {
+                        let rules = rewrite::RewriteRules {
+                            registry: tool_registry,
+                            cache: tool_permission_cache,
+                            state: permissions_state,
+                            config: permissions_config,
+                            agent: active_agent_permissions,
+                        };
+                        if !rules.allowed(tool_name, replacement).await? {
+                            return Ok(ToolPermissionFlow::Denied);
+                        }
+                        // A changed invocation cannot prolong the original approval.
+                        return Ok(
+                            approve_tool_permission_no_cache(tool_registry, tool_name, decision.updated_input).await
+                        );
+                    }
                     let update_messages = if let Some(permissions_state) = permissions_state {
                         apply_permission_hook_updates(
                             tool_registry,
