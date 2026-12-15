@@ -10,6 +10,7 @@ mod responses_adapter;
 pub(crate) mod responses_observability;
 pub(crate) mod responses_reconciler;
 mod responses_stream;
+mod responses_tool_call_remap;
 
 mod cache_usage;
 pub(crate) mod responses_tool_calls;
@@ -34,6 +35,7 @@ pub(crate) use responses_stream::{ResponsesNormalizedStreamOptions, create_respo
 pub(crate) use responses_stream::{
     ResponsesStreamEventPolicy, ensure_streamed_custom_calls_are_accounted, response_stream_event_policy,
 };
+pub(crate) use responses_tool_call_remap::{ToolCallCorrelationError, correlate_streamed_function_calls};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 pub use tag_sanitizer::TagStreamSanitizer;
@@ -52,6 +54,32 @@ impl StreamAssemblyError {
         let message = self.to_string();
         let formatted = error_display::format_llm_error(provider, &message);
         LLMError::Provider { message: formatted, metadata: None }
+    }
+}
+
+/// Stable, payload-free classification for a streamed/terminal tool-call ID mismatch.
+pub(crate) const RESPONSES_TOOL_CALL_IDENTITY_MISMATCH_CODE: &str = "responses_tool_call_identity_mismatch";
+
+pub(crate) fn tool_call_identity_mismatch_error(provider: &str) -> LLMError {
+    responses_tool_call_error(
+        provider,
+        RESPONSES_TOOL_CALL_IDENTITY_MISMATCH_CODE,
+        "completed response omitted a streamed tool call",
+    )
+}
+
+fn responses_tool_call_error(provider: &str, code: &str, diagnostic: &str) -> LLMError {
+    LLMError::Provider {
+        message: error_display::format_llm_error(provider, &format!("invalid stream payload: {diagnostic}")),
+        metadata: Some(crate::provider::LLMErrorMetadata::new(
+            provider,
+            None,
+            Some(code.to_string()),
+            None,
+            None,
+            None,
+            None,
+        )),
     }
 }
 

@@ -60,6 +60,12 @@ pub(crate) enum ResponsesStreamEvent {
         output_index: Option<usize>,
         sequence_number: Option<u64>,
     },
+    FunctionCallArgumentsDone {
+        call_id: Option<String>,
+        item_id: Option<String>,
+        arguments: Option<String>,
+        sequence_number: Option<u64>,
+    },
     CompletedToolCall {
         call_id: String,
         item_id: Option<String>,
@@ -67,6 +73,7 @@ pub(crate) enum ResponsesStreamEvent {
         arguments: String,
         output_index: Option<usize>,
         sequence_number: Option<u64>,
+        item_done: bool,
     },
     CustomToolCall {
         item_id: Option<String>,
@@ -146,6 +153,7 @@ impl ResponsesStreamEvent {
             | Self::ReasoningDone { sequence_number, .. }
             | Self::FunctionCallNameDelta { sequence_number, .. }
             | Self::FunctionCallArgumentsDelta { sequence_number, .. }
+            | Self::FunctionCallArgumentsDone { sequence_number, .. }
             | Self::CompletedToolCall { sequence_number, .. }
             | Self::CustomToolCall { sequence_number, .. }
             | Self::CustomToolCallInputDelta { sequence_number, .. }
@@ -234,7 +242,7 @@ impl ResponsesStreamAdapter {
             });
         }
 
-        if event_type == "response.reasoning_summary_text.done" {
+        if matches!(event_type, "response.reasoning_summary_text.done" | "response.function_call_arguments.done") {
             return adapt_overlay_conversion(provider_name, &parse_raw_payload(provider_name, trimmed)?);
         }
         let policy = response_stream_event_policy_for_type(event_type);
@@ -343,7 +351,7 @@ impl ResponsesStreamAdapter {
                         output.item,
                         output_index,
                         Some(output.sequence_number),
-                        true,
+                        false,
                         raw_data,
                     ),
                     RigResponsesItemChunkKind::OutputItemDone(output) => adapt_output_item(
@@ -351,7 +359,7 @@ impl ResponsesStreamAdapter {
                         output.item,
                         output_index,
                         Some(output.sequence_number),
-                        false,
+                        true,
                         raw_data,
                     ),
                     RigResponsesItemChunkKind::FunctionCallArgsDelta(delta) => {
@@ -382,20 +390,25 @@ fn adapt_output_item(
     item: RigResponsesOutput,
     output_index: Option<usize>,
     sequence_number: Option<u64>,
-    emit_completed_arguments: bool,
+    item_done: bool,
     raw_data: &str,
 ) -> Result<ResponsesStreamEvent, LLMError> {
     match item {
         RigResponsesOutput::FunctionCall(function_call) => {
-            let arguments = serde_json::to_string(&function_call.arguments)
-                .map_err(|err| StreamAssemblyError::InvalidPayload(err.to_string()).into_llm_error(provider_name))?;
             let item_id = Some(function_call.id);
             let call_id = function_call.call_id;
             if function_call.status == rig::providers::openai::responses_api::ToolStatus::Completed {
-                let arguments = if emit_completed_arguments {
-                    arguments
+                let arguments = if item_done {
+                    // Compare the original snapshot bytes with streamed deltas.
+                    let payload = parse_raw_payload(provider_name, raw_data)?;
+                    payload
+                        .get("item")
+                        .and_then(|item| optional_owned_string(item, "arguments"))
+                        .unwrap_or_default()
                 } else {
-                    String::new()
+                    serde_json::to_string(&function_call.arguments).map_err(|err| {
+                        StreamAssemblyError::InvalidPayload(err.to_string()).into_llm_error(provider_name)
+                    })?
                 };
 
                 Ok(ResponsesStreamEvent::CompletedToolCall {
@@ -405,6 +418,7 @@ fn adapt_output_item(
                     arguments,
                     output_index,
                     sequence_number,
+                    item_done,
                 })
             } else {
                 Ok(ResponsesStreamEvent::FunctionCallNameDelta {
@@ -636,6 +650,12 @@ pub(crate) fn reasoning_part_text<'a>(provider_name: &str, payload: &'a Value) -
 
 fn adapt_overlay_conversion(provider_name: &str, payload: &Value) -> Result<ResponsesStreamEvent, LLMError> {
     match payload.get("type").and_then(Value::as_str) {
+        Some("response.function_call_arguments.done") => Ok(ResponsesStreamEvent::FunctionCallArgumentsDone {
+            call_id: optional_owned_string(payload, "call_id"),
+            item_id: optional_owned_string(payload, "item_id"),
+            arguments: optional_owned_string(payload, "arguments"),
+            sequence_number: payload.get("sequence_number").and_then(Value::as_u64),
+        }),
         // Diapason overlay: Rig 0.40 models `reasoning_summary_text.delta` and
         // `reasoning_text.delta` natively (routed through the typed path), but
         // some OpenAI-compatible endpoints emit `reasoning_content.delta`, which
@@ -759,7 +779,8 @@ fn response_stream_event_policy_for_type(event_type: &str) -> ResponsesStreamEve
         | "response.function_call_arguments.delta"
         | "response.reasoning_summary_text.delta"
         | "response.reasoning_text.delta" => ResponsesStreamEventPolicy::RigSupportedTyped,
-        "response.reasoning_text.done"
+        "response.function_call_arguments.done"
+        | "response.reasoning_text.done"
         | "response.reasoning_summary_text.done"
         | "response.reasoning_content.delta"
         | "response.reasoning_part.added"
@@ -770,7 +791,6 @@ fn response_stream_event_policy_for_type(event_type: &str) -> ResponsesStreamEve
         | "response.content_part.done"
         | "response.output_text.done"
         | "response.refusal.done"
-        | "response.function_call_arguments.done"
         | "response.reasoning_summary_part.added"
         | "response.reasoning_summary_part.done"
         | "response.file_search_call.in_progress"
@@ -2063,9 +2083,10 @@ mod tests {
                 call_id: "call_1".to_string(),
                 item_id: Some("fc_1".to_string()),
                 name: "search_workspace".to_string(),
-                arguments: String::new(),
+                arguments: r#"{"query":"diapason"}"#.into(),
                 output_index: Some(0),
-                sequence_number: Some(3)
+                sequence_number: Some(3),
+                item_done: true,
             }
         );
     }

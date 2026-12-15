@@ -11,11 +11,12 @@ use super::{streaming_network_error, strip_reasoning};
 use crate::error_display;
 use crate::provider;
 use crate::providers::shared::StreamTelemetry;
+use crate::providers::shared::ToolCallCorrelationError;
 use crate::providers::shared::responses_reconciler::{
     FinalInputPreference, ReasoningChannel, ResponsesItemIdentity, ResponsesStreamReconciler, ResponsesTerminalState,
     reconcile_final_input,
 };
-use crate::providers::shared::responses_tool_calls::{correlated_response_call, missing_streamed_function_arguments};
+use crate::providers::shared::responses_tool_calls::correlate_response_calls;
 use crate::providers::shared::responses_usage;
 use crate::providers::shared::responses_validation;
 use crate::providers::shared::responses_wire::ResponsesSseDecoder;
@@ -70,6 +71,7 @@ pub(crate) fn create_responses_stream(
     model: String,
     include_metrics: bool,
     retain_reasoning: bool,
+    allow_function_call_id_remap: bool,
     telemetry: Arc<dyn ResponsesTelemetrySink>,
 ) -> provider::LLMStream {
     let recorder = ResponsesOutcomeRecorder::new(ResponsesStreamPath::Legacy, provider_name.clone(), telemetry);
@@ -297,6 +299,9 @@ pub(crate) fn create_responses_stream(
                                             .and_then(Value::as_u64)
                                             .map(|value| value as usize),
                                     );
+                                    if event_type == "response.output_item.done" {
+                                        tool_call_state.record_item_done(item);
+                                    }
                                 }
                             }
                             "response.function_call_arguments.delta" => {
@@ -310,9 +315,12 @@ pub(crate) fn create_responses_stream(
                                     yield provider::LLMStreamEvent::ToolCallDelta { call_id, delta };
                                 }
                             }
+                            "response.function_call_arguments.done" => {
+                                tool_call_state.record_arguments_done(&payload);
+                            }
                             "response.completed" => {
                                 if let Some(response_value) = payload.get("response") {
-                                    responses_validation::validate_completed_response(response_value)
+                                    responses_validation::validate_stream_completion(response_value, "OpenAI", allow_function_call_id_remap)
                                         .inspect_err(|_| {
                                             stream_recorder.record(ResponsesStreamOutcome::FinalResponseInvalid);
                                         })?;
@@ -404,6 +412,12 @@ pub(crate) fn create_responses_stream(
         merge_reconciled_custom_calls(&mut final_aggregator_response, &reconciler).inspect_err(|_| {
             stream_recorder.record(ResponsesStreamOutcome::ReconciliationFailed);
         })?;
+        let final_output_empty = final_response_output_is_empty(&response_value);
+        if final_output_empty {
+            tool_call_state.recover_empty_output(final_aggregator_response.tool_calls.as_deref_mut()).inspect_err(|_| {
+                stream_recorder.record(ResponsesStreamOutcome::ToolCallReconciliationFailed);
+            })?;
+        }
         let mut response = match parse_responses_payload(response_value.clone(), model.clone(), include_metrics) {
             Ok(response) => response,
             Err(_)
@@ -432,7 +446,6 @@ pub(crate) fn create_responses_stream(
             response.reasoning = final_aggregator_response.reasoning;
         }
 
-        let final_output_empty = final_response_output_is_empty(&response_value);
         if !final_output_empty {
             ensure_streamed_custom_calls_are_accounted(&response, &reconciler, "OpenAI").inspect_err(|_| {
                 stream_recorder.record(ResponsesStreamOutcome::ToolCallReconciliationFailed);
@@ -446,6 +459,7 @@ pub(crate) fn create_responses_stream(
             received_arguments,
             &response_value,
             final_output_empty,
+            allow_function_call_id_remap,
         )
         .inspect_err(|_| {
             stream_recorder.record(ResponsesStreamOutcome::ToolCallReconciliationFailed);
@@ -550,47 +564,37 @@ fn reconcile_streamed_tool_calls(
     received_arguments: &HashSet<String>,
     final_response: &Value,
     final_output_empty: bool,
+    allow_function_call_id_remap: bool,
 ) -> Result<(), provider::LLMError> {
-    if final_output_empty && missing_streamed_function_arguments(streamed_calls, received_arguments) {
-        return Err(StreamAssemblyError::InvalidPayload(
-            "completed response has no arguments for a streamed function call".to_string(),
-        )
-        .into_llm_error("OpenAI"));
-    }
     let Some(streamed_calls) = streamed_calls.filter(|calls| !calls.is_empty()) else {
         return Ok(());
     };
     let Some(response_calls) = response.tool_calls.as_mut() else {
         if !final_output_empty {
-            return Err(StreamAssemblyError::InvalidPayload(
-                "completed response omitted a streamed tool call".to_string(),
-            )
-            .into_llm_error("OpenAI"));
+            return Err(
+                ToolCallCorrelationError::IdentityMismatch.into_llm_error("OpenAI", allow_function_call_id_remap)
+            );
         }
         response.tool_calls = Some(streamed_calls.to_vec());
         return Ok(());
     };
 
-    let mut claimed = vec![false; response_calls.len()];
-    for streamed_call in streamed_calls {
-        let position = correlated_response_call(
-            response_calls,
-            &claimed,
-            streamed_call,
-            fabricated_tool_call_ids,
-            fabricated_output_indexes.get(streamed_call.id.as_str()).copied(),
-            final_response,
-        )
-        .ok_or_else(|| {
-            StreamAssemblyError::InvalidPayload("completed response omitted a streamed tool call".to_string())
-                .into_llm_error("OpenAI")
-        })?;
-        claimed[position] = true;
-        reconcile_tool_call(
-            &mut response_calls[position],
-            streamed_call,
-            received_arguments.contains(streamed_call.id.as_str()),
-        )?;
+    let correlations = correlate_response_calls(
+        response_calls,
+        streamed_calls,
+        fabricated_tool_call_ids,
+        fabricated_output_indexes,
+        received_arguments,
+        final_response,
+        allow_function_call_id_remap,
+    )
+    .map_err(|error| error.into_llm_error("OpenAI", allow_function_call_id_remap))?;
+    for correlation in correlations {
+        let streamed_call = &streamed_calls[correlation.streamed_index];
+        let final_call = &mut response_calls[correlation.final_index];
+        if correlation.apply_streamed_payload {
+            reconcile_tool_call(final_call, streamed_call, received_arguments.contains(streamed_call.id.as_str()))?;
+        }
     }
     Ok(())
 }
@@ -704,6 +708,7 @@ mod tests {
             &HashSet::new(),
             &raw,
             false,
+            false,
         )
         .expect("missing streamed arguments should use final input");
         assert_eq!(response.tool_calls.as_ref().unwrap()[0], final_call);
@@ -719,6 +724,7 @@ mod tests {
             &HashMap::new(),
             &HashSet::from(["call_1".into()]),
             &raw,
+            false,
             false,
         )
         .expect_err("explicit streamed empty object must be checked");
@@ -742,24 +748,6 @@ mod tests {
         super::reconcile_tool_call(&mut final_call, &streamed, true)
             .expect("streamed input should extend the completed input");
         assert_eq!(final_call, expected);
-    }
-
-    #[test]
-    fn legacy_empty_output_rejects_missing_function_arguments() {
-        let streamed = vec![ToolCall::function("call_1".into(), "search".into(), "{}".into())];
-        let mut response = LLMResponse::default();
-        let error = reconcile_streamed_tool_calls(
-            &mut response,
-            Some(&streamed),
-            &HashSet::new(),
-            &HashMap::new(),
-            &HashSet::new(),
-            &json!({"output": []}),
-            true,
-        )
-        .expect_err("missing arguments cannot become executable");
-        assert!(error.to_string().contains("no arguments"));
-        assert!(response.tool_calls.is_none());
     }
 
     #[test]
@@ -813,6 +801,7 @@ mod tests {
             state.received_arguments(),
             &raw,
             false,
+            false,
         )
         .expect_err("streamed arguments must still be checked");
         assert!(error.to_string().contains("diverges from streamed prefix"));
@@ -844,6 +833,7 @@ mod tests {
             &HashMap::from([("generated".into(), 1)]),
             &HashSet::from(["generated".into()]),
             &raw,
+            false,
             false,
         )
         .expect("wire index should select the second call");
@@ -960,6 +950,7 @@ mod tests {
             &HashSet::new(),
             &Value::Null,
             false,
+            false,
         )
         .expect_err("a non-empty completed output must account for streamed calls");
 
@@ -984,6 +975,7 @@ mod tests {
             &HashSet::new(),
             &Value::Null,
             true,
+            false,
         )
         .expect("an empty completed output is the documented recovery case");
 

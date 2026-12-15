@@ -24,6 +24,8 @@ The shared Responses implementation is split by responsibility:
 | `responses_adapter`                       | Maps wire payloads to `ResponsesStreamEvent` values.                                       |
 | `responses_reconciler`                    | Transport-independent item identity, lifecycle, and reasoning/tool-input state.            |
 | `responses_stream`                        | Per-stream orchestration: sequence admission, terminal handling, merge, and normalization. |
+| `responses_tool_call_remap`               | Unique semantic function-call ID correlation when explicitly enabled.                      |
+| `responses_tool_calls`                    | Shared strict and fabricated-ID pairing for both decoder paths.                            |
 | `responses_usage`, `responses_validation` | Checked usage conversion and completed-response validation.                                |
 
 Both the ACP legacy `provider.stream` path and the core normalized processor
@@ -50,11 +52,13 @@ preserves repeated legitimate deltas while avoiding a second copy of their
 aggregate. Function and raw custom-tool input streams receive the same
 incremental treatment, but incomplete tool arguments are never permission to
 execute a tool. Execution still requires the completed response. If that
-response has an empty output array, a streamed function name without argument
-bytes or a completed argument snapshot fails the response; the adapter does not
-invent `{}` as executable input. A non-empty completed output can supply
-arguments absent from the stream, while an explicit streamed `{}` is checked
-against the completed input.
+response has an empty output array, a function call requires a matching
+argument or item completion snapshot with complete JSON. Argument deltas alone
+cannot authorize recovery, even if they parse as JSON. A non-empty completed
+output can supply arguments absent from the stream, while an explicit streamed
+`{}` is checked against the completed input. ACP reports a fixed compatibility
+hint for incomplete recovery or rejected opt-in ID remapping. The hint excludes
+provider payloads and call identifiers.
 
 ACP publishes partial tool input as a standard pending tool preview with an
 explicit “not executed” label. Preview IDs are distinct from execution IDs and
@@ -166,6 +170,28 @@ in-process interface, the counts are process-wide and monotonic rather than per
 session, and a process that exits without a final prompt turn emits no last
 record.
 
+## Compatible-provider function-call IDs
+
+Responses providers should keep a function call's streamed `call_id` in the
+terminal `response.completed` item. Diapason rejects a mismatched ID by
+default. This prevents a terminal call from being correlated with the wrong
+streamed arguments and ensures that no call becomes executable before final
+reconciliation succeeds.
+
+For a custom provider known to rewrite function-call IDs, set
+`responses_allow_function_call_id_remap = true` on its `[[custom_providers]]`
+entry or exact model profile. Put the entry in user configuration or a file
+selected with `--config`; repository workspace and project configuration cannot
+activate non-empty `custom_providers`. The compatibility mode accepts only a
+one-to-one match between unmatched ordinary function calls with the same
+non-empty name and equal, complete strict JSON arguments. It rejects duplicate
+IDs, duplicate semantic payloads, partial JSON, missing calls, contradictory
+calls and custom/freeform calls. Exact IDs are matched first, and accepted
+calls retain the terminal ID.
+
+Keep the capability absent or `false` for providers that preserve IDs. An
+explicit model-profile `false` overrides a provider-level `true`.
+
 ## Verification boundaries
 
 The tests distinguish the legacy `provider.stream` path used by ACP from the
@@ -268,10 +294,14 @@ model-specific compatibility has been demonstrated.
 
 The ignored `friendli_responses_bounded_compatibility` integration test
 requires both `VTCODE_FRIENDLI_LIVE=1` and `VTCODE_FRIENDLI_LIVE_KEY_FILE`. It
-makes at most four requests capped at 2,048 output tokens each (8,192 total),
+makes at most four requests capped at 1,024 output tokens each (4,096 total),
 has no automatic retry loop and runs no returned tools. Its synthetic cases
-cover buffered text, streamed text, a function call and a raw custom call. Do
-not enable it in ordinary CI or run it repeatedly without reassessing the live
+cover buffered text, streamed text, a function call and a raw custom call. The
+probe explicitly enables function-call ID remapping, checks the terminal
+function ID, name and complete JSON arguments, and reports actual provider
+usage separately from the requested cap. A response that does not rewrite the
+function ID leaves verification inconclusive and fails this probe. Do not
+enable it in ordinary CI or run it repeatedly without reassessing the live
 budget.
 
 The 2026-09-05 live run passed buffered and streamed text, then rejected

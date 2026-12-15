@@ -34,22 +34,33 @@ should prefer the higher-level guidance in the Configuration guide.
     accepts `stream_options.include_usage = true` and sends usage in the
     terminal streamed chunk; native OpenAI requests are unchanged.
 
+`responses_allow_function_call_id_remap` is an optional provider-level boolean.
+It defaults to `false` and applies only to custom Responses endpoints whose
+terminal function-call IDs differ from their streamed IDs.
+
 ## Per-model profiles (sparse overrides)
 
-Profiles live under a top-level table keyed by the literal path
-`custom_providers.profiles."<model-id>"`. Each profile is intentionally sparse
-— list only the overrides you need.
+Profiles belong to a `[[custom_providers]]` entry and use
+`[custom_providers.profiles."<model-id>"]`. Each profile is intentionally
+sparse — list only the overrides you need. Put the provider entry in user
+configuration or a file explicitly selected with `--config`; repository
+workspace and project configuration cannot activate non-empty
+`custom_providers`.
 
-Example:
+Example for a verified Responses endpoint that rewrites function-call IDs:
 
 ```toml
+[[custom_providers]]
+name = "example-responses"
+display_name = "Example Responses"
+base_url = "https://llm.example/v1"
+api_key_env = "EXAMPLE_API_KEY"
+model = "gpt-5.6-sol"
+api_format = "openai-responses"
+
 [custom_providers.profiles."gpt-5.6-sol"]
-api_format = "openai-chat"
-context_window = 131072
 supports_tools = true
-supports_vision = false
-supports_structured_output = true
-supports_parallel_tool_calls = true
+responses_allow_function_call_id_remap = true
 ```
 
 `supports_stream_usage` only affects OpenAI Chat Completions streams. In a
@@ -67,6 +78,10 @@ terminal usage chunk instead.
   autodetect > conservative fallback.
 - Explicit boolean `false` is honoured and may override an implicit `true` from
   a lower-precedence layer.
+- `responses_allow_function_call_id_remap` uses profile-over-provider
+  precedence. An explicit profile `false` disables a provider opt-in. It never
+  applies to native OpenAI, OpenResponses, custom/freeform calls, partial JSON,
+  or ambiguous semantic matches.
 - `supports_stream_usage` uses the same profile-over-provider precedence. An
   omitted profile field inherits the provider's value, so a provider-level
   `true` still requests streamed usage; an explicit profile `false` disables

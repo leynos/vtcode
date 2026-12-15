@@ -5,6 +5,7 @@
 
 use crate::provider;
 use crate::providers::shared::StreamAssemblyError;
+use crate::providers::shared::responses_tool_calls::CompletedFunctionArguments;
 use hashbrown::{HashMap, HashSet};
 use serde_json::{Value, json};
 
@@ -16,6 +17,7 @@ pub(super) struct ResponsesToolCallState {
     fabricated_ids: HashMap<usize, String>,
     fabricated_fallback_id: Option<String>,
     received_arguments: HashSet<String>,
+    completed_arguments: CompletedFunctionArguments,
 }
 
 impl ResponsesToolCallState {
@@ -73,6 +75,41 @@ impl ResponsesToolCallState {
                 "function": { "arguments": arguments }
             })]);
         }
+    }
+
+    pub(super) fn record_item_done(&mut self, item: &Value) {
+        if item.get("type").and_then(Value::as_str) == Some("function_call")
+            && item.get("status").and_then(Value::as_str) == Some("completed")
+            && let Some(call_id) = self.resolve_provider_call_id(
+                item.get("id").and_then(Value::as_str),
+                item.get("call_id").and_then(Value::as_str),
+            )
+            && let Some(arguments) = item.get("arguments").and_then(Value::as_str)
+        {
+            self.completed_arguments.record(call_id, arguments);
+        }
+    }
+
+    pub(super) fn record_arguments_done(&mut self, payload: &Value) {
+        let item_id = payload.get("item_id").and_then(Value::as_str);
+        let explicit_id = payload.get("call_id").and_then(Value::as_str).filter(|id| !id.is_empty());
+        let mapped_id = item_id.and_then(|item_id| self.item_id_to_call_id.get(item_id).map(String::as_str));
+        if explicit_id.zip(mapped_id).is_some_and(|(explicit, mapped)| explicit != mapped) {
+            return;
+        }
+        if let Some(call_id) = self.resolve_provider_call_id(item_id, explicit_id)
+            && let Some(arguments) = payload.get("arguments").and_then(Value::as_str)
+        {
+            self.completed_arguments.record(call_id, arguments);
+        }
+    }
+
+    pub(super) fn recover_empty_output(
+        &self,
+        streamed_calls: Option<&mut [provider::ToolCall]>,
+    ) -> Result<(), provider::LLMError> {
+        self.completed_arguments
+            .recover_empty_output("OpenAI", streamed_calls, &self.received_arguments)
     }
 
     pub(super) fn handle_arguments_delta(
@@ -209,20 +246,62 @@ mod tests {
         );
         assert!(!state.received_arguments().contains("call_1"));
 
+        let item = json!({
+            "type": "function_call",
+            "call_id": "call_1",
+            "name": "search",
+            "arguments": "{}",
+            "status": "completed"
+        });
+        state.capture_metadata(&mut aggregator, &item, Some(0));
+        state.record_item_done(&item);
+        assert!(state.received_arguments().contains("call_1"));
+        let mut calls = aggregator.finalize().tool_calls.expect("completed call");
+        state
+            .recover_empty_output(Some(&mut calls))
+            .expect("completed item can recover without deltas");
+        assert_eq!(calls[0].raw_input(), Some("{}"));
+    }
+
+    #[test]
+    fn empty_output_recovery_uses_only_a_matching_completion_snapshot() {
+        let arguments = r#"{"query":"complete-looking"}"#;
+        let mut aggregator = StreamAggregator::new("gpt-5".into());
+        let mut state = ResponsesToolCallState::default();
         state.capture_metadata(
             &mut aggregator,
             &json!({
-                "type": "function_call",
-                "call_id": "call_1",
-                "name": "search",
-                "arguments": "{}",
-                "status": "completed"
+                "type": "function_call", "id": "fc_1", "call_id": "call_1",
+                "name": "search", "status": "in_progress"
             }),
             Some(0),
         );
-        assert!(state.received_arguments().contains("call_1"));
-        let calls = aggregator.finalize().tool_calls.expect("completed call");
-        assert_eq!(calls[0].raw_input(), Some("{}"));
+        state
+            .handle_arguments_delta(
+                &mut aggregator,
+                &json!({
+                    "type": "response.function_call_arguments.delta", "item_id": "fc_1",
+                    "output_index": 0, "delta": arguments
+                }),
+            )
+            .expect("valid JSON delta is progress");
+
+        let mut response = aggregator.finalize();
+        let calls = response.tool_calls.as_deref_mut().expect("streamed call");
+        assert!(state.recover_empty_output(Some(calls)).is_err());
+
+        state.record_arguments_done(&json!({"item_id": "fc_1", "arguments": arguments}));
+        state.recover_empty_output(Some(calls)).expect("matching argument completion");
+        assert_eq!(calls[0].raw_input(), Some(arguments));
+
+        state.record_item_done(&json!({
+            "type": "function_call", "id": "fc_1", "call_id": "call_1",
+            "name": "search", "status": "completed", "arguments": r#"{"query":"contradictory"}"#
+        }));
+        assert!(
+            state.recover_empty_output(Some(calls)).is_err(),
+            "conflicting completions must not recover the call"
+        );
     }
 
     #[test]

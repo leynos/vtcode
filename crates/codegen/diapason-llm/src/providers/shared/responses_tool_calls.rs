@@ -1,9 +1,12 @@
 //! Correlation of streamed tool calls with their completed-response copies.
 
-use hashbrown::HashSet;
+use hashbrown::{HashMap, HashSet};
 use serde_json::Value;
 
-use crate::provider::ToolCall;
+use super::responses_tool_call_remap::{
+    ToolCallCorrelation, ToolCallCorrelationError, correlate_streamed_function_calls,
+};
+use crate::provider::{LLMError, ToolCall};
 
 /// Locate the completed-output call that corresponds to one streamed call.
 ///
@@ -52,15 +55,142 @@ pub(crate) fn correlated_response_call(
     })
 }
 
-/// An empty final output cannot authorize a function named without arguments.
-pub(crate) fn missing_streamed_function_arguments(
-    streamed_calls: Option<&[ToolCall]>,
+/// Correlate a complete call list before either decoder mutates terminal calls.
+pub(crate) fn correlate_response_calls(
+    response_calls: &[ToolCall],
+    streamed_calls: &[ToolCall],
+    fabricated_tool_call_ids: &HashSet<String>,
+    fabricated_output_indexes: &HashMap<String, usize>,
     received_arguments: &HashSet<String>,
-) -> bool {
-    streamed_calls
-        .into_iter()
-        .flatten()
-        .any(|call| !call.is_custom() && !received_arguments.contains(call.id.as_str()))
+    final_response: &Value,
+    allow_function_call_id_remap: bool,
+) -> Result<Vec<ToolCallCorrelation>, ToolCallCorrelationError> {
+    let (strict_matches, adjusted) = strict_response_matches(
+        response_calls,
+        streamed_calls,
+        fabricated_tool_call_ids,
+        fabricated_output_indexes,
+        final_response,
+    )?;
+    if !allow_function_call_id_remap {
+        return if strict_matches.len() == streamed_calls.len() {
+            Ok(strict_matches)
+        } else {
+            Err(ToolCallCorrelationError::IdentityMismatch)
+        };
+    }
+    for (streamed_index, streamed_call) in streamed_calls.iter().enumerate() {
+        if !strict_matches.iter().any(|matched| matched.streamed_index == streamed_index)
+            && !received_arguments.contains(streamed_call.id.as_str())
+        {
+            return Err(ToolCallCorrelationError::MissingArguments);
+        }
+    }
+    correlate_streamed_function_calls(response_calls, &adjusted, true)
+}
+
+fn strict_response_matches(
+    response_calls: &[ToolCall],
+    streamed_calls: &[ToolCall],
+    fabricated_tool_call_ids: &HashSet<String>,
+    fabricated_output_indexes: &HashMap<String, usize>,
+    final_response: &Value,
+) -> Result<(Vec<ToolCallCorrelation>, Vec<ToolCall>), ToolCallCorrelationError> {
+    let mut adjusted = streamed_calls.to_vec();
+    let mut claimed = vec![false; response_calls.len()];
+    let mut strict_matches = Vec::with_capacity(streamed_calls.len());
+    for (streamed_index, streamed_call) in streamed_calls.iter().enumerate() {
+        let fabricated = fabricated_tool_call_ids.contains(streamed_call.id.as_str());
+        let matched = correlated_response_call(
+            response_calls,
+            &claimed,
+            streamed_call,
+            fabricated_tool_call_ids,
+            fabricated_output_indexes.get(streamed_call.id.as_str()).copied(),
+            final_response,
+        );
+        if fabricated {
+            let final_index = matched.ok_or(ToolCallCorrelationError::IdentityMismatch)?;
+            claimed[final_index] = true;
+            adjusted[streamed_index].id = response_calls[final_index].id.clone();
+            strict_matches.push(ToolCallCorrelation {
+                streamed_index,
+                final_index,
+                apply_streamed_payload: true,
+            });
+        } else if let Some(final_index) = matched {
+            claimed[final_index] = true;
+            strict_matches.push(ToolCallCorrelation {
+                streamed_index,
+                final_index,
+                apply_streamed_payload: true,
+            });
+        }
+    }
+    Ok((strict_matches, adjusted))
+}
+
+/// Function input snapshots observed on admitted arguments/item completion frames.
+#[derive(Default)]
+pub(crate) struct CompletedFunctionArguments {
+    // Conflicting snapshots invalidate recovery for that ID.
+    by_call_id: HashMap<String, Option<String>>,
+}
+
+impl CompletedFunctionArguments {
+    pub(crate) fn record(&mut self, call_id: String, arguments: &str) {
+        if call_id.is_empty() || arguments.is_empty() {
+            return;
+        }
+        self.by_call_id
+            .entry(call_id)
+            .and_modify(|completed| {
+                if completed
+                    .as_deref()
+                    .is_some_and(|previous| previous != arguments && !equivalent_arguments(previous, arguments))
+                {
+                    *completed = None;
+                }
+            })
+            .or_insert_with(|| Some(arguments.to_owned()));
+    }
+
+    /// An empty completed response can recover function input from a matching
+    /// completion snapshot. Deltas alone are advisory progress.
+    pub(crate) fn recover_empty_output(
+        &self,
+        provider: &str,
+        streamed_calls: Option<&mut [ToolCall]>,
+        received_arguments: &HashSet<String>,
+    ) -> Result<(), LLMError> {
+        let incomplete =
+            |diagnostic| super::responses_tool_call_error(provider, "responses_tool_call_incomplete", diagnostic);
+        for call in streamed_calls.into_iter().flatten().filter(|call| !call.is_custom()) {
+            let completed = self.by_call_id.get(&call.id).and_then(Option::as_ref).ok_or_else(|| {
+                incomplete("empty completed response lacks a consistent function argument completion snapshot")
+            })?;
+            let function = call
+                .function
+                .as_mut()
+                .ok_or_else(|| incomplete("completed function metadata is missing"))?;
+            if serde_json::from_str::<Value>(completed).is_err() {
+                return Err(incomplete("completed function arguments are not valid JSON"));
+            }
+            if received_arguments.contains(call.id.as_str())
+                && !completed.starts_with(&function.arguments)
+                && !equivalent_arguments(&function.arguments, completed)
+            {
+                return Err(incomplete("completed function arguments contradict the streamed prefix"));
+            }
+            function.arguments.clone_from(completed);
+        }
+        Ok(())
+    }
+}
+
+fn equivalent_arguments(left: &str, right: &str) -> bool {
+    serde_json::from_str::<Value>(left)
+        .is_ok_and(|left| serde_json::from_str::<Value>(right).is_ok_and(|right| left == right))
 }
 
 #[cfg(test)]
@@ -71,11 +201,66 @@ mod tests {
     //! one completed response call matches its identifiers, so fabricated or
     //! ambiguous identifiers never select a tool-call slot.
 
-    use super::{correlated_response_call, missing_streamed_function_arguments};
+    use super::{ToolCallCorrelationError, correlate_response_calls, correlated_response_call};
     use crate::provider::ToolCall;
     use hashbrown::HashSet;
     use proptest::prelude::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn remap_requires_opt_in_and_streamed_argument_evidence() {
+        let completed = [ToolCall::function(
+            "final".into(),
+            "search".into(),
+            r#"{"q":"x"}"#.into(),
+        )];
+        let streamed = [ToolCall::function(
+            "stream".into(),
+            "search".into(),
+            r#"{"q":"x"}"#.into(),
+        )];
+        let output = json!({"output": [{"type": "function_call", "call_id": "final", "name": "search"}]});
+        let empty = HashSet::new();
+        let indexes = hashbrown::HashMap::new();
+
+        assert_eq!(
+            correlate_response_calls(&completed, &streamed, &empty, &indexes, &empty, &output, false),
+            Err(ToolCallCorrelationError::IdentityMismatch)
+        );
+        assert_eq!(
+            correlate_response_calls(&completed, &streamed, &empty, &indexes, &empty, &output, true),
+            Err(ToolCallCorrelationError::MissingArguments)
+        );
+        let received = HashSet::from(["stream".to_string()]);
+        let pairs = correlate_response_calls(&completed, &streamed, &empty, &indexes, &received, &output, true)
+            .expect("unique remap with streamed arguments");
+        assert_eq!((pairs[0].streamed_index, pairs[0].final_index), (0, 0));
+        assert!(!pairs[0].apply_streamed_payload);
+    }
+
+    #[test]
+    fn remap_preserves_fabricated_output_index_pairing() {
+        let completed = [
+            ToolCall::function("first".into(), "search".into(), r#"{"q":"wrong"}"#.into()),
+            ToolCall::function("second".into(), "search".into(), r#"{"q":"right"}"#.into()),
+        ];
+        let streamed = [ToolCall::function(
+            "generated".into(),
+            "search".into(),
+            r#"{"q":"right"}"#.into(),
+        )];
+        let output = json!({"output": [
+            {"type": "function_call", "call_id": "first", "name": "search"},
+            {"type": "function_call", "call_id": "second", "name": "search"}
+        ]});
+        let fabricated = HashSet::from(["generated".to_string()]);
+        let indexes = hashbrown::HashMap::from([("generated".to_string(), 1)]);
+        let received = HashSet::from(["generated".to_string()]);
+        let pairs = correlate_response_calls(&completed, &streamed, &fabricated, &indexes, &received, &output, true)
+            .expect("fabricated output index remains authoritative");
+        assert_eq!((pairs[0].streamed_index, pairs[0].final_index), (0, 1));
+        assert!(pairs[0].apply_streamed_payload);
+    }
 
     /// Collect fabricated call ids for the correlation predicate.
     fn fabricated_ids(ids: &[&str]) -> HashSet<String> {
@@ -175,13 +360,6 @@ mod tests {
             ),
             Some(1)
         );
-    }
-
-    #[test]
-    fn empty_output_requires_received_function_arguments() {
-        let calls = vec![ToolCall::function("call_1".into(), "search".into(), "{}".into())];
-        assert!(missing_streamed_function_arguments(Some(&calls), &HashSet::new()));
-        assert!(!missing_streamed_function_arguments(Some(&calls), &fabricated_ids(&["call_1"]),));
     }
 
     proptest! {

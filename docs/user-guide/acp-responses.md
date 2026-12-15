@@ -53,6 +53,15 @@ Select the provider and model in the ACP client, then start a session as usual.
 The Responses format does not by itself enable WebSocket transport; the
 optional WebSocket path applies only when it is configured separately.
 
+### Function-call ID compatibility
+
+If a custom Responses endpoint rewrites a streamed function-call ID, Diapason
+rejects the completed call and reports a compatibility error. For a verified
+endpoint, set `responses_allow_function_call_id_remap = true` in its
+`[[custom_providers]]` entry or an exact-model profile. The default is strict;
+only unique ordinary function calls with complete, semantically equal JSON
+arguments may be remapped. Raw custom calls are excluded.
+
 ## Completion, partial output, and recovery
 
 A turn succeeds only after the provider sends a valid `response.completed`
