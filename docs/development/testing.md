@@ -111,6 +111,40 @@ prevent the checks from running. `check-dev.sh --changed` performs its own
 changed-package filtering because Nextest does not provide Cargo's
 `--changed --since` selection flags.
 
+### Test and build requirements
+
+`diapason-core` exposes a non-default `telemetry-test-support` feature that
+publishes the `#[doc(hidden)]` `TestPerfRecorder`. `diapason-acp` enables that
+feature from its dev-dependencies, so recorder-backed metric assertions compile
+only when the feature is on. The same dev-dependencies enable Tokio's
+`test-util` feature for paused-clock tests of rate-limit timing.
+
+`diapason-core` parses absolute `Retry-After` dates with `httpdate`, a normal
+dependency rather than a dev-dependency. The `retry_after_*` cases in
+`crates/codegen/diapason-core/src/retry_after.rs` cover integer, fractional,
+HTTP-date, far-future, past-date and malformed values. Long provider floors are
+preserved, with saturation on overflow.
+
+In `diapason-acp`, `buffered_retry_records_bounded_perf_metrics` and
+`streaming_retry_records_bounded_perf_metrics` exercise the awaited retry
+recorder. In `diapason-core`,
+`test_perf_recorder_records_and_drains_awaited_event` checks that an awaited
+event can be drained from the recorder. The paused-clock test
+`buffered_acp_retries_remember_server_floor_with_injected_time` verifies that a
+retry keeps its server floor without a wall-clock sleep.
+
+`proptest` is a dev-dependency of both `diapason-commons` and `diapason-acp`;
+`provider_floor_curve_is_monotonic_and_never_undercut` in
+`crates/common/diapason-commons/src/retry/tests.rs` and
+`valid_counts_produce_bounded_finite_utilization` in
+`crates/codegen/diapason-acp/src/zed/agent/lody_rate_limits.rs` are the
+properties this layer adds.
+
+Repository gate order is formatting, format check, lint, then tests.
+`make check` runs the format check, lint, build, and test gates, and
+`./scripts/check-dev.sh` covers the faster iteration subset. Tests run with
+`cargo nextest run`, never `cargo test`.
+
 ### Hermetic workspace fixtures
 
 Tests that load workspace configuration should install the test-only

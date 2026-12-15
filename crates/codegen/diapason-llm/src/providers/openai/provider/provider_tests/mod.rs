@@ -34,6 +34,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 mod support;
 
 use support::*;
+pub(super) use support::{start_mock_server_or_skip, test_provider};
 
 mod backend_auth;
 mod cache_config;
