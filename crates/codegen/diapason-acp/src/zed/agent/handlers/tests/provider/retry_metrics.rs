@@ -69,15 +69,18 @@ impl LLMProvider for RetryingStreamProvider {
     async fn stream(&self, _request: LLMRequest) -> Result<LLMStream, LLMError> {
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
             return Err(LLMError::RateLimit {
-                metadata: Some(LLMErrorMetadata::new(
-                    "provider-marker://model/request/session/error-code/body",
-                    Some(429),
-                    Some("provider-marker-code".to_string()),
-                    None,
-                    None,
-                    Some("0".to_string()),
-                    Some("provider-marker-body".to_string()),
-                )),
+                metadata: Some(
+                    LLMErrorMetadata::new(
+                        "provider-marker://model/request/session/error-code/body",
+                        Some(429),
+                        Some("provider-marker-code".to_string()),
+                        None,
+                        None,
+                        Some("0".to_string()),
+                        Some("provider-marker-body".to_string()),
+                    )
+                    .with_retry_hint(Some(diapason_commons::llm::RetryHint::Delay(std::time::Duration::ZERO))),
+                ),
             });
         }
 

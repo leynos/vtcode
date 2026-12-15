@@ -21,6 +21,7 @@ bytes = "1.11"
 compact_str = { workspace = true }
 futures = { workspace = true }
 hashbrown = { workspace = true }
+httpdate = "1.0"
 openai-harmony = "0.0.8"
 once_cell = { workspace = true }
 parking_lot = "0.12"

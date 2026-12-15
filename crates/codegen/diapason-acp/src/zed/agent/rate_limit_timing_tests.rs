@@ -40,16 +40,14 @@ impl LLMProvider for RateLimitedProvider {
             attempt
         };
         if attempt < 2 {
+            // The adapter parses the header, so the fixture carries the typed
+            // relative floor the first attempt would have produced.
+            let retry_hint = (attempt == 0).then(|| diapason_commons::llm::RetryHint::Delay(Duration::from_secs(15)));
             return Err(LLMError::RateLimit {
-                metadata: Some(LLMErrorMetadata::new(
-                    "timing",
-                    Some(429),
-                    None,
-                    None,
-                    None,
-                    (attempt == 0).then(|| "15".to_string()),
-                    None,
-                )),
+                metadata: Some(
+                    LLMErrorMetadata::new("timing", Some(429), None, None, None, Some("15".to_string()), None)
+                        .with_retry_hint(retry_hint),
+                ),
             });
         }
         Ok(LLMResponse::new("fixture", "recovered"))
@@ -102,22 +100,36 @@ async fn unrepresentable_backoff_remains_cancellable_without_timer_overflow() {
 const FIXED_OBSERVATION_SECONDS: u64 = 1_445_412_420;
 const FIXED_RETRY_AFTER_DATE: &str = "Wed, 21 Oct 2015 07:27:01 GMT";
 
+/// `FIXED_RETRY_AFTER_DATE` as an absolute epoch, one second after the fixed
+/// observation time below.
+const FIXED_RETRY_AFTER_EPOCH_SECONDS: u64 = 1_445_412_421;
+
 fn fixed_observation_time() -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(FIXED_OBSERVATION_SECONDS)
 }
 
 fn http_date_rate_limit_error(attempt_index: usize) -> LLMError {
-    let retry_after = (attempt_index == 0).then(|| FIXED_RETRY_AFTER_DATE.to_string());
+    // The provider adapter parses a header date into a typed deadline, so the
+    // fixture carries the resolved absolute instant directly: this pins the
+    // scheduler's handling without making the domain parse a wire value.
+    let retry_hint = (attempt_index == 0).then(|| {
+        diapason_commons::llm::RetryHint::Deadline(
+            SystemTime::UNIX_EPOCH + Duration::from_secs(FIXED_RETRY_AFTER_EPOCH_SECONDS),
+        )
+    });
     LLMError::RateLimit {
-        metadata: Some(LLMErrorMetadata::new(
-            "wire-test",
-            Some(429),
-            Some("rate_limit_error".to_string()),
-            None,
-            None,
-            retry_after,
-            Some("fixture rate limit".to_string()),
-        )),
+        metadata: Some(
+            LLMErrorMetadata::new(
+                "wire-test",
+                Some(429),
+                Some("rate_limit_error".to_string()),
+                None,
+                None,
+                Some(FIXED_RETRY_AFTER_DATE.to_string()),
+                Some("fixture rate limit".to_string()),
+            )
+            .with_retry_hint(retry_hint),
+        ),
     }
 }
 

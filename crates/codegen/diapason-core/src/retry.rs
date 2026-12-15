@@ -12,9 +12,7 @@ use std::result::Result as StdResult;
 use std::time::{Duration, SystemTime};
 
 use crate::error::{DiapasonError, ErrorCategory};
-use crate::retry_after::{
-    retry_after_from_llm_metadata_at, retry_after_from_llm_metadata_clock_free, retry_after_is_http_date,
-};
+use crate::retry_after::{retained_retry_floor, retry_after_from_llm_metadata};
 use crate::tools::registry::ToolExecutionError;
 use crate::tools::tool_intent::is_command_tool;
 use crate::tools::unified_error::UnifiedToolError;
@@ -85,18 +83,18 @@ pub trait RetryPolicyCoreExt {
 
     /// Classify an LLM error without reading the wall clock.
     ///
-    /// A numeric `Retry-After` delta and a configured reset interval set the
-    /// retry floor, but an absolute HTTP date is ignored because it cannot be
-    /// interpreted without an observation instant. Callers that know when the
-    /// failure was observed must use [`Self::decision_for_llm_error_at`] (or the
-    /// backoff variant) so the date contributes to the delay.
+    /// A relative `Retry-After` delay and a configured reset interval set the
+    /// retry floor. The provider adapter parsed the header, so nothing here
+    /// reads a wire format. An absolute deadline needs an observation instant,
+    /// so callers that know when the failure was observed use
+    /// [`Self::decision_for_llm_error_at`] instead.
     fn decision_for_llm_error(&self, error: &LLMError, attempt_index: u32) -> RetryDecision;
 
-    /// Classify an LLM error against the time at which it was observed.
+    /// Classify an LLM error observed at `observed_at`.
     ///
-    /// Existing implementers inherit a compatibility fallback that retains
-    /// their retry decision and applies provider wait metadata at `observed_at`.
-    /// [`RetryPolicy`] overrides this method to honour the supplied time.
+    /// Existing implementers inherit a compatibility fallback that starts from
+    /// their clock-free decision and applies the hint resolved at `observed_at`.
+    /// [`RetryPolicy`] overrides this method to build the decision directly.
     fn decision_for_llm_error_at(
         &self,
         error: &LLMError,
@@ -105,7 +103,7 @@ pub trait RetryPolicyCoreExt {
     ) -> RetryDecision {
         let mut decision = self.decision_for_llm_error(error, attempt_index);
         if let Some(retry_after) =
-            llm_metadata(error).and_then(|metadata| retry_after_from_llm_metadata_at(metadata, observed_at))
+            llm_metadata(error).and_then(|metadata| retry_after_from_llm_metadata(metadata, observed_at))
         {
             decision.retry_after = Some(decision.retry_after.map_or(retry_after, |floor| floor.max(retry_after)));
             if decision.retryable {
@@ -119,8 +117,8 @@ pub trait RetryPolicyCoreExt {
     /// attempts in the current logical segment.
     ///
     /// Existing implementers inherit a floor-preserving fallback built from
-    /// their time-aware decision. The built-in policy overrides it to apply
-    /// its exact backoff curve and schedulability check.
+    /// their decision. The built-in policy overrides it to apply its exact
+    /// backoff curve and schedulability check.
     fn decision_for_llm_error_with_backoff_at(
         &self,
         error: &LLMError,
@@ -130,15 +128,7 @@ pub trait RetryPolicyCoreExt {
         let mut decision = self.decision_for_llm_error_at(error, attempt.index().get(), attempt.observed_at());
         // The shared policy owns RetryBackoff's state transition. Its decision
         // is discarded: this implementer's decision remains authoritative.
-        let retained_floor = llm_metadata(error)
-            .filter(|metadata| retry_after_is_http_date(metadata))
-            .map_or(decision.retry_after, |metadata| {
-                metadata
-                    .rate_limit
-                    .as_ref()
-                    .and_then(|rate_limit| rate_limit.reset_after_millis)
-                    .map(Duration::from_millis)
-            });
+        let retained_floor = llm_metadata(error).and_then(retained_retry_floor).or(decision.retry_after);
         let _ = RetryPolicy::DEFAULT.decision_for_category_with_backoff(RetryAttempt::new(
             decision.category,
             attempt.index(),
@@ -231,7 +221,10 @@ impl RetryPolicyCoreExt for RetryPolicy {
     }
 
     fn decision_for_llm_error(&self, error: &LLMError, attempt_index: u32) -> RetryDecision {
-        let retry_after = llm_metadata(error).and_then(retry_after_from_llm_metadata_clock_free);
+        // Clock-free: only a relative delay and the reset interval are known
+        // without an observation instant, so an absolute deadline contributes
+        // nothing here. Callers with an instant use the `_at` variant.
+        let retry_after = llm_metadata(error).and_then(retained_retry_floor);
         decision_for_category_with_tool(self, ErrorCategory::from(error), attempt_index, retry_after, None)
     }
 
@@ -241,8 +234,7 @@ impl RetryPolicyCoreExt for RetryPolicy {
         attempt_index: u32,
         observed_at: SystemTime,
     ) -> RetryDecision {
-        let retry_after =
-            llm_metadata(error).and_then(|metadata| retry_after_from_llm_metadata_at(metadata, observed_at));
+        let retry_after = llm_metadata(error).and_then(|metadata| retry_after_from_llm_metadata(metadata, observed_at));
         decision_for_category_with_tool(self, ErrorCategory::from(error), attempt_index, retry_after, None)
     }
 
@@ -313,29 +305,25 @@ fn decision_for_llm_error_with_backoff_at_impl(
     let Some(metadata) = llm_metadata(error) else {
         return policy.decision_for_category_with_backoff(RetryAttempt::new(category, attempt.index(), None, backoff));
     };
-    let retry_after = retry_after_from_llm_metadata_at(metadata, attempt.observed_at());
-    if !retry_after_is_http_date(metadata) {
-        return policy.decision_for_category_with_backoff(RetryAttempt::new(
-            category,
-            attempt.index(),
-            retry_after,
-            backoff,
-        ));
-    }
 
-    let reset_floor = metadata
-        .rate_limit
-        .as_ref()
-        .and_then(|rate_limit| rate_limit.reset_after_millis)
-        .map(Duration::from_millis);
-    let mut decision =
-        policy.decision_for_category_with_backoff(RetryAttempt::new(category, attempt.index(), reset_floor, backoff));
+    // The resolved hint is what this attempt must honour. An absolute deadline
+    // is deliberately excluded from the retained floor: it describes one
+    // instant, so a later failure without the header retains only the reset
+    // interval.
+    let retry_after = retry_after_from_llm_metadata(metadata, attempt.observed_at());
+    let retained_floor = retained_retry_floor(metadata);
+    let mut decision = policy.decision_for_category_with_backoff(RetryAttempt::new(
+        category,
+        attempt.index(),
+        retained_floor,
+        backoff,
+    ));
     if let Some(retry_after) = retry_after
         && decision.retryable
     {
         let local_delay = decision.delay.unwrap_or(Duration::ZERO);
         decision.delay = Some(local_delay.max(retry_after));
-        decision.retry_after = Some(retry_after);
+        decision.retry_after = Some(decision.retry_after.map_or(retry_after, |floor| floor.max(retry_after)));
     }
     decision
 }

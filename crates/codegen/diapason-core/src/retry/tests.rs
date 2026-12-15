@@ -3,6 +3,7 @@
 use super::*;
 use crate::config::constants::tools;
 use crate::error::{DiapasonError, ErrorCode};
+use diapason_commons::llm::RetryHint;
 
 #[test]
 fn non_retryable_categories_stop_immediately() {
@@ -15,19 +16,27 @@ fn non_retryable_categories_stop_immediately() {
     assert!(decision.delay.is_none());
 }
 
-/// Rate-limit failure carrying the provider's advertised wait, if any.
-fn rate_limit_error(retry_after: Option<&str>) -> LLMError {
+/// Rate-limit failure carrying the typed retry hint the adapter parsed.
+fn rate_limit_error(retry_hint: Option<RetryHint>) -> LLMError {
     LLMError::RateLimit {
-        metadata: Some(LLMErrorMetadata::new(
-            "Anthropic",
-            Some(429),
-            Some("rate_limit_error".to_string()),
-            None,
-            None,
-            retry_after.map(str::to_string),
-            Some("too many requests".to_string()),
-        )),
+        metadata: Some(
+            LLMErrorMetadata::new(
+                "Anthropic",
+                Some(429),
+                Some("rate_limit_error".to_string()),
+                None,
+                None,
+                None,
+                Some("too many requests".to_string()),
+            )
+            .with_retry_hint(retry_hint),
+        ),
     }
+}
+
+/// A relative provider delay in whole seconds.
+fn delay(seconds: u64) -> Option<RetryHint> {
+    Some(RetryHint::Delay(Duration::from_secs(seconds)))
 }
 
 fn floor_policy() -> RetryPolicy {
@@ -37,8 +46,8 @@ fn floor_policy() -> RetryPolicy {
 #[test]
 fn retry_after_header_overrides_backoff_delay_for_typed_and_wrapped_errors() {
     let policy = floor_policy();
-    let typed = policy.decision_for_llm_error(&rate_limit_error(Some("7")), 0);
-    let wrapped = policy.decision_for_anyhow(&anyhow::Error::new(rate_limit_error(Some("7"))), 0, None);
+    let typed = policy.decision_for_llm_error(&rate_limit_error(delay(7)), 0);
+    let wrapped = policy.decision_for_anyhow(&anyhow::Error::new(rate_limit_error(delay(7))), 0, None);
     let expected = (true, Some(Duration::from_secs(7)), Some(Duration::from_secs(7)));
 
     for (label, decision) in [("typed", typed), ("wrapped", wrapped)] {
@@ -47,17 +56,17 @@ fn retry_after_header_overrides_backoff_delay_for_typed_and_wrapped_errors() {
 }
 
 #[test]
-fn compatibility_llm_decision_ignores_http_dates_but_keeps_relative_deltas() {
+fn clock_free_llm_decision_ignores_absolute_deadlines_but_keeps_relative_delays() {
     let policy = floor_policy();
-    let date = httpdate::fmt_http_date(SystemTime::UNIX_EPOCH + Duration::from_secs(3_600));
+    let deadline = Some(RetryHint::Deadline(SystemTime::UNIX_EPOCH + Duration::from_secs(3_600)));
 
-    let with_date = policy.decision_for_llm_error(&rate_limit_error(Some(&date)), 0);
-    let with_delta = policy.decision_for_llm_error(&rate_limit_error(Some("7")), 0);
+    let with_deadline = policy.decision_for_llm_error(&rate_limit_error(deadline), 0);
+    let with_delay = policy.decision_for_llm_error(&rate_limit_error(delay(7)), 0);
 
-    assert_eq!(with_date.retry_after, None);
-    assert_eq!(with_date.delay, Some(Duration::from_secs(1)));
-    assert_eq!(with_delta.retry_after, Some(Duration::from_secs(7)));
-    assert_eq!(with_delta.delay, Some(Duration::from_secs(7)));
+    assert_eq!(with_deadline.retry_after, None);
+    assert_eq!(with_deadline.delay, Some(Duration::from_secs(1)));
+    assert_eq!(with_delay.retry_after, Some(Duration::from_secs(7)));
+    assert_eq!(with_delay.delay, Some(Duration::from_secs(7)));
 }
 
 #[test]
@@ -66,7 +75,7 @@ fn retry_backoff_retains_floor_when_later_provider_error_omits_header() {
     let mut backoff = RetryBackoff::new();
 
     let first = policy.decision_for_llm_error_with_backoff_at(
-        &rate_limit_error(Some("7")),
+        &rate_limit_error(delay(7)),
         LlmRetryAttempt::now(0),
         &mut backoff,
     );
@@ -80,14 +89,14 @@ fn retry_backoff_retains_floor_when_later_provider_error_omits_header() {
 }
 
 #[test]
-fn retry_backoff_does_not_retain_an_http_date_floor() {
+fn retry_backoff_does_not_retain_an_absolute_deadline_floor() {
     let policy = floor_policy();
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_445_412_420);
-    let retry_date = httpdate::fmt_http_date(now + Duration::from_secs(60));
+    let deadline = Some(RetryHint::Deadline(now + Duration::from_secs(60)));
     let mut backoff = RetryBackoff::new();
 
     let first = policy.decision_for_llm_error_with_backoff_at(
-        &rate_limit_error(Some(&retry_date)),
+        &rate_limit_error(deadline),
         LlmRetryAttempt::new(0, now),
         &mut backoff,
     );
@@ -142,7 +151,7 @@ fn quota_exhausted_error() -> LLMError {
 fn clock_free_retry_eligibility_matches_anyhow_decisions() {
     let policy = floor_policy();
     let llm_errors = [
-        rate_limit_error(Some("7")),
+        rate_limit_error(delay(7)),
         rate_limit_error(None),
         quota_exhausted_error(),
         LLMError::Network {
@@ -173,7 +182,7 @@ fn clock_free_retry_eligibility_matches_anyhow_decisions() {
 fn retry_eligibility_ignores_future_http_date_retry_after() {
     let policy = floor_policy();
     let future = SystemTime::now() + Duration::from_secs(3_600);
-    let with_date = anyhow::Error::new(rate_limit_error(Some(&httpdate::fmt_http_date(future))));
+    let with_date = anyhow::Error::new(rate_limit_error(Some(RetryHint::Deadline(future))));
     let without_date = anyhow::Error::new(rate_limit_error(None));
 
     assert_eq!(

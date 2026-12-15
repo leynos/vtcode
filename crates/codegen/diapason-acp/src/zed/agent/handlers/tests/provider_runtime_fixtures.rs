@@ -140,15 +140,18 @@ impl LLMProvider for RateLimitedProvider {
         let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
         if attempt == 0 {
             return Err(LLMError::RateLimit {
-                metadata: Some(LLMErrorMetadata::new(
-                    "baseten",
-                    Some(429),
-                    Some("rate_limit_error".to_string()),
-                    None,
-                    None,
-                    Some("0.2".to_string()),
-                    Some("capacity temporarily exhausted".to_string()),
-                )),
+                metadata: Some(
+                    LLMErrorMetadata::new(
+                        "baseten",
+                        Some(429),
+                        Some("rate_limit_error".to_string()),
+                        None,
+                        None,
+                        Some("0.2".to_string()),
+                        Some("capacity temporarily exhausted".to_string()),
+                    )
+                    .with_retry_hint(Some(diapason_commons::llm::RetryHint::Delay(Duration::from_millis(200)))),
+                ),
             });
         }
         Ok(LLMResponse::new("test-model", "recovered"))
