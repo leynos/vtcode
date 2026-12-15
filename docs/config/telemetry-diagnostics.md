@@ -67,6 +67,23 @@ The exact provider labels are `openai`, `anthropic` and `ollama`. Only OpenAI's
 the custom provider or model group `other`. Prompt and tool content never
 supply labels.
 
+A sampled interaction retains at most 12 `diapason.provider.attempt` spans in
+addition to the logical spans. The OpenAI-compatible, Anthropic, Gemini and
+Ollama HTTP adapters time a send until response headers arrive or the transport
+fails. This includes a second send after a credential refresh. Reading the body
+and decoding stream events remain part of the logical call. The attempt
+duration uses `diapason.operation.duration` with `kind=provider.attempt`. A
+transport failure and an unsuccessful HTTP status set a classified error
+without including the URL, headers or response text. This coverage excludes
+WebSocket and third-party SDK transports.
+
+`diapason.retry.count` distinguishes `layer=provider` for additional sends
+within a call and `layer=agent` for a scheduled outer task backoff. A sampled
+exec call carries a local `diapason.agent.attempt.id`. Each logical call has
+its own `diapason.operation.id`. HTTP child spans carry a fresh
+`diapason.attempt.id` and a one-based `diapason.attempt.index`. These IDs never
+become metric labels or stand in for external task identities.
+
 Completion metrics and the root span share one outcome. A command error or
 failed or unknown thread completion records failure even when exec returns a
 zero exit code. A cancelled thread records cancellation unless the command also

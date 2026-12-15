@@ -12,6 +12,17 @@ use serde_json::{Value, json};
 
 use crate::providers::openai::tool_serialization::sanitize_openai_function_parameters;
 
+/// Keep the HTTP send boundary distinct from reading a streaming body.
+pub(crate) trait InferenceHttp {
+    fn send_inference(self) -> impl Future<Output = reqwest::Result<reqwest::Response>> + Send;
+}
+
+impl InferenceHttp for reqwest::RequestBuilder {
+    fn send_inference(self) -> impl Future<Output = reqwest::Result<reqwest::Response>> + Send {
+        diapason_telemetry::observe_provider_http(self.send())
+    }
+}
+
 /// Caps provider error bodies before they are parsed, logged, or copied into
 /// an [`LLMError`]. The diagnostic sanitizer applies a smaller display cap;
 /// this boundary cap prevents a hostile provider from causing an unbounded
