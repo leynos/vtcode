@@ -21,6 +21,8 @@ mod tag_sanitizer;
 use crate::providers::split_reasoning_from_text;
 pub(crate) use cache_usage::{parse_cache_write_tokens_from_usage, parse_cached_prompt_tokens_from_usage};
 pub(crate) use responses_adapter::reasoning_part_text;
+#[doc(hidden)]
+pub use responses_adapter::validate_probe_custom_call;
 pub use responses_observability::{
     ProcessResponsesRecoveryTelemetry, ResponsesObservation, ResponsesRecoveryObservation, ResponsesRecoveryTelemetry,
     ResponsesStreamMetric, ResponsesStreamOutcome, ResponsesStreamPath, ResponsesTelemetrySink,

@@ -381,6 +381,27 @@ impl ResponsesStreamReconciler {
         Ok(delta)
     }
 
+    /// Check streamed evidence against the probe's single terminal custom call.
+    pub(crate) fn validate_probe_custom_call(
+        &self,
+        terminal: Option<(ResponsesItemIdentity, Option<&str>)>,
+    ) -> Result<(), &'static str> {
+        let track = match self.custom_call_tracks.as_slice() {
+            [] => return Ok(()),
+            [track] => track,
+            _ => return Err("stream described multiple custom tool calls"),
+        };
+        let (identity, input) = terminal.ok_or("completed response omitted a streamed custom tool call")?;
+        if correlated_custom_track_position(std::iter::once(&track.identity), &identity)?.is_none() {
+            return Err("completed custom tool identity contradicts streamed metadata");
+        }
+        let input = input.ok_or("completed custom tool call omitted input")?;
+        if !input.starts_with(&track.input) || (track.input_complete && input != track.input) {
+            return Err("completed custom tool input contradicts streamed input");
+        }
+        Ok(())
+    }
+
     /// Return every announced custom call: a name and a correlating identity.
     ///
     /// Announced calls are used to detect a completed response that contradicts

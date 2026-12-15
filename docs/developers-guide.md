@@ -48,6 +48,12 @@ Use `ResponsesTelemetrySink` for stream outcomes and
 [Responses hardening contract](./development/responses-hardening.md) for the
 bounded checks and the metrics source used by tests.
 
+The ignored `friendli_responses_selected_compatibility_probes` test uses
+`tests/support/friendli_probe.rs` for bounded capture and offline replay. See
+the [Friendli probe guide](./development/friendli-responses-probes.md) before
+setting `VTCODE_FRIENDLI_LIVE`, `VTCODE_FRIENDLI_LIVE_KEY_FILE`,
+`VTCODE_FRIENDLI_PROBE_CASES`, or `VTCODE_FRIENDLI_CAPTURE_DIR`.
+
 ## Catalogue naming
 
 The naming and compatibility decisions are recorded in

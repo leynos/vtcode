@@ -1,0 +1,3 @@
+# Preserve captured HTTP line endings and the SSE event terminator.
+*-headers.txt -text whitespace=cr-at-eol,-blank-at-eof,-blank-at-eol
+*.sse -text whitespace=-blank-at-eof

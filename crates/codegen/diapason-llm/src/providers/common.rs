@@ -16,7 +16,8 @@ use crate::providers::openai::tool_serialization::sanitize_openai_function_param
 /// an [`LLMError`]. The diagnostic sanitizer applies a smaller display cap;
 /// this boundary cap prevents a hostile provider from causing an unbounded
 /// allocation while still leaving room for structured error metadata.
-pub(crate) const PROVIDER_ERROR_BODY_MAX_BYTES: usize = 16 * 1024;
+#[doc(hidden)]
+pub const PROVIDER_ERROR_BODY_MAX_BYTES: usize = 16 * 1024;
 
 /// Read at most [`PROVIDER_ERROR_BODY_MAX_BYTES`] from a provider error body.
 ///
