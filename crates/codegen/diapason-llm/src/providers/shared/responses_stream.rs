@@ -1,3 +1,7 @@
+//! Shared server-sent-event decoding for OpenAI-compatible Responses streams,
+//! including reasoning and cache-usage accounting.
+
+use super::{StreamAggregator, generate_tool_call_id};
 use crate::error_display;
 use crate::provider::{LLMError, LLMNormalizedStream, LLMResponse, NormalizedStreamEvent};
 use crate::providers::shared::responses_adapter::{ResponsesStreamAdapter, ResponsesStreamEvent};
@@ -6,8 +10,6 @@ use async_stream::try_stream;
 use futures::StreamExt;
 use hashbrown::{HashMap, HashSet};
 use serde_json::{Value, json};
-
-use super::{StreamAggregator, generate_tool_call_id, parse_cached_prompt_tokens_from_usage};
 
 // Retained shared Responses stream processor.
 // Rig 0.40 can consume SSE, but Diapason needs a provider-agnostic
@@ -452,7 +454,11 @@ fn merge_final_response_metadata(
     final_response: &Value,
     include_cached_prompt_metrics: bool,
 ) {
-    if let Some(usage) = parse_responses_usage(final_response, include_cached_prompt_metrics) {
+    if let Some(usage) = crate::providers::common::parse_usage_openai_format_for(
+        crate::providers::common::OpenAiUsageWireFormat::Responses,
+        final_response,
+        include_cached_prompt_metrics,
+    ) {
         response.usage = Some(usage);
     }
 
@@ -463,37 +469,6 @@ fn merge_final_response_metadata(
     {
         response.request_id = Some(request_id.to_string());
     }
-}
-
-fn parse_responses_usage(
-    final_response: &Value,
-    include_cached_prompt_metrics: bool,
-) -> Option<crate::provider::Usage> {
-    let usage_value = final_response.get("usage")?;
-    let cached_prompt_tokens = parse_cached_prompt_tokens_from_usage(usage_value, include_cached_prompt_metrics);
-    Some(crate::provider::Usage {
-        prompt_tokens: usage_value
-            .get("input_tokens")
-            .or_else(|| usage_value.get("prompt_tokens"))
-            .and_then(Value::as_u64)
-            .and_then(|value| u32::try_from(value).ok())
-            .unwrap_or(0),
-        completion_tokens: usage_value
-            .get("output_tokens")
-            .or_else(|| usage_value.get("completion_tokens"))
-            .and_then(Value::as_u64)
-            .and_then(|value| u32::try_from(value).ok())
-            .unwrap_or(0),
-        total_tokens: usage_value
-            .get("total_tokens")
-            .and_then(Value::as_u64)
-            .and_then(|value| u32::try_from(value).ok())
-            .unwrap_or(0),
-        cached_prompt_tokens,
-        cache_creation_tokens: None,
-        cache_read_tokens: None,
-        iterations: None,
-    })
 }
 
 fn provider_error(provider_name: &str, message: impl Into<String>) -> LLMError {
@@ -652,6 +627,9 @@ mod tests {
                         "total_tokens": 18,
                         "input_tokens_details": {
                             "cached_tokens": 5
+                        },
+                        "output_tokens_details": {
+                            "reasoning_tokens": 2
                         }
                     },
                     "output": [],
@@ -672,6 +650,11 @@ mod tests {
         assert_eq!(usage.completion_tokens, 7);
         assert_eq!(usage.total_tokens, 18);
         assert_eq!(usage.cached_prompt_tokens, Some(5));
+        assert_eq!(
+            usage.reasoning_output_tokens,
+            Some(2),
+            "a reported reasoning count must survive the completed-event parse"
+        );
         assert_eq!(response.content.as_deref(), Some("streamed answer"));
         assert_eq!(response.request_id.as_deref(), Some("resp_streamed"));
     }

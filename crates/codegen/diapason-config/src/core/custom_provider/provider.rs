@@ -7,6 +7,7 @@ use crate::types::ReasoningEffortLevel;
 
 use super::api_format::{CustomProviderApiFormat, skip_serializing_custom_provider_api_format};
 use super::auth::CustomProviderCommandAuthConfig;
+use super::pricing::CustomProviderPricingConfig;
 use super::profile::{CustomProviderProfileConfig, ResolvedCustomProviderProfile};
 use super::request_policy::CustomProviderRequestPolicyConfig;
 
@@ -43,6 +44,10 @@ pub struct CustomProviderConfig {
     /// window size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window: Option<usize>,
+
+    /// Optional default pricing in USD per million tokens.
+    #[serde(default, skip_serializing_if = "CustomProviderPricingConfig::is_empty")]
+    pub pricing: CustomProviderPricingConfig,
 
     /// Optional support for tool calling.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -167,6 +172,7 @@ impl CustomProviderConfig {
         crate::api_keys::api_key_env_var(&self.name)
     }
 
+    /// Report whether this provider obtains credentials from a command.
     pub fn uses_command_auth(&self) -> bool {
         self.auth.is_some()
     }
@@ -194,19 +200,23 @@ impl CustomProviderConfig {
         }
     }
 
+    /// Return the exact model profile for `model`, if configured.
     pub fn profile(&self, model: &str) -> Option<&CustomProviderProfileConfig> {
         self.profiles.get(model)
     }
 
+    /// Resolve the profile for `model` over the provider defaults.
     pub fn resolved_profile(&self, model: &str) -> ResolvedCustomProviderProfile {
         let defaults = self.provider_defaults_profile();
         ResolvedCustomProviderProfile::from_layers(&defaults, self.profile(model))
     }
 
+    /// Collect the provider-wide fields as a profile layer.
     pub fn provider_defaults_profile(&self) -> CustomProviderProfileConfig {
         CustomProviderProfileConfig {
             api_format: self.api_format,
             context_window: self.context_window,
+            pricing: self.pricing,
             temperature: self.temperature,
             top_p: self.top_p,
             top_k: self.top_k,

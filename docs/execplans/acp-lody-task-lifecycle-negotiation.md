@@ -147,9 +147,9 @@ management requests return only tasks owned by the requested ACP session.
   and real ACP duplex tests cover negotiation, owned list/output/cancel and
   foreign-task indistinguishability from unknown tasks.
 - [x] (2026-08-28) EP-M3: emit negotiated provider usage and opt custom
-  providers into streaming usage. Per-response usage deltas now use the
-  canonical `_lody/session/usage_update` method, and custom-provider streaming
-  usage is opt-in through profile resolution.
+  providers into streaming usage. At this stage, usage deltas used the canonical
+  `_lody/session/usage_update` method, and custom-provider streaming usage is
+  opt-in through profile resolution.
 - [x] (2026-08-28) EP-M4: update documentation, run release gates, install the
   binary, push the stack and open the draft PR.
   - Current ACP/Lody negotiation, task/subagent management and usage are now
@@ -641,9 +641,8 @@ management requests return only tasks owned by the requested ACP session.
   response in a tool loop, and the normalized terminal `choices: []` usage
   chunk is retained by the custom OpenAI-compatible adapter. Evidence: the
   official ACP duplex test and the custom-provider wiremock and vidai-mock
-  tests recorded in the EP-M3 artefacts below. Impact: Lody receives additive
-  deltas for intermediate and final responses, including Baseten-style terminal
-  usage, without double-counting.
+  tests recorded in the EP-M3 artefacts below. Version 1 replaces the staged
+  prompt snapshot. Version 2 adds each response delta.
 - Observation: custom-provider `supports_stream_usage` is sparse and defaults
   to false; resolved profile precedence controls the request, while native
   OpenAI request behaviour is unchanged. Evidence: the configuration precedence
@@ -694,16 +693,16 @@ management requests return only tasks owned by the requested ACP session.
   `task:<task-id>` identifiers and `_meta.lody.task` snapshots. Rationale: this
   is the Lody contract and remains meaningful to non-Lody ACP clients, unlike a
   provider-specific lifecycle notification. Date/Author: 2026-08-28 / Codex.
-- Decision: negotiate `usage: {version: 1}` unconditionally,
+- Historical decision (usage negotiation superseded on 2026-12-12).
+  Negotiate `usage: {version: 1}` unconditionally,
   `tasks: {version: 1, background: true}` only when
   `background_subagents_enabled` is true, and `subagents` only when a
   controller exists. Advertise list, cancel and output only after their
   handlers land in the same coherent commit. Rationale: capabilities are
   promises, not product marketing. Date/Author: 2026-08-28 / Codex.
-- Decision: emit usage as per-response deltas, not cumulative session totals.
-  Rationale: Lody's usage tracking service sums incoming updates per ACP
-  session; cumulative snapshots would double-count. Date/Author: 2026-08-28 /
-  Codex.
+- Historical decision (2026-08-28, superseded on 2026-12-12). The initial
+  design assumed the client summed all response deltas. The pinned tracker
+  actually replaces ordinary staged updates before flushing.
 - Decision: add `supports_stream_usage` to custom-provider profiles rather than
   special-casing Baseten hostnames. Rationale: the capability is part of the
   OpenAI-compatible peer contract, while hostname inference is brittle and
@@ -723,12 +722,18 @@ management requests return only tasks owned by the requested ACP session.
   `background_subagents_enabled`. Rationale: negotiation must describe the ACP
   feature that is actually enabled, rather than infer support from a separate
   runtime-management predicate. Date/Author: 2026-08-28 / Codex.
-- Decision: advertise Lody usage version 1 unconditionally, but emit the
-  canonical `_lody/session/usage_update` only when a provider response carries
-  normalized usage. Emit one delta per response, including every tool-loop
-  response, and mirror the delta in the response model's `modelUsage` entry.
-  Rationale: capability negotiation is stable, absent provider data is not
-  fabricated, and Lody's accumulator expects additive per-response values.
+- Decision (2026-12-12): retain version 1 as the default and negotiate
+  version 2 only with an explicit client opt-in. The pinned client's
+  `applyUpdateToState` replaces the staged ordinary update before flushing, so
+  send cumulative prompt snapshots to version 1. Keep response deltas and
+  disjoint completion counts for version 2. This supersedes the original
+  additive assumption below.
+- Historical decision: advertise Lody usage version 1 unconditionally, but emit
+  the canonical `_lody/session/usage_update` only when a provider response
+  carries normalized usage. Emit one delta per response, including every
+  tool-loop response, and mirror the delta in the response model's `modelUsage`
+  entry. Rationale: capability negotiation is stable, absent provider data is
+  not fabricated, and Lody's accumulator expects additive per-response values.
   Date/Author: 2026-08-28 / Codex.
 - Decision: make custom-provider streamed usage a sparse profile capability,
   defaulting to false and following resolved profile precedence; leave native
@@ -799,8 +804,9 @@ or management, cancelling a settled task rewrote its terminal outcome, and a
 forwarder attached after restoration never published already-active work. EP-M5
 repaired all three through the existing controller tree and added the boundary
 coverage those gaps implied. The scope deviation recorded under Tolerances is
-the honest cost of the approved ownership expansion plus that repair round.
-Provider limits, compaction metadata, notices, final-answer phase metadata and
+the honest cost of the approved ownership expansion plus that repair round. The
+follow-on layer, PR #17, then delivered compaction activity metadata and
+provider rate-limit notices. Provider limits, final-answer phase metadata and
 scheduled tasks remain explicitly independent follow-ups.
 
 ## Context and orientation
@@ -918,18 +924,20 @@ USER-USAGE -> EP-M3 -> baseten_usage_reaches_lody
   generators to produce direct, nested, foreign and background tasks; a
   negative control that filters only direct children must fail on a generated
   nested witness.
-- Obligation: `USAGE-DELTA`. Each provider usage sample produces exactly one
-  non-negative Lody delta with the same input, output, cache-read and
-  cache-creation counts, keyed by the response model; absence produces no
-  notification. Method: property tests for numeric conversion and ACP
-  behavioural tests. Rationale: generated boundaries exercise zero, ordinary
-  and maximum `u32` values without relying on live billing. Domain: every field
-  across `0..=u32::MAX`, provider usage present/absent and model identifiers
-  including Unicode. Artefact: Lody usage-mapping tests and a duplex
-  notification test. Evidence: red observes no usage notification; green parses
-  a canonical `_lody/session/usage_update` whose per-model and aggregate deltas
-  agree. Non-vacuity: classify zero/non-zero/cache/no-cache samples; a swapped
-  prompt/completion negative control must fail.
+- Obligation: `USAGE-DELTA` retains its historical identifier. Verify both
+  versions with the usage-mapping properties and duplex ACP tests. Each
+  provider response with usage produces one notification. No usage means no
+  notification. Cover zero and maximum `u32` counts, cache reads and writes,
+  Unicode model names and the swapped prompt/completion negative control.
+  - Default version 1 must retain both responses when only the last snapshot
+    before a flush is persisted. Replay `lody_usage/tests/v1-prompt.json`
+    through the pinned tracker. Expect 30 input tokens and 19 output tokens
+    including seven reasoning tokens. Check both served models and verify
+    that the next prompt starts from zero. Client-side reordering and missed
+    flushes are tracked in #354.
+  - Only an explicit numeric opt-in selects version 2. Check each response
+    independently. Its visible completion count excludes reasoning, and the
+    matching model entry equals the aggregate for that response.
 - Obligation: `BASETEN-STREAM-USAGE`. A custom OpenAI-chat provider requests
   usage only when its resolved profile opts in, and a Baseten-shaped terminal
   usage chunk reaches the ACP Lody notification unchanged. Method:
@@ -943,9 +951,9 @@ USER-USAGE -> EP-M3 -> baseten_usage_reaches_lody
   existing ACP provider fixture environment extended with a Baseten usage
   scenario. Evidence: request capture contains
   `stream_options.include_usage: true` only for the opted-in profile; Lody
-  receives one delta after the terminal chunk. Non-vacuity: the opt-out request
-  is asserted to omit `stream_options`; a fixture with no terminal usage must
-  produce no notification.
+  receives one update after the terminal chunk. Non-vacuity: the opt-out
+  request is asserted to omit `stream_options`; a fixture with no terminal
+  usage must produce no notification.
 
 External axioms are limited to ACP's documented extension routing and Lody Core
 revision `23c792b9` accepting the stated version-1 shapes. Baseten's documented
@@ -1011,11 +1019,11 @@ EP-M5 evidence addendum (2026-10-31):
   statuses and assert status, completion/end timestamps and error text survive
   a cancel.
 - `USAGE-DELTA` assembled coverage is
-  `crates/codegen/diapason-acp/src/zed/agent/handlers/tests/tools/baseten_usage.rs`,
+  `crates/codegen/diapason-acp/src/zed/agent/handlers/tests/tools/assembled_usage/chat.rs`,
   which starts a real custom-provider profile against a wiremock
   OpenAI-compatible origin, drives the ACP prompt pipeline, and asserts the
   terminal-usage chunk produces exactly one `_lody/session/usage_update` while
-  a usage-free stream publishes no delta; the same test also asserts the opt-in
+  a usage-free stream publishes no update; the same test also asserts the opt-in
   `stream_options.include_usage` request shape.
   `crates/codegen/diapason-acp/src/zed/agent/handlers/tests/tools/streamed_audit.rs`
   remains the synthetic-provider projection check, and
@@ -1050,14 +1058,15 @@ negotiation flags, plus `tasks: {version: 1, background: true}` only when the
 
 EP-M3 emits a canonical `_lody/session/usage_update` after each provider
 response that contains normalized usage, including every intermediate tool-loop
-response. `usage` and the matching `modelUsage[model]` entry are per-response
-deltas; a response without usage emits no notification. The custom-provider
-profile gains sparse `supports_stream_usage` opt-in with resolved profile
-precedence, while native OpenAI request behaviour remains unchanged. The
-existing stream decoder preserves terminal `choices: []` usage. Nested Baseten
-cached/reasoning detail remains optional: cached tokens are included only when
-represented reliably in normalized `Usage`, and reasoning tokens are not
-fabricated.
+response. Version 1 reports running totals for this prompt in `usage` and
+per-model totals in `modelUsage`. Version 2 reports only the current response
+in both fields. A response without usage emits no notification. The
+custom-provider profile gains sparse `supports_stream_usage` opt-in with
+resolved profile precedence, while native OpenAI request behaviour remains
+unchanged. The existing stream decoder preserves terminal `choices: []` usage.
+Nested Baseten cached/reasoning detail remains optional: cached tokens are
+included only when represented reliably in normalized `Usage`, and reasoning
+tokens are not fabricated.
 
 EP-M4 updates `docs/acp/ACP_INTEGRATION.md`, `docs/acp/ACP_QUICK_REFERENCE.md`,
 the custom-provider configuration reference and any generated schema fixture
@@ -1093,20 +1102,22 @@ commit and a user-level binary installation before the next milestone begins.
   USER-USAGE. Acceptance evidence: configuration tests (4/4), custom-provider
   wiremock playback (1/1), ACP usage and tool-loop tests (9/9), the official
   ACP usage duplex test (1/1), and vidai-mock physics (1/1) pass; see the EP-M3
-  artefact block below. Conformance check: usage is canonical and additive,
-  absent metrics stay absent, and the proxy-safe default remains off. Recovery:
-  disable the profile flag or revert the usage commit. Remaining gaps:
-  documentation/publication only. Compatibility decision: the new optional
-  config field defaults off, so existing custom-provider request bodies remain
-  byte-for-byte compatible.
+  artefact block below. Version 1 consumers retain the latest cumulative
+  snapshot for each prompt. Version 2 consumers add disjoint per-response
+  deltas. Absent metrics stay absent, and the proxy-safe default remains off.
+  Recovery: disable the profile flag or revert the usage commit. Remaining
+  gaps: documentation/publication only. Compatibility decision: the new
+  optional config field defaults off, so existing custom-provider request
+  bodies remain byte-for-byte compatible.
 - Identifier and outcome: EP-M4, documented, gated, installed and published
   stacked PR. Requirements and gaps: closes documentation and delivery
   requirements. Acceptance evidence: release gates, binary version/path, remote
   SHA, PR base and draft state. Conformance check: reconcile every discovery
   and trace link before marking COMPLETE. Recovery: use `gh stack push` after
   corrections; never force-push manually. Remaining gaps: provider limits,
-  compaction metadata, notices, final-answer phase metadata and scheduled tasks
-  remain independent follow-ups. Compatibility decision: none.
+  final-answer phase metadata and scheduled tasks remain independent
+  follow-ups; compaction activity metadata and provider rate-limit notices were
+  delivered by the follow-on PR #17 layer. Compatibility decision: none.
 
 ## Concrete steps
 
@@ -1129,7 +1140,8 @@ Run all full commit gates sequentially through the `scrutineer` subagent. It
 must use repository Make/script entry points, shared Cargo caches and `/tmp`
 logs. Do not run formatting, linting and tests in parallel.
 
-After every code commit, install and verify the user binary:
+The original release workflow installed and verified the user binary. These
+commands are historical and are outside the PR repair workflow.
 
 ```bash
 cargo install --path . --locked --force 2>&1 \
@@ -1140,7 +1152,7 @@ readlink -f /home/leynos/.local/bin/diapason
 /home/leynos/.local/bin/diapason --version
 ```
 
-Before publication, inspect and submit the complete stack non-interactively:
+The original publication used the following stack commands.
 
 ```bash
 gh stack link 11 12 13 14
@@ -1163,17 +1175,20 @@ milestone. The final branch is accepted only when:
   never emits `_vtcode/taskLifecycle`;
 - list/cancel/output succeed for owned foreground and background tasks and
   reject foreign IDs;
-- usage deltas preserve all available normalized counts and absent usage emits
-  nothing;
+- usage snapshots (v1) and deltas (v2) preserve normalized counts. A response
+  without usage emits nothing;
 - Baseten-shaped streaming usage is requested only under explicit profile
   opt-in and reaches Lody through local playback/physics tests;
-- `./scripts/check.sh` passes through `scrutineer` before every code commit and
-  once more at the final branch tip;
-- the installed user binaries resolve through `/home/leynos/.local/bin/vtcode`
-  and `/home/leynos/.local/bin/diapason`;
-- the pushed local and remote SHA match; and
-- the new draft PR targets `fix/acp-unresolved-tool-recovery` and is linked to
-  the stack containing PR #13.
+- the scrutineer runs the locked repository gate (`make check`) at the
+  final branch tip and records any failures. This is the current gate for the
+  December repair in place of the historical `./scripts/check.sh` run.
+- the published SHA matches the local tip and PR #17 targets `main` after
+  the earlier stack through PR #14 merged.
+
+The original installation check was specific to the release host. On 2026-12-12
+neither `~/.local/bin/vtcode` nor `~/.local/bin/diapason` existed on the repair
+host. Installed binary verification remains outstanding for deployment. The PR
+repair leaves user installations unchanged.
 
 Performance acceptance is qualitative: the lifecycle forwarder remains one
 broadcast task per session, usage conversion performs bounded map construction
@@ -1603,6 +1618,53 @@ Its check run on `f52e811c9` concluded `skipped` with the title
 `@coderabbitai review` through `comenq` is the applicable route; that request
 is queued as `9640d4c9`. The base branch `fix/acp-unresolved-tool-recovery` is
 not protected, so no required approval gates the merge.
+
+### Revision note (2026-11-02, r20 restack onto `957b4bb37` and `f52e811c9`)
+
+The base recorded in r17 above (`f837738e3`, replayed against tip `6df4620f5`)
+was itself rewritten: `origin/fix/acp-lody-task-lifecycle-negotiation` now
+points at `957b4bb37`, adding 34 commits of interrupted-tool-recovery work —
+write-ahead placeholder staging, `tool_recovery`, strict checkpoints, and the
+`tool_recovery` metrics counters. The r17 target commit is therefore orphaned,
+and the 15-commit series `6df4620f5..HEAD` was replayed onto `957b4bb37`.
+
+Conflict and repair decisions:
+
+- `handlers/prompt.rs`: the only textual conflicts were doc comments on
+  `TurnGuard::begin`, `execute_tool_round`, and `assistant_tool_call_message`.
+  All three resolved in favour of the new base, which documents the write-ahead
+  and recovery-join-key behaviour the replay predates. Losing the child's older
+  wording is intended: the child's code is unchanged and the base text
+  describes it more accurately.
+- `task_lifecycle.rs` carried a duplicated module-level `use` block from the
+  replay (25 × `E0252`). The second copy was removed.
+- Weave advisory comments left by the merge driver were removed from
+  `session_state/archive.rs` and `handlers/prompt.rs`, and a stray
+  blank-line-at-EOF was trimmed from `handlers/tests/session.rs`.
+
+Shared-helper decision: the base's
+`task_lifecycle::bounded_session_correlation` is the same scheme as this
+branch's `redaction::session_correlation` — the wrapper delegates to it. The
+wrapper is adopted rather than duplicated, and `redaction::redact_detail` is
+applied to the usage-failure log detail so retained error text is bounded and
+secret-masked. No second correlation or redaction implementation exists.
+
+Semantic audit on the new head: no file deletions, no removed
+`tool_recovery`/`CheckpointFailure`/`require_session_checkpoint` lines, no
+duplicate `use` statements in changed Rust files, and `git diff --check` is
+clean.
+
+The series was then replayed onto `f52e811c9`, which added the unscoped
+subagent-ledger merge, the large-file invariant repair, and their regressions.
+Those base changes are independent of this layer and needed no conflict
+resolution outside this file.
+
+Finally the series was replayed onto `271a5cebf`, which adds the r19
+publication and queue-wait note above. That note and the r20 note here occupy
+the same position at the end of this document, so the replay conflicted in this
+file only; both notes are retained, with the base's r19 paragraph first. The
+later r21 review-repairs note that the base added at the same position is
+retained after this note.
 
 **Review repairs (r21).** Four items CodeRabbit left open in its ExecPlan
 assessment reply (2026-11-02T00:15:39Z) are now closed:

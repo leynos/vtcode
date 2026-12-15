@@ -7,7 +7,7 @@ use std::time::Duration;
 
 #[test]
 fn advertised_capabilities_include_lody_subagent_management_with_subagents() {
-    let capabilities = advertised_agent_capabilities(true, false);
+    let capabilities = advertised_agent_capabilities(true, false, 1);
     let lody = &capabilities.meta.expect("Lody capability metadata")["lody"];
 
     assert_eq!(lody["subagents"]["version"], 1);
@@ -21,7 +21,7 @@ fn advertised_capabilities_include_lody_subagent_management_with_subagents() {
 
 #[test]
 fn advertised_capabilities_omit_lody_subagent_management_without_a_controller() {
-    let capabilities = advertised_agent_capabilities(false, false);
+    let capabilities = advertised_agent_capabilities(false, false, 1);
     let lody = &capabilities.meta.expect("Lody capability metadata")["lody"];
 
     assert!(
@@ -37,7 +37,7 @@ fn advertised_capabilities_omit_lody_subagent_management_without_a_controller() 
 
 #[test]
 fn advertised_capabilities_include_background_tasks_only_when_enabled() {
-    let capabilities = advertised_agent_capabilities(true, true);
+    let capabilities = advertised_agent_capabilities(true, true, 1);
     let lody = &capabilities.meta.expect("Lody capability metadata")["lody"];
 
     assert_eq!(lody["tasks"]["version"], 1);

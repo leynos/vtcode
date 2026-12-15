@@ -28,8 +28,10 @@ The server responds to ACP `initialize` with protocol version 1 and advertises
 the standard session capabilities it implements. The Lody extension
 capabilities live inside the returned agent capabilities, not beside them in
 the top-level `_meta`: read them from `result.agentCapabilities._meta.lody`.
-The response always includes
-`result.agentCapabilities._meta.lody.usage = { "version": 1 }`. Usage
+The server advertises `result.agentCapabilities._meta.lody.usage` with
+`version: 1` by default. A client can request version 2 by setting
+`clientCapabilities._meta.lody.usage.version` to the number `2` during
+`initialize`. Read the returned version before processing updates. Usage
 notifications are sent only when the provider response includes usage data.
 
 When the launch workspace has a subagent controller, the response additionally
@@ -154,12 +156,13 @@ category never carries an exec-session identifier or a recorded path.
 
 ### Usage notification
 
-The server reports per-response provider usage with the
-`_lody/session/usage_update` extension notification. It is server-to-client and
-has no request or response. Its parameters contain `sessionId`, a `usage`
-object with normalized input, output, and cache token counts, and `modelUsage`,
-keyed by model name. `cacheCreationInputTokens` is omitted when the provider
-reports none.
+The server reports provider usage with the `_lody/session/usage_update`
+extension notification. It is server-to-client and has no request or response.
+Its parameters contain `sessionId`, a `usage` object with normalized input,
+output, and cache token counts, and `modelUsage`, keyed by model name.
+`cacheCreationInputTokens` is omitted when the provider reports none.
+
+Example of a version 2 response delta
 
 <!-- tested-example: acp-integration-usage-update -->
 ```json
@@ -180,8 +183,64 @@ reports none.
 }
 ```
 
-`modelUsage` is keyed by the response model. The values are deltas for one
-provider response, not a running total.
+Version 1 uses a fresh random UUID in `_meta.lody.usageScopeId` for each
+prompt, including after a restart. All snapshots within the prompt share this
+identifier. Keep the latest snapshot per scope and sum across scopes. Two
+prompts reporting 10 and 7 input tokens for the same model therefore total 17.
+
+Each snapshot includes all reported responses so far, with per-model totals in
+`modelUsage`. For example, if two calls report 10 and 7 input tokens, the
+snapshots contain 10 and 17. Persist 17 at the end of the prompt. Adding the
+snapshots would count the first call twice.
+
+For version 2, add the per-response deltas instead. The same calls send 10 and
+7. Both versions omit notifications for responses without usage data.
+
+The normalized usage object may contain:
+
+- `inputTokens`, `outputTokens`, `cacheReadInputTokens`, and
+  `cacheCreationInputTokens`; `inputTokens` is the full prompt count and
+  already includes the cache-read and cache-creation tokens reported
+  separately, whether the backend reports an inclusive or an exclusive prompt
+  count;
+- `reasoningOutputTokens`, when the provider reports reasoning usage (including
+  the nested `completion_tokens_details.reasoning_tokens` field used by
+  Baseten's OpenAI-compatible responses). Under usage version 2, `outputTokens`
+  is the visible completion count and `reasoningOutputTokens` is disjoint from
+  it, so the two never double count. Version 1 carries the full completion
+  total in `outputTokens`, so a client that treats `outputTokens` as the total
+  must add the two fields under version 2;
+- `contextWindow`, from the resolved provider/model profile; and
+- `costUSD`, when the resolved profile supplies both input and output rates:
+  catalogue pricing for catalogue models, or opt-in custom-provider pricing.
+  Pricing is expressed in USD per million tokens, with optional cache-read and
+  cache-write rates. When a cache rate is omitted, cache reads are estimated at
+  10% of the input rate and cache writes at 125% of the input rate. `costUSD`
+  is an estimate to reconcile against provider billing, not a reproduction of
+  the invoice. Cost normalization uses the input-token semantics of the backend
+  the request was routed to, so a custom provider on the Anthropic Messages API
+  is priced with cache reads reported separately.
+
+Automatic context compaction is advertised as
+`_meta.lody.compaction = { "version": 1 }`. Each compaction is represented by
+standard ACP `tool_call`/`tool_call_update` session updates. The updates use a
+stable tool call ID and carry `_meta.lody.activity` with the activity kind, the
+terminal `compacted` outcome, token counts, and duration. A failed attempt adds
+`failureReason` as a closed-set category — `cancelled`, `timeout`,
+`admission_budget`, `pre_compact_hook`, or `provider` — and never a raw
+provider or filesystem diagnostic. A completed activity with `compacted: false`
+reports that the attempt made no change, and it omits `usedTokensAfter` because
+no token count was reduced. No private ACP update type is required.
+
+Diapason does not advertise `_meta.lody.rateLimits` unless it has trustworthy
+quota state. A Baseten HTTP 429 is not treated as a quota window. A warning
+notice reports the HTTP status when the provider supplied one, a `Retry-After`
+hint when it supplied one, and whether Diapason scheduled another attempt. The
+notice omits a hint longer than 64 bytes, one containing control characters, or
+one that is not an HTTP delay in seconds or a date. Provider failure telemetry
+instead records the HTTP status, a bounded error code, and the retry
+disposition; it does not carry the `Retry-After` header. This avoids presenting
+fabricated reset times or usage percentages.
 
 The current server is launched with `diapason acp` and communicates over stdio;
 it does not expose the legacy `/messages`, `/metadata`, or `/health` HTTP

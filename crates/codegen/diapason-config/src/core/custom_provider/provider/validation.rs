@@ -9,6 +9,7 @@ impl CustomProviderConfig {
     pub fn validate(&self) -> Result<(), String> {
         self.validate_identity()?;
         self.validate_provider_bounds()?;
+        self.pricing.validate(&format!("custom_providers[{}]", self.name))?;
         self.validate_auth()?;
         self.validate_api_key_env()?;
         self.validate_models()?;
@@ -17,6 +18,7 @@ impl CustomProviderConfig {
         self.validate_name_is_not_reserved()
     }
 
+    /// Reject an empty or malformed provider identity.
     fn validate_identity(&self) -> Result<(), String> {
         if self.name.trim().is_empty() {
             return Err("custom_providers: `name` must not be empty".to_string());
@@ -40,12 +42,14 @@ impl CustomProviderConfig {
         Ok(())
     }
 
+    /// Check every numeric bound declared for this provider.
     fn validate_provider_bounds(&self) -> Result<(), String> {
         self.validate_context_window_bound()?;
         self.validate_sampling_bounds()?;
         self.validate_output_bounds()
     }
 
+    /// Reject a zero context window, which would admit no prompt at all.
     fn validate_context_window_bound(&self) -> Result<(), String> {
         if self.context_window == Some(0) {
             return Err(format!("custom_providers[{}]: `context_window` must be greater than 0", self.name));
@@ -54,6 +58,7 @@ impl CustomProviderConfig {
         Ok(())
     }
 
+    /// Check sampling parameters against their supported ranges.
     fn validate_sampling_bounds(&self) -> Result<(), String> {
         for bound in [
             SamplingBound {
@@ -98,6 +103,7 @@ impl CustomProviderConfig {
         Ok(())
     }
 
+    /// Reject a zero token cap or an unrecognized reasoning level.
     fn validate_output_bounds(&self) -> Result<(), String> {
         if self.max_tokens == Some(0) {
             return Err(format!("custom_providers[{}]: `max_tokens` must be greater than 0", self.name));
@@ -113,6 +119,7 @@ impl CustomProviderConfig {
         Ok(())
     }
 
+    /// Check the command-auth block and its exclusivity with `api_key_env`.
     fn validate_auth(&self) -> Result<(), String> {
         if let Some(auth) = &self.auth {
             auth.validate(&self.name)?;
@@ -124,6 +131,7 @@ impl CustomProviderConfig {
         Ok(())
     }
 
+    /// Check that the API-key environment variable names a usable credential.
     fn validate_api_key_env(&self) -> Result<(), String> {
         if !self.api_key_env.trim().is_empty()
             && let Err(err) = crate::auth::CredentialIdentity::new(&self.name, &self.api_key_env)
@@ -134,6 +142,7 @@ impl CustomProviderConfig {
         Ok(())
     }
 
+    /// Reject empty model identifiers.
     fn validate_models(&self) -> Result<(), String> {
         if self.models.iter().any(|m| m.trim().is_empty()) {
             return Err(format!("custom_providers[{}]: `models` entries must not be empty", self.name));
@@ -142,6 +151,7 @@ impl CustomProviderConfig {
         Ok(())
     }
 
+    /// Check every profile key and the configuration layered under it.
     fn validate_profiles(&self) -> Result<(), String> {
         for (profile_key, profile) in &self.profiles {
             if profile_key.trim().is_empty() || profile_key.trim() != profile_key {
@@ -157,6 +167,7 @@ impl CustomProviderConfig {
         Ok(())
     }
 
+    /// Reject a name that would shadow a built-in provider.
     fn validate_name_is_not_reserved(&self) -> Result<(), String> {
         let reserved = [
             "openai",
@@ -193,6 +204,7 @@ struct SamplingBound {
 }
 
 impl SamplingBound {
+    /// Report a value outside the bound's inclusive range.
     fn validate(&self, provider_name: &str) -> Result<(), String> {
         let Some(value) = self.value else {
             return Ok(());
@@ -208,6 +220,7 @@ impl SamplingBound {
     }
 }
 
+/// Report whether `name` is a lowercase, bounded provider identifier.
 fn is_valid_provider_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     let Some(first) = bytes.first() else {
