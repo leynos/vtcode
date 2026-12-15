@@ -24,6 +24,66 @@ use crate::utils::validation::validate_path_exists;
 
 use super::shell_snapshot::{ShellSnapshot, global_snapshot_manager};
 
+pub(super) fn is_shell_program(program: &str) -> bool {
+    let name = Path::new(program)
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or(program)
+        .to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "bash"
+            | "sh"
+            | "zsh"
+            | "fish"
+            | "dash"
+            | "ash"
+            | "busybox"
+            | "ksh"
+            | "ksh93"
+            | "mksh"
+            | "tcsh"
+            | "csh"
+            | "posh"
+            | "yash"
+            | "oksh"
+            | "loksh"
+            | "oil"
+            | "osh"
+            | "nu"
+            | "nushell"
+            | "elvish"
+            | "pwsh"
+    )
+}
+
+/// Whether a requested launch explicitly opens a shell to session input.
+/// A shell wrapper added by the executor must never be passed here.
+pub(super) fn opens_shell_stdin(command: &[String]) -> bool {
+    let Some((program, args)) = command.split_first() else {
+        return false;
+    };
+    let name = Path::new(program)
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or(program)
+        .to_ascii_lowercase();
+
+    let name = name.strip_suffix(".exe").unwrap_or(&name);
+    match name {
+        "cmd" => !matches!(args, [flag, _, ..] if flag.eq_ignore_ascii_case("/c")),
+        "powershell" | "pwsh" => !matches!(args, [flag, script, ..]
+                if (flag.eq_ignore_ascii_case("-command") || flag.eq_ignore_ascii_case("-c"))
+                    && script != "-"),
+        _ if is_shell_program(name) => {
+            !matches!(args,
+                [flag, _, ..] if flag == "-c" || flag == "-lc"
+            ) && !matches!(args, [login, flag, _, ..] if login == "-l" && flag == "-c")
+        }
+        _ => false,
+    }
+}
+
 /// Represents a workspace-safe shell runner
 pub struct ShellRunner<E: CommandExecutor = SystemExecutor> {
     workspace_root: PathBuf,

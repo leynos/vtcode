@@ -1,3 +1,5 @@
+//! Command-policy configuration defaults and serialized user settings.
+
 use serde::{Deserialize, Serialize};
 
 use crate::constants::commands as command_constants;
@@ -143,8 +145,11 @@ impl Default for CommandsConfig {
             approval_prefixes: Vec::new(),
             extra_path_entries: default_extra_path_entries(),
             deny_list: vec![
-                // Dangerous file deletion
-                "rm".into(),
+                // Dangerous file deletion. A bare `rm` prefix is deliberately
+                // absent: supported workspace-scoped deletions are gated by
+                // recognition, explicit confirmation, and target assessment in
+                // the exec path, while these absolute-path denies stay ahead of
+                // any allow rule.
                 "rm -rf /".into(),
                 "rm -rf ~".into(),
                 "rm -rf /*".into(),
@@ -211,6 +216,9 @@ impl Default for CommandsConfig {
                 "head -n 1 /var/log".into(),
             ],
             allow_glob: vec![
+                // Workspace-scoped deletion. The exec path still requires
+                // confirm=true and refuses targets outside the workspace.
+                "rm *".into(),
                 // Version control
                 "git *".into(),
                 // Rust ecosystem
@@ -260,8 +268,6 @@ impl Default for CommandsConfig {
                 "gunzip *".into(),
             ],
             deny_glob: vec![
-                // File deletion
-                "rm *".into(),
                 // Privilege escalation
                 "sudo *".into(),
                 // Permission changes
@@ -308,8 +314,9 @@ impl Default for CommandsConfig {
                 r"^(docker|docker-compose)\b".into(),
             ],
             deny_regex: vec![
-                // Force removal
-                r"rm\s+(-rf|--force)".into(),
+                // Recursive spellings and the long --force option, in any
+                // flag order or grouping. The short -f is deliberately allowed.
+                command_constants::DEFAULT_RM_DENY_REGEX.into(),
                 // Sudo commands
                 r"sudo\s+.*".into(),
                 // Permission changes
@@ -329,4 +336,31 @@ fn default_extra_path_entries() -> Vec<String> {
         .iter()
         .map(|value| (*value).into())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shipped_default_blocks_recursive_and_long_force_rm_forms() {
+        let config = CommandsConfig::default();
+        assert!(
+            config
+                .deny_regex
+                .iter()
+                .any(|pattern| pattern == command_constants::DEFAULT_RM_DENY_REGEX)
+        );
+        let deny = regex::Regex::new(command_constants::DEFAULT_RM_DENY_REGEX).expect("shipped rm pattern compiles");
+        for command in [
+            "rm -rf scratch",
+            "rm -R scratch",
+            "rm -r scratch",
+            "rm --force scratch/tmp.txt",
+            "rm --recursive scratch",
+        ] {
+            assert!(deny.is_match(command), "default rule must match {command}");
+        }
+        assert!(!deny.is_match("rm -f scratch/tmp.txt"), "short force remains eligible for scoped assessment");
+    }
 }

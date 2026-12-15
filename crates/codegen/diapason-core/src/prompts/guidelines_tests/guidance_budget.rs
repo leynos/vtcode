@@ -13,10 +13,10 @@ fn test_guidelines_stay_compact() {
     let guidelines = generate_tool_guidelines_for_profile(&tools, None, ResolvedShellPromptProfile::UnixLike);
     assert!(guidelines.contains("Batch independent read-only calls"));
     assert!(guidelines.contains("code_search"));
+    assert!(guidelines.contains("Workspace deletion needs one static `rm` and `confirm: true`"));
     let approx_tokens = guidelines.len() / 4;
-    // The batching and bounded-diff guardrails are intentionally part of
-    // the compact shared prompt; keep the budget below 400 tokens.
-    assert!(approx_tokens < 400, "got ~{approx_tokens} tokens");
+    // Keep the batching, bounded-diff, and deletion cues in the compact prompt.
+    assert!(approx_tokens < 425, "got ~{approx_tokens} tokens");
 }
 
 #[test]

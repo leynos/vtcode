@@ -1,3 +1,5 @@
+//! Configuration constants exported to runtime and bootstrap templates.
+
 /// ANSI escape sequence parsing constants
 pub mod ansi;
 /// Application metadata constants shared across crates
@@ -54,3 +56,5 @@ pub mod tools;
 pub mod ui;
 /// URL constants for API endpoints
 pub mod urls;
+
+pub use commands::DEFAULT_RM_DENY_REGEX;
