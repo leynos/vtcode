@@ -15,7 +15,7 @@ pub(super) enum StreamStartError {
     Failed(LLMError),
 }
 
-/// Build a streaming request from the turn's current state.
+/// Builds the streaming provider request from the current tool state.
 pub(super) fn streaming_request(turn: &PromptExecution) -> LLMRequest {
     LLMRequest {
         messages: Arc::new(turn.tool_state.messages.clone()),

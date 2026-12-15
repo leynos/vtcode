@@ -377,6 +377,82 @@ async fn prompt_over_budget_fails_closed_when_compaction_stays_over_budget() {
     assert!(!requests[0].stream, "the provider request must be compaction, not an answer turn");
 }
 
+/// A buffered prompt reports Cancelled when session/cancel interrupts its
+/// compaction, even though the compaction API returns an error.
+#[tokio::test]
+async fn buffered_prompt_returns_cancelled_during_compaction() {
+    let _history_test_guard = lock_history_test_guard().await;
+    let session_dir = TempDir::new().expect("temporary ACP session archive directory");
+    let _session_dir_guard = EnvGuard::set(SESSION_DIR_ENV, session_dir.path());
+    let _test_lock = PROMPT_PROVIDER_TEST_LOCK.lock().await;
+
+    let started = Arc::new(tokio::sync::Notify::new());
+    let provider_started = Arc::clone(&started);
+    let _factory_guard = PromptProviderFactoryGuard::install(
+        "wire-test",
+        Arc::new(move || Box::new(PendingCompactionProvider::new(Arc::clone(&provider_started)))),
+    );
+    let workspace = TempDir::new().expect("wire test compaction workspace");
+    let config = compaction_config(true);
+    let agent = Arc::new(build_wire_test_agent_with_options(workspace.path(), Some(&config), None).await);
+    let session = large_compaction_session(&agent, workspace.path()).await;
+    let session_id = session.data.lock().expect("compaction session").session_id.clone();
+    let (agent_channel, client_channel) = Channel::duplex();
+
+    let connection = install_handlers(Agent.builder().name("diapason-buffered-compaction-cancel-test"), agent.clone())
+        .connect_with(agent_channel, async move |cx: ConnectionTo<Client>| {
+            agent.attach_client(crate::zed::connection::ConnectionHandle::new(cx));
+            std::future::pending::<agent_client_protocol::Result<()>>().await
+        });
+    let agent_task = tokio::spawn(connection);
+    let compaction_cancelled = Arc::new(tokio::sync::Notify::new());
+    let observed = Arc::clone(&compaction_cancelled);
+    let client = Client
+        .builder()
+        .on_receive_notification(
+            async move |notification: acp::SessionNotification, _cx| {
+                let update = serde_json::to_value(&notification.update).expect("serialize session update");
+                let activity = &update["_meta"]["lody"]["activity"];
+                if activity["kind"] == "context_compaction" && activity["failureReason"] == "cancelled" {
+                    observed.notify_one();
+                }
+                Ok(())
+            },
+            on_receive_notification!(),
+        )
+        .connect_with(client_channel, async move |cx: ConnectionTo<Agent>| {
+            drop(
+                cx.send_request(InitializeRequest::new(acp::ProtocolVersion::V1))
+                    .block_task()
+                    .await?,
+            );
+            let prompt = cx
+                .send_request(PromptRequest::new(
+                    session_id.clone(),
+                    vec![acp::ContentBlock::Text(acp::TextContent::new(
+                        "Continue after compaction",
+                    ))],
+                ))
+                .block_task();
+            let cancel = async {
+                started.notified().await;
+                cx.send_notification(CancelNotification::new(session_id))
+            };
+            let (response, cancelled) = tokio::join!(prompt, cancel);
+            cancelled?;
+            assert_eq!(response?.stop_reason, acp::StopReason::Cancelled);
+            // Establish that cancellation interrupted compaction itself.
+            compaction_cancelled.notified().await;
+            Ok(())
+        });
+    tokio::time::timeout(Duration::from_secs(5), client)
+        .await
+        .expect("cancellation after compaction starts must finish the prompt")
+        .expect("buffered ACP prompt should return a response");
+    agent_task.abort();
+    drop(agent_task.await);
+}
+
 /// Session cancellation must abort an in-flight compaction provider request.
 #[tokio::test]
 async fn cancelled_acp_compaction_aborts_the_pending_provider_request() {

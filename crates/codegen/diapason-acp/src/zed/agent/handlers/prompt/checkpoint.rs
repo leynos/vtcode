@@ -18,10 +18,24 @@ pub(in crate::zed::agent::handlers) async fn persist_session_checkpoint(
     session: &SessionHandle,
     boundary: &'static str,
 ) {
-    if let Err(error) = agent.checkpoint_session(session).await {
+    let _outcome = checkpoint_outcome(agent, session, boundary).await;
+}
+
+/// Report a best-effort checkpoint to callers that distinguish failures.
+/// The durable tool barrier uses the stricter required checkpoint instead.
+pub(super) async fn checkpoint_outcome(
+    agent: &ZedAgent,
+    session: &SessionHandle,
+    boundary: &'static str,
+) -> Result<(), SdkError> {
+    #[cfg(test)]
+    agent.checkpoint_pause.wait_at(boundary).await;
+    let outcome = agent.checkpoint_session(session).await.map_err(|error| {
         record_checkpoint_failure(agent, &error, boundary);
-    }
+        SdkError::internal_error().data(checkpoint_failure_label(&error))
+    });
     update_transcript_path(session, boundary).await;
+    outcome
 }
 
 /// Persists terminal tool results and releases write-ahead protection.

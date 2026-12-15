@@ -5,8 +5,8 @@ use diapason_core::config::types::ReasoningEffortLevel;
 use diapason_core::core::threads::ThreadRuntimeHandle;
 use diapason_core::hooks::LifecycleHookEngine;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use tokio::sync::Notify;
+use std::sync::{Arc, Mutex, MutexGuard};
+use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio::time::Instant;
 
 pub(crate) enum ToolRuntime {
@@ -32,11 +32,15 @@ pub(crate) struct ToolCallResult {
 pub(crate) struct SessionCancellation {
     state: Arc<AtomicU8>,
     notify: Arc<Notify>,
+    prompt_handover: Arc<Mutex<()>>,
 }
 
 impl SessionCancellation {
     pub(crate) fn cancel(&self) {
-        let _previous_state = self.state.fetch_or(CANCELLED, Ordering::AcqRel);
+        {
+            let _handover = self.lock_prompt_handover();
+            let _previous_state = self.state.fetch_or(CANCELLED, Ordering::AcqRel);
+        }
         self.notify.notify_waiters();
     }
 
@@ -45,7 +49,11 @@ impl SessionCancellation {
         self.notify.notify_waiters();
     }
 
-    pub(crate) fn reset(&self) -> bool {
+    fn lock_prompt_handover(&self) -> MutexGuard<'_, ()> {
+        self.prompt_handover.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn reset(&self) -> bool {
         loop {
             let state = self.state.load(Ordering::Acquire);
             if state & CLOSED != 0 {
@@ -142,6 +150,10 @@ impl SessionActivity {
             self.prompts_idle.notify_waiters();
         }
     }
+
+    fn admitted_prompt_count(&self) -> usize {
+        self.active_prompts.load(Ordering::Acquire)
+    }
 }
 
 impl SessionPromptGuard {
@@ -165,6 +177,71 @@ pub(crate) struct SessionHandle {
     pub(crate) data: Arc<Mutex<SessionData>>,
     pub(crate) cancellation: SessionCancellation,
     pub(crate) activity: SessionActivity,
+    /// Serializes prompt turns for this session. ACP permits clients to send a
+    /// new `session/prompt` while another turn is active; turns run one at a
+    /// time instead of failing the turn guard or racing the cancellation flag.
+    /// The dispatch task polls each admission once, fixing FIFO order before
+    /// spawning the turn. Only the spawned task may wait for the guard.
+    pub(crate) prompt_gate: Arc<AsyncMutex<()>>,
+    /// Prompts currently inside `acquire_prompt_gate`, including one whose
+    /// acquisition is ready without yielding. Observability and test
+    /// synchronization only; it never gates admission.
+    pub(crate) prompt_gate_waiters: Arc<AtomicUsize>,
+}
+
+/// Counts one prompt's gate acquisition and decrements when the acquisition
+/// finishes or its task is dropped, so a cancelled waiter cannot leave a stale
+/// queue depth behind.
+struct PromptGateWaiter(Arc<AtomicUsize>);
+
+impl PromptGateWaiter {
+    fn new(waiters: Arc<AtomicUsize>) -> Self {
+        let _ = waiters.fetch_add(1, Ordering::AcqRel);
+        Self(waiters)
+    }
+}
+
+impl Drop for PromptGateWaiter {
+    fn drop(&mut self) {
+        let _ = self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+impl SessionHandle {
+    /// Waits for the previous prompt and clears its cancellation as part of
+    /// acquiring the gate. Only the spawned task may wait for the guard.
+    pub(crate) async fn acquire_prompt_gate(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        let waiter = PromptGateWaiter::new(Arc::clone(&self.prompt_gate_waiters));
+        let mut gate = std::pin::pin!(Arc::clone(&self.prompt_gate).lock_owned());
+        let guard = std::future::poll_fn(|cx| {
+            // Linearize activation against session/cancel. Keep this lock for
+            // one synchronous poll, including reset if the gate became ours.
+            let _handover = self.cancellation.lock_prompt_handover();
+            gate.as_mut().poll(cx).map(|guard| {
+                let _reset = self.cancellation.reset();
+                guard
+            })
+        })
+        .await;
+        drop(waiter);
+        guard
+    }
+
+    /// Prompts admitted for this session that have not finished yet, including
+    /// the caller. Sampled before waiting on the gate, this is the queue depth
+    /// a steering prompt joins; it is observational only and never rejects a
+    /// steer.
+    pub(crate) fn admitted_prompt_count(&self) -> usize {
+        self.activity.admitted_prompt_count()
+    }
+
+    /// Prompts currently acquiring the per-session prompt gate. A steer's task
+    /// is observable here only after it has been admitted and spawned, which
+    /// lets tests prove a steer is queued before releasing or cancelling the
+    /// turn it waits for.
+    pub(crate) fn prompt_gate_waiter_count(&self) -> usize {
+        self.prompt_gate_waiters.load(Ordering::Acquire)
+    }
 }
 
 impl SessionHandle {

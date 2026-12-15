@@ -24,7 +24,6 @@ mod prompt;
 mod provider;
 mod provider_transport;
 mod session;
-mod session_prompt_race;
 mod tools;
 
 use agent_client_protocol::{Channel, on_receive_notification};
