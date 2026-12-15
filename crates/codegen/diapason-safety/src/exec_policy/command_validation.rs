@@ -71,6 +71,9 @@ pub async fn validate_command(
         "uname" => validate_uname(args),
         "wc" => validate_wc(args, workspace_root, working_dir).await,
         "git" => validate_git(args, workspace_root, working_dir, confirm).await,
+        // This curated validator only admits the two local version queries.
+        // Other operations cannot inherit their approval through a prefix.
+        "gh" if matches!(args, [arg] if matches!(arg.as_str(), "--version" | "version")) => Ok(()),
         "cargo" => validate_cargo(args, workspace_root, working_dir, confirm).await,
         "python" | "python3" => validate_python(args, workspace_root, working_dir).await,
         "npm" => validate_npm(args, workspace_root, working_dir).await,
@@ -1194,6 +1197,33 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn validate_command_only_admits_exact_gh_version_queries() {
+        let workspace = tempdir().expect("workspace tempdir");
+        let root = workspace.path();
+        for args in [
+            "gh --version",
+            "gh version",
+            "gh",
+            "gh --version extra",
+            "gh api repos/owner/repo",
+            "gh auth status",
+            "gh alias list",
+            "gh extension list",
+            "gh repo view",
+            "gh --version && gh api user",
+        ] {
+            let command = args.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+            for confirm in [false, true] {
+                assert_eq!(
+                    validate_command(&command, root, root, confirm).await.is_ok(),
+                    matches!(args, "gh --version" | "gh version"),
+                    "{args}, confirm={confirm}"
+                );
+            }
+        }
     }
 
     #[tokio::test]

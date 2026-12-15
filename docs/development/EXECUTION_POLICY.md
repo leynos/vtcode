@@ -22,6 +22,20 @@ tools work automatically, while dangerous operations require confirmation.
   `merge`, `stash` (select ops)
 - **Blocked**: `push --force`, `clean`, `rebase`, `cherry-pick`, `filter-branch`
 
+### GitHub CLI
+
+The configured policy checks the `gh.exe` basename under the same rules as
+`gh`. It inspects the command after a literal integer `timeout` duration,
+optionally suffixed with `s`, `m`, `h` or `d`. Unsupported timeout options are
+refused.
+
+The curated validator accepts only `gh --version` and `gh version`. The
+configured command policy evaluates other commands independently. Its shipped
+deny rules cover selected operations such as `gh auth token`, `gh repo delete`,
+`gh workflow run`, and API calls with fields, input files or explicit write
+methods. Each other GitHub CLI invocation requires an explicit allow rule.
+Composition with a version query grants no permission to another operation.
+
 ### Build Tools (Cargo)
 
 - **Safe operations**: `build`, `check`, `test`, `doc`, `clippy`, `fmt`, `run`,
@@ -86,8 +100,9 @@ Example pivot:
 
 1. **Workspace Boundary**: All file operations are confined to `WORKSPACE_DIR`;
    cannot escape or touch system files
-2. **Command Whitelisting**: Only specific commands are allowed; unknown
-   commands are blocked
+2. **Command Deny List**: Commands are allowed by default and blocked only
+   when they match a configured deny rule; known-safe allow rules do not gate
+   execution
 3. **Argument Validation**: Common flags are validated (e.g., git force-push is
    blocked)
 4. **Confirmation Required**: Destructive operations still require user
@@ -129,6 +144,21 @@ executor target assessment still runs. An unconfirmed or unsupported deletion
 is still refused by command preflight, so skip-permissions cannot delete a
 scratch file without `confirm=true`.
 
+## Permission Modes and the Command Policy
+
+`--dangerously-skip-permissions`, `--skip-confirmations`, and `--full-auto`
+change how promptable tool calls are approved. They do not grant commands that
+the configured `[commands]` policy denies, and they do not bypass the curated
+command validator or an active sandbox. A policy denial names the rule
+collection and configured pattern that decided and prints only the program
+basename. See
+[Granular Permissions](../guides/permissions.md#execution-policy-and-skip-permissions).
+
+The configured policy is a deny-list safety net: an unmatched command is
+allowed whether or not allow rules are configured. Only a matching deny rule,
+or an empty command, is denied. Allow rules record commands recognized as safe
+and support auto-approval, but they do not gate execution.
+
 ## Dangerous Operations (Blocked)
 
 - `rm -rf` and `rm --force` (recursive/forced remove; default deny regex)
@@ -168,8 +198,10 @@ Policies are defined in:
 
 - **Core defaults**: `crates/codegen/diapason-config/src/core/tools.rs` (tool
   policies)
-- **Command validation**: `crates/codegen/diapason-core/src/exec_policy/mod.rs`
-  (command whitelisting)
+- **Command policy**: `crates/codegen/diapason-core/src/tools/command_policy.rs`
+  (deny-list safety net) and
+  `crates/codegen/diapason-core/src/exec_policy/mod.rs` (per-command argument
+  validation)
 - **User overrides**: `config.toml` in project root or the canonical user
   config directory
 

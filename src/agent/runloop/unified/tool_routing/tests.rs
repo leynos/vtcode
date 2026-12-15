@@ -1245,6 +1245,136 @@ async fn skip_confirmations_does_not_bypass_tool_policy_deny() {
     assert_eq!(flow, ToolPermissionFlow::Denied);
 }
 
+/// Regression for issue #175: permission routing must admit a local GitHub
+/// CLI version query both with and without skip-confirmations.
+#[tokio::test]
+async fn gh_version_query_is_admitted_with_and_without_skip_confirmations() {
+    for skip_confirmations in [false, true] {
+        for (command, version) in [
+            ("gh --version", true),
+            ("gh alias list", false),
+            ("gh extension list", false),
+            ("gh custom-alias", false),
+            ("gh api user", false),
+            ("gh pr merge 123", false),
+            ("gh --version && gh alias list", false),
+            ("gh --version && gh custom-alias", false),
+            ("gh --version && gh extension list", false),
+            ("gh --version && gh api user", false),
+            ("gh --version && gh pr merge 123", false),
+            #[cfg(unix)]
+            (r#"./gh --version && sh -c './gh pr merge fixture-pr'"#, false),
+            #[cfg(unix)]
+            (r#"sh -c "'./gh' alias list""#, false),
+            #[cfg(unix)]
+            (r#"printf '%s' "$(./gh extension list)""#, false),
+            #[cfg(unix)]
+            (r#"printf '%s' "$(sh -c './gh api fixture')""#, false),
+            #[cfg(unix)]
+            (r#"sh -c './gh synthetic-alias'"#, false),
+            #[cfg(unix)]
+            ("./gh.exe alias list", false),
+            #[cfg(unix)]
+            ("timeout 5 ./gh alias list", false),
+        ] {
+            let temp_dir = tempfile::TempDir::new().expect("temp dir");
+            let registry = ToolRegistry::new(temp_dir.path().to_path_buf()).await;
+            let config = diapason_core::config::CommandsConfig::default();
+            let policy = diapason_core::tools::command_policy::CommandPolicyEvaluator::from_config(&config);
+            assert_eq!(policy.allows_text(command), version, "{command}");
+            registry.apply_commands_config(&config);
+            let args = json!({"command": command, "working_dir": "."});
+            let mut session = create_headless_session();
+            let handle = session.clone_inline_handle();
+            let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), Default::default());
+            let ctrl_c_state = Arc::new(crate::agent::runloop::unified::state::CtrlCState::new());
+            let ctrl_c_notify = Arc::new(Notify::new());
+            let permissions = PermissionsConfig::default();
+            let agent_permissions = AgentPermissionsConfig::new(PermissionDefault::Allow);
+            let approval_policy = if skip_confirmations {
+                reject_all_approvals()
+            } else {
+                AskForApproval::OnRequest
+            };
+
+            let flow = ensure_tool_permission(
+                ToolPermissionsContext {
+                    tool_registry: &registry,
+                    renderer: &mut renderer,
+                    handle: &handle,
+                    session: &mut session,
+                    default_placeholder: None,
+                    ctrl_c_state: &ctrl_c_state,
+                    ctrl_c_notify: &ctrl_c_notify,
+                    hooks: None,
+                    justification: None,
+                    approval_recorder: None,
+                    decision_ledger: None,
+                    tool_permission_cache: None,
+                    permissions_state: None,
+                    active_agent_permissions: Some(&agent_permissions),
+                    hitl_notification_bell: false,
+                    approval_policy,
+                    skip_confirmations,
+                    permissions_config: Some(&permissions),
+                    auto_permission_runtime: None,
+                    active_thread_label: None,
+                    session_stats: None,
+                    safety_approval_justification: None,
+                    harness_emitter: None,
+                },
+                tools::EXEC_COMMAND,
+                Some(&args),
+            )
+            .await
+            .expect("permission flow");
+
+            if version {
+                assert_eq!(
+                    flow,
+                    ToolPermissionFlow::Approved { updated_args: None },
+                    "skip_confirmations={skip_confirmations}: gh --version must be admitted"
+                );
+            } else if let ToolPermissionFlow::Approved { updated_args } = flow {
+                // Stop at policy admission. The sandbox request tests exercise
+                // dispatch preparation without launching a remote operation.
+                assert!(updated_args.is_none());
+                assert!(!policy.decision_text(command).is_allowed());
+            } else {
+                assert_eq!(flow, ToolPermissionFlow::Denied);
+            }
+
+            #[cfg(unix)]
+            if command.contains("./gh") {
+                use std::os::unix::fs::PermissionsExt;
+
+                let stub = temp_dir.path().join(if command.contains("./gh.exe") { "gh.exe" } else { "gh" });
+                fs::write(&stub, "#!/bin/sh\nexit 73\n").expect("write inert fixture");
+                fs::set_permissions(&stub, fs::Permissions::from_mode(0o700)).expect("make fixture executable");
+                registry.allow_all_tools().await.expect("isolate configured command policy");
+                diapason_core::tools::rate_limiter::PER_TOOL_RATE_LIMITER
+                    .lock()
+                    .expect("executor rate limiter")
+                    .reset_tool("exec_command:run");
+                // Public dispatch must enforce the policy independently even
+                // when approval or an earlier preflight has already settled.
+                let dispatch_args = json!({"command": command, "working_dir": ".", "shell": "/bin/sh"});
+                let result = registry
+                    .execute_public_tool_ref_prevalidated(tools::EXEC_COMMAND, &dispatch_args)
+                    .await;
+                let outcome = match result {
+                    Ok(value) => value.to_string(),
+                    Err(error) => format!("{error:#}"),
+                };
+                assert!(
+                    outcome.contains("GitHub CLI operation requires an explicit [commands] allow rule"),
+                    "skip_confirmations={skip_confirmations}, {command}: {outcome}"
+                );
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn confirmed_supported_deletion_is_approved_under_skip_confirmations() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");

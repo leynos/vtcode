@@ -22,27 +22,29 @@ which is independent of workspace file contents.
 Diapason implements a **defence-in-depth security model** with multiple layers
 of protection:
 
-### Layer 1: Command Allowlist
+### Layer 1: Command Deny List
 
-Only explicitly approved commands can execute. The allowlist includes:
+The configured `[commands]` policy is a deny-list safety net modelled on
+[cc-safety-net](https://github.com/kenryu42/cc-safety-net). Deny rules take
+precedence, and the policy refuses shell source it cannot evaluate. The shipped
+deny rules cover:
 
-- `ls` - List directory contents
-- `cat` - Display file contents  
-- `cp` - Copy files
-- `head` - Display file beginning
-- `printenv` - Show environment variables
-- `pwd` - Print working directory
-- `rg` - Ripgrep text search
-- `sed` - Stream editor
-- `which` - Locate programs
-
-**All other commands are blocked by default**, including:
-
-- Destructive commands: root/home `rm` targets, `dd`, `shred`
+- Destructive commands: root/home `rm` targets, recursive or forced `rm`,
+  `dd`, `shred`
 - Privilege escalation: `sudo`, `su`, `doas`
 - System modification: `chmod`, `chown`, `systemctl`
-- Network commands: `curl`, `wget`, `ssh`
-- Container tools: `docker`, `kubectl`
+- Container tools: privileged `docker run` and administrative `kubectl`
+  operations
+
+Allow rules (`allow_list`, `allow_glob`, `allow_regex`) record commands the
+policy recognizes as safe and support auto-approval. Most unmatched commands
+pass this layer. Each GitHub CLI operation other than an exact version query
+requires its own allow match, including inside command substitutions or nested
+shells. The policy inspects supported static shell command strings up to a
+bounded depth. It refuses script files, stdin, and other opaque inputs to
+explicit shell invocations. The defaults block selected credential and mutation
+operations, including API payload options. See [permissions](permissions.md)
+for limits.
 
 A single simple `rm` over literal workspace paths is allowed only when the call
 sets `confirm: true`; unsupported shapes and targets outside the workspace are
@@ -51,7 +53,8 @@ refused. See
 
 ### Layer 2: Argument Validation
 
-Each allowed command has a dedicated validator that:
+Commands with a curated validator are checked argument by argument. Commands
+without one are still permitted unless a deny rule matches. A validator:
 
 - **Validates all flags** - Only explicitly allowed flags are permitted
 - **Blocks execution flags** - Prevents `-exec`, `--pre`, `-e`, etc.

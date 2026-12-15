@@ -79,6 +79,61 @@ skip-confirmations receives a normal permission request for the deletion rather
 than a read-only auto-allow. See
 [Command Security Model](../development/COMMAND_SECURITY_MODEL.md#workspace-scoped-deletion).
 
+## Execution Policy and Skip-Permissions
+
+Permission rules and the configured `[commands]` policy are separate gates.
+Global and agent `allow`/`ask`/`auto`/`deny` rules decide whether a tool call
+may proceed. `--full-auto`, `--skip-confirmations`, and
+`--dangerously-skip-permissions` only auto-approve the promptable part of that
+decision. They never relax the configured command policy, the curated command
+validator, or mandatory sandbox restrictions.
+
+A command denied by the configured policy is reported as:
+
+```text
+command '<program>' is not permitted by the execution policy: <category>;
+--dangerously-skip-permissions does not override the command policy
+```
+
+The category names the rule collection that decided and its configured pattern:
+
+- a `deny_list`, `deny_glob`, or `deny_regex` match names the collection and
+  the configured pattern; deny rules win over every allow rule.
+
+The configured policy also rejects empty commands, syntax it cannot parse and
+GitHub CLI operations without independent permission. Other unmatched commands
+pass this layer.
+
+Diagnostics name only the program basename. Command arguments are never echoed,
+so values passed to a command do not leak into logs or tool results.
+
+When a request carries both an argv and a distinct raw shell source, both
+representations are evaluated and the command runs only when both pass. A
+caller-supplied `bash -lc "<source>"` is checked the same way: the source is
+evaluated on its own. Policy checks cover parsed command segments and
+recognized wrappers. They do not expand user-defined GitHub CLI aliases.
+
+### GitHub CLI
+
+The configured policy checks the `gh.exe` basename under the same rules as
+`gh`. It inspects the command after a literal integer `timeout` duration,
+optionally suffixed with `s`, `m`, `h` or `d`. Unsupported timeout options are
+refused.
+
+The curated validator accepts only `gh --version` and `gh version`. The
+configured command policy recognizes these exact forms and applies deny rules
+first. Its defaults block selected operations including `gh auth token`,
+`gh repo delete`, `gh workflow run` and API writes with explicit POST, PUT,
+PATCH or DELETE methods. API fields and input files can imply POST, so the
+default rules conservatively refuse those options even with an explicit GET.
+
+Each other GitHub CLI operation needs its own matching `[commands]` allow rule,
+even when it appears alongside a version query. The default rules do not
+authorize aliases, extensions, remote API reads or pull request changes. Choose
+a narrow rule for any additional operation. A broad prefix such as `gh` would
+also match operations you have not reviewed. Explicit denials still take
+precedence in both confirmation modes.
+
 ## Classifier Review Settings
 
 The classifier used by `permissions.auto` can be tuned from the permission

@@ -36,7 +36,7 @@ use diapason_core::config::core::PromptCachingConfig;
 use diapason_core::config::types::{
     AgentConfig as CoreAgentConfig, ModelSelectionSource, ReasoningEffortLevel, UiSurfacePreference,
 };
-use diapason_core::config::{AgentClientProtocolZedConfig, CommandsConfig, DiapasonConfig, ToolsConfig};
+use diapason_core::config::{AgentClientProtocolZedConfig, DiapasonConfig, ToolsConfig};
 use diapason_core::core::agent::snapshots::{DEFAULT_CHECKPOINTS_ENABLED, DEFAULT_MAX_AGE_DAYS, DEFAULT_MAX_SNAPSHOTS};
 use diapason_core::core::threads::{ThreadBootstrap, ThreadManager};
 use proptest::prelude::*;
@@ -58,4 +58,5 @@ use provider_runtime_fixtures::*;
 
 pub(super) use prompt_fixtures::{
     PROMPT_PROVIDER_TEST_LOCK, PromptProviderFactoryGuard, build_wire_test_agent_with_providers,
+    build_wire_test_agent_with_providers_and_permission_mode,
 };

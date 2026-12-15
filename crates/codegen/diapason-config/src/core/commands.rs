@@ -4,11 +4,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::constants::commands as command_constants;
 
-/// Command execution configuration
+/// Command execution configuration.
+///
+/// Deny rules take precedence, and shell source that cannot be evaluated is
+/// refused. Most unmatched commands are allowed. GitHub CLI operations other
+/// than exact version queries require an explicit allow rule.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CommandsConfig {
-    /// Commands that can be executed without prompting
+    /// Commands recognized as safe. A match records an explicit allowance;
+    /// most unmatched commands are allowed by default.
     #[serde(default)]
     pub allow_list: Vec<String>,
 
@@ -24,7 +29,7 @@ pub struct CommandsConfig {
     #[serde(default)]
     pub deny_list: Vec<String>,
 
-    /// Glob patterns allowed for shell commands (applies to Bash)
+    /// Glob patterns recognized as safe for shell commands (applies to Bash)
     #[serde(default)]
     pub allow_glob: Vec<String>,
 
@@ -32,7 +37,7 @@ pub struct CommandsConfig {
     #[serde(default)]
     pub deny_glob: Vec<String>,
 
-    /// Regex allow patterns for shell commands
+    /// Regex allow patterns recognized as safe for shell commands
     #[serde(default)]
     pub allow_regex: Vec<String>,
 
@@ -288,6 +293,7 @@ impl Default for CommandsConfig {
                 "kubectl *".into(),
             ],
             allow_regex: vec![
+                r"^gh (--version|version)$".into(),
                 // File and text utilities
                 r"^(ls|pwd|cat|grep|find|head|tail|wc|echo|printf|date|tree|stat|file|sort|uniq|cut|awk|sed|tar|zip|unzip|gzip|gunzip)\b".into(),
                 // Version control
@@ -317,6 +323,15 @@ impl Default for CommandsConfig {
                 // Recursive spellings and the long --force option, in any
                 // flag order or grouping. The short -f is deliberately allowed.
                 command_constants::DEFAULT_RM_DENY_REGEX.into(),
+                // GitHub CLI credential disclosure and mutating operations.
+                r"\bgh\b.*\bauth\b.*\b(token|refresh|setup-git)\b".into(),
+                r"\bgh\b.*\b(repo|release|workflow|secret|variable|ssh-key|gpg-key)\b.*\b(delete|remove|run|create|set|edit|upload)\b".into(),
+                r"(?i)\bgh\b.*\bapi\b.*(-X|--method)[ =]*(DELETE|PUT|PATCH|POST)\b".into(),
+                // Fields and input can implicitly select POST. Refuse them
+                // conservatively even when paired with an explicit method.
+                r"\bgh\b.*\bapi\b.*\s(-[fF]|--(raw-)?field(\s|=)|--input(\s|=))".into(),
+                // Refuse direct writes to device nodes regardless of `dd` option order.
+                r"\bdd\b.*\bof=/dev/".into(),
                 // Sudo commands
                 r"sudo\s+.*".into(),
                 // Permission changes
