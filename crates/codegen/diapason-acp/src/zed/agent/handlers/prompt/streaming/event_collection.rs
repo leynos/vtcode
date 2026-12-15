@@ -282,7 +282,35 @@ async fn append_stream_delta(request: StreamDeltaRequest<'_>) {
         output.assistant_emitted = true;
         acp::SessionUpdate::AgentMessageChunk(text_chunk(delta))
     };
-    drop(turn.agent.send_update(&turn.args.session_id, update).await);
+    report_assistant_update_send(
+        turn.agent.send_update(&turn.args.session_id, update).await,
+        if reasoning { "reasoning" } else { "text" },
+        "delta",
+    );
+}
+
+/// Report transport submission failures without including the chunk or SDK error,
+/// either of which may contain conversation content. A failed notification does
+/// not abort the provider turn.
+fn report_assistant_update_send<E>(result: Result<(), E>, kind: &'static str, source: &'static str) {
+    if result.is_err() {
+        warn!(kind, source, "Failed to send ACP assistant update");
+    }
+}
+
+/// Submits the synthesized limit notice and retains it in the turn history.
+pub(super) async fn emit_tool_limit_notice(
+    agent: &ZedAgent,
+    session_id: &acp::SessionId,
+    output: &mut ProviderOutput,
+    message: String,
+) {
+    let sent = agent
+        .send_update(session_id, acp::SessionUpdate::AgentMessageChunk(text_chunk(message.clone())))
+        .await;
+    output.assistant_emitted |= sent.is_ok();
+    output.assistant_message = message;
+    report_assistant_update_send(sent, "text", "tool_loop_limit");
 }
 
 /// Sends completion content or reasoning the stream never delivered as deltas.
@@ -290,13 +318,15 @@ async fn emit_response_fallback(turn: &PromptExecution, output: &mut ProviderOut
     if output.assistant_message.is_empty()
         && let Some(content) = response.content.as_deref().filter(|content| !content.is_empty())
     {
-        drop(
+        report_assistant_update_send(
             turn.agent
                 .send_update(
                     &turn.args.session_id,
                     acp::SessionUpdate::AgentMessageChunk(text_chunk(content.to_string())),
                 )
                 .await,
+            "text",
+            "completion_fallback",
         );
         output.assistant_message.push_str(content);
         output.assistant_emitted = true;
@@ -304,14 +334,76 @@ async fn emit_response_fallback(turn: &PromptExecution, output: &mut ProviderOut
     if output.assistant_reasoning.is_empty()
         && let Some(reasoning) = response.reasoning.as_deref().filter(|reasoning| !reasoning.is_empty())
     {
-        drop(
+        report_assistant_update_send(
             turn.agent
                 .send_update(
                     &turn.args.session_id,
                     acp::SessionUpdate::AgentThoughtChunk(text_chunk(reasoning.to_string())),
                 )
                 .await,
+            "reasoning",
+            "completion_fallback",
         );
         output.assistant_reasoning.push_str(reasoning);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ProviderOutput, acp, emit_tool_limit_notice, report_assistant_update_send};
+    use crate::zed::agent::test_log_capture::{capturing, capturing_async};
+    use tracing_subscriber::filter::LevelFilter;
+
+    #[tokio::test]
+    async fn failed_streaming_limit_notice_warns_without_claiming_emission() {
+        let workspace = assert_fs::TempDir::new().expect("test workspace");
+        let agent = crate::zed::tests::build_agent(workspace.path()).await;
+        let session_id = acp::SessionId::new("limit-notice");
+        let message = "private limit notice";
+
+        for already_emitted in [false, true] {
+            let mut output = ProviderOutput::empty();
+            output.assistant_emitted = already_emitted;
+            let (_, events) = capturing_async(
+                LevelFilter::WARN,
+                emit_tool_limit_notice(&agent, &session_id, &mut output, message.to_owned()),
+            )
+            .await;
+
+            assert_eq!(output.assistant_message, message);
+            assert_eq!(output.assistant_emitted, already_emitted);
+            assert_eq!(events.len(), 1);
+            assert!(events[0].contains("Failed to send ACP assistant update"));
+            assert!(events[0].contains("kind=\"text\""));
+            assert!(events[0].contains("source=\"tool_loop_limit\""));
+            assert!(!events[0].contains(message));
+        }
+    }
+
+    #[test]
+    fn assistant_update_send_failures_report_channel_without_content() {
+        let private_content = "private assistant content";
+        let private_error = "transport error containing private assistant content";
+        let (_, events) = capturing(|| {
+            for source in ["delta", "completion_fallback"] {
+                for kind in ["text", "reasoning"] {
+                    report_assistant_update_send(Err(private_error), kind, source);
+                }
+            }
+            report_assistant_update_send(Ok::<(), &str>(()), "text", "delta");
+        });
+
+        assert_eq!(events.len(), 4, "each failed send must be reported once");
+        for (event, (source, kind)) in events.iter().zip(
+            ["delta", "completion_fallback"]
+                .into_iter()
+                .flat_map(|source| ["text", "reasoning"].into_iter().map(move |kind| (source, kind))),
+        ) {
+            assert!(event.contains("Failed to send ACP assistant update"));
+            assert!(event.contains(&format!("kind=\"{kind}\"")));
+            assert!(event.contains(&format!("source=\"{source}\"")));
+            assert!(!event.contains(private_content));
+            assert!(!event.contains(private_error));
+        }
     }
 }
