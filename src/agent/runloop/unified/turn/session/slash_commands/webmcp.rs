@@ -2,7 +2,7 @@ use anyhow::Result;
 use diapason_core::utils::ansi::MessageStyle;
 use diapason_ui::tui::app::{InlineListItem, InlineListSelection};
 
-use crate::agent::runloop::unified::webmcp::ActiveWebmcpBridge;
+use crate::webmcp_session::ActiveWebmcpBridge;
 
 use super::{SlashCommandContext, SlashCommandControl};
 
