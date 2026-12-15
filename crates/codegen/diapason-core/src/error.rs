@@ -7,7 +7,7 @@
 use crate::llm::provider::{LLMError, LLMErrorMetadata};
 use std::time::SystemTime;
 
-use crate::retry_after::{retry_after_from_llm_metadata_at, retry_after_from_llm_metadata_clock_free};
+use crate::retry_after::{retained_retry_floor, retry_after_from_llm_metadata};
 use crate::tools::registry::{ToolErrorType, ToolExecutionError};
 use crate::tools::unified_error::{UnifiedErrorKind, UnifiedToolError};
 pub use diapason_commons::{BackoffStrategy, ErrorCategory, Retryability};
@@ -283,13 +283,13 @@ impl From<anyhow::Error> for DiapasonError {
 /// Boundary adapter converting an [`LLMError`] into a [`DiapasonError`].
 ///
 /// A `From` implementation cannot accept an observation instant, so this
-/// adapter never reads the wall clock: numeric `Retry-After` deltas and
-/// configured reset intervals are copied, while an absolute HTTP date is
-/// ignored. Callers that know when the failure was observed use
-/// [`DiapasonError::from_llm_error_at`] so the date contributes to the delay.
+/// adapter never reads the wall clock: a relative `Retry-After` delay and the
+/// configured reset interval are copied, while an absolute deadline is excluded
+/// because it cannot be interpreted without an instant. Callers that know when
+/// the failure was observed use [`DiapasonError::from_llm_error_at`].
 impl From<LLMError> for DiapasonError {
     fn from(err: LLMError) -> Self {
-        let retry_after = llm_retry_after_clock_free(&err);
+        let retry_after = llm_metadata(&err).and_then(retained_retry_floor);
         from_llm_error(err, retry_after)
     }
 }
@@ -297,10 +297,10 @@ impl From<LLMError> for DiapasonError {
 impl DiapasonError {
     /// Convert an [`LLMError`] using an explicit observation instant.
     ///
-    /// `observed_at` anchors absolute `Retry-After` HTTP dates; numeric deltas
-    /// and configured reset intervals are unaffected.
+    /// `observed_at` resolves any absolute `Retry-After` deadline the provider
+    /// adapter stored as a typed hint; a relative delay is unaffected.
     pub fn from_llm_error_at(err: LLMError, observed_at: SystemTime) -> DiapasonError {
-        let retry_after = llm_retry_after(&err, observed_at);
+        let retry_after = llm_metadata(&err).and_then(|metadata| retry_after_from_llm_metadata(metadata, observed_at));
         from_llm_error(err, retry_after)
     }
 }
@@ -416,14 +416,6 @@ fn llm_metadata(error: &LLMError) -> Option<&LLMErrorMetadata> {
     }
 }
 
-fn llm_retry_after(error: &LLMError, observed_at: SystemTime) -> Option<std::time::Duration> {
-    llm_metadata(error).and_then(|metadata| retry_after_from_llm_metadata_at(metadata, observed_at))
-}
-
-fn llm_retry_after_clock_free(error: &LLMError) -> Option<std::time::Duration> {
-    llm_metadata(error).and_then(retry_after_from_llm_metadata_clock_free)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -483,15 +475,18 @@ mod tests {
     #[test]
     fn test_llm_error_conversion_preserves_retry_after() {
         let err = LLMError::RateLimit {
-            metadata: Some(LLMErrorMetadata::new(
-                "OpenAI",
-                Some(429),
-                Some("rate_limit".to_string()),
-                Some("req-1".to_string()),
-                None,
-                Some("3".to_string()),
-                Some("try again later".to_string()),
-            )),
+            metadata: Some(
+                LLMErrorMetadata::new(
+                    "OpenAI",
+                    Some(429),
+                    Some("rate_limit".to_string()),
+                    Some("req-1".to_string()),
+                    None,
+                    None,
+                    Some("try again later".to_string()),
+                )
+                .with_retry_hint(Some(diapason_commons::llm::RetryHint::Delay(std::time::Duration::from_secs(3)))),
+            ),
         };
 
         let converted = DiapasonError::from(err);
@@ -503,50 +498,56 @@ mod tests {
     #[test]
     fn test_llm_error_conversion_preserves_fractional_retry_after() {
         let err = LLMError::RateLimit {
-            metadata: Some(LLMErrorMetadata::new(
-                "OpenAI",
-                Some(429),
-                Some("rate_limit".to_string()),
-                Some("req-1".to_string()),
-                None,
-                Some("0.5".to_string()),
-                Some("try again later".to_string()),
-            )),
+            metadata: Some(
+                LLMErrorMetadata::new(
+                    "OpenAI",
+                    Some(429),
+                    Some("rate_limit".to_string()),
+                    Some("req-1".to_string()),
+                    None,
+                    None,
+                    Some("try again later".to_string()),
+                )
+                .with_retry_hint(Some(diapason_commons::llm::RetryHint::Delay(std::time::Duration::from_millis(500)))),
+            ),
         };
 
         let converted = DiapasonError::from(err);
         assert_eq!(converted.retry_after(), Some(std::time::Duration::from_millis(500)));
     }
 
-    fn llm_error_with_http_retry_after(observed_at: SystemTime) -> LLMError {
-        let retry_at = httpdate::fmt_http_date(observed_at + std::time::Duration::from_secs(60));
+    fn llm_error_with_deadline_retry_hint(observed_at: SystemTime) -> LLMError {
+        let deadline = observed_at + std::time::Duration::from_secs(60);
         LLMError::RateLimit {
-            metadata: Some(LLMErrorMetadata::new(
-                "OpenAI",
-                Some(429),
-                Some("rate_limit".to_string()),
-                None,
-                None,
-                Some(retry_at),
-                Some("try again later".to_string()),
-            )),
+            metadata: Some(
+                LLMErrorMetadata::new(
+                    "OpenAI",
+                    Some(429),
+                    Some("rate_limit".to_string()),
+                    None,
+                    None,
+                    None,
+                    Some("try again later".to_string()),
+                )
+                .with_retry_hint(Some(diapason_commons::llm::RetryHint::Deadline(deadline))),
+            ),
         }
     }
 
     #[test]
-    fn explicit_llm_conversion_interprets_http_date_at_its_observation_time() {
+    fn explicit_llm_conversion_resolves_a_deadline_at_its_observation_time() {
         let observed_at = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_445_412_420);
 
-        let converted = DiapasonError::from_llm_error_at(llm_error_with_http_retry_after(observed_at), observed_at);
+        let converted = DiapasonError::from_llm_error_at(llm_error_with_deadline_retry_hint(observed_at), observed_at);
 
         assert_eq!(converted.retry_after(), Some(std::time::Duration::from_secs(60)));
     }
 
     #[test]
-    fn llm_conversion_ignores_http_dates_without_an_observation_time() {
+    fn llm_conversion_ignores_an_absolute_deadline_without_an_observation_time() {
         let observed_at = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_445_412_420);
 
-        let converted = DiapasonError::from(llm_error_with_http_retry_after(observed_at));
+        let converted = DiapasonError::from(llm_error_with_deadline_retry_hint(observed_at));
 
         assert_eq!(converted.retry_after(), None);
     }

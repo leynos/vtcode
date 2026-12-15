@@ -2,6 +2,7 @@
 //! rejects malformed values.
 
 use super::ApiResponseMetadata;
+use super::retry_after::parse_retry_after;
 use crate::providers::common::extract_header;
 use diapason_commons::llm::RateLimitMetadata;
 use diapason_config::core::RateLimitHeaderConfig;
@@ -9,17 +10,21 @@ use reqwest::header::{HeaderMap, HeaderName};
 
 const MAX_RESET_AFTER_MILLIS: u64 = 86_400_000;
 
+/// Map the response headers, parsing any `Retry-After` value into a typed hint.
 pub(super) fn extract_response_metadata(
     headers: &HeaderMap,
     rate_limit_headers: &RateLimitHeaderConfig,
 ) -> ApiResponseMetadata {
+    let retry_after = extract_header(headers, &["retry-after"]);
+    let retry_hint = retry_after.as_deref().and_then(parse_retry_after);
     ApiResponseMetadata {
         request_id: extract_header(headers, &["request-id", "x-request-id", "openai-request-id"]),
         organization_id: extract_header(
             headers,
             &["anthropic-organization-id", "openai-organization", "x-organization-id"],
         ),
-        retry_after: extract_header(headers, &["retry-after"]),
+        retry_after,
+        retry_hint,
         rate_limit: extract_rate_limit_metadata(headers, rate_limit_headers),
     }
 }

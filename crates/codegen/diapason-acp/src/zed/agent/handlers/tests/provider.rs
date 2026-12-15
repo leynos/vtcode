@@ -80,15 +80,18 @@ fn stream_attempt_span_records_rate_limit_status() {
             elapsed_ms = tracing::field::Empty,
         );
         let error = LLMError::RateLimit {
-            metadata: Some(LLMErrorMetadata::new(
-                "proxy-gateway",
-                Some(429),
-                Some("rate_limit_error".to_string()),
-                None,
-                None,
-                Some("7".to_string()),
-                None,
-            )),
+            metadata: Some(
+                LLMErrorMetadata::new(
+                    "proxy-gateway",
+                    Some(429),
+                    Some("rate_limit_error".to_string()),
+                    None,
+                    None,
+                    Some("7".to_string()),
+                    None,
+                )
+                .with_retry_hint(Some(diapason_commons::llm::RetryHint::Delay(std::time::Duration::from_secs(7)))),
+            ),
         };
         record_stream_attempt(
             &span,

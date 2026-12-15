@@ -2,6 +2,7 @@
 
 use std::time::{Duration, SystemTime};
 
+use diapason_commons::llm::RetryHint;
 use diapason_core::error::DiapasonError;
 use diapason_core::llm::provider::{LLMError, LLMErrorMetadata};
 use diapason_core::retry::{LlmRetryAttempt, RetryBackoff, RetryDecision, RetryPolicy, RetryPolicyCoreExt, RetryStep};
@@ -52,17 +53,11 @@ impl RetryPolicyCoreExt for ExistingConsumer {
     }
 }
 
-fn rate_limit_error(retry_after: Option<&str>) -> LLMError {
+fn rate_limit_error(retry_hint: Option<RetryHint>) -> LLMError {
     LLMError::RateLimit {
-        metadata: Some(LLMErrorMetadata::new(
-            "test-provider",
-            Some(429),
-            None,
-            None,
-            None,
-            retry_after.map(str::to_owned),
-            None,
-        )),
+        metadata: Some(
+            LLMErrorMetadata::new("test-provider", Some(429), None, None, None, None, None).with_retry_hint(retry_hint),
+        ),
     }
 }
 
@@ -75,7 +70,11 @@ fn external_legacy_implementation_keeps_retry_floor_and_injected_time() {
     assert_eq!(attempt.observed_at(), observed_at);
 
     let mut backoff = RetryBackoff::new();
-    let first = policy.decision_for_llm_error_with_backoff_at(&rate_limit_error(Some("7")), attempt, &mut backoff);
+    let first = policy.decision_for_llm_error_with_backoff_at(
+        &rate_limit_error(Some(RetryHint::Delay(Duration::from_secs(7)))),
+        attempt,
+        &mut backoff,
+    );
     let later = policy.decision_for_llm_error_with_backoff_at(
         &rate_limit_error(None),
         LlmRetryAttempt::new(1, observed_at + Duration::from_secs(1)),
@@ -86,11 +85,11 @@ fn external_legacy_implementation_keeps_retry_floor_and_injected_time() {
     assert!(later.delay.is_some_and(|delay| delay >= Duration::from_secs(7)));
 
     backoff.reset();
-    let date = httpdate::fmt_http_date(observed_at + Duration::from_secs(60));
-    let dated = policy.decision_for_llm_error_with_backoff_at(&rate_limit_error(Some(&date)), attempt, &mut backoff);
+    let deadline = Some(RetryHint::Deadline(observed_at + Duration::from_secs(60)));
+    let dated = policy.decision_for_llm_error_with_backoff_at(&rate_limit_error(deadline), attempt, &mut backoff);
     assert_eq!(dated.retry_after, Some(Duration::from_secs(60)));
     assert_eq!(dated.delay, Some(Duration::from_secs(60)));
-    assert_eq!(backoff.provider_floor(), None, "an absolute date is not a persistent floor");
+    assert_eq!(backoff.provider_floor(), None, "an absolute deadline is not a persistent floor");
 
     let wrapped = anyhow::Error::new(rate_limit_error(None));
     assert_eq!(

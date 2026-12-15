@@ -291,6 +291,7 @@ fn fixed_epoch_rate_limit_error() -> LLMError {
         Some("1".to_string()),
         Some("fixture quota exhausted".to_string()),
     )
+    .with_retry_hint(Some(diapason_commons::llm::RetryHint::Delay(StdDuration::from_secs(1))))
     .with_rate_limit(Some(RateLimitMetadata {
         requests_limit_per_minute: Some(120),
         requests_remaining_per_minute: Some(30),

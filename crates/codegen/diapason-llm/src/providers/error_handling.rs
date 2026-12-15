@@ -4,7 +4,7 @@
 use crate::error_display;
 use crate::provider::{LLMError, LLMErrorMetadata};
 use crate::providers::common::read_provider_error_body;
-use diapason_commons::llm::RateLimitMetadata;
+use diapason_commons::llm::{RateLimitMetadata, RetryHint};
 use diapason_commons::sanitizer::sanitize_provider_diagnostic;
 use diapason_config::core::RateLimitHeaderConfig;
 use reqwest::Response;
@@ -12,6 +12,7 @@ use reqwest::header::HeaderMap;
 use serde_json::Value;
 
 mod rate_limit_headers;
+mod retry_after;
 
 use self::rate_limit_headers::extract_response_metadata;
 
@@ -102,6 +103,7 @@ struct ApiResponseMetadata {
     request_id: Option<String>,
     organization_id: Option<String>,
     retry_after: Option<String>,
+    retry_hint: Option<RetryHint>,
     rate_limit: Option<RateLimitMetadata>,
 }
 
@@ -433,6 +435,7 @@ fn parse_api_error_with_metadata(
         response_metadata.retry_after,
         Some(kind.metadata_detail(&detail).to_owned()),
     )
+    .with_retry_hint(response_metadata.retry_hint)
     .with_rate_limit(response_metadata.rate_limit);
 
     match kind {
