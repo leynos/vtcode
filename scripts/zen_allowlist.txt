@@ -14,6 +14,9 @@ diapason-core/src/tools/grep_file.rs | non-zero constant construction currently 
 
 # Intentional compile-time/static regex and registry invariants in production paths.
 diapason-commons/src/at_pattern.rs:10 | hardcoded regex literal compiled at startup; failure indicates programmer error
+diapason-core/src/scheduler/mod.rs:59 | hardcoded remind-at regex literal compiled once by LazyLock
+diapason-core/src/scheduler/mod.rs:74 | hardcoded remind-in regex literal compiled once by LazyLock
+diapason-core/src/scheduler/mod.rs:78 | hardcoded time-only regex literal compiled once by LazyLock
 diapason-core/src/tools/path_env.rs:11 | hardcoded unix env regex compiled once at startup
 diapason-core/src/tools/path_env.rs:16 | hardcoded windows env regex compiled once at startup
 diapason-core/src/ui/git_config.rs:160 | hardcoded git-config regex literal compiled once at startup

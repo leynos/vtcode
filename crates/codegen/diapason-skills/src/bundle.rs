@@ -353,6 +353,10 @@ pub fn load_skill_index(store_path: &Path) -> Result<SkillStoreIndex> {
 }
 
 #[cfg(test)]
+#[path = "bundle/zip_tests.rs"]
+mod zip_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

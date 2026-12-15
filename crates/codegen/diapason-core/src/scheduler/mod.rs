@@ -1070,15 +1070,13 @@ pub fn parse_session_language_command(input: &str, now: DateTime<Local>) -> Opti
         let count = captures["count"].parse::<i64>().ok()?;
         let prompt = captures["prompt"].trim().to_string();
         let delta = match captures["unit"].to_ascii_lowercase().as_str() {
-            "minute" | "minutes" => ChronoDuration::minutes(count),
-            "hour" | "hours" => ChronoDuration::hours(count),
-            "day" | "days" => ChronoDuration::days(count),
+            "minute" | "minutes" => ChronoDuration::try_minutes(count),
+            "hour" | "hours" => ChronoDuration::try_hours(count),
+            "day" | "days" => ChronoDuration::try_days(count),
             _ => return None,
-        };
-        return Some(Ok(SessionLanguageCommand::CreateOneShotPrompt {
-            prompt,
-            run_at: (now + delta).with_timezone(&Utc),
-        }));
+        }?;
+        let run_at = now.checked_add_signed(delta)?.with_timezone(&Utc);
+        return Some(Ok(SessionLanguageCommand::CreateOneShotPrompt { prompt, run_at }));
     }
 
     if let Some(query) = trimmed.strip_prefix("cancel ") {
