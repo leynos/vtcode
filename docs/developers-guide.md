@@ -245,6 +245,23 @@ surface behind the Zed integration:
 The user-facing capability and extension contract is in the
 [Zed ACP guide](./guides/zed-acp.md#acp-capability-negotiation-and-lody-extensions).
 
+### Provider capabilities for a prompt
+
+Two clients can share a display name and model while supporting different tools
+or reasoning settings. Despite its historical name,
+[`get_cached_capabilities`](../crates/codegen/diapason-llm/src/provider/provider_trait.rs)
+queries the selected provider instance for the requested model on each call.
+There is no process-wide capability cache. ACP calls
+[`snapshot_prompt_request_capabilities`](../crates/codegen/diapason-acp/src/zed/agent/handlers/prompt/provider_context.rs)
+once per prompt so that request construction uses one consistent snapshot.
+
+Any future cache must distinguish both the resolved provider instance and the
+model. See the [decision record](execplans/issue-41-provider-capabilities.md),
+the
+[profile tests](../crates/codegen/diapason-llm/src/providers/custom_provider/tests/profiles.rs)
+and the
+[ACP request tests](../crates/codegen/diapason-acp/src/zed/agent/handlers/tests/prompt/provider_capability_request.rs).
+
 ### Controller locks and background ledger
 
 `SubagentLockScope` owns the two locks a controller tree shares: an adoption

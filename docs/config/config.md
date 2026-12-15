@@ -361,6 +361,12 @@ enable models in the picker — `model` / `models` remain the allowlist/default.
 A profile only changes how Diapason treats an already-selected model at runtime
 (capabilities, context window, api_format, sampling values, etc.).
 
+Each request uses the capability flags of the active provider instance and
+selected model. Reloading the provider registry alone leaves an existing client
+in place. Once a replacement client is active, requests use its configuration
+even if the provider name and model are unchanged. Switching models selects the
+corresponding profile.
+
 Example per-model profile:
 
 ```toml

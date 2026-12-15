@@ -24,6 +24,14 @@
   `tool_catalog_cache_metrics` kind and `tool_catalog` change reason, so
   archived logs keep working.
 
+## Custom provider capabilities
+
+Diapason uses the active client and selected model to decide whether a request
+can use tools or reasoning. Switching models selects the matching profile. If
+you change a [custom provider](./config/config.md), reloading the registry
+leaves the current client running. Replace the client to use the new settings,
+even when the provider and model names stay the same.
+
 ## Patch safety in brief
 
 `read_file` returns a whole-file `content_hash` when it can verify the returned
