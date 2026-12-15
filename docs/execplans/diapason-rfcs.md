@@ -62,6 +62,10 @@ inconclusive allocator results.
   tests passed with all features. The compatibility emitters now share a
   content-free projection. The queue rejects oversized records and drops on
   contention. It has no export worker yet.
+- [x] (2026-12-12 01:29Z) M2 settings. The schema-enabled configuration
+  suite passed all 531 tests, including 73 OTel cases. The ortho_config
+  composer uses its JSON and TOML features. Its JSON-only build failed to
+  compile the upstream file parser.
 - [ ] M2. Export privacy-safe signals and verify collector parity.
 - [x] (2026-12-12 01:03Z) M3 dependency selection. The four normal
   dependency trees matched the requested feature states. Both default and
