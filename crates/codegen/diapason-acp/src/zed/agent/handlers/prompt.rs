@@ -144,7 +144,10 @@ pub(super) struct PromptExecution {
 }
 
 /// Build the provider and tool state that will drive the prompt.
-async fn initialize_prompt_execution(input: PromptInput) -> Result<PromptExecution, SdkError> {
+async fn initialize_prompt_execution(
+    input: PromptInput,
+    metric_sink: ProviderMetricSink,
+) -> Result<PromptExecution, SdkError> {
     let provider = provider_context::create_prompt_provider_context(&input)?;
     let tool_state = provider_context::initialize_prompt_tool_state(&input, &provider).await?;
     let has_stop_hooks = input
@@ -156,7 +159,7 @@ async fn initialize_prompt_execution(input: PromptInput) -> Result<PromptExecuti
     let lody_usage = super::super::lody_usage::LodyPromptUsage::new(agent.usage_scope_source.scope_id());
 
     Ok(PromptExecution {
-        metric_sink: ProviderMetricSink::production(),
+        metric_sink,
         agent,
         args,
         session,
@@ -216,8 +219,7 @@ pub(super) async fn run_prompt_with_retry_observer(
     if !input::accept_user_prompt(&input).await? {
         return Ok(PromptResponse::new(acp::StopReason::Refusal));
     }
-    let mut execution = initialize_prompt_execution(input).await?;
-    execution.metric_sink = metric_sink;
+    let execution = initialize_prompt_execution(input, metric_sink).await?;
     execution.run(&retry_observed_at).await
 }
 

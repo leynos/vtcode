@@ -29,9 +29,11 @@ all format, lint, test, build, CodeScene, and CodeRabbit commands.
 
 ## Approved behaviour
 
-- Delta `Retry-After` values remain normal for valid small values and cap at a
-  finite 24-hour duration for integer, fractional, and fractional-carry
-  overflow forms.
+- Numeric `Retry-After` values are parsed as seconds without a 24-hour cap, so
+  a value such as `86401` waits that long for integer, fractional, and
+  fractional-carry forms; only an unrepresentable overflow saturates. The
+  24-hour cap applies to configured reset-interval headers, not to
+  `Retry-After`.
 - HTTP-date `Retry-After` values influence the current retry decision only;
   they never become a retained provider floor for the next headerless retry.
 - Whole reset seconds use strict ASCII-digit grammar.
@@ -133,9 +135,11 @@ contracts.
 - Existing malformed/overflow, signed-reset, and fractional non-under-rounding
   tests cover the extracted parser branches; no additional regression test was
   identified as necessary for this semantics-preserving refactor.
-- Preserve the error body only in the provider error path, never in exported
-  metadata. The Gemini empty mapping prevents accidental adoption of another
-  provider's quota vocabulary.
+- Preserve the error body only in the provider error path. The body-marker
+  exclusion holds for the header-only OpenAI metadata paths and for OpenAI
+  rate-limit errors; the shared OpenRouter 429 path retains a sanitized
+  diagnostic in its metadata by design. The Gemini empty mapping prevents
+  accidental adoption of another provider's quota vocabulary.
 - The main integration risk is the shared error helper. Compose its privacy,
   strict-reset, and Gemini changes in one file, then rely on all three focused
   selectors to prove that one invariant did not mask another.

@@ -35,6 +35,9 @@ impl ProviderMode {
 pub(super) enum RetryDisposition {
     RetryScheduled,
     RetryExhausted,
+    /// A retryable failure with attempts left whose deadline cannot be
+    /// represented, so no retry is scheduled.
+    RetryUnschedulable,
     NonRetryable,
     PartialOutputVisible,
 }
@@ -44,6 +47,7 @@ impl RetryDisposition {
         match self {
             Self::RetryScheduled => "retry_scheduled",
             Self::RetryExhausted => "retry_exhausted",
+            Self::RetryUnschedulable => "retry_unschedulable",
             Self::NonRetryable => "non_retryable",
             Self::PartialOutputVisible => "partial_output_visible",
         }
@@ -251,6 +255,9 @@ impl ProviderMetricSink {
 pub(super) struct SafeProviderProjection {
     category: &'static str,
     status: Option<u16>,
+    /// Closed message used instead of the category text, for failures that
+    /// never reached the provider.
+    local_message: Option<&'static str>,
 }
 
 impl SafeProviderProjection {
@@ -258,6 +265,7 @@ impl SafeProviderProjection {
         Self {
             category: ErrorCategory::from(error).as_str(),
             status: error_metadata(error).and_then(|metadata| metadata.status),
+            local_message: None,
         }
     }
 
@@ -265,6 +273,20 @@ impl SafeProviderProjection {
         Self {
             category: ErrorCategory::ExecutionError.as_str(),
             status: None,
+            local_message: None,
+        }
+    }
+
+    /// A request that timed out waiting for local admission.
+    ///
+    /// No provider call ran, so this must not read as a provider execution
+    /// failure. The message is fixed: the provider name, configured limit, and
+    /// wait are operator detail and stay out of the client payload.
+    pub(super) const fn admission_timeout() -> Self {
+        Self {
+            category: ErrorCategory::Timeout.as_str(),
+            status: None,
+            local_message: Some("Local provider admission timed out before the request was sent."),
         }
     }
 
@@ -277,6 +299,9 @@ impl SafeProviderProjection {
     }
 
     pub(super) fn client_message(self) -> String {
+        if let Some(message) = self.local_message {
+            return message.to_string();
+        }
         match self.status {
             Some(status) => format!("Provider failure category: {} (HTTP status {status}).", self.category),
             None => format!("Provider failure category: {}.", self.category),

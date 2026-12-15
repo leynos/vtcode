@@ -111,10 +111,15 @@ pub(super) enum ProviderCallError {
 
 impl From<ProviderAdmissionError> for ProviderCallError {
     /// Map admission cancellation and failures into provider call errors.
+    ///
+    /// A queue timeout means no provider call ran, so it stays distinct from a
+    /// failed generation. The client-safe message names local saturation
+    /// without exposing the raw provider name, limit, or wait.
     fn from(error: ProviderAdmissionError) -> Self {
         match error {
             ProviderAdmissionError::Cancelled => Self::Cancelled,
-            _error => Self::Failed(SafeProviderProjection::execution_error()),
+            ProviderAdmissionError::QueueTimeout { .. } => Self::Failed(SafeProviderProjection::admission_timeout()),
+            ProviderAdmissionError::Closed { .. } => Self::Failed(SafeProviderProjection::execution_error()),
         }
     }
 }

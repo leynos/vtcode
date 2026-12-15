@@ -269,6 +269,16 @@ pub(crate) async fn handle_provider_http_error(
     )))
 }
 
+/// Handle HTTP response errors for the Gemini provider.
+///
+/// Public entrypoint retained from the previous revision. Gemini exposes none
+/// of the OpenAI-compatible quota headers, so this delegates with the empty
+/// mapping while keeping the metadata-preserving path.
+#[cold]
+pub async fn handle_gemini_http_error(response: Response) -> Result<Response, LLMError> {
+    handle_provider_http_error(response, "Gemini", &NO_RATE_LIMIT_HEADERS).await
+}
+
 /// Handle HTTP response errors for OpenAI-compatible providers.
 #[cold]
 pub(crate) async fn handle_openai_http_error(

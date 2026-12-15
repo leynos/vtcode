@@ -30,6 +30,10 @@ pub(super) struct RateLimitNotice<'a> {
 
 impl ZedAgent {
     /// Publish the supplied observation using the caller's clock and metric sink.
+    ///
+    /// Orchestration only: the Lody snapshot and the warning notice are
+    /// independent commands so each can be driven by its own explicit
+    /// dependencies.
     pub(super) async fn publish_rate_limit_notice_with_context(&self, notice: RateLimitNotice<'_>) {
         let RateLimitNotice {
             session_id,
@@ -41,25 +45,57 @@ impl ZedAgent {
             metric_sink,
             provider_class,
         } = notice;
-        let observed_epoch_seconds = observed_at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-        if let Some(limits) = rate_limit_metadata(error)
-            .flatten()
-            .and_then(|metadata| metadata.rate_limit.as_ref())
-        {
-            self.publish_lody_rate_limits_at(super::lody_rate_limits::LodyRateLimitObservation {
-                session_id,
-                provider,
-                model,
-                limits,
-                observed_epoch_seconds,
-                metric_sink,
-                provider_class,
-            })
-            .await;
-        }
+        self.publish_rate_limit_snapshot(RateLimitSnapshotRequest {
+            session_id,
+            provider,
+            model,
+            error,
+            observed_epoch_seconds: observed_at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
+            metric_sink,
+            provider_class,
+        })
+        .await;
         let Some(update) = rate_limit_notice_update(provider, error, retry_delay) else {
             return;
         };
+        self.publish_rate_limit_notice_update(RateLimitNoticeUpdate {
+            session_id,
+            update,
+            metric_sink,
+            provider_class,
+        })
+        .await;
+    }
+
+    /// Publish the Lody rate-limit snapshot for a failure, when it carries quota.
+    ///
+    /// Takes the observation instant and metric sink explicitly, so a caller
+    /// can drive it from a fixed clock and a test sink.
+    async fn publish_rate_limit_snapshot(&self, request: RateLimitSnapshotRequest<'_>) {
+        let Some(limits) = rate_limit_metadata(request.error)
+            .flatten()
+            .and_then(|metadata| metadata.rate_limit.as_ref())
+        else {
+            return;
+        };
+        self.publish_lody_rate_limits_at(super::lody_rate_limits::LodyRateLimitObservation {
+            session_id: request.session_id,
+            provider: request.provider,
+            model: request.model,
+            limits,
+            observed_epoch_seconds: request.observed_epoch_seconds,
+            metric_sink: request.metric_sink,
+            provider_class: request.provider_class,
+        })
+        .await;
+    }
+
+    /// Send one prepared notice update, recording its outcome.
+    ///
+    /// Owns the span, publication recorder, and failure metric. The clock comes
+    /// from the agent and the sink from the caller, so both are explicit.
+    async fn publish_rate_limit_notice_update(&self, request: RateLimitNoticeUpdate<'_>) {
+        let RateLimitNoticeUpdate { session_id, update, metric_sink, provider_class } = request;
         let session_correlation = session_correlation(&session_id.to_string());
         let span = info_span!(
             "acp_notice_publish",
@@ -96,6 +132,25 @@ impl ZedAgent {
         .instrument(span)
         .await;
     }
+}
+
+/// Inputs for the Lody snapshot command.
+struct RateLimitSnapshotRequest<'a> {
+    session_id: &'a acp::SessionId,
+    provider: &'a str,
+    model: &'a str,
+    error: &'a LLMError,
+    observed_epoch_seconds: u64,
+    metric_sink: &'a ProviderMetricSink,
+    provider_class: ProviderClass,
+}
+
+/// One prepared notice update plus the dependencies its send needs.
+struct RateLimitNoticeUpdate<'a> {
+    session_id: &'a acp::SessionId,
+    update: acp::SessionUpdate,
+    metric_sink: &'a ProviderMetricSink,
+    provider_class: ProviderClass,
 }
 
 /// Build the session-info update for a rate-limit error, if it is one.
