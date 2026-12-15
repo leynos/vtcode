@@ -234,8 +234,10 @@ no token count was reduced. No private ACP update type is required.
 
 Diapason advertises push-only `_meta.lody.rateLimits = { "version": 1 }`.
 Recognized HTTP 429 quota headers produce `_lody/rate_limits/update` snapshots
-scoped to the provider and model. Complete nonzero limit/remaining pairs produce
-`usedPercent` and the provider's documented window duration. Missing reset
+scoped to the provider and model. A complete limit/remaining pair produces
+`usedPercent` and the provider's documented window duration; the limit must be
+nonzero and the remaining count must not exceed it, so a limit of 60 with zero
+remaining is a valid 100% utilisation window. Missing reset
 times remain null. Limit-only headers, including Fireworks throughput ceilings,
 retain their absolute values in `limitName` with empty `windows`. There is no
 quota query method or inferred account identifier. Per-request token counters,

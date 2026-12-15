@@ -7,6 +7,7 @@ use super::{
     GenerationFailure, GenerationTelemetry, LLMError, LLMResponse, ProviderMetricContext, ProviderMetricObservation,
     ProviderMetricSink, ProviderMode, ProviderRequestRuntime, RetryDecision, RetryDisposition,
 };
+use diapason_core::retry::{AttemptIndex, RetryPolicy};
 
 /// Provider error codes this bridge is willing to log.
 ///
@@ -283,12 +284,66 @@ pub(in crate::zed::agent::handlers) fn duration_millis(duration: Duration) -> u6
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
-pub(in crate::zed::agent::handlers) fn retry_disposition(decision: &RetryDecision) -> RetryDisposition {
+/// Classify why a retry was, or was not, scheduled.
+///
+/// A retryable category with attempts left but no scheduled delay was declined
+/// because its deadline cannot be represented, which is a different outcome
+/// from an exhausted attempt budget: the budget never ran out, and the attempt
+/// is terminal rather than eligible for a shorter wait.
+pub(in crate::zed::agent::handlers) fn retry_disposition(
+    policy: &RetryPolicy,
+    attempt_index: u32,
+    decision: &RetryDecision,
+) -> RetryDisposition {
     if decision.retryable {
         RetryDisposition::RetryScheduled
-    } else if decision.category.is_retryable() {
-        RetryDisposition::RetryExhausted
-    } else {
+    } else if !decision.category.is_retryable() {
         RetryDisposition::NonRetryable
+    } else if policy.has_remaining_attempts(AttemptIndex::new(attempt_index)) {
+        RetryDisposition::RetryUnschedulable
+    } else {
+        RetryDisposition::RetryExhausted
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AttemptIndex, RetryDecision, RetryDisposition, RetryPolicy, retry_disposition};
+    use diapason_commons::ErrorCategory;
+    use std::time::Duration;
+
+    fn decision(category: ErrorCategory, retryable: bool) -> RetryDecision {
+        RetryDecision {
+            category,
+            retryable,
+            delay: None,
+            retry_after: None,
+        }
+    }
+
+    /// One retryable category with attempts left but no representable deadline
+    /// is unschedulable, not exhausted; the same category at the last attempt
+    /// is exhausted, and a non-retryable category is never exhausted.
+    #[test]
+    fn unschedulable_retry_is_distinct_from_an_exhausted_budget() {
+        let policy = RetryPolicy::from_retries(2, Duration::from_secs(1), Duration::from_secs(8), 2.0);
+
+        assert!(policy.has_remaining_attempts(AttemptIndex::new(0)));
+        assert_eq!(
+            retry_disposition(&policy, 0, &decision(ErrorCategory::RateLimit, false)),
+            RetryDisposition::RetryUnschedulable
+        );
+        assert_eq!(
+            retry_disposition(&policy, 2, &decision(ErrorCategory::RateLimit, false)),
+            RetryDisposition::RetryExhausted
+        );
+        assert_eq!(
+            retry_disposition(&policy, 0, &decision(ErrorCategory::Authentication, false)),
+            RetryDisposition::NonRetryable
+        );
+        assert_eq!(
+            retry_disposition(&policy, 0, &decision(ErrorCategory::RateLimit, true)),
+            RetryDisposition::RetryScheduled
+        );
     }
 }

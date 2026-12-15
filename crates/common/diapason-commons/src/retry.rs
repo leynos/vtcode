@@ -185,6 +185,16 @@ impl RetryPolicy {
         minimum_delay.saturating_add(Duration::from_millis(offset))
     }
 
+    /// Whether another attempt is still within this policy's budget.
+    ///
+    /// The single definition of attempt exhaustion: the policy uses it to
+    /// decline a retry, and callers use it to tell an exhausted budget apart
+    /// from a retry that was declined for another reason.
+    #[must_use]
+    pub const fn has_remaining_attempts(&self, attempt_index: AttemptIndex) -> bool {
+        attempt_index.get().saturating_add(1) < self.max_attempts
+    }
+
     /// Classify a failure and decide whether, and after how long, to retry.
     pub fn decision_for_category(
         &self,
@@ -192,8 +202,7 @@ impl RetryPolicy {
         attempt_index: AttemptIndex,
         retry_after: Option<Duration>,
     ) -> RetryDecision {
-        let has_remaining_attempts = attempt_index.get().saturating_add(1) < self.max_attempts;
-        if !category.is_retryable() || !has_remaining_attempts {
+        if !category.is_retryable() || !self.has_remaining_attempts(attempt_index) {
             return RetryDecision {
                 category,
                 retryable: false,

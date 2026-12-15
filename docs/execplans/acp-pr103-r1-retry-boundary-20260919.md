@@ -70,8 +70,10 @@ The following invariants must hold:
    time only.
 2. An HTTP-date floor applies to its current decision and is not retained when
    the next error has no header.
-3. Integer, fractional, and overflow Retry-After values remain capped at
-   twenty-four hours.
+3. Integer, fractional, and fractional-carry `Retry-After` values are parsed
+   as seconds without a twenty-four-hour cap; only a value that cannot be
+   represented saturates, and the twenty-four-hour cap applies to configured
+   reset-interval headers.
 4. The existing jitter calculation has identical arithmetic and only replaces
    its over-broad lint suppression.
 5. Moving tests preserves private-module visibility and test behaviour.

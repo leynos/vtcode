@@ -408,18 +408,19 @@ def test_render_markdown_escapes_pipes_inside_backtick_safe_code_span() -> None:
     assert rows == expected_rows, "a pipe inside a backtick-safe span must stay escaped"
 
 
-if __name__ == "__main__":
-    # Run every test in this module. Calling a hand-picked subset silently
-    # skipped the tests added later, so a direct run could report success
-    # while the rest of the suite failed.
-    for name, test in sorted(globals().items()):
-        if name.startswith("test_") and callable(test):
-            test()
-    print("all tests passed")
-
-
 def test_relative_home_preserves_ordinary_defaults() -> None:
     """Only absolute paths below the supplied home are normalized."""
     assert json.loads(generator.format_default("inline", home_dir=".")) == "inline"
     absolute = str(Path.cwd() / ".state")
     assert json.loads(generator.format_default(absolute, home_dir=".")) == "$HOME/.state"
+
+
+if __name__ == "__main__":
+    # Run every test in this module. Calling a hand-picked subset silently
+    # skipped the tests added later, so a direct run could report success
+    # while the rest of the suite failed. The runner stays last so its
+    # `globals()` scan sees every test defined above it.
+    for name, test in sorted(globals().items()):
+        if name.startswith("test_") and callable(test):
+            test()
+    print("all tests passed")

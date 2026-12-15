@@ -119,8 +119,10 @@ the stack lead owns publication and review replies.
 - The quick-reference wording about configured reset intervals is preserved;
   this batch changes paragraph structure only and does not assert new runtime
   behaviour.
-- No Red-Green test stage applies because this is prose-only work. Markdown
-  validation is the proportionate observable check.
+- The documentation plateau is prose-only, so no Red-Green test stage applies
+  to it. Markdown validation is the proportionate observable check there. The
+  generator repairs recorded above are code changes, and their focused Python
+  contract is the observable check for those.
 - `CONFIG_FIELD_REFERENCE.md` is generated. Its two reported inaccuracies
   derive from `scripts/generate_config_field_reference.py`, so the generated
   file is not hand-edited. Parent approved the generator, its focused Python
@@ -146,4 +148,10 @@ API, dependency, persistent format, or architecture change.
 Completed and integrated. The original documentation plateau and D1 landed on
 the PR #103 rate-limit branch, and the shared serial gate runner passed the
 repository's Markdown, link, and spelling checks for that candidate. The batch
-introduced no code, configuration, or wire-contract change.
+also changed the field-reference generator and its focused Python contract:
+`scripts/generate_config_field_reference.py` now composes parent and child
+requiredness, normalizes absolute defaults for snapshot stability, and escapes
+Markdown table cells, and
+`scripts/tests/test_generate_config_field_reference.py` gained the matching
+regressions. The batch introduced no configuration or wire-contract change, no
+public Rust API, and no new dependency.
