@@ -1,5 +1,17 @@
 # Context Engineering in Diapason
 
+## Protected compaction decision (12 December 2026)
+
+Compaction reserves the full initial task and latest user steering.
+Intermediate turns may be optional when the continuity tail already holds the
+latest steering, but their work is offered to summarization within the model
+budget. When protected instructions exceed that budget, compaction refuses the
+candidate instead of truncating them. Local compaction checks the formatted
+summary request and reserves room for its response before dispatch. If the
+summary source shortens or omits earlier work, a separate loss notice survives
+subsequent compaction. Compaction refuses a candidate when the full notice and
+protected user instructions cannot fit together.
+
 ## Overview
 
 Diapason implements context engineering principles based on
@@ -58,7 +70,11 @@ Diapason now treats long-horizon context management as three separate jobs:
 - **Compaction** shrinks the whole in-session transcript when token pressure
   gets high. Diapason can use provider-native compaction where available, and
   otherwise falls back to local compaction that preserves a structured summary,
-  recent user prompts, and the session memory envelope.
+  the complete initial task prompt, latest user steering, and the session
+  memory envelope. Tool-message growth does not reduce the space reserved for
+  these user messages. Active-turn work is included in the summary when it
+  cannot fit in the continuity tail; if protected prompts exceed the model's
+  context budget, compaction fails without replacing the source history.
 - **Tool-result clearing / offloading** keeps re-fetchable tool output out of
   the live window. Diapason does this locally with split tool results and
   output spooling, and on Anthropic it can now emit provider-native

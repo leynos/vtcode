@@ -325,3 +325,68 @@ replaces: records join on their canonical id, the copy with the newest
 save removes the records its session no longer tracks. A persisted cancellation
 of an exec session outranks a later refresh of the same launch, so a stale copy
 cannot resurrect a stopped task.
+
+## Compaction architecture
+
+Compaction is split between the core engine and the runtime adapters that
+publish its result.
+
+### Core engine (`diapason-core::compaction`)
+
+- `mod.rs` is the facade. It owns provider strategy selection, summary request
+  construction, and the public `CompactionConfig`/`ManualCompactionOptions`
+  surface.
+- `context_budget.rs` owns model-window admission. It computes the effective
+  history budget, admits formatted summary requests with room for the response,
+  and bounds the final history while reserving protected user instructions and
+  any compaction loss notice.
+- `history.rs` composes retained turns, summaries, and the continuity tail. It
+  preserves the complete initial task and the latest steering messages, and
+  normalizes provider-compacted output.
+- `history/retention.rs` reserves protected user anchors and retains correlated
+  assistant tool calls with their results.
+  `UserRetentionPolicy::BeforeContinuityTail` treats intermediate user turns as
+  optional when the tail owns latest steering; discarded work enters the
+  summary request when it fits the model budget.
+- `bounded_history.rs` limits optional payloads (tool previews) without
+  breaking tool-call/result correlation.
+- `protocol.rs` selects complete, correlatable protocol prefixes and the
+  continuity tail.
+- `auto.rs` is the single automatic-compaction entry point. It checks
+  enablement, trigger, and suppression, produces a candidate, persists the
+  recoverable artefact, and publishes the compacted history.
+- `auto/attempt.rs` carries `AutoCompactionAttempt` through eligibility,
+  candidate creation, persistence, and publication; `auto.rs` delegates these
+  stages to it.
+- `telemetry.rs` defines the bounded observation vocabulary and the
+  `AutoCompactionObserver`/`MonotonicClock` ports. The process metric adapter
+  lives in `diapason-core::telemetry::compaction`, not in the compaction
+  domain. Consumed prefire caches that fall back emit a finite reason without
+  cache content or request identifiers.
+
+### Automatic-compaction candidate lifecycle
+
+1. Eligibility: `auto_compaction_enabled`, token pressure, and suppression
+   state are checked before any provider call.
+2. Candidate: the engine selects provider-native or local summarization and
+   builds a candidate history.
+3. Persistence: the full pre-compaction history is written to the recoverable
+   artefact store.
+4. Publication: the candidate replaces live history only after the runtime's
+   admission boundary accepts it.
+5. Observation: attempt, terminal outcome, protected-budget refusal, and
+   duration are emitted through the injected observer.
+
+### ACP admission and publication
+
+`diapason-acp::zed::agent::compaction` treats the core result as a candidate.
+`admission.rs` estimates the candidate from a freshly resolved prompt,
+including system/tool overhead and output reservation. The order is:
+
+1. admit the candidate against the provider admission budget;
+2. compare live history with the source snapshot and publish under one thread
+   lock, refusing a stale snapshot;
+3. checkpoint the session.
+
+A refusal leaves history and checkpoint bytes untouched. Admission metrics are
+separate from the engine's compaction result and per-session activity updates.

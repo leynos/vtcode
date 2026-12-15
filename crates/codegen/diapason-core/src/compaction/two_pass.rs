@@ -15,7 +15,7 @@ pub const TWO_PASS_DEFAULT_SPLIT_FRACTION: f64 = 0.95;
 const TWO_PASS_MIN_SUMMARY_BLOCK_CHARS: usize = 1000;
 
 /// Cap on NOTE₁ text embedded in pass2 (carrier + special turn).
-const TWO_PASS_MAX_NOTE1_CHARS: usize = 12_000;
+pub(super) const TWO_PASS_MAX_NOTE1_CHARS: usize = 12_000;
 
 /// Result of splitting a conversation for two-pass compaction.
 #[derive(Debug, Clone, Copy)]

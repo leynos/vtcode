@@ -38,6 +38,8 @@ pub(super) fn capture_subscriber(captured: &CaptureWriter) -> impl tracing::Subs
         .finish()
 }
 
+/// A streamed ACP prompt must compact accumulated history, persist the summary,
+/// and restore it on reload without the raw oldest context.
 #[tokio::test]
 async fn streamed_acp_prompt_compacts_and_checkpoints_session_history() {
     let _history_test_guard = lock_history_test_guard().await;
@@ -299,6 +301,8 @@ async fn streamed_acp_prompt_compacts_and_checkpoints_session_history() {
     std::fs::remove_file(archive_path).expect("remove persisted ACP compaction archive");
 }
 
+/// An over-budget prompt must fail closed when compaction is disabled and
+/// makes no change.
 #[tokio::test]
 async fn prompt_over_budget_fails_closed_when_compaction_makes_no_change() {
     let _history_test_guard = lock_history_test_guard().await;
@@ -334,6 +338,8 @@ async fn prompt_over_budget_fails_closed_when_compaction_makes_no_change() {
     assert!(requests.lock().expect("compaction requests").is_empty());
 }
 
+/// A compacted prompt that still exceeds the admission budget must fail closed
+/// before the answer request.
 #[tokio::test]
 async fn prompt_over_budget_fails_closed_when_compaction_stays_over_budget() {
     let _history_test_guard = lock_history_test_guard().await;
@@ -365,8 +371,53 @@ async fn prompt_over_budget_fails_closed_when_compaction_stays_over_budget() {
         .await
         .expect_err("over-budget compacted prompt must not continue to the provider answer");
 
-    assert!(error.to_string().contains("still exceeds its safe provider admission budget"));
+    assert!(error.to_string().contains("still exceeds its safe provider admission budget"), "{error:#}");
     let requests = requests.lock().expect("compaction requests");
     assert_eq!(requests.len(), 1, "only the compaction request may reach the provider");
     assert!(!requests[0].stream, "the provider request must be compaction, not an answer turn");
+}
+
+/// Session cancellation must abort an in-flight compaction provider request.
+#[tokio::test]
+async fn cancelled_acp_compaction_aborts_the_pending_provider_request() {
+    let _history_test_guard = lock_history_test_guard().await;
+    let session_dir = TempDir::new().expect("temporary ACP session archive directory");
+    let _session_dir_guard = EnvGuard::set(SESSION_DIR_ENV, session_dir.path());
+    use assert_fs::TempDir;
+
+    let workspace = TempDir::new().expect("temporary compaction workspace");
+    let config = compaction_config(true);
+    let agent = Arc::new(build_wire_test_agent_with_options(workspace.path(), Some(&config), None).await);
+    let session = large_compaction_session(&agent, workspace.path()).await;
+    let started = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(PendingCompactionProvider::new(Arc::clone(&started)));
+    let runtime = agent.provider_runtime.for_provider("wire-test");
+    let task = {
+        let agent = Arc::clone(&agent);
+        let session = session.clone();
+        let provider = Arc::clone(&provider);
+        tokio::spawn(async move {
+            agent
+                .maybe_compact_session(CompactionRequest {
+                    session: &session,
+                    provider: provider.as_ref(),
+                    runtime: &runtime,
+                    model: "wire-model",
+                    tools: None,
+                })
+                .await
+        })
+    };
+
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .expect("provider compaction request should start");
+    session.cancellation.cancel();
+    let error = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("cancellation should stop the compaction task")
+        .expect("compaction task should not panic")
+        .expect_err("cancelled compaction must not report success");
+
+    assert!(error.to_string().contains("ACP compaction cancelled"));
 }

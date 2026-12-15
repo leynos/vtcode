@@ -79,6 +79,14 @@ falls back cleanly when a client ignores them. The
 
 ### Compaction metrics for library consumers
 
+Automatic and local compaction preserve the complete initial task and latest
+user steering. If those prompts exceed the model's hard history budget,
+compaction refuses the candidate and leaves live history unchanged. See
+[interactive compaction](./user-guide/interactive-mode.md) for the retention
+rules. Rust callers of `auto_compact_messages` now supply an
+`AutoCompactionObserver` and `MonotonicClock`; see the
+[0.157.0 migration entry](./releases/0.157.0.md#breaking-rust-api-changes).
+
 Programs that embed the ACP bridge can read the same bounded counters the
 runtime records. `diapason_acp::metrics::compaction_metrics()` returns a
 `CompactionMetrics` snapshot with `started`, `compacted`, `no_change`, `failed`,
