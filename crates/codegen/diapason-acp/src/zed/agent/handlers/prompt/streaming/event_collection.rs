@@ -179,7 +179,7 @@ pub(super) async fn classify_stream_failure(request: StreamFailureRequest<'_>) -
     let disposition = if output.emitted_output {
         RetryDisposition::PartialOutputVisible
     } else {
-        retry_disposition(&policy, attempt_index, &decision)
+        retry_disposition(policy, attempt_index, &decision)
     };
     telemetry
         .failed(GenerationFailure {

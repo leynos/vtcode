@@ -183,7 +183,7 @@ impl FailedAttempt<'_> {
             .failed(GenerationFailure {
                 runtime,
                 retry_count: attempt_index,
-                retry_disposition: retry_disposition(&policy, attempt_index, &decision),
+                retry_disposition: retry_disposition(policy, attempt_index, &decision),
                 retry_delay,
                 error: &error,
             })
