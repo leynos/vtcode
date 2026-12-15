@@ -316,6 +316,7 @@ fn acp_extension_metrics_are_exported_without_changing_the_summary_shape() {
         mcp_startup: _,
         task_lifecycle_notification_queue: _,
         workspace_runtime_cache_entries: _,
+        responses_stream: _,
     } = collector.get_summary();
 
     let json = collector.export_json().expect("metrics JSON should serialize");

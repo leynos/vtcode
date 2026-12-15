@@ -307,6 +307,54 @@ async fn transient_network_failure_retries_and_recovers() {
     assert_eq!(provider.attempts.load(Ordering::SeqCst), 2);
 }
 
+/// A post-output WebSocket error must stop the buffered ACP retry caller.
+/// The provider's direct recovery test covers transport-level HTTP fallback;
+/// this test proves ACP cannot resubmit the request after that failure.
+struct PostOutputWebsocketFailureProvider {
+    attempts: AtomicUsize,
+}
+
+#[async_trait]
+impl LLMProvider for PostOutputWebsocketFailureProvider {
+    fn name(&self) -> &str {
+        "retry-test"
+    }
+
+    fn supported_models(&self) -> Vec<String> {
+        vec!["test-model".to_string()]
+    }
+
+    fn validate_request(&self, _request: &LLMRequest) -> Result<(), LLMError> {
+        Ok(())
+    }
+
+    async fn generate(&self, _request: LLMRequest) -> Result<LLMResponse, LLMError> {
+        let _previous_attempts = self.attempts.fetch_add(1, Ordering::SeqCst);
+        Err(LLMError::Provider {
+            message: "Network error: Responses WebSocket closed after output began".to_string(),
+            metadata: Some(LLMErrorMetadata::new(
+                "OpenAI",
+                None,
+                Some("responses_output_started".to_string()),
+                None,
+                None,
+                None,
+                None,
+            )),
+        })
+    }
+}
+
+#[tokio::test]
+async fn buffered_post_output_websocket_failure_does_not_resubmit_request() {
+    let provider = PostOutputWebsocketFailureProvider { attempts: AtomicUsize::new(0) };
+
+    let result = retry_once(&provider, &retry_runtime()).await;
+
+    assert!(matches!(result, Err(ProviderCallError::Failed(_))));
+    assert_eq!(provider.attempts.load(Ordering::SeqCst), 1, "ACP must not resubmit after output began");
+}
+
 /// Assert persistent 502 responses exhaust the retry budget.
 #[tokio::test]
 async fn bad_gateway_retries_until_the_configured_budget_is_exhausted() {

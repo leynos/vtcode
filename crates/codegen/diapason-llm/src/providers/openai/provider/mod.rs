@@ -14,6 +14,10 @@ use crate::provider::LLMProvider;
 use crate::providers::error_handling::{
     ProviderFailure, ProviderHttpError, error_metadata_from_headers, parse_api_error,
 };
+use crate::providers::shared::{
+    ProcessResponsesRecoveryTelemetry, ResponsesTelemetrySink, process_responses_recovery_telemetry,
+    process_responses_telemetry,
+};
 use diapason_commons::file_input::{MAX_INPUT_FILE_BYTES, decoded_base64_size};
 use diapason_commons::model_family::find_family_for_model;
 use diapason_config::TimeoutsConfig;
@@ -72,6 +76,8 @@ pub struct OpenAIProvider {
     api_format_override: Option<CustomProviderApiFormat>,
     openai_chatgpt_auth: Option<OpenAIChatGptAuthHandle>,
     http_client: HttpClient,
+    responses_telemetry: Arc<dyn ResponsesTelemetrySink>,
+    recovery_telemetry: ProcessResponsesRecoveryTelemetry,
     base_url: Arc<str>,
     responses_url: Arc<str>,
     responses_compact_url: Arc<str>,
@@ -185,6 +191,12 @@ impl OpenAIProviderSettings {
 }
 
 impl OpenAIProvider {
+    #[cfg(test)]
+    fn with_responses_telemetry(mut self, sink: Arc<dyn ResponsesTelemetrySink>) -> Self {
+        self.responses_telemetry = sink;
+        self
+    }
+
     fn error_provider_name(&self) -> &str {
         self.provider_display_override.as_deref().unwrap_or("OpenAI")
     }
@@ -315,6 +327,8 @@ impl OpenAIProvider {
             api_format_override: None,
             openai_chatgpt_auth,
             http_client,
+            responses_telemetry: process_responses_telemetry(),
+            recovery_telemetry: process_responses_recovery_telemetry(),
             base_url: Arc::from(base_url.as_str()),
             responses_url: Arc::from(format!("{base_url}/responses")),
             responses_compact_url: Arc::from(format!("{base_url}/responses/compact")),
@@ -450,6 +464,8 @@ impl OpenAIProvider {
             api_format_override: None,
             openai_chatgpt_auth,
             http_client,
+            responses_telemetry: process_responses_telemetry(),
+            recovery_telemetry: process_responses_recovery_telemetry(),
             base_url: Arc::from(settings.resolved_base_url.as_str()),
             responses_url: Arc::from(format!("{}/responses", settings.resolved_base_url)),
             responses_compact_url: Arc::from(format!("{}/responses/compact", settings.resolved_base_url)),

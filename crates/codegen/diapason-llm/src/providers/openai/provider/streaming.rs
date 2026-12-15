@@ -15,6 +15,7 @@ use crate::providers::shared::{ResponsesNormalizedStreamOptions, create_response
 use async_stream::try_stream;
 use futures::StreamExt;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 // Retained custom streaming boundary.
 // Rig 0.40 exposes Responses SSE support, but this provider still needs the
@@ -202,6 +203,7 @@ impl OpenAIProvider {
                         model: model.clone(),
                         emit_reasoning,
                         include_cached_prompt_metrics: include_metrics,
+                        telemetry: Arc::clone(&self.responses_telemetry),
                     },
                     move |value| {
                         let mut response = parse_responses_payload(value, parse_model.clone(), include_metrics)?;
@@ -244,6 +246,7 @@ impl OpenAIProvider {
                     model.clone(),
                     include_metrics,
                     self.model_supports_reasoning(&model),
+                    Arc::clone(&self.responses_telemetry),
                 ))
             }
             ResponsesStreamRoute::ChatCompletions => self.stream_chat_completions(&request).await,

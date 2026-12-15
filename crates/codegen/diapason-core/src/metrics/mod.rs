@@ -20,6 +20,8 @@ use std::time::Instant;
 // navigable; its public items are re-exported below.
 mod acp_metrics;
 
+mod responses_metrics;
+
 // Recording, querying, rendering, and observer adapters live in sibling
 // modules; every public item is re-exported below so `crate::metrics::*`
 // paths stay stable.
@@ -61,6 +63,9 @@ pub use patch_safety_metrics::{
     PatchCertificationOutcome, PatchFailureGuardOutcome, PatchNoOpOutcome, PatchPreconditionOutcome, PatchSafetyMetrics,
 };
 pub use planning_metrics::{PlanValidationRejectionReason, PlanningValidationMetrics};
+pub use responses_metrics::{
+    ResponsesMetricsSource, ResponsesStreamMetrics, ResponsesStreamOutcomeMetric, ZeroResponsesMetricsSource,
+};
 pub use sdk_metrics::SdkMetrics;
 pub use security_metrics::SecurityMetrics;
 pub use skill_metrics::SkillMetrics;
@@ -103,6 +108,9 @@ mod tests;
 #[cfg(test)]
 mod tests_provider_admission;
 
+#[cfg(test)]
+mod responses_metrics_tests;
+
 /// Central metrics collector for all MCP execution activities
 #[derive(Debug, Clone)]
 pub struct MetricsCollector {
@@ -121,6 +129,7 @@ pub struct MetricsCollector {
     acp_extension: Arc<Mutex<acp_metrics::AcpExtensionState>>,
     workspace_runtime_cache_entries: Arc<AtomicU64>,
     admission_metrics_source: Arc<dyn ProviderAdmissionMetricsSource>,
+    responses_metrics_source: Arc<dyn ResponsesMetricsSource>,
     start_time: Instant,
 }
 
@@ -146,6 +155,8 @@ pub struct MetricsSummary {
     pub task_lifecycle_notification_queue: TaskLifecycleNotificationQueueMetrics,
     #[serde(default)]
     pub workspace_runtime_cache_entries: u64,
+    #[serde(default)]
+    pub responses_stream: ResponsesStreamMetrics,
 }
 
 struct PrometheusMetricsSnapshot {
@@ -162,4 +173,5 @@ struct PrometheusMetricsSnapshot {
     task_lifecycle_notification_queue: TaskLifecycleNotificationQueueMetrics,
     acp_extension: AcpExtensionMetrics,
     workspace_runtime_cache_entries: u64,
+    responses_stream: ResponsesStreamMetrics,
 }

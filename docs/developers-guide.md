@@ -9,6 +9,7 @@
 - [ACP quick reference](./acp/ACP_QUICK_REFERENCE.md)
 - [Custom-provider request policy](./development/CUSTOM_PROVIDER_REQUEST_POLICY.md)
 - [Provider rate-limit headers](./development/provider-rate-limit-headers.md)
+- [Responses streaming hardening](./development/responses-hardening.md)
 - [Apply-patch safety contract](./development/patch-safety-contract.md)
 - [Diapason shell-policy proposal](./rfcs/rfc-0001-diapason-shell-policy.md):
   a proposal that changes no runtime APIs or dependencies. The
@@ -26,6 +27,20 @@
 - [0.157.0 release notes](./releases/0.157.0.md) - Breaking API renames and
   migration actions, including the `catalog` to `catalogue` Rust API rename and
   the external spellings that remain unchanged.
+
+## Responses streaming
+
+In `diapason-llm`, `responses_wire` frames events and `responses_adapter`
+normalizes them. The `responses_reconciler` reducer checks item identity and
+completion. The shared `responses_stream` processor coordinates delivery. ACP
+can display up to 8,192 characters of tool input as a preview. Only a
+validated, completed call can run.
+
+Use `ResponsesTelemetrySink` for stream outcomes and
+`ResponsesRecoveryTelemetry` for WebSocket recovery. Production composition uses
+`MetricsCollector::new()` to include process-wide counts. See the
+[Responses hardening contract](./development/responses-hardening.md) for the
+bounded checks and the metrics source used by tests.
 
 ## Catalogue naming
 
