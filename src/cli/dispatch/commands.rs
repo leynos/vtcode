@@ -15,6 +15,7 @@ use crate::cli::app_server::handle_app_server_command;
 use crate::cli::bench_allocator::handle_bench_allocator_command;
 use crate::cli::plugins::dispatch_plugins_command;
 use crate::cli::session_store::handle_session_store_command;
+#[cfg(feature = "webmcp")]
 use crate::cli::webmcp;
 use crate::cli::{
     analyse, benchmark, check, config, create_project, dependencies, exec, init, init_project, man, notify, revert,
@@ -52,8 +53,13 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
         Commands::A2a { command } => {
             diapason_core::cli::a2a::execute_a2a_command(command).await?;
         }
+        #[cfg(feature = "webmcp")]
         Commands::Webmcp { command } => {
             webmcp::handle_webmcp_command(startup, command).await?;
+        }
+        #[cfg(not(feature = "webmcp"))]
+        Commands::Webmcp { .. } => {
+            anyhow::bail!(crate::startup::WEBMCP_UNAVAILABLE);
         }
         Commands::AppServer { listen } => {
             handle_app_server_command(core_cfg, cfg, &listen).await?;

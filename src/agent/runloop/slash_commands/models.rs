@@ -164,12 +164,16 @@ pub(crate) enum SlashCommandOutcome {
     ToggleTasksPanel,
     ShowJobsPanel,
     ShowStatus,
+    #[cfg(feature = "webmcp")]
     ShowWebmcpStatus,
+    #[cfg(feature = "webmcp")]
     ShowWebmcpHelp,
+    #[cfg(feature = "webmcp")]
     StartWebmcp {
         origin: String,
         replace: bool,
     },
+    #[cfg(feature = "webmcp")]
     StopWebmcp,
     Notify {
         message: String,
