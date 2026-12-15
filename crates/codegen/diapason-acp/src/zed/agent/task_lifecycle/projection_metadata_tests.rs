@@ -24,6 +24,30 @@ fn subagent_event_with(
     event
 }
 
+#[test]
+fn typed_child_terminal_classification_reaches_acp_metadata_without_body_text() {
+    let mut event = subagent_event_with("failed", None, Some("child planning failed: schema mismatch"), None);
+    let LifecycleUpdate::Subagent { task, .. } = &mut event else {
+        panic!("subagent fixture")
+    };
+    task.terminal_classification = Some(diapason_core::subagents::ChildTerminalClassification::PlanningSchemaMismatch);
+    let update = lody_task_session_update(event, false).expect("typed child update");
+    let meta = task_meta(&update);
+    assert_eq!(meta["status"], "failed");
+    assert_eq!(meta["terminalClassification"], "planning_schema_mismatch");
+    assert!(!meta.to_string().contains("PRIVATE_BODY"));
+}
+
+#[test]
+fn successful_child_keeps_completed_acp_status_without_failure_classification() {
+    let event = subagent_event_with("completed", Some("README checked"), None, None);
+    let update = lody_task_session_update(event, false).expect("completed child update");
+    let meta = task_meta(&update);
+    assert_eq!(meta["status"], "completed");
+    assert!(meta.get("terminalClassification").is_none());
+    assert!(meta.get("error").is_none());
+}
+
 fn background_event_with(
     status: &str,
     summary: Option<&str>,

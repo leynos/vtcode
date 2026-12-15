@@ -5,6 +5,8 @@
 //! creation, and orchestration planning.
 
 use anyhow::{Error, Result};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::task::spawn_blocking;
@@ -18,6 +20,8 @@ use crate::core::agent::session::AgentSessionState;
 use crate::core::agent::task::{ContextItem, Task};
 
 use super::AgentRunner;
+
+type PromptBundleFuture<'a> = Pin<Box<dyn Future<Output = Result<super::execute::RuntimePromptBundle>> + Send + 'a>>;
 
 /// Result of the task execution setup phase.
 ///
@@ -43,17 +47,28 @@ pub struct TaskSetup {
 async fn finish_failed_setup(
     event_recorder: &mut ExecEventRecorder,
     session_id: &str,
-    error: &Error,
+    error: Error,
     session_store_handle: SessionStoreSinkHandle,
-) {
+) -> Error {
     event_recorder.thread_failed(session_id, &error.to_string(), 1);
-    if let Err(close_error) = session_store_handle.close().await {
+    finish_failed_setup_result(error, session_id, session_store_handle.close().await)
+}
+
+/// Marks a missing terminal event without exposing the underlying store error.
+#[derive(Debug, thiserror::Error)]
+#[error("terminal setup events may be missing from canonical history: session persistence failed")]
+pub(crate) struct TerminalPersistenceFailure;
+
+pub(crate) fn finish_failed_setup_result(error: Error, session_id: &str, close_result: Result<()>) -> Error {
+    if let Err(close_error) = close_result {
         tracing::error!(
             session_id,
             error = %close_error,
             "failed to close canonical session store after setup failure"
         );
+        return error.context(TerminalPersistenceFailure);
     }
+    error
 }
 
 impl AgentRunner {
@@ -61,6 +76,28 @@ impl AgentRunner {
     ///
     /// This extracts the setup phase from `execute_task` into a testable unit.
     pub(super) async fn prepare_task_execution(&mut self, task: &Task, contexts: &[ContextItem]) -> Result<TaskSetup> {
+        self.prepare_task_execution_with_prompt_bundle_builder(task, contexts, |runner, is_simple_task| {
+            Box::pin(runner.build_validated_runtime_prompt_bundle(is_simple_task))
+        })
+        .await
+    }
+
+    /// Prepare task execution with the prompt-bundle construction supplied by
+    /// the caller.
+    ///
+    /// The ordinary execution path supplies the validated builder above. The
+    /// shared setup flow keeps task publication and failure terminalization
+    /// around that single construction point, so focused tests can exercise a
+    /// prompt-build error without reproducing setup state.
+    pub(super) async fn prepare_task_execution_with_prompt_bundle_builder<F>(
+        &mut self,
+        task: &Task,
+        contexts: &[ContextItem],
+        prompt_bundle_builder: F,
+    ) -> Result<TaskSetup>
+    where
+        F: for<'a> Fn(&'a AgentRunner, bool) -> PromptBundleFuture<'a>,
+    {
         // Align harness context with runner session/task for structured telemetry
         self.tool_registry.set_harness_session(self.session_id.clone());
         self.tool_registry.set_harness_task(Some(task.id.clone()));
@@ -110,21 +147,26 @@ impl AgentRunner {
 
         let run_started_at = Instant::now();
         let is_simple_task = Self::is_simple_task(task, contexts);
-        let prompt_bundle = match self.build_validated_runtime_prompt_bundle(is_simple_task).await {
+        let mut conversation = crate::core::agent::conversation::conversation_from_messages(&self.bootstrap_messages);
+        conversation.extend(crate::core::agent::conversation::build_conversation(task, contexts));
+
+        let conversation_messages = crate::core::agent::conversation::build_messages_from_conversation(&conversation);
+        // Publish the accepted task before prompt/catalog construction. If
+        // setup fails, the child controller archives session_messages() and
+        // must retain the real delegated user task, not only bootstrap history.
+        self.thread_handle.replace_messages(conversation_messages.clone());
+
+        let prompt_bundle = match prompt_bundle_builder(self, is_simple_task).await {
             Ok(bundle) => bundle,
             Err(error) => {
-                finish_failed_setup(&mut event_recorder, &self.session_id, &error, session_store_handle).await;
-                return Err(error);
+                return Err(
+                    finish_failed_setup(&mut event_recorder, &self.session_id, error, session_store_handle).await
+                );
             }
         };
 
         let review_like = super::continuation::is_review_like_task(task);
         let full_auto_active = self.tool_registry.current_full_auto_allowlist().await.is_some();
-
-        let mut conversation = crate::core::agent::conversation::conversation_from_messages(&self.bootstrap_messages);
-        conversation.extend(crate::core::agent::conversation::build_conversation(task, contexts));
-
-        let conversation_messages = crate::core::agent::conversation::build_messages_from_conversation(&conversation);
 
         let max_tool_loops = self.config().tools.max_tool_loops;
         let preserve_recent_turns = self.config().context.preserve_recent_turns;
@@ -169,13 +211,18 @@ impl AgentRunner {
         let orchestration_enabled = self.harness_plan_build_evaluate_enabled(full_auto_active, review_like);
 
         let planner_artefacts = if orchestration_enabled {
-            Some(match self.run_planner_phase(task, &mut event_recorder).await {
-                Ok(artefacts) => artefacts,
-                Err(error) => {
-                    finish_failed_setup(&mut event_recorder, &self.session_id, &error, session_store_handle).await;
-                    return Err(error);
+            match self.run_planner_phase(task, &mut event_recorder).await {
+                Ok(artefacts) => Some(artefacts),
+                Err(planner_error) => {
+                    return Err(finish_failed_setup(
+                        &mut event_recorder,
+                        &self.session_id,
+                        planner_error,
+                        session_store_handle,
+                    )
+                    .await);
                 }
-            })
+            }
         } else {
             None
         };
@@ -203,9 +250,14 @@ impl AgentRunner {
             )
             .await,
         );
+        if self.is_subagent() {
+            continuation_controller = continuation_controller.without_internal_scaffold();
+            if planner_artefacts.is_some() {
+                continuation_controller = continuation_controller.with_planner_tracker();
+            }
+        }
         if let Err(error) = continuation_controller.prepare(&effective_task).await {
-            finish_failed_setup(&mut event_recorder, &self.session_id, &error, session_store_handle).await;
-            return Err(error);
+            return Err(finish_failed_setup(&mut event_recorder, &self.session_id, error, session_store_handle).await);
         }
 
         let max_budget_usd = self.config().agent.harness.max_budget_usd;
@@ -257,5 +309,24 @@ impl AgentRunner {
                 "Failed to remove context reset manifest after applying reset"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod persistence_failure_tests {
+    use super::finish_failed_setup_result;
+    use crate::core::agent::runner::orchestration::{PlanningDiagnostic, PlanningFailureKind};
+
+    #[test]
+    fn persistence_failure_is_reported_without_losing_planner_cause() {
+        let original = PlanningDiagnostic::provider("planner request failed");
+        let error = finish_failed_setup_result(original.into(), "child-session", Err(anyhow::anyhow!("sink failed")));
+        assert!(error.to_string().contains("session persistence failed"));
+        assert!(!error.to_string().contains("sink failed"));
+        assert!(error.chain().any(|cause| {
+            cause
+                .downcast_ref::<PlanningDiagnostic>()
+                .is_some_and(|diagnostic| diagnostic.kind == PlanningFailureKind::ProviderTransport)
+        }));
     }
 }

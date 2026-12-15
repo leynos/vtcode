@@ -182,6 +182,7 @@ fn background_local_agent_visibility_hides_stopped_entries() {
 #[test]
 fn delegated_local_agent_preview_uses_queue_placeholder() {
     let entry = SubagentStatusEntry {
+        terminal_classification: None,
         id: "thread-1".to_string(),
         session_id: "session-123".to_string(),
         parent_thread_id: "main".to_string(),
@@ -211,6 +212,7 @@ fn delegated_local_agent_preview_uses_queue_placeholder() {
 #[test]
 fn delegated_local_agent_visibility_keeps_failed_entries() {
     let entry = SubagentStatusEntry {
+        terminal_classification: None,
         id: "thread-1".to_string(),
         session_id: "session-123".to_string(),
         parent_thread_id: "main".to_string(),
@@ -238,6 +240,7 @@ fn delegated_local_agent_visibility_keeps_failed_entries() {
 #[test]
 fn delegated_local_agent_preview_uses_failure_message() {
     let entry = SubagentStatusEntry {
+        terminal_classification: None,
         id: "thread-1".to_string(),
         session_id: "session-123".to_string(),
         parent_thread_id: "main".to_string(),

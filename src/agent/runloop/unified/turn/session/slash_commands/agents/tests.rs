@@ -19,6 +19,7 @@ use tempfile::TempDir;
 fn test_subagent_entry(id: &str, status: SubagentStatus) -> SubagentStatusEntry {
     let now = Utc::now();
     SubagentStatusEntry {
+        terminal_classification: None,
         id: id.to_string(),
         session_id: format!("session-{id}"),
         parent_thread_id: "parent".to_string(),

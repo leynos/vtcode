@@ -4,7 +4,8 @@
 //! the camelCase task objects the Lody management RPCs return.
 
 use diapason_core::subagents::{
-    BackgroundSubprocessEntry, BackgroundSubprocessStatus, SubagentStatus, SubagentStatusEntry,
+    BackgroundSubprocessEntry, BackgroundSubprocessStatus, ChildTerminalClassification, SubagentStatus,
+    SubagentStatusEntry,
 };
 use serde::Serialize;
 
@@ -22,6 +23,8 @@ pub(super) struct ManagedTask {
     ended_at_epoch_seconds: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stop_reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    terminal_classification: Option<ChildTerminalClassification>,
 }
 
 pub(super) fn managed_child_task(entry: &SubagentStatusEntry) -> ManagedTask {
@@ -44,6 +47,7 @@ pub(super) fn managed_child_task(entry: &SubagentStatusEntry) -> ManagedTask {
         // contract allows an end instant only for a terminal task.
         ended_at_epoch_seconds: entry.completed_at.filter(|_| entry.status.is_terminal()).map(epoch_seconds),
         stop_reason: entry.error.clone(),
+        terminal_classification: entry.terminal_classification,
     }
 }
 
@@ -65,6 +69,7 @@ pub(super) fn managed_background_task(entry: &BackgroundSubprocessEntry) -> Mana
         // active row must not project one.
         ended_at_epoch_seconds: entry.ended_at.filter(|_| !entry.status.is_active()).map(epoch_seconds),
         stop_reason: entry.error.clone(),
+        terminal_classification: None,
     }
 }
 

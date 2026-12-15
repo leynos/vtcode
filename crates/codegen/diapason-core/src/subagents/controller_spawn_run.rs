@@ -1156,6 +1156,7 @@ impl SubagentController {
             completed_at: None,
             summary: None,
             error: None,
+            terminal_classification: None,
             archive_metadata: None,
             archive_path: None,
             transcript_path: None,

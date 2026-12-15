@@ -1,3 +1,5 @@
+//! Resolves runner continuation, verification and tracker ownership after a turn.
+//! Task setup configures this controller; orchestration supplies planner artefacts.
 use super::workspace_detection::infer_default_verify_commands;
 use anyhow::{Context, Result};
 use diapason_config::core::agent::{ContextResetMode, ContinuationPolicy};
@@ -41,6 +43,8 @@ struct TrackerListResponse {
 #[derive(Debug, Clone, Deserialize)]
 struct TrackerChecklist {
     #[serde(default)]
+    title: String,
+    #[serde(default)]
     items: Vec<TrackerItem>,
     #[serde(default)]
     notes: Option<String>,
@@ -66,6 +70,12 @@ pub(super) struct ContinuationController {
     review_like: bool,
     inferred_verify_commands: Vec<String>,
     manages_internal_scaffold: bool,
+    allow_internal_scaffold: bool,
+    // The workspace tracker has no owner ID. Ignore the inherited plan even
+    // when the parent updates step progress while a delegated child runs.
+    inherited_tracker: Option<TrackerChecklist>,
+    /// The required planner seeded this child's tracker before prepare().
+    planner_tracker_owned: bool,
     /// Optional durable progress ledger mirroring the task tracker, persisted
     /// across turns/compaction so long-horizon work can be resumed and stalled
     /// runs detected. `None` when progress tracking is disabled for the session.
@@ -98,11 +108,26 @@ impl ContinuationController {
             review_like,
             inferred_verify_commands,
             manages_internal_scaffold: false,
+            allow_internal_scaffold: true,
+            inherited_tracker: None,
+            planner_tracker_owned: false,
             progress: None,
             workspace_root,
             context_reset_mode,
             context_reset_stall_threshold,
         }
+    }
+
+    /// Disable automatic tracker creation for a delegated child while still
+    /// honouring a tracker that the child explicitly creates.
+    pub(super) fn without_internal_scaffold(mut self) -> Self {
+        self.allow_internal_scaffold = false;
+        self
+    }
+
+    pub(super) fn with_planner_tracker(mut self) -> Self {
+        self.planner_tracker_owned = true;
+        self
     }
 
     /// Attach a durable progress monitor. Once set, the controller keeps the
@@ -122,6 +147,13 @@ impl ContinuationController {
 
     pub(super) async fn prepare(&mut self, task: &Task) -> Result<()> {
         if !self.continuation_enabled() {
+            return Ok(());
+        }
+
+        if !self.allow_internal_scaffold {
+            if !self.planner_tracker_owned {
+                self.inherited_tracker = self.load_tracker().await?;
+            }
             return Ok(());
         }
 
@@ -153,6 +185,10 @@ impl ContinuationController {
 
         let mut checklist = if let Some(checklist) = self.load_tracker().await? {
             checklist
+        } else if !self.allow_internal_scaffold {
+            return Ok(CompletionAssessment::SkipAccept {
+                reason: "Delegated child has no explicit task tracker.".to_string(),
+            });
         } else {
             self.create_internal_scaffold(task).await?;
             self.manages_internal_scaffold = true;
@@ -353,7 +389,16 @@ impl ContinuationController {
         if response.status == "empty" {
             return Ok(None);
         }
-        Ok(response.checklist)
+        Ok(response.checklist.filter(|current| {
+            !self.inherited_tracker.as_ref().is_some_and(|prior| {
+                prior.title == current.title
+                    && prior
+                        .items
+                        .iter()
+                        .map(|item| &item.description)
+                        .eq(current.items.iter().map(|item| &item.description))
+            })
+        }))
     }
 
     async fn create_internal_scaffold(&self, task: &Task) -> Result<()> {
@@ -629,6 +674,92 @@ mod tests {
 
             assert!(is_internal_scaffold(&checklist), "expected {first_step_description} scaffold to be recognized");
         }
+    }
+
+    #[tokio::test]
+    async fn delegated_child_without_tracker_skips_internal_scaffold_and_accepts_completion() {
+        let temp = TempDir::new().expect("tempdir");
+        let mut controller = make_controller(&temp, ContinuationPolicy::ExecOnly, false).without_internal_scaffold();
+
+        controller.prepare(&sample_task()).await.expect("prepare");
+        assert!(controller.load_tracker().await.expect("load").is_none());
+
+        let session_state = AgentSessionState::new("child-session".to_string(), 5, 5, 10_000);
+        let assessment = controller
+            .assess_completion(&sample_task(), &session_state)
+            .await
+            .expect("assessment");
+        assert!(matches!(assessment, CompletionAssessment::SkipAccept { .. }));
+    }
+
+    #[tokio::test]
+    async fn delegated_child_does_not_continue_a_parent_tracker() {
+        let temp = TempDir::new().expect("tempdir");
+        let mut parent = make_controller(&temp, ContinuationPolicy::ExecOnly, false);
+        parent.prepare(&sample_task()).await.expect("prepare parent");
+        let mut child = make_controller(&temp, ContinuationPolicy::ExecOnly, false).without_internal_scaffold();
+        child.prepare(&sample_task()).await.expect("prepare child");
+        let state = AgentSessionState::new("child".to_string(), 5, 5, 10_000);
+        let assessment = child.assess_completion(&sample_task(), &state).await.expect("assess child");
+        assert!(matches!(assessment, CompletionAssessment::SkipAccept { .. }));
+        assert!(parent.load_tracker().await.expect("load parent").is_some());
+    }
+
+    #[tokio::test]
+    async fn required_planner_tracker_remains_child_owned_through_completion() {
+        let temp = TempDir::new().expect("tempdir");
+        let mut child = make_controller(&temp, ContinuationPolicy::ExecOnly, false)
+            .without_internal_scaffold()
+            .with_planner_tracker();
+        child.tracker_tool
+            .execute(serde_json::json!({
+                "action": "create",
+                "title": "Planner-owned tracker",
+                "items": [{"description": "Implement child task", "status": "pending", "verify": ["cargo check --locked"]}],
+            }))
+            .await
+            .expect("planner creates tracker before continuation prepares");
+        child.prepare(&sample_task()).await.expect("prepare child");
+        let state = AgentSessionState::new("child".to_string(), 5, 5, 10_000);
+        let incomplete = child
+            .assess_completion(&sample_task(), &state)
+            .await
+            .expect("assess incomplete child");
+        assert!(matches!(incomplete, CompletionAssessment::Continue { .. }));
+
+        child
+            .tracker_tool
+            .execute(serde_json::json!({"action": "update", "index": 1, "status": "completed"}))
+            .await
+            .expect("complete planner step");
+        let completed = child
+            .assess_completion(&sample_task(), &state)
+            .await
+            .expect("assess completed child");
+        assert!(matches!(completed, CompletionAssessment::Verify { commands } if commands == ["cargo check --locked"]));
+    }
+
+    #[tokio::test]
+    async fn delegated_child_still_honours_explicit_tracker() {
+        let temp = TempDir::new().expect("tempdir");
+        let mut controller = make_controller(&temp, ContinuationPolicy::ExecOnly, false).without_internal_scaffold();
+        controller.prepare(&sample_task()).await.expect("prepare");
+        controller
+            .tracker_tool
+            .execute(serde_json::json!({
+                "action": "create",
+                "title": "Child-owned tracker",
+                "items": ["Explicit child step"],
+            }))
+            .await
+            .expect("create explicit tracker");
+
+        let session_state = AgentSessionState::new("child-session".to_string(), 5, 5, 10_000);
+        let assessment = controller
+            .assess_completion(&sample_task(), &session_state)
+            .await
+            .expect("assessment");
+        assert!(matches!(assessment, CompletionAssessment::Continue { .. }));
     }
 
     #[tokio::test]

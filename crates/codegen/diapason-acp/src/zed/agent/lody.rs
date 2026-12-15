@@ -5,7 +5,8 @@ use super::task_lifecycle::LifecycleUpdate;
 use crate::acp;
 use chrono::{DateTime, Utc};
 use diapason_core::subagents::{
-    BackgroundSubprocessEntry, BackgroundSubprocessStatus, SubagentStatus, SubagentStatusEntry,
+    BackgroundSubprocessEntry, BackgroundSubprocessStatus, ChildTerminalClassification, SubagentStatus,
+    SubagentStatusEntry,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -31,6 +32,8 @@ struct LodyTaskMeta<'a> {
     summary: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    terminal_classification: Option<ChildTerminalClassification>,
 }
 
 struct TaskSnapshot<'a> {
@@ -145,6 +148,7 @@ fn subagent_snapshot(entry: &SubagentStatusEntry) -> TaskSnapshot<'_> {
             ended_at_epoch_seconds: entry.completed_at.filter(|_| entry.status.is_terminal()).map(epoch_seconds),
             summary: entry.summary.as_deref(),
             error: entry.error.as_deref(),
+            terminal_classification: entry.terminal_classification,
         },
     }
 }
@@ -171,6 +175,7 @@ fn background_snapshot(entry: &BackgroundSubprocessEntry) -> TaskSnapshot<'_> {
             ended_at_epoch_seconds: entry.ended_at.map(epoch_seconds),
             summary: entry.summary.as_deref(),
             error: entry.error.as_deref(),
+            terminal_classification: None,
         },
     }
 }
