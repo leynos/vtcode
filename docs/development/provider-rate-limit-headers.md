@@ -68,10 +68,10 @@ configured initial back-off and the largest provider minimum seen so far.
 Delays grow exponentially from that base. For example, with a 10-second local
 base and `Retry-After: 15`, retries wait at least 15, 30, and 60 seconds. The
 remembered minimum survives later failures that omit the header and resets for
-the next generation, including the next tool-loop segment. An absolute
-HTTP-date `Retry-After` is the exception: it is resolved against the instant
-the failure was observed, so it affects only the retry decision that observes
-it and is not retained for later failures that omit the header.
+the next generation, including the next tool-loop segment. An absolute HTTP-date
+`Retry-After` is the exception: it is resolved against the instant the failure
+was observed, so it affects only the retry decision that observes it and is not
+retained for later failures that omit the header.
 
 Jitter can add time but cannot shorten the minimum. The local maximum back-off
 caps the ordinary delay curve; it cannot shorten the provider's exponential

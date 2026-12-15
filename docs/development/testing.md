@@ -121,14 +121,14 @@ only when the feature is on. The same dev-dependencies enable Tokio's
 
 `diapason-llm` owns the `Retry-After` wire grammar. Its
 `providers/error_handling/retry_after.rs` parses delta-seconds, fractional
-seconds and HTTP dates with `httpdate`, a normal dependency of that adapter, and
-stores the result as a typed `LLMErrorMetadata::retry_hint`. The
+seconds and HTTP dates with `httpdate`, a normal dependency of that adapter,
+and stores the result as a typed `LLMErrorMetadata::retry_hint`. The
 `diapason-core` retry code consumes that typed hint and never parses a wire
 value. Tests for integer, fractional, HTTP-date, far-future, past-date and
 malformed values live with the parser in `diapason-llm`, while
-`crates/codegen/diapason-core/src/retry_after.rs` covers combining the hint with
-a quota reset interval. Long provider floors are preserved, with saturation on
-overflow.
+`crates/codegen/diapason-core/src/retry_after.rs` covers combining the hint
+with a quota reset interval. Long provider floors are preserved, with
+saturation on overflow.
 
 In `diapason-acp`, `buffered_retry_records_bounded_perf_metrics` and
 `streaming_retry_records_bounded_perf_metrics` exercise the awaited retry
