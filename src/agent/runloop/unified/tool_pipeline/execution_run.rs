@@ -6,6 +6,7 @@ use diapason_core::config::ToolDisplayMode;
 use diapason_core::config::constants::tools;
 use diapason_core::config::loader::DiapasonConfig;
 use diapason_core::core::agent::features::FeatureSet;
+use diapason_core::core::agent::tool_batching::PreparedToolCall;
 use diapason_core::exec::events::ToolCallStatus;
 use diapason_core::hooks::LifecycleHookEngine;
 use diapason_core::tools::ToolInvocationId;
@@ -106,6 +107,7 @@ pub(crate) async fn run_tool_call(
         vt_cfg,
         turn_index,
         prevalidated,
+        None,
     )
     .await
 }
@@ -128,34 +130,31 @@ pub(crate) async fn run_tool_call_with_args(
     vt_cfg: Option<&DiapasonConfig>,
     turn_index: usize,
     prevalidated: bool,
+    admitted: Option<&PreparedToolCall>,
 ) -> Result<ToolPipelineOutcome, anyhow::Error> {
-    let mut effective_args = std::borrow::Cow::Borrowed(args_val);
-    let mut canonical_name = None;
-    let tool_call_id = tool_item_id.as_str();
-    let (safety_invocation_id, fallback_harness_item_id) = resolve_harness_item_identity(&tool_item_id);
-
-    if !prevalidated {
-        if let Some(exhaustion) = ctx.harness_state.tool_budget_exhaustion() {
-            return Ok(ToolPipelineOutcome::from_status(ToolExecutionStatus::Failure {
-                error: structured_failure_from_message(requested_name, exhaustion.policy_violation_message()),
-            }));
-        }
-
-        match ctx.tool_registry.admit_public_tool_call(requested_name, args_val) {
-            Ok(prepared) => {
-                canonical_name = Some(prepared.canonical_name);
-                effective_args = std::borrow::Cow::Owned(prepared.effective_args);
-            }
+    if !prevalidated && let Some(exhaustion) = ctx.harness_state.tool_budget_exhaustion() {
+        return Ok(ToolPipelineOutcome::from_status(ToolExecutionStatus::Failure {
+            error: structured_failure_from_message(requested_name, exhaustion.policy_violation_message()),
+        }));
+    }
+    let prepared = match admitted.cloned() {
+        Some(prepared) => prepared,
+        None => match ctx.tool_registry.admit_public_tool_call(requested_name, args_val) {
+            Ok(prepared) => prepared,
             Err(err) => {
                 return Ok(ToolPipelineOutcome::from_status(ToolExecutionStatus::Failure {
                     error: structured_failure(requested_name, &anyhow!("Tool argument validation failed: {err}")),
                 }));
             }
-        }
-    } else if let Some(tool) = ctx.tool_registry.get_tool(requested_name) {
-        canonical_name = Some(tool.name().to_string());
-    }
-    let name = canonical_name.as_deref().unwrap_or(requested_name);
+        },
+    };
+    let mut prepared = prepared;
+    let mut effective_args: std::borrow::Cow<'_, Value> = std::borrow::Cow::Owned(prepared.effective_args.clone());
+    let name = prepared.canonical_name.clone();
+    let tool_call_id = tool_item_id.as_str();
+    let (safety_invocation_id, fallback_harness_item_id) = resolve_harness_item_identity(&tool_item_id);
+
+    let name = name.as_str();
 
     let harness_emitter = ctx.harness_emitter;
     let streamed_harness_item_id = ctx.harness_state.take_streamed_tool_call_item_id(tool_call_id);
@@ -214,19 +213,22 @@ pub(crate) async fn run_tool_call_with_args(
                 // original payload, so a rewrite could otherwise bypass schema
                 // checks. A hook-produced invalid payload is a hook error —
                 // block instead of executing malformed input.
-                if let Err(err) = ctx.tool_registry.preflight_validate_harness_call(name, &rewritten) {
-                    return Ok(finish_with_status(
-                        ToolExecutionStatus::Failure {
-                            error: structured_failure(
-                                name,
-                                &anyhow!("PreToolUse hook produced invalid arguments: {err}"),
-                            ),
-                        },
-                        false,
-                        effective_args.as_ref(),
-                    ));
-                }
-                effective_args = std::borrow::Cow::Owned(rewritten);
+                prepared = match ctx.tool_registry.admit_public_tool_call(name, &rewritten) {
+                    Ok(prepared) => prepared,
+                    Err(err) => {
+                        return Ok(finish_with_status(
+                            ToolExecutionStatus::Failure {
+                                error: structured_failure(
+                                    name,
+                                    &anyhow!("PreToolUse hook produced invalid arguments: {err}"),
+                                ),
+                            },
+                            false,
+                            effective_args.as_ref(),
+                        ));
+                    }
+                };
+                effective_args = std::borrow::Cow::Owned(prepared.effective_args.clone());
                 // Forward the phase with the rewrite stripped so the
                 // permission flow neither re-runs hooks (double invocation,
                 // double rewrite) nor loses the Ask decision. The rewritten
@@ -282,22 +284,26 @@ pub(crate) async fn run_tool_call_with_args(
                 // guards evaluated. Validate the schema and re-run the safety
                 // gateway against the final arguments so the replacement does
                 // not execute under decisions made for earlier arguments.
-                if let Err(err) = ctx.tool_registry.preflight_validate_harness_call(name, &updated_args) {
-                    return Ok(finish_with_status(
-                        ToolExecutionStatus::Failure {
-                            error: structured_failure(
-                                name,
-                                &anyhow!("PermissionRequest hook produced invalid arguments: {err}"),
-                            ),
-                        },
-                        false,
-                        effective_args.as_ref(),
-                    ));
-                }
+                let updated_prepared = match ctx.tool_registry.admit_public_tool_call(name, &updated_args) {
+                    Ok(prepared) => prepared,
+                    Err(err) => {
+                        return Ok(finish_with_status(
+                            ToolExecutionStatus::Failure {
+                                error: structured_failure(
+                                    name,
+                                    &anyhow!("PermissionRequest hook produced invalid arguments: {err}"),
+                                ),
+                            },
+                            false,
+                            effective_args.as_ref(),
+                        ));
+                    }
+                };
                 let rewritten_differ = effective_args.as_ref() != &updated_args;
-                effective_args = std::borrow::Cow::Owned(updated_args);
-                if rewritten_differ
-                    && let Err(safety_failure) = check_tool_safety(
+                prepared = updated_prepared;
+                effective_args = std::borrow::Cow::Owned(prepared.effective_args.clone());
+                if rewritten_differ {
+                    let result = check_tool_safety(
                         ctx,
                         name,
                         effective_args.as_ref(),
@@ -305,9 +311,10 @@ pub(crate) async fn run_tool_call_with_args(
                         ctrl_c_state,
                         ctrl_c_notify,
                     )
-                    .await
-                {
-                    return Ok(finish_with_status(safety_failure, false, effective_args.as_ref()));
+                    .await;
+                    if let Some(failure) = rewrite_safety_failure(name, result) {
+                        return Ok(finish_with_status(failure, false, effective_args.as_ref()));
+                    }
                 }
             }
             Ok(None) => {}
@@ -414,6 +421,7 @@ pub(crate) async fn run_tool_call_with_args(
         exec_settlement_mode_for_tool_call(prevalidated, name, effective_args.as_ref()),
         safety_prevalidated,
         show_live_pty_preview,
+        Some(&prepared),
     )
     .await;
     if budget_excluded_wait {
@@ -722,6 +730,24 @@ fn cache_invalidation_paths(workspace_root: &Path, changed_paths: &[String]) -> 
         .collect()
 }
 
+/// A replacement cannot inherit the original call's safety approval or
+/// trigger another PermissionRequest rewrite.
+fn rewrite_safety_failure(
+    name: &str,
+    result: Result<Option<String>, ToolExecutionStatus>,
+) -> Option<ToolExecutionStatus> {
+    match result {
+        Ok(None) => None,
+        Ok(Some(_)) => Some(ToolExecutionStatus::Failure {
+            error: structured_failure_from_message(
+                name,
+                "Rewritten tool arguments require independent safety approval",
+            ),
+        }),
+        Err(failure) => Some(failure),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -732,6 +758,14 @@ mod tests {
     use diapason_core::tools::registry::ExecSettlementMode;
     use diapason_core::{config::constants::tools, tools::ToolInvocationId};
     use serde_json::json;
+
+    #[rstest::rstest]
+    #[case(None, false)]
+    #[case(Some("needs approval".to_owned()), true)]
+    fn rewrite_requires_independent_safety_clearance(#[case] reason: Option<String>, #[case] refused: bool) {
+        let failure = super::rewrite_safety_failure(tools::EXEC_COMMAND, Ok(reason));
+        assert_eq!(matches!(failure, Some(super::ToolExecutionStatus::Failure { .. })), refused);
+    }
 
     #[test]
     fn cache_invalidation_paths_resolve_relative_edits_against_workspace() {

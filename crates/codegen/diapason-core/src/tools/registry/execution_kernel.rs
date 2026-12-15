@@ -1,5 +1,6 @@
 //! Validates and dispatches tool executions through the shared tool registry boundary.
 use anyhow::{Result, anyhow};
+use diapason_application::{BuiltinInvocation, CommandSource};
 use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
@@ -72,6 +73,7 @@ impl DispatchMode {
 #[derive(Debug, Clone)]
 pub struct ToolPreflightOutcome {
     pub normalized_tool_name: String,
+    pub canonical_builtin: Option<BuiltinInvocation>,
     pub readonly_classification: bool,
     pub parallel_safe_after_preflight: bool,
     pub effective_args: Value,
@@ -537,6 +539,10 @@ pub(super) fn preflight_validate_resolved_call(
     normalized_tool_name: &str,
     args: &Value,
 ) -> Result<ToolPreflightOutcome> {
+    let canonical_builtin =
+        diapason_application::decode_builtin(normalized_tool_name, args).map_err(|error| anyhow!(error))?;
+    let canonical_args = canonical_builtin.as_ref().map(|builtin| builtin.executor_args(args));
+    let args = canonical_args.as_ref().unwrap_or(args);
     let mut routed_tool_name = normalized_tool_name.to_string();
     let mut validation_tool_name = routed_tool_name.clone();
     let parameter_schema = registry
@@ -621,13 +627,28 @@ pub(super) fn preflight_validate_resolved_call(
         tool_names::RUN_PTY_CMD | tool_names::CREATE_PTY_SESSION | tool_names::SHELL
     ) || (validation_tool_name == tool_names::UNIFIED_EXEC
         && crate::tools::command_args::command_session_requires_command_safety(validation_args.as_ref()));
-    if should_validate_command
-        && let Some(command) = crate::tools::command_args::command_text(validation_args.as_ref())
-            .ok()
-            .flatten()
-        && let Err(err) = commands::validate_command_safety(&command)
-    {
-        failures.push(format!("Command security check failed: {err}"));
+    if should_validate_command {
+        let validation = match canonical_builtin.as_ref() {
+            Some(BuiltinInvocation::ExecCommand(CommandSource::Shell(source))) => {
+                crate::command_safety::validate_admitted_shell_source(source)
+            }
+            Some(BuiltinInvocation::ExecCommand(CommandSource::Argv(words))) => {
+                crate::command_safety::validate_admitted_shell_argv(words)
+            }
+            _ => {
+                if let Some(command) = crate::tools::command_args::command_text(validation_args.as_ref())
+                    .ok()
+                    .flatten()
+                {
+                    commands::validate_command_safety(&command)
+                } else {
+                    Ok(())
+                }
+            }
+        };
+        if let Err(err) = validation {
+            failures.push(format!("Command security check failed: {err}"));
+        }
     }
     enforce_file_operation_payload_limit(
         &validation_tool_name,
@@ -680,6 +701,7 @@ pub(super) fn preflight_validate_resolved_call(
 
     Ok(ToolPreflightOutcome {
         normalized_tool_name: routed_tool_name.clone(),
+        canonical_builtin,
         readonly_classification,
         parallel_safe_after_preflight: crate::tools::tool_intent::is_parallel_safe_call(
             &validation_tool_name,
@@ -1161,19 +1183,26 @@ mod tests {
         registry.enable_planning();
         let command = r#"sed -n '180,285p' src/main.rs; sed -n '60,285p' src/startup/mod.rs; sed -n '1,220p' src/main_helpers/bootstrap.rs; rg -n "\[profile|lto|codegen-units|strip" Cargo.toml"#;
 
-        let result = preflight_validate_call(
-            &registry,
-            tool_names::EXEC_COMMAND,
-            &json!({
-                "cmd": command,
-                "workdir": ".",
-                "yield_time_ms": 10000,
-                "max_output_tokens": 30000
-            }),
-        )?;
+        // Planning does not exempt read-only inspections from shell syntax policy.
+        let chained =
+            preflight_validate_call(&registry, tool_names::EXEC_COMMAND, &json!({"cmd": command, "workdir": "."}))
+                .expect_err("unquoted chaining must be rejected before dispatch");
+        assert!(format!("{chained:#}").contains("Unquoted command chaining"));
+        for inspection in command.split("; ") {
+            let result = preflight_validate_call(
+                &registry,
+                tool_names::EXEC_COMMAND,
+                &json!({
+                    "cmd": inspection,
+                    "workdir": ".",
+                    "yield_time_ms": 10000,
+                    "max_output_tokens": 30000
+                }),
+            )?;
 
-        assert!(result.readonly_classification);
-        assert_eq!(result.effective_args["action"], "run");
+            assert!(result.readonly_classification);
+            assert_eq!(result.effective_args["action"], "run");
+        }
         Ok(())
     }
 
@@ -1188,6 +1217,53 @@ mod tests {
         let text = err.to_string();
         assert!(text.contains("Tool preflight validation failed for 'exec_command'"));
         assert!(text.contains("Command security check failed"));
+    }
+
+    #[tokio::test]
+    async fn exec_command_preflight_validates_shell_source_and_preserves_literal_arguments() -> Result<()> {
+        use diapason_application::{BuiltinInvocation, CommandSource};
+
+        let (_temp, registry) = new_test_registry().await;
+        for args in [
+            json!({"cmd": "echo ok; pwd"}),
+            json!({"command": ["bash", "-c", "echo ok; pwd"], "shell": "bash"}),
+            json!({"cmd": r#"'bash' -lc 'echo ok; pwd'"#}),
+            json!({"command": ["env", "-i", "/bin/bash", "-e", "-c", "echo ok; pwd"]}),
+            json!({"command": ["sh", "-c", "bash -c 'echo ok; pwd'"]}),
+        ] {
+            let rejected = registry
+                .admit_public_tool_call(tool_names::EXEC_COMMAND, &args)
+                .expect_err("unquoted chaining must not produce a dispatchable invocation");
+            assert!(rejected.to_string().contains("Unquoted command chaining detected"), "{rejected}");
+        }
+        let dynamic = registry
+            .admit_public_tool_call(tool_names::EXEC_COMMAND, &json!({"cmd": r#"bash -c "$SCRIPT""#}))
+            .expect_err("a dynamic inline shell command cannot be validated");
+        assert!(dynamic.to_string().contains("Dynamic shell command operand"));
+
+        let shell = "echo 'ok; pwd'";
+        let argv = vec!["echo".to_string(), "ok; pwd".to_string()];
+        let interpreter = ["bash", "-c", shell, "fixture", "literal; $(printf ignored)"]
+            .map(str::to_owned)
+            .to_vec();
+        for (args, source, dispatch_command) in [
+            (json!({"cmd": shell}), CommandSource::Shell(shell.into()), json!(shell)),
+            (json!({"cmd": &argv}), CommandSource::Argv(argv.clone()), json!(argv)),
+            (
+                json!({"command": &interpreter, "shell": "bash"}),
+                CommandSource::Argv(interpreter.clone()),
+                json!(interpreter),
+            ),
+        ] {
+            let prepared = registry.admit_public_tool_call(tool_names::EXEC_COMMAND, &args)?;
+            let invocation = prepared
+                .canonical_builtin
+                .as_deref()
+                .expect("dispatch uses the admitted invocation");
+            assert_eq!(invocation, &BuiltinInvocation::ExecCommand(source));
+            assert_eq!(invocation.executor_args(&prepared.effective_args)["command"], dispatch_command);
+        }
+        Ok(())
     }
 
     #[tokio::test]
@@ -1227,7 +1303,26 @@ mod tests {
         assert_eq!(result.normalized_tool_name, tool_names::WRITE_STDIN);
         assert_eq!(result.effective_args["action"], "write");
         assert_eq!(result.effective_args["input"], "git reset --hard HEAD~1\n");
+        assert!(matches!(
+            result.canonical_builtin,
+            Some(diapason_application::BuiltinInvocation::WriteStdin {
+                operation: diapason_application::WriteStdinOperation::Write(_),
+                ..
+            })
+        ));
         assert!(!result.readonly_classification);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn built_in_preflight_retains_the_policy_and_dispatch_invocation() -> Result<()> {
+        let (_temp, registry) = new_test_registry().await;
+        let source = json!({"cmd":"cat <<'EOF'\nhello\nEOF\n", "workdir":"."});
+        let preflight = preflight_validate_call(&registry, tool_names::EXEC_COMMAND, &source)?;
+        let builtin = preflight.canonical_builtin.expect("typed exec invocation");
+        assert_eq!(preflight.effective_args, builtin.executor_args(&preflight.effective_args));
+        assert!(preflight.effective_args.get("cmd").is_none());
+        assert_eq!(preflight.effective_args["command"], source["cmd"]);
         Ok(())
     }
 

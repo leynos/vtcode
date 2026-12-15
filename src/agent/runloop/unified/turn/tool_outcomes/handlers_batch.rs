@@ -166,8 +166,9 @@ async fn execute_parallel_group<'a, 'b>(
         let tool_result_cache = std::sync::Arc::clone(&tool_result_cache);
         let reporter = progress_reporter.clone();
         let call_id = validated_call.call_id().to_string();
-        let name = validated_call.prepared.canonical_name;
-        let args = validated_call.prepared.effective_args;
+        let prepared = validated_call.prepared;
+        let name = prepared.canonical_name.clone();
+        let args = prepared.effective_args.clone();
 
         let fut = async move {
             let start_time = std::time::Instant::now();
@@ -188,6 +189,7 @@ async fn execute_parallel_group<'a, 'b>(
                 // must not re-admit it on the shared gateway (double-counting
                 // halves the effective per-turn tool budget).
                 true,
+                Some(&prepared),
             )
             .await;
             (call_id, name, args, status, start_time, circuit_before)
@@ -403,8 +405,8 @@ pub(crate) async fn handle_tool_call_batch_prepared<'a, 'b>(
                 let mut group_iter = group.into_iter().enumerate();
                 while let Some((_group_index, validated_call)) = group_iter.next() {
                     let tool_call_id = validated_call.call_id().to_string();
-                    let tool_name = validated_call.prepared.canonical_name;
-                    let args = validated_call.prepared.effective_args;
+                    let tool_name = validated_call.prepared.canonical_name.clone();
+                    let args = validated_call.prepared.effective_args.clone();
                     if let Some(outcome) = execute_and_handle_tool_call(
                         t_ctx.ctx,
                         t_ctx.repeated_tool_attempts,
@@ -412,6 +414,7 @@ pub(crate) async fn handle_tool_call_batch_prepared<'a, 'b>(
                         tool_call_id,
                         &tool_name,
                         args,
+                        Some(validated_call.prepared),
                         None,
                         Some(&mut batch_tracker),
                     )
@@ -458,6 +461,7 @@ pub(crate) fn execute_and_handle_tool_call<'a, 'b>(
     tool_call_id: String,
     tool_name: &'b str,
     args_val: serde_json::Value,
+    admitted: Option<PreparedToolCall>,
     _batch_progress_reporter: Option<&'b ProgressReporter>,
     batch_tracker: Option<&'b mut crate::agent::runloop::unified::tool_pipeline::ToolBatchOutcome>,
 ) -> futures::future::BoxFuture<'b, Result<Option<TurnHandlerOutcome>>> {
@@ -468,6 +472,7 @@ pub(crate) fn execute_and_handle_tool_call<'a, 'b>(
         tool_call_id,
         tool_name,
         args_val,
+        admitted,
         batch_tracker,
     ))
 }
@@ -479,6 +484,7 @@ async fn execute_and_handle_tool_call_inner<'a>(
     tool_call_id: String,
     tool_name: &str,
     args_val: serde_json::Value,
+    admitted: Option<PreparedToolCall>,
     batch_tracker: Option<&mut crate::agent::runloop::unified::tool_pipeline::ToolBatchOutcome>,
 ) -> Result<Option<TurnHandlerOutcome>> {
     if block_mutation_until_verification(ctx, repeated_tool_attempts, tool_call_id.as_str(), tool_name, &args_val)? {
@@ -525,6 +531,7 @@ async fn execute_and_handle_tool_call_inner<'a>(
             vt_cfg,
             turn_index,
             true,
+            admitted.as_ref(),
         )
         .await?
     };
@@ -583,6 +590,7 @@ mod tests {
             tool_call: Box::leak(Box::new(PreparedAssistantToolCall::new(raw_tool_call))),
             prepared: PreparedToolCall {
                 canonical_name: tool_name.to_string(),
+                canonical_builtin: None,
                 readonly_classification,
                 parallel_safe_after_preflight,
                 effective_args: effective_args.clone(),
@@ -675,6 +683,7 @@ mod tests {
             tool_call: Box::leak(Box::new(PreparedAssistantToolCall::new(raw_tool_call))),
             prepared: PreparedToolCall {
                 canonical_name: tools::UNIFIED_EXEC.to_string(),
+                canonical_builtin: None,
                 readonly_classification: true,
                 parallel_safe_after_preflight: false,
                 effective_args: serde_json::json!({"action":"run","command":"git status"}),

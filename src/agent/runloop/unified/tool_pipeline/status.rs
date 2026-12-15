@@ -77,6 +77,31 @@ pub(crate) enum ToolExecutionStatus {
 }
 
 impl ToolExecutionStatus {
+    /// A running or unconfirmed process has no terminal verdict yet.
+    pub(crate) fn completion_verdict(&self) -> Option<bool> {
+        match self {
+            // The mapper already distinguished ordinary data from process
+            // results. Only a negative command result may still be pending.
+            Self::Success { command_success: true, .. } => Some(true),
+            Self::Success { output, .. } => {
+                if output.get("is_exited") == Some(&Value::Bool(false)) {
+                    None
+                } else if let Some(code) = output.get("exit_code").and_then(Value::as_i64) {
+                    Some(code == 0)
+                } else if ["is_exited", "process_id", "session_id", "command", "working_directory"]
+                    .iter()
+                    .any(|key| output.get(*key).is_some())
+                {
+                    None
+                } else {
+                    Some(false)
+                }
+            }
+            Self::Failure { .. } | Self::Timeout { .. } => Some(false),
+            Self::Cancelled => Some(false),
+        }
+    }
+
     /// Returns `true` when the execution produced a failure-like result.
     ///
     /// A command that returns a non-zero exit code remains a `Success` variant
@@ -85,7 +110,7 @@ impl ToolExecutionStatus {
     /// accounting.
     pub(crate) fn is_failure_like(&self) -> bool {
         match self {
-            Self::Success { command_success, .. } => !command_success,
+            Self::Success { .. } => self.completion_verdict() == Some(false),
             Self::Failure { .. } | Self::Timeout { .. } => true,
             Self::Cancelled => false,
         }
@@ -93,9 +118,10 @@ impl ToolExecutionStatus {
 
     pub(crate) fn display_status(&self) -> ToolDisplayStatus {
         match self {
-            Self::Success { output, command_success, .. } => {
-                ToolDisplayStatus::from_command_output(output, *command_success)
-            }
+            Self::Success { output, command_success, .. } => match self.completion_verdict() {
+                None => ToolDisplayStatus::Warning,
+                Some(_) => ToolDisplayStatus::from_command_output(output, *command_success),
+            },
             Self::Failure { .. } | Self::Timeout { .. } => ToolDisplayStatus::Failure,
             Self::Cancelled => ToolDisplayStatus::Warning,
         }
@@ -185,6 +211,7 @@ pub(crate) struct ToolBatchEntry {
 pub(crate) enum ToolBatchResult {
     Success,
     Failure,
+    Pending,
     Timeout,
     Cancelled,
 }
@@ -192,13 +219,11 @@ pub(crate) enum ToolBatchResult {
 impl From<&ToolExecutionStatus> for ToolBatchResult {
     fn from(status: &ToolExecutionStatus) -> Self {
         match status {
-            ToolExecutionStatus::Success { command_success, .. } => {
-                if *command_success {
-                    Self::Success
-                } else {
-                    Self::Failure
-                }
-            }
+            ToolExecutionStatus::Success { .. } => match status.completion_verdict() {
+                Some(true) => Self::Success,
+                Some(false) => Self::Failure,
+                None => Self::Pending,
+            },
             ToolExecutionStatus::Failure { .. } => Self::Failure,
             ToolExecutionStatus::Timeout { .. } => Self::Timeout,
             ToolExecutionStatus::Cancelled => Self::Cancelled,
@@ -212,6 +237,7 @@ pub(crate) struct ToolBatchStats {
     pub total: usize,
     pub succeeded: usize,
     pub failed: usize,
+    pub pending: usize,
     pub timed_out: usize,
     pub cancelled: usize,
 }
@@ -233,6 +259,7 @@ impl ToolBatchOutcome {
             total: self.entries.len(),
             succeeded: 0,
             failed: 0,
+            pending: 0,
             timed_out: 0,
             cancelled: 0,
         };
@@ -240,6 +267,7 @@ impl ToolBatchOutcome {
             match entry.result {
                 ToolBatchResult::Success => s.succeeded += 1,
                 ToolBatchResult::Failure => s.failed += 1,
+                ToolBatchResult::Pending => s.pending += 1,
                 ToolBatchResult::Timeout => s.timed_out += 1,
                 ToolBatchResult::Cancelled => s.cancelled += 1,
             }
@@ -278,6 +306,13 @@ impl ToolBatchOutcome {
                 buf.push_str(", ");
             }
             let _ = write!(buf, "{} failed", s.failed);
+            first = false;
+        }
+        if s.pending > 0 {
+            if !first {
+                buf.push_str(", ");
+            }
+            let _ = write!(buf, "{} pending", s.pending);
             first = false;
         }
         if s.timed_out > 0 {
@@ -451,6 +486,31 @@ mod tests {
 
         assert!(!status.is_failure_like());
         assert_eq!(ToolBatchResult::from(&status), ToolBatchResult::Success);
+    }
+
+    #[test]
+    fn running_and_unknown_exits_are_pending_in_accounting() {
+        let mut batch = ToolBatchOutcome::new();
+        for output in [
+            serde_json::json!({"is_exited":false}),
+            serde_json::json!({"is_exited":true}),
+        ] {
+            let status = ToolExecutionStatus::Success {
+                output,
+                stdout: None,
+                modified_files: Vec::new(),
+                command_success: false,
+            };
+            assert_eq!(status.completion_verdict(), None);
+            assert!(!status.is_failure_like());
+            assert_eq!(status.display_status(), ToolDisplayStatus::Warning);
+            assert_eq!(ToolBatchResult::from(&status), ToolBatchResult::Pending);
+            batch.record(&status);
+        }
+        let stats = batch.stats();
+        assert_eq!(stats.pending, 2);
+        assert_eq!(stats.failed, 0);
+        assert_eq!(stats.succeeded, 0);
     }
 
     #[test]

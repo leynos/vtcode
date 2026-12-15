@@ -1,3 +1,8 @@
+//! Normalizes compatibility tool payloads while preserving typed transport outcomes.
+//!
+//! Registry dispatch uses these helpers to retain explicit failure envelopes
+//! and ordinary diagnostic fields without deriving policy from message text.
+
 use serde_json::{Value, json};
 
 pub(super) fn normalize_tool_output(mut val: Value) -> Value {
@@ -11,7 +16,8 @@ pub(super) fn normalize_tool_output(mut val: Value) -> Value {
         .get("spool_path")
         .and_then(Value::as_str)
         .is_some_and(|path| !path.is_empty());
-    obj.entry("success").or_insert(json!(true));
+    // The producer owns the status. Diagnostic fields are payload data.
+    obj.entry("success").or_insert(Value::Bool(true));
     let should_remove_stdout = {
         let out_trim = obj.get("output").and_then(|v| v.as_str()).map(str::trim_end);
         let std_trim = obj.get("stdout").and_then(|v| v.as_str()).map(str::trim_end);
@@ -90,6 +96,18 @@ mod tests {
     use serde_json::json;
 
     use super::normalize_tool_output;
+
+    #[rstest::rstest]
+    #[case(json!({"error": "diagnostic"}), true)]
+    #[case(json!({"error": {"message": "diagnostic"}}), true)]
+    #[case(json!({"error": {"category": "validation", "message": "diagnostic"}}), true)]
+    #[case(json!({"error": {"error_type": "ExecutionError", "message": "diagnostic"}}), true)]
+    #[case(json!({"success": false, "error": {"error_type": "ExecutionError", "message": "failed"}}), false)]
+    #[case(json!({"success": true, "error": "diagnostic"}), true)]
+    #[case(json!({"output": "ok"}), true)]
+    fn preserves_result_status(#[case] input: serde_json::Value, #[case] success: bool) {
+        assert_eq!(normalize_tool_output(input)["success"], success);
+    }
 
     #[test]
     fn keeps_git_diff_output_single_field() {

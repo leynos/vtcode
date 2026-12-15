@@ -284,12 +284,12 @@ impl<'a> CopilotRuntimeHost<'a> {
             return Ok(tool_not_exposed_response(&request.tool_name));
         }
 
-        let prepared = self
+        let mut prepared = self
             .tool_registry
             .admit_public_tool_call(&request.tool_name, &request.arguments)
             .with_context(|| format!("copilot tool preflight for '{}'", request.tool_name))?;
-        let canonical_tool_name = prepared.canonical_name;
-        let effective_arguments = prepared.effective_args;
+        let canonical_tool_name = prepared.canonical_name.clone();
+        let effective_arguments = prepared.effective_args.clone();
 
         if !self.exposed_tool_names.contains(canonical_tool_name.as_str()) {
             return Ok(tool_not_exposed_response(&canonical_tool_name));
@@ -307,10 +307,17 @@ impl<'a> CopilotRuntimeHost<'a> {
             return Ok(response);
         }
 
-        let effective_arguments = self
+        let rewritten_arguments = self
             .pending_hook_rewritten_args
             .remove(request.tool_call_id.as_str())
             .unwrap_or(effective_arguments);
+        if rewritten_arguments != prepared.effective_args {
+            prepared = self
+                .tool_registry
+                .admit_public_tool_call(&canonical_tool_name, &rewritten_arguments)
+                .with_context(|| format!("copilot rewritten tool preflight for '{canonical_tool_name}'"))?;
+        }
+        let effective_arguments = prepared.effective_args.clone();
 
         // The mutation guard runs after the hook phase so it evaluates the
         // arguments that will actually execute: a PreToolUse rewrite could
@@ -363,6 +370,7 @@ impl<'a> CopilotRuntimeHost<'a> {
                 self.vt_cfg,
                 turn_index,
                 true,
+                Some(&prepared),
             )
             .await
             .with_context(|| format!("copilot tool execution for '{canonical_tool_name}'"))?;

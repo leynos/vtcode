@@ -547,6 +547,7 @@ impl WebFetchTool {
 
         if content_length == 0 {
             return Ok(json!({
+                "success": false,
                 "error": format!(
                     "web_fetch: no content fetched from '{}'. The URL may be unreachable, returned empty content, or used an unsupported content-type.",
                     args.url
@@ -845,6 +846,7 @@ fn web_fetch_error_response(url: &str, max_bytes: usize, timeout_secs: u64, err:
     let (category, http_status, next_action) = classify_web_fetch_error(&message);
 
     let mut payload = json!({
+        "success": false,
         "error": format!("web_fetch: failed to fetch URL '{}': {}", url, message),
         "url": url,
         "max_bytes": max_bytes,

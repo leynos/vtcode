@@ -21,14 +21,21 @@ async fn repeated_identical_precondition_failures_are_blocked() -> Result<()> {
     let request = json!({ "input": patch, "expected_content_hash": stale_hash });
 
     for attempt in 1..=2 {
-        let rejected = registry.execute_tool(tools::APPLY_PATCH, request.clone()).await?;
+        let rejected = registry
+            .execute_public_tool_request(ToolExecutionRequest::new(tools::APPLY_PATCH, request.clone()))
+            .await
+            .result
+            .expect_err("stale patch must remain a typed failure");
+        assert_eq!(rejected.error_type, ToolErrorType::InvalidParameters);
         assert_eq!(
-            rejected["error"]["details"]["reason"], "content_hash_mismatch",
+            rejected.rendered_details().expect("precondition details")["reason"],
+            "content_hash_mismatch",
             "attempt {attempt} must reach the precondition: {rejected:?}"
         );
     }
 
     let blocked = registry.execute_tool(tools::APPLY_PATCH, request).await?;
+    assert_eq!(blocked["success"], false);
     assert_eq!(
         blocked["error"]["details"]["reason"], "repeated_identical_failure",
         "the third identical failure must be refused: {blocked:?}"
