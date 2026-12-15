@@ -79,7 +79,7 @@ impl LLMProvider for RetryingStreamProvider {
                         Some("0".to_string()),
                         Some("provider-marker-body".to_string()),
                     )
-                    .with_retry_hint(Some(diapason_commons::llm::RetryHint::Delay(std::time::Duration::ZERO))),
+                    .with_retry_hint(Some(diapason_commons::llm::RetryHint::Delay(Duration::ZERO))),
                 ),
             });
         }

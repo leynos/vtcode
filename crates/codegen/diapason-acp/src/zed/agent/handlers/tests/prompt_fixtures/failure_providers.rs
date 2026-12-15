@@ -218,7 +218,7 @@ impl LLMProvider for PartialThenRateLimitProvider {
                         Some("12".to_string()),
                         None,
                     )
-                    .with_retry_hint(Some(diapason_commons::llm::RetryHint::Delay(std::time::Duration::from_secs(12)))),
+                    .with_retry_hint(Some(diapason_commons::llm::RetryHint::Delay(Duration::from_secs(12)))),
                 ),
             }),
         ])))
@@ -266,9 +266,7 @@ impl LLMProvider for RetryableRateLimitThenAnswerProvider {
                         Some("0.5".to_string()),
                         None,
                     )
-                    .with_retry_hint(Some(diapason_commons::llm::RetryHint::Delay(
-                        std::time::Duration::from_millis(500),
-                    ))),
+                    .with_retry_hint(Some(diapason_commons::llm::RetryHint::Delay(Duration::from_millis(500)))),
                 ),
             });
         }
@@ -327,9 +325,7 @@ impl LLMProvider for BufferedRetryableRateLimitProvider {
                         Some("0.5".to_string()),
                         None,
                     )
-                    .with_retry_hint(Some(diapason_commons::llm::RetryHint::Delay(
-                        std::time::Duration::from_millis(500),
-                    ))),
+                    .with_retry_hint(Some(diapason_commons::llm::RetryHint::Delay(Duration::from_millis(500)))),
                 ),
             });
         }
