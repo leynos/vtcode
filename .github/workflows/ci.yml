@@ -83,6 +83,7 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
       - name: Install the stable Rust toolchain with rustfmt
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8  # stable
         with:
           toolchain: stable

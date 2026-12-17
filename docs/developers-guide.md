@@ -131,6 +131,13 @@ the GitHub Actions-specific checks. The full configuration details are in
 
 - `make test-github-actions-validation` runs the controlled-linter contract
   tests through `uv` with PyYAML 6.0.3.
+- The `Fast Checks` job (`fast-checks` in `.github/workflows/ci.yml`) runs the
+  six shortest checks as named steps: the workflow security policy, the custom
+  invariants, the unwrap/expect policy, the Zen warnings, changed-Markdown lint
+  and `make check-fmt`. A failing step does not hide the others, and only the
+  Zen steps are warn-only. Add a new short check as another named step with the
+  same `!cancelled()` guard, and keep slower checks in their own jobs; see
+  [docs/development/ci-cd.md](./development/ci-cd.md).
 - CI pins yamllint 1.38.0 and actionlint 1.7.12, and verifies the actionlint
   archive checksum before running the reviewed installer.
 
