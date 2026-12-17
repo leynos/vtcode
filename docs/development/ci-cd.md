@@ -83,8 +83,9 @@ installing the toolchain, `Swatinem/rust-cache` and
 
 **Triggers:**
 
-- Push and PR to `main` on `.rs`, `.toml`, `.lock`, `scripts/`,
-  `.github/workflows/`
+- Push to `main`, and pull requests to `main`, on `.rs`, `.toml`, `.lock`,
+  `scripts/`, `.github/workflows/`. Pushes to other branches do not start it;
+  the pull request run covers them, so a pull request commit builds once.
 
 **Jobs:**
 
