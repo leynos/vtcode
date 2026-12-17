@@ -20,7 +20,22 @@ automate testing:
 
 **Jobs:**
 
-- **Format Check (rustfmt)**: Ensures code is properly formatted
+- **Fast Checks (`fast-checks`)**: One GitHub-hosted job with a five-minute
+  cap, aimed at three minutes on a cold runner. It holds the six shortest
+  checks as named steps: the workflow security policy (including the
+  compiler-cache wiring), the custom invariants (file sizes, Markdown location,
+  docs links), the unwrap/expect policy, the Zen governance baselines (warn
+  only), changed-Markdown linting and formatting (`make check-fmt`). A failing
+  step does not stop the later steps from running, and any failure other than a
+  Zen warning fails the job. Nothing needs this job and it needs nothing, so
+  Clippy, nextest and MSRV start at once. It replaces the separate
+  `Check Custom Invariants`, `Check Markdown`, `Zen Governance (Warn)`,
+  `Workflow Security Policy`, `Unwrap/Expect Enforcement` and
+  `Check Formatting` jobs; `main` has no ruleset or branch protection, so no
+  required check name changed. Split the job again if it regularly takes more
+  than three minutes cold or becomes the last check to finish.
+  `Check License Notices` stays separate because it would push the job past
+  three minutes.
 - **Lint Check (clippy)**: Runs comprehensive linting with `-D warnings`
 - **Test**: Runs `cargo nextest run` on Ubuntu (plus macOS and Windows for PRs)
 - **Benchmarks**: Performance regression testing
@@ -53,8 +68,8 @@ installing the toolchain, `Swatinem/rust-cache` and
   Search for the annotation title to count fallbacks.
 - **Do not** set `RUSTC_WRAPPER` or `SCCACHE_*` in a workflow or job `env`, or
   add the three hand-rolled steps back.
-  `scripts/check_compiler_cache_wiring.py` (run by the Workflow Security Policy
-  job and `make lint-policies`, with behavioural tests in
+  `scripts/check_compiler_cache_wiring.py` (run by the Fast Checks job and
+  `make lint-policies`, with behavioural tests in
   `scripts/tests/test_check_compiler_cache_wiring.py`) fails when a listed job
   does.
 - **Test job timeout:** the action does not archive `target`, so a cold

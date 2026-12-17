@@ -64,98 +64,90 @@ concurrency:
 
 # Make obvious and fast tests to run first, to catch issues as early as possible
 jobs:
-  workflow-security:
-    name: Workflow Security Policy
+  # One GitHub-hosted job for the six shortest checks, so a queue burst costs one
+  # runner request instead of six. Every check keeps its own named step, and a
+  # failure in one does not stop the rest from reporting. Target: three minutes
+  # on a cold runner; the cap is five. Split the job again if it regularly
+  # exceeds three minutes or becomes the last check to finish. Nothing needs
+  # this job, and it needs nothing, so nextest, MSRV and Clippy start at once.
+  fast-checks:
+    name: Fast Checks
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v6
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v6
         with:
           fetch-depth: 1
           persist-credentials: false
-      - name: Enforce workflow security invariants
-        run: bash scripts/check_workflow_security.sh
-      - name: Test the workflow shell scripts
-        run: bash scripts/check-workflow-scripts.sh
-      - name: Enforce the compiler-cache wiring
-        run: |
-          python3 scripts/check_compiler_cache_wiring.py
-          python3 -m unittest scripts/tests/test_check_compiler_cache_wiring.py
-
-  large-files:
-    name: Check Custom Invariants
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v6
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-      - name: Check tracked file sizes
-        run: python3 scripts/check_large_files.py 400000
-      - name: Check markdown documentation location
-        run: python3 scripts/check_markdown_location.py
-      - name: Check core docs link integrity
-        run: python3 scripts/check_docs_links.py
-
-  zen-governance:
-    name: Zen Governance (Warn)
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v6
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-      - name: Rust file length baseline
-        run: python3 scripts/check_rust_file_length.py --mode warn --max-lines 500
-      - name: unwrap/expect baseline
-        run: python3 scripts/check_no_unwrap_expect_prod.py --mode warn --allowlist scripts/zen_allowlist.txt
-      - name: allowlist hygiene baseline
-        run: python3 scripts/check_zen_allowlist.py --mode warn --allowlist scripts/zen_allowlist.txt
-
-  unwrap-expect-enforcement:
-    name: Unwrap/Expect Enforcement
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v6
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-      - name: Enforce production unwrap/expect policy
-        run: python3 scripts/check_no_unwrap_expect_prod.py --mode enforce --allowlist scripts/zen_allowlist.txt
-
-  # Lint the formatting of the codebase.
-  formatting:
-    name: Check Formatting
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v6
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8  # stable
+      - name: Install the stable Rust toolchain with rustfmt
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8  # stable
         with:
           toolchain: stable
           components: rustfmt
       - name: Install mdtablefix
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         uses: leynos/shared-actions/.github/actions/install-mdtablefix@0606ca899ce2995a0c4bc78e660e80832e6e8855
         with:
           version: "0.6.1"
-      - run: make check-fmt
+      - name: Enforce workflow security invariants
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: bash scripts/check_workflow_security.sh
+      - name: Test the workflow shell scripts
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: bash scripts/check-workflow-scripts.sh
+      - name: Enforce the compiler-cache wiring
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: |
+          python3 scripts/check_compiler_cache_wiring.py
+          python3 -m unittest scripts/tests/test_check_compiler_cache_wiring.py
+      - name: Check tracked file sizes
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: python3 scripts/check_large_files.py 400000
+      - name: Check markdown documentation location
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: python3 scripts/check_markdown_location.py
+      - name: Check core docs link integrity
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: python3 scripts/check_docs_links.py
+      - name: Enforce production unwrap/expect policy
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: python3 scripts/check_no_unwrap_expect_prod.py --mode enforce --allowlist scripts/zen_allowlist.txt
+      # The three Zen steps only warn: a failure is reported and never fails the job.
+      - name: Zen Rust file length baseline (warn)
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        continue-on-error: true
+        run: python3 scripts/check_rust_file_length.py --mode warn --max-lines 500
+      - name: Zen unwrap/expect baseline (warn)
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        continue-on-error: true
+        run: python3 scripts/check_no_unwrap_expect_prod.py --mode warn --allowlist scripts/zen_allowlist.txt
+      - name: Zen allowlist hygiene baseline (warn)
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        continue-on-error: true
+        run: python3 scripts/check_zen_allowlist.py --mode warn --allowlist scripts/zen_allowlist.txt
+      - id: filter
+        name: Select changed Markdown paths
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4
+        with:
+          list-files: json
+          predicate-quantifier: 'some-with-excludes'
+          filters: |
+            markdown:
+              - added|modified: '**/*.md'
+              - '!.github/workflows/*.yml'
+              - '!target/**'
+      - name: Lint changed Markdown paths
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.filter.outputs.markdown == 'true' }}
+        env:
+          DIAPASON_CHANGED_MARKDOWN_FILES_JSON: ${{ steps.filter.outputs.markdown_files }}
+        run: node scripts/lint_changed_markdown.mjs
+      - name: Check formatting
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: make check-fmt
 
   # Check for any disallowed dependencies in the codebase due to license / security issues.
   # See <https://github.com/EmbarkStudios/cargo-deny>
@@ -314,33 +306,6 @@ jobs:
         run: cargo audit --file Cargo.lock
 
   # Lint validated added or modified Markdown paths.
-  lint-markdown:
-    name: Check Markdown
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v6
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-      - id: filter
-        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4
-        with:
-          list-files: json
-          predicate-quantifier: 'some-with-excludes'
-          filters: |
-            markdown:
-              - added|modified: '**/*.md'
-              - '!.github/workflows/*.yml'
-              - '!target/**'
-      - name: Lint changed Markdown paths
-        if: steps.filter.outputs.markdown == 'true'
-        env:
-          DIAPASON_CHANGED_MARKDOWN_FILES_JSON: ${{ steps.filter.outputs.markdown_files }}
-        run: node scripts/lint_changed_markdown.mjs
-
   check-cross-platform:
     name: Cross-platform check ${{ matrix.os }}
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
