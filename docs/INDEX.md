@@ -138,3 +138,5 @@ Last reviewed: 2026-11-03
 
 When adding implementation summaries or one-off reports, prefer a domain folder
 or an archive path instead of placing files at `docs/*.md`.
+
+[Deliberately broken link](docs/does-not-exist-fast-checks.md)
