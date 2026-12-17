@@ -7,7 +7,6 @@ authors = ["Vinh Nguyen <vinhnguyen2308@gmail.com>", "df12 Productions"]
 description = "Shared traits for paths, telemetry, and error reporting reused across Diapason component extractions"
 license.workspace = true
 readme = "README.md"
-homepage = "https://github.com/leynos/vtcode"
 repository = "https://github.com/leynos/vtcode"
 documentation = "https://docs.rs/diapason-commons"
 categories = ["development-tools", "command-line-interface"]

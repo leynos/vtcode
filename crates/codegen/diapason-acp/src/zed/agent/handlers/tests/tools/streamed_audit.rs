@@ -143,11 +143,12 @@ async fn streamed_tool_calls_audit_success_and_failure_before_streamed_final_ans
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(usage_updates.len(), 2, "each tool-loop response must publish one usage delta");
+    assert_eq!(usage_updates.len(), 2, "each tool-loop response must publish a usage snapshot");
     assert_eq!(usage_updates[0]["usage"]["inputTokens"], 100);
     assert_eq!(usage_updates[0]["usage"]["outputTokens"], 11);
-    assert_eq!(usage_updates[1]["usage"]["inputTokens"], 101);
-    assert_eq!(usage_updates[1]["usage"]["outputTokens"], 12);
+    assert_eq!(usage_updates[1]["usage"]["inputTokens"], 201);
+    assert_eq!(usage_updates[1]["usage"]["outputTokens"], 23);
+    assert_eq!(usage_updates[1]["modelUsage"]["wire-model"]["inputTokens"], 201);
     assert!(
         updates
             .iter()

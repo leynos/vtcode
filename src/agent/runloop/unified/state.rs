@@ -17,7 +17,7 @@ use diapason_core::llm::provider::{
     Message, PromptCacheProfile, ResponsesContinuationState, ToolDefinition, responses_continuation_key,
 };
 use diapason_core::llm::request_gap::RequestGapTracker;
-use diapason_core::llm::usage_cost;
+use diapason_core::normalized_turn_usage;
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct AutoPermissionDenial {
@@ -328,7 +328,7 @@ impl SessionStats {
         let Some(usage) = usage else {
             return;
         };
-        self.total_usage.add(&usage_cost::normalized_turn_usage(provider, usage));
+        self.total_usage.add(&normalized_turn_usage(provider, usage));
     }
 
     pub(crate) fn total_usage(&self) -> HarnessUsage {

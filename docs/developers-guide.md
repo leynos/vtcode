@@ -3,6 +3,10 @@
 - [Development setup and workflows](./development/README.md)
 - [Architecture](./ARCHITECTURE.md)
 - [ACP runtime](./development/acp-runtime.md)
+- [ACP runtime: compaction activity and failure reporting](./development/acp-runtime.md#compaction-activity-and-failure-reporting)
+- [ACP runtime: retry notices](./development/acp-runtime.md#retry-notices)
+- [ACP protocol contracts](./acp/ACP_INTEGRATION.md)
+- [ACP quick reference](./acp/ACP_QUICK_REFERENCE.md)
 - [Custom-provider request policy](./development/CUSTOM_PROVIDER_REQUEST_POLICY.md)
 - [Apply-patch safety contract](./development/patch-safety-contract.md)
 - [Diapason shell-policy proposal](./rfcs/rfc-0001-diapason-shell-policy.md):
@@ -130,6 +134,19 @@ the GitHub Actions-specific checks. The full configuration details are in
 - CI pins yamllint 1.38.0 and actionlint 1.7.12, and verifies the actionlint
   archive checksum before running the reviewed installer.
 
+## Tool result reduction
+
+The [runner](../crates/codegen/diapason-core/src/core/agent/runner/tool_exec.rs)
+uses the
+[result reducer](../crates/codegen/diapason-core/src/core/agent/result_reducers.rs)
+re-exported by `harness_kernel` before recording tool output in history. The
+reader bounds `READ_FILE` results at the source. The reducer preserves the
+entire returned window, including `content_hash`, `truncated`, `has_more` and
+`next_read_args`. Removing lines here could leave a gap before the next window
+and break a conditional edit. The reducer still shortens long `UNIFIED_EXEC`
+command output. See the
+[read window decision](execplans/issue-40-read-result-metadata.md#decisions-and-discoveries).
+
 ## ACP interrupted tool recovery
 
 `crates/codegen/diapason-acp/src/zed/agent/tool_recovery.rs` owns the history
@@ -228,6 +245,23 @@ surface behind the Zed integration:
   `_lody/subagents/output` management RPCs;
 - `_lody/session/usage_update` publication; and
 - the `supports_stream_usage` custom-provider opt-in.
+
+The [runtime guide](./development/acp-runtime.md#retry-notices) documents the
+internal boundaries used by these features. Provider retries report through
+`AttemptFailureSink`, with ACP notices adapted by `RateLimitNoticeSink`.
+[Compaction activity](./development/acp-runtime.md#compaction-activity-and-failure-reporting)
+uses an injected `CompactionActivitySource` for identifiers and timestamps, and
+`CompactionRecorder` for metrics.
+[`PublicationClock`](./development/acp-runtime.md#usage-publication) supplies
+monotonic instants for send timing; `PublicationRecorder` records send attempts
+and failures. The prompt handler injects the per-prompt `UsageScopeSource` used
+to identify cumulative usage snapshots. These seams let tests supply fixed
+identifiers and times or isolated recorders.
+
+`InputTokenSemantics` and the cache-rate helpers are documented in the
+[`diapason-commons` module guidance](./development/module-guidance/diapason-commons.md).
+`Usage::cache_hit_rate` uses inclusive counts; use `Usage::cache_hit_rate_for`
+when the provider reports cache tokens separately.
 
 The user-facing capability and extension contract is in the
 [Zed ACP guide](./guides/zed-acp.md#acp-capability-negotiation-and-lody-extensions).

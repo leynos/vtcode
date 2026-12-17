@@ -23,6 +23,18 @@ AcpError
 `ZedAgent::new` attaches and refreshes parent MCP providers before snapshotting
 model tools.
 
+At the crate root, `metrics.rs` owns bounded compaction and publication
+recorders. Within `zed/agent/`, `redaction.rs` sanitizes diagnostic text;
+`publication_clock.rs` provides monotonic instants for timing transport sends;
+`lody_activity.rs` projects compaction lifecycle updates; and `lody_notice.rs`
+publishes retry notices. `compaction.rs` delegates policy, execution, failures,
+and reporting to `compaction/{plan,execution,failure,report}.rs`.
+
+The prompt handler is split across `handlers/prompt/`: `rate_limit_sink.rs`
+adapts provider retry failures to ACP notices, while `tool_state.rs` owns
+prompt-scoped tool availability state. Lody usage snapshots and their
+per-prompt scope source live in `lody_usage.rs`.
+
 ## Rules
 
 - `AcpClientV2` is the current API. `AcpClient` is deprecated (legacy since

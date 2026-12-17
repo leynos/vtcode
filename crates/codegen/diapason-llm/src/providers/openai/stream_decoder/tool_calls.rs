@@ -1,0 +1,246 @@
+//! Tool-call assembly for the Responses stream decoder.
+//!
+//! Tracks provider item and call ids so function-call deltas land on stable
+//! builders.
+
+use crate::provider;
+use crate::providers::shared::StreamAssemblyError;
+use hashbrown::HashMap;
+use serde_json::{Value, json};
+
+#[derive(Default)]
+pub(super) struct ResponsesToolCallState {
+    item_id_to_call_id: HashMap<String, String>,
+    tool_call_indexes: HashMap<String, usize>,
+    next_tool_call_index: usize,
+    fabricated_ids: HashMap<usize, String>,
+    fabricated_fallback_id: Option<String>,
+}
+
+impl ResponsesToolCallState {
+    pub(super) fn capture_metadata(
+        &mut self,
+        aggregator: &mut crate::providers::shared::StreamAggregator,
+        item: &Value,
+        output_index: Option<usize>,
+    ) {
+        if item.get("type").and_then(Value::as_str) != Some("function_call") {
+            return;
+        }
+
+        let item_id = item.get("id").and_then(Value::as_str).filter(|value| !value.is_empty());
+        let provider_call_id = item.get("call_id").and_then(Value::as_str).filter(|value| !value.is_empty());
+        let Some(call_id) = provider_call_id.or(item_id) else {
+            return;
+        };
+        let Some(name) = item.get("name").and_then(Value::as_str).or_else(|| {
+            item.get("function")
+                .and_then(|function| function.get("name"))
+                .and_then(Value::as_str)
+        }) else {
+            return;
+        };
+
+        self.capture_item_call_id_mapping(item_id, provider_call_id);
+
+        let output_index =
+            output_index.or_else(|| item_id.and_then(|item_id| self.tool_call_indexes.get(item_id).copied()));
+        let index = self.resolve_tool_call_index(call_id, output_index);
+        aggregator.handle_tool_calls(&[json!({
+            "index": index,
+            "id": call_id,
+            "function": {
+                "name": name,
+            }
+        })]);
+    }
+
+    pub(super) fn handle_arguments_delta(
+        &mut self,
+        aggregator: &mut crate::providers::shared::StreamAggregator,
+        payload: &Value,
+    ) -> Result<(), provider::LLMError> {
+        let delta = payload
+            .get("delta")
+            .and_then(Value::as_str)
+            .ok_or_else(|| StreamAssemblyError::MissingField("delta").into_llm_error("OpenAI"))?;
+        let item_id = payload.get("item_id").and_then(Value::as_str);
+        let payload_call_id = payload.get("call_id").and_then(Value::as_str);
+        self.capture_item_call_id_mapping(item_id, payload_call_id);
+        let output_index = payload.get("output_index").and_then(Value::as_u64).map(|value| value as usize);
+        let call_id = match self.resolve_provider_call_id(item_id, payload_call_id) {
+            Some(call_id) => call_id,
+            None => self.fabricated_call_id(output_index),
+        };
+        let index = self.resolve_tool_call_index(&call_id, output_index);
+
+        if !delta.is_empty() {
+            aggregator.handle_tool_calls(&[json!({
+                "index": index,
+                "id": call_id,
+                "function": {
+                    "arguments": delta,
+                }
+            })]);
+        }
+
+        Ok(())
+    }
+
+    fn capture_item_call_id_mapping(&mut self, item_id: Option<&str>, call_id: Option<&str>) {
+        let Some(item_id) = item_id.filter(|value| !value.is_empty()) else {
+            return;
+        };
+        let Some(call_id) = call_id.filter(|value| !value.is_empty()) else {
+            return;
+        };
+        self.item_id_to_call_id.insert(item_id.to_string(), call_id.to_string());
+    }
+
+    fn resolve_provider_call_id(&self, item_id: Option<&str>, call_id: Option<&str>) -> Option<String> {
+        call_id
+            .filter(|value| !value.is_empty())
+            .or_else(|| item_id.and_then(|value| self.item_id_to_call_id.get(value).map(String::as_str)))
+            .or_else(|| item_id.filter(|value| !value.is_empty()))
+            .map(ToOwned::to_owned)
+    }
+
+    /// Fabricate an id once per logical call and reuse it across deltas.
+    /// Recomputing a fallback per delta fragments one id-less call into
+    /// several builders, and index-based ids collide across responses.
+    fn fabricated_call_id(&mut self, output_index: Option<usize>) -> String {
+        match output_index {
+            Some(index) => self
+                .fabricated_ids
+                .entry(index)
+                .or_insert_with(crate::providers::shared::generate_tool_call_id)
+                .clone(),
+            None => self
+                .fabricated_fallback_id
+                .get_or_insert_with(crate::providers::shared::generate_tool_call_id)
+                .clone(),
+        }
+    }
+
+    fn resolve_tool_call_index(&mut self, call_id: &str, output_index: Option<usize>) -> usize {
+        if let Some(index) = output_index {
+            self.tool_call_indexes.insert(call_id.to_string(), index);
+            self.next_tool_call_index = self.next_tool_call_index.max(index + 1);
+            return index;
+        }
+
+        if let Some(index) = self.tool_call_indexes.get(call_id).copied() {
+            return index;
+        }
+
+        let index = self.next_tool_call_index;
+        self.tool_call_indexes.insert(call_id.to_string(), index);
+        self.next_tool_call_index += 1;
+        index
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ResponsesToolCallState;
+    use crate::provider::ToolCall;
+    use crate::providers::shared::StreamAggregator;
+    use serde_json::json;
+
+    #[test]
+    fn responses_tool_call_state_uses_provider_call_id_when_item_id_differs() {
+        let mut aggregator = StreamAggregator::new("gpt-5".to_string());
+        let mut tool_call_state = ResponsesToolCallState::default();
+
+        tool_call_state.capture_metadata(
+            &mut aggregator,
+            &json!({
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_1",
+                "name": "search_workspace"
+            }),
+            Some(0),
+        );
+        tool_call_state
+            .handle_arguments_delta(
+                &mut aggregator,
+                &json!({
+                    "type": "response.function_call_arguments.delta",
+                    "item_id": "fc_1",
+                    "delta": "{\"query\":\"diapason\"}"
+                }),
+            )
+            .expect("tool delta should parse");
+
+        let response = aggregator.finalize();
+        assert_eq!(
+            response.tool_calls.as_ref(),
+            Some(&vec![ToolCall::function(
+                "call_1".to_string(),
+                "search_workspace".to_string(),
+                "{\"query\":\"diapason\"}".to_string(),
+            )])
+        );
+    }
+
+    #[test]
+    fn responses_tool_call_state_reuses_fabricated_id_across_deltas() {
+        let mut aggregator = StreamAggregator::new("gpt-5".to_string());
+        let mut tool_call_state = ResponsesToolCallState::default();
+
+        let delta = |fragment: &str| {
+            json!({
+                "type": "response.function_call_arguments.delta",
+                "output_index": 0,
+                "delta": fragment
+            })
+        };
+        tool_call_state
+            .handle_arguments_delta(&mut aggregator, &delta("{\"query\":"))
+            .expect("tool delta should parse");
+        tool_call_state
+            .handle_arguments_delta(&mut aggregator, &delta("\"diapason\"}"))
+            .expect("tool delta should parse");
+
+        // Supply the name the way metadata would, without an id, so finalize
+        // keeps the builder created by the id-less deltas.
+        aggregator.handle_tool_calls(&[json!({
+            "index": 0,
+            "function": {"name": "search_workspace"}
+        })]);
+
+        let calls = aggregator.finalize().tool_calls.expect("tool call expected");
+        assert_eq!(calls.len(), 1, "both deltas must land on one builder");
+        assert!(calls[0].id.starts_with("call_"));
+        assert_ne!(calls[0].id, "call_0");
+        let function = calls[0].function.as_ref().expect("function expected");
+        assert_eq!(function.arguments, "{\"query\":\"diapason\"}");
+    }
+
+    #[test]
+    fn responses_tool_call_state_fabricates_distinct_ids_per_decoder() {
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let mut aggregator = StreamAggregator::new("gpt-5".to_string());
+            let mut tool_call_state = ResponsesToolCallState::default();
+            tool_call_state
+                .handle_arguments_delta(
+                    &mut aggregator,
+                    &json!({
+                        "type": "response.function_call_arguments.delta",
+                        "output_index": 0,
+                        "delta": "{}"
+                    }),
+                )
+                .expect("tool delta should parse");
+            aggregator.handle_tool_calls(&[json!({
+                "index": 0,
+                "function": {"name": "search_workspace"}
+            })]);
+            let calls = aggregator.finalize().tool_calls.expect("tool call expected");
+            ids.push(calls[0].id.clone());
+        }
+        assert_ne!(ids[0], ids[1], "fabricated ids must differ across responses");
+    }
+}

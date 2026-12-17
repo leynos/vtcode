@@ -154,10 +154,14 @@ notification events.
 
 ### ACP capability negotiation and Lody extensions
 
-During `initialize`, Diapason always advertises the Lody usage capability at
-version 1 (`result.agentCapabilities._meta.lody.usage`). If the launch
-workspace has a subagent controller, it also advertises version-1 subagent
-lifecycle and management capabilities under
+During `initialize`, Diapason advertises version 1 of
+`result.agentCapabilities._meta.lody.usage` by default. Each update replaces
+the previous snapshot for this prompt. Its `outputTokens` includes reasoning. A
+client that sets `clientCapabilities._meta.lody.usage.version` to the number
+`2` receives version 2 response deltas instead. In these deltas, `outputTokens`
+counts visible completion tokens and `reasoningOutputTokens` counts reasoning
+tokens separately. If the launch workspace has a subagent controller, it also
+advertises version-1 subagent lifecycle and management capabilities under
 `result.agentCapabilities._meta.lody.subagents`: `lifecycle`, `list`, `cancel`,
 and `output`. `result.agentCapabilities._meta.lody.tasks.background` is
 advertised only when background subagents are enabled. These capabilities
@@ -181,9 +185,11 @@ available: `_lody/subagents/list`, `_lody/subagents/cancel`, and
 return a bounded output tail respectively.
 
 Provider usage is sent as the `_lody/session/usage_update` extension
-notification. Its parameters contain `sessionId`, a per-response `usage` delta
-(input, output, and cache token counts), and `modelUsage` keyed by model name.
-No usage notification is sent when the provider response contains no usage data.
+notification. Its parameters contain `sessionId`, a `usage` object and
+`modelUsage` keyed by model name. Keep the latest snapshot per prompt for
+version 1. Clients that explicitly negotiate version 2 add each response delta
+instead. See the [ACP quick reference](../acp/ACP_QUICK_REFERENCE.md). No usage
+notification is sent when the provider response contains no usage data.
 
 MCP connections are scoped to the session that declares them. A subagent does
 not implicitly inherit its parent's MCP connections; declare the required MCP
@@ -574,10 +580,15 @@ and `[history]` settings do not control ACP audit output.
   values, or tool payloads. That guarantee is scoped to those boundaries, not
   to every ACP response: provider incomplete-turn notices deliberately include
   provider error text, and stripping ANSI codes is not redaction. At the
-  repaired boundaries the full error chain is kept at `debug`, so debug logs
-  can contain workspace paths, provider detail, and prompt or tool payload
-  text. That is a diagnostic aid rather than redaction: collect and share debug
-  logs deliberately.
+  repaired boundaries the error's rendering is never written to a log at any
+  level, so debug logs do not restore the workspace paths, provider detail, or
+  prompt and tool payload text that the fixed messages omit. A DEBUG record
+  keeps the same fixed fields; when the failure retains a bounded detail it
+  also carries `error_bytes`, the outer message size, and `detail_correlation`,
+  a deterministic truncated SHA-256 digest that groups repeated identical
+  failures without retaining their content. A failure raised as a bare category
+  keeps only `operation` and `error_category`, because there is no error
+  rendering to measure or digest.
 - **Tool-call budgets** – ACP applies `agent.harness.max_tool_calls_per_turn`
   and the optional `agent.harness.max_tool_calls_per_session` to local tool
   execution. Set either value to `0` to disable that cap. The separate
@@ -696,15 +707,15 @@ and `[history]` settings do not control ACP audit output.
 
 ## Debugging and verification
 
-| Symptom                                     | Resolution                                                                                                                                                                                                                                                                                                                                           |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Only the stdio transport is supported`     | Ensure `transport = "stdio"` in `config.toml`.                                                                                                                                                                                                                                                                                                       |
-| Empty responses in Zed                      | Confirm ACP env vars are present in the `env` map and that ACP is enabled in `config.toml`.                                                                                                                                                                                                                                                          |
-| `read_file` returns placeholders            | Validate the referenced URI is accessible from Zed's workspace.                                                                                                                                                                                                                                                                                      |
-| Tool calls report "Unsupported tool"        | Disable the tool bridge or switch to a model that supports function calling. Diapason emits a reasoning notice when the downgrade occurs.                                                                                                                                                                                                            |
-| Missing thought traces in Zed               | Enable debug logging and inspect whether Diapason reports `Sending provider reasoning to ACP client` or `Provider response did not include exposed reasoning for ACP`. The latter means the provider response exposed no reasoning; verify that the selected provider/model and API format return reasoning. Neither message logs reasoning content. |
-| Sessions cancel unexpectedly                | Inspect Diapason logs (and Zed's ACP logs) for cancellations triggered by the client.                                                                                                                                                                                                                                                                |
-| Tool or MCP failure is suspiciously generic | Default logs report only a bounded `error_category` and `error_chain_depth`. Re-run with debug logging to see the suppressed error chain, and treat that output as sensitive because it can contain workspace paths and payload text.                                                                                                                |
+| Symptom                                     | Resolution                                                                                                                                                                                                                                                                                                                                               |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Only the stdio transport is supported`     | Ensure `transport = "stdio"` in `config.toml`.                                                                                                                                                                                                                                                                                                           |
+| Empty responses in Zed                      | Confirm ACP env vars are present in the `env` map and that ACP is enabled in `config.toml`.                                                                                                                                                                                                                                                              |
+| `read_file` returns placeholders            | Validate the referenced URI is accessible from Zed's workspace.                                                                                                                                                                                                                                                                                          |
+| Tool calls report "Unsupported tool"        | Disable the tool bridge or switch to a model that supports function calling. Diapason emits a reasoning notice when the downgrade occurs.                                                                                                                                                                                                                |
+| Missing thought traces in Zed               | Enable debug logging and inspect whether Diapason reports `Sending provider reasoning to ACP client` or `Provider response did not include exposed reasoning for ACP`. The latter means the provider response exposed no reasoning; verify that the selected provider/model and API format return reasoning. Neither message logs reasoning content.     |
+| Sessions cancel unexpectedly                | Inspect Diapason logs (and Zed's ACP logs) for cancellations triggered by the client.                                                                                                                                                                                                                                                                    |
+| Tool or MCP failure is suspiciously generic | Default logs report a bounded `error_category` and `error_chain_depth`; a failure that retains a bounded detail also records `error_bytes` and the deterministic `detail_correlation` digest. Correlate and size the failure from those fixed fields. Raw error text is never logged at any level, so debug logging cannot restore the suppressed chain. |
 
 ## Next steps
 
