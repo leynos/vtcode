@@ -26,6 +26,21 @@ const CAPTURE_ENV = "DIAPASON_MARKDOWNLINT_CAPTURE";
 const EXIT_STATUS_ENV = "DIAPASON_MARKDOWNLINT_EXIT_STATUS";
 const UNSUPPORTED_SYMLINK_CODES = new Set(["EACCES", "EPERM", "ENOTSUP"]);
 
+/** Parse the CI workflow with PyYAML and return the steps of `fast-checks`. */
+function readFastCheckSteps() {
+    const parsed = spawnSync(
+        "python3",
+        [
+            "-c",
+            "import json, sys, yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1]))))",
+            WORKFLOW_PATH,
+        ],
+        { encoding: "utf8" },
+    );
+    assert.equal(parsed.status, 0, parsed.stderr);
+    return JSON.parse(parsed.stdout).jobs["fast-checks"].steps;
+}
+
 function makeTemporaryDirectory() {
     return mkdtempSync(join(tmpdir(), "diapason-lint-changed-markdown-"));
 }
@@ -172,18 +187,23 @@ test("rejects malformed selections before launching the child", () => {
 });
 
 test("passes only non-target Markdown paths from a mixed change set", () => {
-    const workflow = readFileSync(WORKFLOW_PATH, "utf8");
-    const lintMarkdownJob = workflow.match(
-        /  lint-markdown:\n(?<job>[\s\S]*?)(?=\n  [a-z0-9-]+:\n)/,
-    )?.groups.job;
+    const markdownSteps = readFastCheckSteps().filter(
+        (step) =>
+            step.uses?.startsWith("dorny/paths-filter@") ||
+            step.run === "node scripts/lint_changed_markdown.mjs",
+    );
+    const filterStep = markdownSteps.find((step) => step.uses);
+    const lintStep = markdownSteps.find((step) => step.run);
 
-    assert.ok(lintMarkdownJob, "the Markdown workflow job must exist");
-    assert.match(lintMarkdownJob, /list-files:\s*json/);
-    assert.match(lintMarkdownJob, /predicate-quantifier:\s*['"]some-with-excludes['"]/);
-    assert.match(lintMarkdownJob, /- added\|modified:\s*['"]\*\*\/\*\.md['"]/);
-    assert.match(lintMarkdownJob, /- ['"]!target\/\*\*['"]/);
-    assert.match(lintMarkdownJob, /run:\s*node scripts\/lint_changed_markdown\.mjs/);
-    assert.doesNotMatch(lintMarkdownJob, /markdownlint-cli2-action/);
+    assert.ok(filterStep && lintStep, "the fast-check job must filter and lint Markdown");
+    assert.equal(filterStep.with["list-files"], "json");
+    assert.equal(filterStep.with["predicate-quantifier"], "some-with-excludes");
+    assert.match(filterStep.with.filters, /added\|modified: '\*\*\/\*\.md'/);
+    assert.match(filterStep.with.filters, /'!target\/\*\*'/);
+    assert.equal(
+        lintStep.env[CHANGED_FILES_ENV],
+        `\${{ steps.${filterStep.id}.outputs.markdown_files }}`,
+    );
 
     const changedFiles = [
         { path: ".config/nextest.toml", status: "modified" },
