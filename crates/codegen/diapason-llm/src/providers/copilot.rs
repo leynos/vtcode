@@ -1,3 +1,9 @@
+//! Copilot ACP provider adapter.
+//!
+//! `generate` accumulates streamed text and reasoning but ignores partial
+//! `ToolCallStart` and `ToolCallDelta` progress. Only final completed calls
+//! from `Completed` are executable tool calls in its response.
+
 use std::fmt::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -352,6 +358,8 @@ impl LLMProvider for CopilotProvider {
                 LLMStreamEvent::Reasoning { delta } => reasoning.push_str(&delta),
                 LLMStreamEvent::ReasoningSignature { .. } => {}
                 LLMStreamEvent::ReasoningStage { .. } => {}
+                // Partial tool input is progress only; Completed carries executable calls.
+                LLMStreamEvent::ToolCallStart { .. } | LLMStreamEvent::ToolCallDelta { .. } => {}
                 LLMStreamEvent::Completed { response } => {
                     completed = Some(*response);
                     break;

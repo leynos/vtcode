@@ -25,6 +25,11 @@ selection. See `crates/codegen/diapason-core/src/components/mod.rs` and
 
 ## Internal crate boundaries
 
+The legacy ACP stream and the normalized core processor share Responses framing
+and reconciliation in `diapason-llm`. They project progress independently and
+use validated completion for executable calls. See the
+[Responses stream contract](./development/responses-hardening.md).
+
 Workspace crates separate the main runtime responsibilities:
 
 - `diapason-core` owns agent orchestration, tools, prompts, and runtime

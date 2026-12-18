@@ -3,6 +3,7 @@
 use super::super::{build_standard_responses_payload, parse_responses_payload};
 use super::parsed_reasoning_details;
 use crate::provider::{LLMRequest, Message};
+use proptest::prelude::*;
 use serde_json::json;
 
 #[test]
@@ -273,4 +274,38 @@ fn parse_responses_payload_ignores_hosted_shell_trace_items() {
 
     assert_eq!(parsed.content.as_deref(), Some("Done."));
     assert!(parsed.tool_calls.unwrap_or_default().is_empty());
+}
+
+proptest! {
+    /// Prove tool-history round trips preserve custom and function payloads.
+    #[test]
+    fn responses_tool_history_round_trip_preserves_payload(
+        raw in any::<bool>(),
+        input in proptest::collection::vec(any::<char>(), 0..4096).prop_map(|chars| chars.into_iter().collect::<String>()),
+        output in proptest::collection::vec(any::<char>(), 0..512).prop_map(|chars| chars.into_iter().collect::<String>()),
+    ) {
+        let wire_input = if raw { input } else { json!({"payload":input}).to_string() };
+        let mut item = json!({"type":if raw {"custom_tool_call"} else {"function_call"},"call_id":"call_fixture","name":"fixture_tool"});
+        item[if raw { "input" } else { "arguments" }] = json!(wire_input);
+        let parsed = parse_responses_payload(json!({"output":[item]}), "fixture-model".into(), false)
+            .expect("fixture payload parses");
+        let request = LLMRequest {
+            messages: vec![
+                Message::assistant_with_tools(
+                    String::new(),
+                    parsed.tool_calls.expect("fixture payload carries tool calls"),
+                ),
+                Message::tool_response("call_fixture".into(), output.clone()),
+            ].into(),
+            ..Default::default()
+        };
+        let payload =
+            build_standard_responses_payload(&request, true).expect("request payload serializes");
+        prop_assert_eq!(payload.input.len(), 2);
+        prop_assert_eq!(&payload.input[0][if raw {"input"} else {"arguments"}], &json!(wire_input));
+        prop_assert_eq!(&payload.input[0]["call_id"], &json!("call_fixture"));
+        prop_assert_eq!(&payload.input[1]["call_id"], &json!("call_fixture"));
+        prop_assert_eq!(&payload.input[1]["type"], &json!(if raw {"custom_tool_call_output"} else {"function_call_output"}));
+        prop_assert_eq!(&payload.input[1]["output"], &json!(output));
+    }
 }
