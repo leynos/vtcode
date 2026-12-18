@@ -39,6 +39,32 @@ impl SubagentStatus {
     }
 }
 
+/// Content-free reason a child stopped. Serialized values are stable for
+/// persisted status records and protocol projections.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ChildTerminalClassification {
+    IsolationSetup,
+    RuntimeSetup,
+    RunnerSetup,
+    ToolSetup,
+    MemorySetup,
+    PlanningEmpty,
+    PlanningTruncated,
+    PlanningMalformedJson,
+    PlanningSchemaMismatch,
+    PlanningProviderTransport,
+    PlanningIo,
+    ProviderTransport,
+    TurnLimit,
+    BudgetLimit,
+    ToolLoopLimit,
+    LoopDetected,
+    Cancelled,
+    Failed,
+    Unknown,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum BackgroundSubprocessStatus {
@@ -90,6 +116,9 @@ pub struct SubagentStatusEntry {
     pub summary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Typed, safe terminal category; absent in older records and active tasks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_classification: Option<ChildTerminalClassification>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript_path: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -255,6 +284,7 @@ mod tests {
             completed_at: None,
             summary: None,
             error: None,
+            terminal_classification: None,
             transcript_path: None,
             nickname: None,
         };
@@ -288,5 +318,38 @@ mod tests {
             serde_json::from_value::<SubagentStatusEntry>(canonical).is_err(),
             "both status-entry spellings should be rejected as duplicate aliases"
         );
+    }
+
+    #[test]
+    fn terminal_classification_is_optional_in_legacy_records_and_typed_in_new_records() {
+        let value = json!({
+            "id": "child-1",
+            "session_id": "session-1",
+            "parent_thread_id": "thread-1",
+            "agent_name": "worker",
+            "display_label": "Worker",
+            "description": "A status fixture",
+            "source": "builtin",
+            "status": "failed",
+            "background": false,
+            "depth": 1,
+            "created_at": "2026-08-14T12:00:00Z",
+            "updated_at": "2026-08-14T12:00:01Z"
+        });
+        let old: SubagentStatusEntry = serde_json::from_value(value).expect("old record");
+        assert_eq!(old.terminal_classification, None);
+        assert!(
+            serde_json::to_value(&old)
+                .expect("old wire record")
+                .get("terminal_classification")
+                .is_none()
+        );
+
+        let mut new = old;
+        new.terminal_classification = Some(ChildTerminalClassification::PlanningMalformedJson);
+        let encoded = serde_json::to_value(&new).expect("typed record");
+        assert_eq!(encoded["terminal_classification"], "planning_malformed_json");
+        let restored: SubagentStatusEntry = serde_json::from_value(encoded).expect("restored typed record");
+        assert_eq!(restored.terminal_classification, new.terminal_classification);
     }
 }

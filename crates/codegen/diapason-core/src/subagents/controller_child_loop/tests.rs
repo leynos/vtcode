@@ -6,10 +6,12 @@
 //! a resumed loop live in [`graft_publication`], which this module declares.
 
 use super::*;
+use crate::core::agent::task::{TaskOutcome, TaskResults};
 use crate::core::threads::ThreadManager;
 use crate::subagents::controller_tree::ChildRuntimePublication;
 use crate::subagents::types::ChildRunRequest;
 use crate::tools::registry::PtySessionManager;
+use crate::utils::session_archive::{clear_sessions_dir_override_for_tests, override_sessions_dir_for_tests};
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -77,6 +79,7 @@ fn child_record(
         completed_at: status.is_terminal().then_some(Utc::now()),
         summary: None,
         error: None,
+        terminal_classification: None,
         archive_metadata: None,
         archive_path: None,
         transcript_path: None,
@@ -95,6 +98,342 @@ fn child_record(
         child_controller: None,
         closed: false,
     }
+}
+
+struct ResetSessions;
+impl Drop for ResetSessions {
+    fn drop(&mut self) {
+        clear_sessions_dir_override_for_tests();
+    }
+}
+
+#[rstest::rstest]
+#[case::missing_isolation_checkout(
+    ChildTerminalClassification::IsolationSetup,
+    "isolation worktree is gone",
+    "child setup failed: required isolation worktree unavailable"
+)]
+#[case::runtime_resolution_failure(
+    ChildTerminalClassification::RuntimeSetup,
+    "Failed to resolve model",
+    "child setup failed: runtime resolution"
+)]
+#[case::runner_construction_failure(
+    ChildTerminalClassification::RunnerSetup,
+    "Failed to create client provider",
+    "child setup failed: runner construction"
+)]
+#[case::memory_failure(
+    ChildTerminalClassification::MemorySetup,
+    "Failed to read",
+    "child setup failed: memory loading"
+)]
+#[tokio::test]
+#[serial_test::serial(session_dir_override)]
+async fn child_setup_failure_keeps_accepted_prompt_discoverable(
+    #[case] expected: ChildTerminalClassification,
+    #[case] detail: &str,
+    #[case] safe_message: &str,
+) -> Result<()> {
+    let workspace = TempDir::new()?;
+    let sessions = TempDir::new()?;
+    override_sessions_dir_for_tests(sessions.path());
+    let _reset = ResetSessions;
+
+    let mut config = test_controller_config(workspace.path().to_path_buf());
+    config.parent_model = config.vt_cfg.agent.default_model.clone();
+    let mut spec = explorer_spec();
+    match expected {
+        ChildTerminalClassification::IsolationSetup => {
+            spec.isolation = Some(diapason_config::IsolationMode::Worktree);
+        }
+        ChildTerminalClassification::RuntimeSetup => {
+            spec.model = Some("unavailable-test-model".to_owned());
+        }
+        ChildTerminalClassification::MemorySetup => {
+            spec.memory = Some(diapason_config::SubagentMemoryScope::Project);
+            std::fs::create_dir_all(
+                workspace
+                    .path()
+                    .join(diapason_commons::workspace_dir_name())
+                    .join("agent-memory")
+                    .join(&spec.name)
+                    .join("MEMORY.md"),
+            )?;
+        }
+        _ => config.vt_cfg.agent.provider = "unsupported-test-provider".to_string(),
+    }
+    let controller = SubagentController::new(config).await?;
+    let mut child = child_record("child", "parent-session", &spec, SubagentStatus::Running, 1);
+    child.stored_messages = vec![Message::user("earlier turn".to_owned())];
+    controller.state.write().await.children.insert("child".to_string(), child);
+
+    let result = controller
+        .run_child_once(
+            "child",
+            ChildRunRequest {
+                prompt: "accepted request".to_string(),
+                max_turns: None,
+                model_override: None,
+                reasoning_override: None,
+            },
+        )
+        .await;
+    assert!(
+        result.as_ref().is_err_and(|error| format!("{error:#}").contains(detail)),
+        "expected {detail} during child setup"
+    );
+    assert_eq!(controller.apply_child_run_result("child", result).await, Some(false));
+
+    let status = controller.status_for(TaskOwner::Workspace, "child").await?;
+    assert_eq!(status.status, SubagentStatus::Failed);
+    assert_eq!(status.terminal_classification, Some(expected));
+    assert_eq!(status.error.as_deref(), Some(safe_message));
+    let path = status.transcript_path.expect("failed child status links its checkpoint");
+    let listing = load_session_listing(&path).await?;
+    assert_eq!(listing.snapshot.metadata.child_terminal_classification(), status.terminal_classification);
+    let texts: Vec<_> = listing
+        .snapshot
+        .messages
+        .iter()
+        .map(|message| message.content.as_text())
+        .collect();
+    assert_eq!(texts, ["earlier turn", "accepted request"]);
+
+    assert_eq!(listing.snapshot.metadata.parent_session_id.as_deref(), Some("parent-session"));
+    if matches!(expected, ChildTerminalClassification::IsolationSetup | ChildTerminalClassification::RuntimeSetup) {
+        let state = controller.state.read().await;
+        let record = state.children.get("child").expect("failed child record");
+        assert!(record.thread_handle.is_none());
+        assert!(record.effective_config.is_none());
+        return Ok(());
+    }
+
+    let snapshot = controller.snapshot_for_thread(TaskOwner::Workspace, "child").await?;
+    let live: Vec<_> = snapshot
+        .snapshot
+        .messages
+        .iter()
+        .map(|message| message.content.as_text())
+        .collect();
+    assert_eq!(live, texts);
+    assert_eq!(snapshot.archive_path.as_deref(), Some(path.as_path()));
+    assert!(snapshot.snapshot.archive_listing.is_some(), "archive retrieval loads the saved checkpoint");
+    Ok(())
+}
+
+#[tokio::test]
+#[serial_test::serial(session_dir_override)]
+async fn child_store_open_failure_preserves_accepted_prompt_without_starting_a_turn() -> Result<()> {
+    let workspace = TempDir::new()?;
+    let sessions = TempDir::new()?;
+    override_sessions_dir_for_tests(sessions.path());
+    let _reset = ResetSessions;
+
+    let mut config = test_controller_config(workspace.path().to_path_buf());
+    config.parent_model = config.vt_cfg.agent.default_model.clone();
+    let controller = SubagentController::new(config).await?;
+    let spec = explorer_spec();
+    let mut child = child_record("child", "parent-session", &spec, SubagentStatus::Running, 1);
+    child.stored_messages = vec![Message::user("earlier turn".to_owned())];
+
+    let store_path = diapason_memory::session_directory(workspace.path(), &child.session_id)?;
+    let sessions_root = store_path.parent().expect("canonical sessions root");
+    std::fs::create_dir_all(sessions_root)?;
+    let blocked_store = tempfile::Builder::new().prefix("store-open-").tempdir_in(sessions_root)?;
+    child.session_id = blocked_store
+        .path()
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("session name")
+        .to_owned();
+    // Block only the canonical event log. The child can still write its archive.
+    std::fs::create_dir(blocked_store.path().join("events.jsonl"))?;
+    controller.state.write().await.children.insert("child".to_owned(), child);
+
+    let result = controller
+        .run_child_once(
+            "child",
+            ChildRunRequest {
+                prompt: "accepted request".to_owned(),
+                max_turns: None,
+                model_override: None,
+                reasoning_override: None,
+            },
+        )
+        .await;
+    assert!(
+        result
+            .as_ref()
+            .is_err_and(|error| error.downcast_ref::<diapason_memory::SessionStoreError>().is_some())
+    );
+    assert_eq!(controller.apply_child_run_result("child", result).await, Some(false));
+
+    let live = controller.snapshot_for_thread(TaskOwner::Workspace, "child").await?;
+    assert_eq!(live.status, SubagentStatus::Failed);
+    assert!(!live.snapshot.turn_in_flight);
+    assert!(
+        !live
+            .recent_events
+            .iter()
+            .any(|event| matches!(event, crate::exec::events::ThreadEvent::TurnStarted(_)))
+    );
+    let live_texts: Vec<_> = live.snapshot.messages.iter().map(|message| message.content.as_text()).collect();
+    assert_eq!(live_texts, ["earlier turn", "accepted request"]);
+
+    let status = controller.status_for(TaskOwner::Workspace, "child").await?;
+    let archive = load_session_listing(&status.transcript_path.expect("failed child archive")).await?;
+    let archived_texts: Vec<_> = archive
+        .snapshot
+        .messages
+        .iter()
+        .map(|message| message.content.as_text())
+        .collect();
+    assert_eq!(archived_texts, live_texts);
+    assert_eq!(archive.snapshot.metadata.child_terminal_classification(), status.terminal_classification);
+    Ok(())
+}
+
+#[rstest::rstest]
+#[case::archive_written(false, "child planning failed: provider transport")]
+#[case::archive_write_failed(
+    true,
+    "child planning failed: provider transport; child archive may be incomplete: terminal persistence failed"
+)]
+#[tokio::test]
+#[serial_test::serial(session_dir_override)]
+async fn child_execution_failure_status_keeps_classification_when_archive_write_fails(
+    #[case] block_archive: bool,
+    #[case] expected_message: &str,
+) -> Result<()> {
+    let workspace = TempDir::new()?;
+    let sessions = TempDir::new()?;
+    override_sessions_dir_for_tests(sessions.path());
+    let _reset = ResetSessions;
+
+    let controller = SubagentController::new(test_controller_config(workspace.path().to_path_buf())).await?;
+    let spec = explorer_spec();
+    let child = child_record("child", "parent-session", &spec, SubagentStatus::Running, 1);
+    let metadata = build_subagent_archive_metadata(
+        workspace.path(),
+        "test-model",
+        "openai",
+        "default",
+        "medium",
+        &child.parent_thread_id,
+        false,
+    );
+    let mut archive = SessionArchive::new_with_identifier(metadata, child.session_id.clone()).await?;
+    if block_archive {
+        std::fs::create_dir(archive.path())?;
+    }
+    controller.state.write().await.children.insert("child".to_owned(), child);
+    let failure = anyhow::Error::new(crate::core::agent::runner::PlanningDiagnostic::provider("PRIVATE_PROVIDER_BODY"));
+    let result = controller
+        .finalize_child_task(
+            "child",
+            Err(failure),
+            &mut archive,
+            vec![Message::user("accepted task".to_owned())],
+            &spec.name,
+        )
+        .await;
+    assert_eq!(controller.apply_child_run_result("child", result).await, Some(false));
+
+    let status = controller.status_for(TaskOwner::Workspace, "child").await?;
+    assert_eq!(status.status, SubagentStatus::Failed);
+    assert_eq!(status.terminal_classification, Some(ChildTerminalClassification::PlanningProviderTransport));
+    assert_eq!(status.error.as_deref(), Some(expected_message));
+    if block_archive {
+        assert!(status.transcript_path.is_none());
+    } else {
+        let path = status.transcript_path.expect("completed archive");
+        let listing = load_session_listing(&path).await?;
+        assert_eq!(listing.snapshot.metadata.child_terminal_classification(), status.terminal_classification);
+    }
+    Ok(())
+}
+
+#[rstest::rstest]
+#[case::turn_limit(
+    TaskOutcome::TurnLimitReached { max_turns: 1, actual_turns: 1 },
+    Some(ChildTerminalClassification::TurnLimit),
+    "Stopped after reaching turn limit (max: 1, reached: 1)"
+)]
+#[case::loop_detected(
+    TaskOutcome::LoopDetected,
+    Some(ChildTerminalClassification::LoopDetected),
+    "Stopped due to infinite loop detection"
+)]
+#[case::successful_task(TaskOutcome::Success, None, "Task completed successfully")]
+#[tokio::test]
+#[serial_test::serial(session_dir_override)]
+async fn child_task_outcome_survives_archive_finalization_failure(
+    #[case] outcome: TaskOutcome,
+    #[case] classification: Option<ChildTerminalClassification>,
+    #[case] task_description: &str,
+) -> Result<()> {
+    let workspace = TempDir::new()?;
+    let sessions = TempDir::new()?;
+    override_sessions_dir_for_tests(sessions.path());
+    let _reset = ResetSessions;
+
+    let controller = SubagentController::new(test_controller_config(workspace.path().to_path_buf())).await?;
+    let spec = explorer_spec();
+    let child = child_record("child", "parent-session", &spec, SubagentStatus::Running, 1);
+    let metadata = build_subagent_archive_metadata(
+        workspace.path(),
+        "test-model",
+        "openai",
+        "default",
+        "medium",
+        &child.parent_thread_id,
+        false,
+    );
+    let mut archive = SessionArchive::new_with_identifier(metadata, child.session_id.clone()).await?;
+    std::fs::create_dir(archive.path())?;
+    controller.state.write().await.children.insert("child".to_owned(), child);
+
+    let task_result = TaskResults {
+        created_contexts: Vec::new(),
+        modified_files: Vec::new(),
+        executed_commands: Vec::new(),
+        summary: "runner summary".to_owned(),
+        stop_reason: None,
+        total_cost_usd: None,
+        warnings: Vec::new(),
+        thread_events: Vec::new(),
+        outcome: outcome.clone(),
+        turns_executed: 1,
+        total_duration_ms: 0,
+        average_turn_duration_ms: None,
+        max_turn_duration_ms: None,
+        turn_durations_ms: Vec::new(),
+    };
+    let result = controller
+        .finalize_child_task(
+            "child",
+            Ok(task_result),
+            &mut archive,
+            vec![Message::user("accepted task".to_owned())],
+            &spec.name,
+        )
+        .await?;
+    assert_eq!(result.outcome, outcome);
+    assert_eq!(controller.apply_child_run_result("child", Ok(result)).await, Some(false));
+
+    let status = controller.status_for(TaskOwner::Workspace, "child").await?;
+    assert_eq!(status.status, SubagentStatus::Failed);
+    assert_eq!(status.terminal_classification, classification);
+    assert_eq!(status.summary.as_deref(), Some("runner summary"));
+    let expected_error = format!("{task_description}; child archive may be incomplete: terminal persistence failed");
+    assert_eq!(status.error.as_deref(), Some(expected_error.as_str()));
+    assert!(status.transcript_path.is_none());
+    let state = controller.state.read().await;
+    let messages = &state.children["child"].stored_messages;
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].content.as_text(), "accepted task");
+    Ok(())
 }
 
 /// A rejected attachment must not publish the runtime of a runner that

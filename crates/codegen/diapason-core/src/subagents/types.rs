@@ -69,6 +69,43 @@ pub use self::ledger_view::{
 };
 pub use self::snapshot::{SubagentInvocationContext, SubagentThreadSnapshot};
 pub use self::status::{
-    BackgroundSubprocessEntry, BackgroundSubprocessStatus, SendInputRequest, SpawnAgentRequest,
-    SpawnBackgroundSubprocessRequest, SubagentInputItem, SubagentProgressObserver, SubagentStatus, SubagentStatusEntry,
+    BackgroundSubprocessEntry, BackgroundSubprocessStatus, ChildTerminalClassification, SendInputRequest,
+    SpawnAgentRequest, SpawnBackgroundSubprocessRequest, SubagentInputItem, SubagentProgressObserver, SubagentStatus,
+    SubagentStatusEntry,
 };
+
+/// Safe stage marker retained alongside the original setup error.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum ChildSetupStage {
+    Isolation,
+    Runtime,
+    Runner,
+    Tools,
+    Memory,
+}
+
+impl std::fmt::Display for ChildSetupStage {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.status().1)
+    }
+}
+
+impl ChildSetupStage {
+    fn status(self) -> (ChildTerminalClassification, &'static str) {
+        match self {
+            Self::Isolation => (
+                ChildTerminalClassification::IsolationSetup,
+                "child setup failed: required isolation worktree unavailable",
+            ),
+            Self::Runtime => (ChildTerminalClassification::RuntimeSetup, "child setup failed: runtime resolution"),
+            Self::Runner => (ChildTerminalClassification::RunnerSetup, "child setup failed: runner construction"),
+            Self::Tools => (ChildTerminalClassification::ToolSetup, "child setup failed: tool catalogue"),
+            Self::Memory => (ChildTerminalClassification::MemorySetup, "child setup failed: memory loading"),
+        }
+    }
+}
+
+/// Safe status warning for a child archive write failure.
+#[derive(Debug, thiserror::Error)]
+#[error("child archive may be incomplete: terminal persistence failed")]
+pub(super) struct ChildArchivePersistenceFailure;

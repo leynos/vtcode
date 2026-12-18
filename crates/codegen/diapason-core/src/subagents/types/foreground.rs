@@ -10,12 +10,14 @@ use std::sync::Arc;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
+use super::ChildArchivePersistenceFailure;
 use super::ledger_view::BackgroundRecord;
-use super::status::{SubagentStatus, SubagentStatusEntry};
+use super::status::{ChildTerminalClassification, SubagentStatus, SubagentStatusEntry};
 use crate::config::DiapasonConfig;
+use crate::core::agent::runner::{PlanningDiagnostic, PlanningFailureKind};
 use crate::core::agent::task::TaskOutcome;
 use crate::core::threads::ThreadRuntimeHandle;
-use crate::llm::provider::Message;
+use crate::llm::provider::{LLMError, Message};
 use crate::utils::session_archive::SessionArchiveMetadata;
 
 // ─── Internal Records ───────────────────────────────────────────────────────
@@ -34,6 +36,7 @@ pub struct ChildRecord {
     pub(crate) completed_at: Option<DateTime<Utc>>,
     pub(crate) summary: Option<String>,
     pub(crate) error: Option<String>,
+    pub(crate) terminal_classification: Option<ChildTerminalClassification>,
     pub(crate) archive_metadata: Option<SessionArchiveMetadata>,
     pub(crate) archive_path: Option<PathBuf>,
     pub(crate) transcript_path: Option<PathBuf>,
@@ -135,8 +138,50 @@ impl StatusEntryBuilder for ChildRecord {
             completed_at: self.completed_at,
             summary: if terminal { self.summary.clone() } else { None },
             error: if terminal { self.error.clone() } else { None },
+            terminal_classification: if terminal { self.terminal_classification } else { None },
             transcript_path: self.transcript_path.clone(),
             nickname: self.spec.nickname_candidates.first().cloned(),
+        }
+    }
+}
+
+impl ChildTerminalClassification {
+    pub(crate) fn from_outcome(outcome: &TaskOutcome) -> Option<Self> {
+        match outcome {
+            TaskOutcome::Success | TaskOutcome::StoppedNoAction => None,
+            TaskOutcome::TurnLimitReached { .. } => Some(Self::TurnLimit),
+            TaskOutcome::BudgetLimitReached { .. } => Some(Self::BudgetLimit),
+            TaskOutcome::ToolLoopLimitReached { .. } => Some(Self::ToolLoopLimit),
+            TaskOutcome::LoopDetected => Some(Self::LoopDetected),
+            TaskOutcome::Cancelled => Some(Self::Cancelled),
+            TaskOutcome::Failed { .. } => Some(Self::Failed),
+            TaskOutcome::Unknown | TaskOutcome::HandedOff { .. } | TaskOutcome::Escalated { .. } => Some(Self::Unknown),
+        }
+    }
+
+    pub(crate) fn from_failure(error: &anyhow::Error) -> Self {
+        Self::failure_status(error).0
+    }
+
+    /// Classify once so the persisted class and projected message cannot drift.
+    fn failure_status(error: &anyhow::Error) -> (Self, &'static str) {
+        if let Some(stage) = error.downcast_ref::<super::ChildSetupStage>() {
+            return stage.status();
+        }
+        if let Some(diagnostic) = error.chain().find_map(|cause| cause.downcast_ref::<PlanningDiagnostic>()) {
+            let classification = match diagnostic.kind {
+                PlanningFailureKind::Empty => Self::PlanningEmpty,
+                PlanningFailureKind::Truncated => Self::PlanningTruncated,
+                PlanningFailureKind::MalformedJson => Self::PlanningMalformedJson,
+                PlanningFailureKind::SchemaMismatch => Self::PlanningSchemaMismatch,
+                PlanningFailureKind::ProviderTransport => Self::PlanningProviderTransport,
+                PlanningFailureKind::Io => Self::PlanningIo,
+            };
+            (classification, diagnostic.status_label())
+        } else if error.chain().any(|cause| cause.downcast_ref::<LLMError>().is_some()) {
+            (Self::ProviderTransport, "child execution failed: provider transport")
+        } else {
+            (Self::Unknown, "child execution failed")
         }
     }
 }
@@ -159,27 +204,35 @@ impl ChildRecord {
     pub(crate) fn apply_result(&mut self, execute: anyhow::Result<ChildRunResult>) -> bool {
         match execute {
             Ok(result) => {
-                self.status = if result.outcome.is_success() {
+                // A successful task still needs a durable archive to complete the child run.
+                self.error = match result.archive_warning {
+                    Some(warning) => Some(format!("{}; {warning}", result.outcome.description())),
+                    None if result.outcome.is_success() => None,
+                    None => Some(result.outcome.description()),
+                };
+                self.status = if self.error.is_none() {
                     SubagentStatus::Completed
                 } else {
                     SubagentStatus::Failed
                 };
                 self.summary = Some(result.summary);
-                // Store error info for all non-success outcomes, not just Failed.
-                // This ensures budget/turn/tool-loop limits and other terminations
-                // carry a diagnostic message for debugging.
-                self.error = if result.outcome.is_success() {
-                    None
-                } else {
-                    Some(result.outcome.description())
-                };
+                self.terminal_classification = ChildTerminalClassification::from_outcome(&result.outcome);
                 self.transcript_path = result.transcript_path;
                 self.stored_messages = result.messages;
             }
             Err(error) => {
                 self.status = SubagentStatus::Failed;
                 self.summary = None;
-                self.error = Some(error.to_string());
+                let (classification, safe_message) = ChildTerminalClassification::failure_status(&error);
+                self.terminal_classification = Some(classification);
+                let mut message = safe_message.to_string();
+                if let Some(warning) = error.downcast_ref::<crate::core::agent::runner::TerminalPersistenceFailure>() {
+                    message.push_str(&format!("; {warning}"));
+                }
+                if let Some(warning) = error.downcast_ref::<ChildArchivePersistenceFailure>() {
+                    message.push_str(&format!("; {warning}"));
+                }
+                self.error = Some(message);
             }
         }
         let has_more_work = !self.queued_prompts.is_empty();
@@ -231,4 +284,8 @@ pub struct ChildRunResult {
     pub(crate) summary: String,
     pub(crate) outcome: TaskOutcome,
     pub(crate) transcript_path: Option<PathBuf>,
+    pub(in crate::subagents) archive_warning: Option<ChildArchivePersistenceFailure>,
 }
+
+// Child status is projected through ACP and persisted. Error chains can contain
+// arbitrary provider response bodies, so only allowlisted text crosses it.

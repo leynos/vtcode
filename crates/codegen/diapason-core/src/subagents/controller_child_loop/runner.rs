@@ -5,6 +5,8 @@
 //! resolving its runtime to publishing the started runner onto its record.
 
 use super::*;
+use crate::core::agent::task::TaskResults;
+use crate::subagents::types::{ChildArchivePersistenceFailure, ChildSetupStage};
 
 use crate::subagents::controller_spawn_run::ensure_isolation_worktree;
 use crate::subagents::controller_tree::ChildRuntimePublication;
@@ -44,12 +46,54 @@ struct ChildArchiveRequest<'a> {
     reasoning_effort: ReasoningEffortLevel,
     parent_session_id: &'a str,
     bootstrap_messages: &'a [Message],
+    accepted_prompt: &'a str,
 }
 
 struct PreparedChildArchive {
     metadata: SessionArchiveMetadata,
     bootstrap: ThreadBootstrap,
     archive: SessionArchive,
+}
+
+/// Before execution the accepted checkpoint owns the prompt. Retain its
+/// exact history and pair a fixed status with the underlying diagnostic.
+async fn finish_setup_step<T>(
+    result: Result<T>,
+    stage: ChildSetupStage,
+    archive: &mut SessionArchive,
+    agent_name: &str,
+    previous: &[Message],
+    prompt: &str,
+) -> Result<T> {
+    let error = match result {
+        Ok(value) => return Ok(value),
+        Err(error) => error.context(stage),
+    };
+    let accepted = accepted_child_messages(previous, prompt);
+    set_archive_classification(archive, Some(ChildTerminalClassification::from_failure(&error)));
+    // Progress snapshots may coalesce identical messages. Force a terminal
+    // write even though only the classification changed.
+    if let Err(archive_error) = persist_child_archive(archive, &accepted, agent_name).await {
+        return Err(error.context(report_archive_failure(&archive_error)));
+    }
+    Err(error)
+}
+
+fn accepted_child_messages(previous: &[Message], prompt: &str) -> Vec<Message> {
+    let mut accepted = previous.to_vec();
+    accepted.push(Message::user(prompt.to_owned()));
+    accepted
+}
+
+fn set_archive_classification(archive: &mut SessionArchive, classification: Option<ChildTerminalClassification>) {
+    let mut metadata = archive.metadata().clone();
+    metadata.set_child_terminal_classification(classification);
+    archive.replace_metadata(metadata);
+}
+
+fn report_archive_failure(archive_error: &anyhow::Error) -> ChildArchivePersistenceFailure {
+    tracing::warn!(error_chain_depth = archive_error.chain().count(), "Failed to persist child terminal archive");
+    ChildArchivePersistenceFailure
 }
 
 impl SubagentController {
@@ -60,21 +104,31 @@ impl SubagentController {
     ) -> BoxFuture<'a, Result<ChildRunResult>> {
         Box::pin(async move {
             let context = self.begin_child_run(child_id).await?;
-            let mut execution = self.prepare_child_execution(context, request).await?;
+            let mut execution = self.prepare_child_execution(child_id, context, request).await?;
             self.attach_nested_controller(child_id, &mut execution).await;
-            let thread_handle = self.record_child_runtime(child_id, &execution).await?;
-            self.run_child_start_hook(child_id, &execution, &thread_handle).await;
-            self.execute_child_task(execution).await
+            self.execute_child_task(child_id, execution).await
         })
     }
 
-    fn prepare_child_execution(
-        &self,
+    fn prepare_child_execution<'a>(
+        &'a self,
+        child_id: &'a str,
         context: ChildExecutionContext,
         request: ChildRunRequest,
-    ) -> BoxFuture<'_, Result<PreparedChildExecution>> {
+    ) -> BoxFuture<'a, Result<PreparedChildExecution>> {
         Box::pin(async move {
-            let runtime = self.resolve_child_runtime(&context, &request).await?;
+            let runtime = match self.resolve_child_runtime(&context, &request).await {
+                Ok(runtime) => runtime,
+                Err(error) => {
+                    let persisted = self
+                        .persist_runtime_setup_failure(child_id, &context, &request.prompt, &error)
+                        .await;
+                    return Err(match persisted {
+                        Ok(()) => error,
+                        Err(archive_error) => error.context(report_archive_failure(&archive_error)),
+                    });
+                }
+            };
             let ChildExecutionContext {
                 spec,
                 session_id,
@@ -85,31 +139,51 @@ impl SubagentController {
                 ..
             } = context;
             let ChildRunRequest { prompt, .. } = request;
-            let archive = self
-                .prepare_child_archive(ChildArchiveRequest {
-                    session_id: session_id.as_str(),
-                    workspace: &runtime.effective_workspace,
-                    config: &runtime.child_cfg,
-                    reasoning_effort: runtime.child_reasoning_effort,
-                    parent_session_id: runtime.parent_session_id.as_str(),
-                    bootstrap_messages: &bootstrap_messages,
-                })
-                .await?;
+            let mut archive = Self::prepare_child_archive(ChildArchiveRequest {
+                session_id: session_id.as_str(),
+                workspace: &runtime.effective_workspace,
+                config: &runtime.child_cfg,
+                reasoning_effort: runtime.child_reasoning_effort,
+                parent_session_id: runtime.parent_session_id.as_str(),
+                bootstrap_messages: &bootstrap_messages,
+                accepted_prompt: &prompt,
+            })
+            .await?;
+            // The accepted prompt is durable now. Publish its reference before
+            // constructing the runner, which can fail without producing a
+            // thread handle or reaching the runtime publication below.
+            self.record_child_archive(
+                child_id,
+                &session_id,
+                Some(&runtime.child_cfg),
+                &archive.archive,
+                accepted_child_messages(&bootstrap_messages, &prompt),
+            )
+            .await?;
+            let runner = AgentRunner::new_with_bootstrap(
+                agent_type_for_spec(&spec),
+                runtime.resolved_model,
+                self.config.api_key.clone(),
+                runtime.effective_workspace.clone(),
+                session_id.clone(),
+                RunnerSettings {
+                    reasoning_effort: Some(runtime.child_reasoning_effort),
+                    verbosity: None,
+                },
+                None,
+                archive.bootstrap,
+                Some(runtime.child_cfg.clone()),
+                self.config.openai_chatgpt_auth.clone(),
+            )
+            .await;
             let mut runner = Box::pin(
-                AgentRunner::new_with_bootstrap(
-                    agent_type_for_spec(&spec),
-                    runtime.resolved_model,
-                    self.config.api_key.clone(),
-                    runtime.effective_workspace.clone(),
-                    session_id.clone(),
-                    RunnerSettings {
-                        reasoning_effort: Some(runtime.child_reasoning_effort),
-                        verbosity: None,
-                    },
-                    None,
-                    archive.bootstrap,
-                    Some(runtime.child_cfg.clone()),
-                    self.config.openai_chatgpt_auth.clone(),
+                finish_setup_step(
+                    runner,
+                    ChildSetupStage::Runner,
+                    &mut archive.archive,
+                    &spec.name,
+                    &bootstrap_messages,
+                    &prompt,
                 )
                 .await?,
             );
@@ -152,7 +226,8 @@ impl SubagentController {
         // launch clears the path, and an operator can remove it. Falling back
         // to the parent workspace would run the task outside the isolation its
         // spec demands, so the run fails closed instead.
-        ensure_isolation_worktree(&context.spec, context.worktree_path.as_deref(), context.session_id.as_str())?;
+        ensure_isolation_worktree(&context.spec, context.worktree_path.as_deref(), context.session_id.as_str())
+            .context(ChildSetupStage::Isolation)?;
         let effective_workspace = context
             .worktree_path
             .clone()
@@ -170,7 +245,8 @@ impl SubagentController {
             request.reasoning_override.as_deref(),
             allow_nested_delegation,
             resolve_effective_subagent_model,
-        )?;
+        )
+        .context(ChildSetupStage::Runtime)?;
         Ok(ResolvedChildRuntime {
             effective_workspace,
             allow_nested_delegation,
@@ -184,7 +260,38 @@ impl SubagentController {
         })
     }
 
-    async fn prepare_child_archive(&self, request: ChildArchiveRequest<'_>) -> Result<PreparedChildArchive> {
+    async fn persist_runtime_setup_failure(
+        &self,
+        child_id: &str,
+        context: &ChildExecutionContext,
+        prompt: &str,
+        error: &anyhow::Error,
+    ) -> Result<()> {
+        let mut archive = if let Some(listing) = find_session_by_identifier(&context.session_id).await? {
+            SessionArchive::resume_from_listing(&listing, listing.snapshot.metadata.clone())
+        } else {
+            // The workspace identifies the owner's history here. A missing
+            // checkout never becomes a runnable parent-workspace child.
+            let workspace = context.worktree_path.as_deref().unwrap_or(&self.config.workspace_root);
+            let metadata = build_subagent_archive_metadata(
+                workspace,
+                "unresolved",
+                "unresolved",
+                self.config.vt_cfg.agent.theme.as_str(),
+                self.config.parent_reasoning_effort.as_str(),
+                &context.parent_thread_id,
+                !context.bootstrap_messages.is_empty(),
+            );
+            SessionArchive::new_with_identifier(metadata, context.session_id.clone()).await?
+        };
+        set_archive_classification(&mut archive, Some(ChildTerminalClassification::from_failure(error)));
+        let accepted = accepted_child_messages(&context.bootstrap_messages, prompt);
+        let _path = persist_child_archive(&archive, &accepted, &context.spec.name).await?;
+        self.record_child_archive(child_id, &context.session_id, None, &archive, accepted)
+            .await
+    }
+
+    async fn prepare_child_archive(request: ChildArchiveRequest<'_>) -> Result<PreparedChildArchive> {
         let metadata = build_subagent_archive_metadata(
             request.workspace,
             request.config.agent.default_model.as_str(),
@@ -200,8 +307,39 @@ impl SubagentController {
         } else {
             SessionArchive::new_with_identifier(metadata.clone(), request.session_id.to_string()).await?
         };
-        checkpoint_subagent_archive_start(&archive, request.bootstrap_messages).await?;
+        // Persist acceptance before prompt, tool and memory preparation can fail.
+        // Keep the bootstrap unchanged so execute_task submits the prompt only once.
+        checkpoint_subagent_archive_start(&archive, request.bootstrap_messages, request.accepted_prompt).await?;
         Ok(PreparedChildArchive { metadata, bootstrap, archive })
+    }
+
+    async fn record_child_archive(
+        &self,
+        child_id: &str,
+        session_id: &str,
+        child_cfg: Option<&DiapasonConfig>,
+        archive: &SessionArchive,
+        accepted: Vec<Message>,
+    ) -> Result<()> {
+        let mut state = self.state.write().await;
+        let record = state
+            .children
+            .get_mut(child_id)
+            .ok_or_else(|| anyhow!("Unknown subagent id {child_id}"))?;
+        if record.session_id != session_id || record.closed || record.status.is_terminal() {
+            bail!("Subagent {child_id} was closed or replaced before its archive could be linked");
+        }
+        // Prefer the accepted checkpoint over a previous turn's live handle.
+        // Publish the new runner only after all fallible setup has succeeded.
+        record.thread_handle = None;
+        record.stored_messages = accepted;
+        record.archive_metadata = Some(archive.metadata().clone());
+        record.archive_path = Some(archive.path().to_path_buf());
+        record.transcript_path = record.archive_path.clone();
+        if let Some(child_cfg) = child_cfg {
+            record.effective_config = Some(child_cfg.clone());
+        }
+        Ok(())
     }
 
     async fn child_controller_for(
@@ -270,6 +408,10 @@ impl SubagentController {
         execution: &PreparedChildExecution,
     ) -> Result<ThreadRuntimeHandle> {
         let thread_handle = execution.runner.thread_handle();
+        // Publish the accepted prompt even if task setup cannot open the
+        // canonical store. This only seeds the live snapshot. Execution still
+        // builds the submitted conversation from the original bootstrap.
+        thread_handle.replace_messages(accepted_child_messages(&execution.bootstrap_messages, &execution.prompt));
         self.publish_child_runtime_guarded(
             child_id,
             ChildRuntimePublication {
@@ -344,7 +486,11 @@ impl SubagentController {
         }
     }
 
-    fn execute_child_task(&self, execution: PreparedChildExecution) -> BoxFuture<'_, Result<ChildRunResult>> {
+    fn execute_child_task<'a>(
+        &'a self,
+        child_id: &'a str,
+        execution: PreparedChildExecution,
+    ) -> BoxFuture<'a, Result<ChildRunResult>> {
         Box::pin(async move {
             let mut execution = execution;
             // Fail closed on tool exposure: only expose the delegation tools when
@@ -354,7 +500,15 @@ impl SubagentController {
             let nested_tools_enabled = execution.allow_nested_delegation && execution.child_controller.is_some();
             let filtered_tools = filter_child_tools(
                 &execution.spec,
-                execution.runner.build_universal_tools().await?,
+                finish_setup_step(
+                    execution.runner.build_universal_tools().await,
+                    ChildSetupStage::Tools,
+                    &mut execution.archive,
+                    &execution.spec.name,
+                    &execution.bootstrap_messages,
+                    &execution.prompt,
+                )
+                .await?,
                 execution.spec.is_read_only(),
                 nested_tools_enabled,
             );
@@ -370,7 +524,18 @@ impl SubagentController {
                 execution.spec.name.as_str(),
                 execution.spec.memory,
             )
+            .await;
+            let memory_appendix = finish_setup_step(
+                memory_appendix,
+                ChildSetupStage::Memory,
+                &mut execution.archive,
+                &execution.spec.name,
+                &execution.bootstrap_messages,
+                &execution.prompt,
+            )
             .await?;
+            let thread_handle = self.record_child_runtime(child_id, &execution).await?;
+            self.run_child_start_hook(child_id, &execution, &thread_handle).await;
             let mut task = Task::new(
                 format!("subagent-{}", execution.spec.name),
                 format!("Subagent {}", execution.spec.name),
@@ -378,21 +543,107 @@ impl SubagentController {
             );
             task.instructions = Some(compose_subagent_instructions(&execution.spec, memory_appendix));
 
-            let results = Box::pin(execution.runner.execute_task(&task, &[])).await?;
+            let task_result = Box::pin(execution.runner.execute_task(&task, &[])).await;
             let messages = execution.runner.session_messages();
-            let transcript_path =
-                persist_child_archive(&execution.archive, &messages, execution.spec.name.as_str()).await?;
-
-            Ok(ChildRunResult {
-                messages,
-                summary: if results.summary.trim().is_empty() {
-                    results.outcome.description()
-                } else {
-                    results.summary.clone()
-                },
-                outcome: results.outcome,
-                transcript_path,
-            })
+            self.finalize_child_task(child_id, task_result, &mut execution.archive, messages, &execution.spec.name)
+                .await
         })
+    }
+
+    pub(super) async fn finalize_child_task(
+        &self,
+        child_id: &str,
+        task_result: Result<TaskResults>,
+        archive: &mut SessionArchive,
+        messages: Vec<Message>,
+        agent_name: &str,
+    ) -> Result<ChildRunResult> {
+        // Persist the same typed classification as live status before
+        // publishing a terminal record.
+        let classification = match &task_result {
+            Ok(task) => ChildTerminalClassification::from_outcome(&task.outcome),
+            Err(error) => Some(ChildTerminalClassification::from_failure(error)),
+        };
+        set_archive_classification(archive, classification);
+        let archive_result = persist_child_archive(archive, &messages, agent_name).await;
+        let (results, transcript_path, archive_warning) = match (task_result, archive_result) {
+            (Ok(results), Ok(path)) => (results, path, None),
+            (Ok(results), Err(archive_error)) => (results, None, Some(report_archive_failure(&archive_error))),
+            (Err(execution_error), Ok(path)) => {
+                let mut state = self.state.write().await;
+                if let Some(record) = state.children.get_mut(child_id) {
+                    record.transcript_path = path;
+                    record.stored_messages = messages;
+                }
+                return Err(execution_error);
+            }
+            (Err(execution_error), Err(archive_error)) => {
+                return Err(execution_error.context(report_archive_failure(&archive_error)));
+            }
+        };
+
+        Ok(ChildRunResult {
+            messages,
+            summary: if results.summary.trim().is_empty() {
+                results.outcome.description()
+            } else {
+                results.summary
+            },
+            outcome: results.outcome,
+            transcript_path,
+            archive_warning,
+        })
+    }
+}
+
+#[cfg(test)]
+mod acceptance_tests {
+    use super::*;
+    use crate::subagents::controller_helpers::load_session_listing;
+    use crate::utils::session_archive::{clear_sessions_dir_override_for_tests, override_sessions_dir_for_tests};
+
+    struct ResetSessions;
+
+    impl Drop for ResetSessions {
+        fn drop(&mut self) {
+            clear_sessions_dir_override_for_tests();
+        }
+    }
+
+    #[tokio::test]
+    #[serial_test::serial(session_dir_override)]
+    async fn accepted_task_survives_memory_setup_failure_without_double_bootstrap() -> Result<()> {
+        let workspace = tempfile::tempdir()?;
+        let sessions = tempfile::tempdir()?;
+        override_sessions_dir_for_tests(sessions.path());
+        let _reset = ResetSessions;
+        let previous = [Message::user("earlier turn".to_owned())];
+        let prepared = SubagentController::prepare_child_archive(ChildArchiveRequest {
+            session_id: "accepted-task-checkpoint",
+            workspace: workspace.path(),
+            config: &DiapasonConfig::default(),
+            reasoning_effort: ReasoningEffortLevel::Low,
+            parent_session_id: "parent",
+            bootstrap_messages: &previous,
+            accepted_prompt: "accepted request",
+        })
+        .await?;
+        assert_eq!(prepared.bootstrap.messages.len(), 1);
+        let path = prepared.archive.path().to_path_buf();
+        let blocked = workspace.path().join("regular-file");
+        std::fs::write(&blocked, "cannot contain memory files")?;
+        let result =
+            load_memory_appendix_async(&blocked, "worker", Some(diapason_config::SubagentMemoryScope::Project)).await;
+        assert!(result.is_err());
+        drop(prepared);
+        let listing = load_session_listing(&path).await?;
+        let texts: Vec<_> = listing
+            .snapshot
+            .messages
+            .iter()
+            .map(|message| message.content.as_text())
+            .collect();
+        assert_eq!(texts, ["earlier turn", "accepted request"]);
+        Ok(())
     }
 }
