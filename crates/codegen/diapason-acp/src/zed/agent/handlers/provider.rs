@@ -1,6 +1,15 @@
 //! Supplies ACP prompt provider calls, stream deadlines, retry telemetry, and incomplete-turn helpers.
 use super::*;
+use crate::zed::provider_runtime::ProviderClass;
 use crate::zed::types::SessionCancellation;
+use diapason_core::retry::RetryPolicy;
+
+mod buffered_retry;
+pub(super) use buffered_retry::{
+    RetryObservationClock, RetryRequest, generate_with_retry_with_observer_and_metric_sink,
+};
+#[cfg(test)]
+pub(super) use buffered_retry::{generate_with_retry, generate_with_retry_with_observer};
 
 mod telemetry;
 pub(super) use telemetry::{
@@ -22,15 +31,23 @@ pub(super) type AttemptFailureFuture<'a> = std::pin::Pin<Box<dyn Future<Output =
 /// because the future owning it is spawned, and `Sync` because it is held by
 /// shared reference across the loop's awaits.
 pub(super) trait AttemptFailureSink: Send + Sync {
-    /// Announce that `provider` failed with `error`.
-    ///
-    /// `retry_delay` is `Some` when another attempt is scheduled.
-    fn announce<'a>(
-        &'a self,
-        provider: &'a str,
-        error: &'a LLMError,
-        retry_delay: Option<Duration>,
-    ) -> AttemptFailureFuture<'a>;
+    /// Announce one failed provider attempt.
+    fn announce<'a>(&'a self, failure: AttemptFailure<'a>) -> AttemptFailureFuture<'a>;
+}
+
+/// One failed provider attempt, as announced to an [`AttemptFailureSink`].
+///
+/// `retry_delay` is `Some` when another attempt is scheduled, and
+/// `observed_at` is the instant the failure was observed. `metric_sink` and
+/// `provider_class` travel with the failure so the adapter can record notice
+/// delivery failures without the retry loop knowing how notices are built.
+pub(super) struct AttemptFailure<'a> {
+    pub(super) provider: &'a str,
+    pub(super) error: &'a LLMError,
+    pub(super) retry_delay: Option<Duration>,
+    pub(super) observed_at: SystemTime,
+    pub(super) metric_sink: &'a ProviderMetricSink,
+    pub(super) provider_class: ProviderClass,
 }
 
 #[cfg(test)]
@@ -64,11 +81,18 @@ pub(super) fn create_prompt_provider(
     create_provider_with_config(provider_name, config)
 }
 
-/// Record the attempt outcome and elapsed time on its span.
-pub(super) fn record_stream_attempt(span: &Span, started_at: Instant, outcome: &'static str) {
+/// Record the attempt outcome, status, and elapsed time on its span.
+pub(super) fn record_stream_attempt(span: &Span, started_at: Instant, outcome: &'static str, status: Option<u16>) {
     let _ = span.record("outcome", outcome);
+    if let Some(status) = status {
+        let _ = span.record("status", status);
+    }
     let elapsed_ms = u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX);
     let _ = span.record("elapsed_ms", elapsed_ms);
+}
+
+pub(super) fn record_stream_failure(span: &Span, started_at: Instant, error: &LLMError) {
+    record_stream_attempt(span, started_at, "failure", SafeProviderProjection::from_llm_error(error).status());
 }
 
 /// Poll the next item from a provider stream inside the attempt span.
@@ -82,15 +106,20 @@ where
 #[derive(Debug)]
 pub(super) enum ProviderCallError {
     Cancelled,
-    Failed(String),
+    Failed(SafeProviderProjection),
 }
 
 impl From<ProviderAdmissionError> for ProviderCallError {
     /// Map admission cancellation and failures into provider call errors.
+    ///
+    /// A queue timeout means no provider call ran, so it stays distinct from a
+    /// failed generation. The client-safe message names local saturation
+    /// without exposing the raw provider name, limit, or wait.
     fn from(error: ProviderAdmissionError) -> Self {
         match error {
             ProviderAdmissionError::Cancelled => Self::Cancelled,
-            other => Self::Failed(other.to_string()),
+            ProviderAdmissionError::QueueTimeout { .. } => Self::Failed(SafeProviderProjection::admission_timeout()),
+            ProviderAdmissionError::Closed { .. } => Self::Failed(SafeProviderProjection::execution_error()),
         }
     }
 }
@@ -99,11 +128,27 @@ impl From<ProviderAdmissionError> for ProviderCallError {
 pub(super) async fn cancellable_backoff(
     delay: Duration,
     cancellation: &SessionCancellation,
+    provider_class: ProviderClass,
 ) -> Result<(), ProviderCallError> {
-    tokio::select! {
-        () = cancellation.cancelled() => Err(ProviderCallError::Cancelled),
-        () = tokio::time::sleep(delay) => Ok(()),
-    }
+    let retry_delay_ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX);
+    let span = tracing::info_span!(
+        "acp_retry_wait",
+        provider_class = provider_class.as_str(),
+        retry_delay_ms = retry_delay_ms,
+        outcome = tracing::field::Empty,
+        elapsed_ms = tracing::field::Empty
+    );
+    let started_at = Instant::now();
+    let wait = async {
+        tokio::select! {
+            () = cancellation.cancelled() => Err(ProviderCallError::Cancelled),
+            () = sleep_until_optional(Instant::now().checked_add(delay)) => Ok(()),
+        }
+    };
+    let result = wait.instrument(span.clone()).await;
+    let _ = span.record("outcome", if result.is_ok() { "elapsed" } else { "cancelled" });
+    let _ = span.record("elapsed_ms", duration_millis(started_at.elapsed()));
+    result
 }
 
 /// Sleep until an optional deadline, or forever when it is absent.
@@ -158,23 +203,16 @@ pub(super) struct IncompleteProviderTurn {
 
 impl IncompleteProviderTurn {
     /// Build an incomplete-turn message, visible notice, and response from a failure.
-    pub(super) fn from_failure(content: &str, reasoning: &str, error: &str) -> Self {
-        let sanitized_error = strip_ansi_codes(error).trim().to_string();
-        let error_detail = if sanitized_error.is_empty() {
-            "The provider did not report any additional details."
-        } else {
-            sanitized_error.as_str()
-        };
-        let notice = format!(
-            "The provider could not complete this turn. You can retry the prompt.\n\nProvider error: {error_detail}"
-        );
+    pub(super) fn from_failure(content: &str, reasoning: &str, error: SafeProviderProjection) -> Self {
+        let error_detail = error.client_message();
+        let notice = format!("The provider could not complete this turn. You can retry the prompt.\n\n{error_detail}");
         let visible_update = if content.is_empty() {
             notice
         } else {
             format!("\n\n{notice}")
         };
         let message_content = format!("{content}{visible_update}");
-        let message = incomplete_assistant_message(&message_content, reasoning, error_detail);
+        let message = incomplete_assistant_message(&message_content, reasoning, &error_detail);
         Self {
             message,
             visible_update,
@@ -189,11 +227,8 @@ fn incomplete_assistant_message(content: &str, reasoning: &str, error: &str) -> 
     if !reasoning.is_empty() {
         message.reasoning = Some(reasoning.to_string());
     }
-    message.metadata = Some(MessageMetadata::incomplete_llm_response(
-        unix_timestamp_millis(),
-        message.estimate_tokens(),
-        strip_ansi_codes(error).trim(),
-    ));
+    message.metadata =
+        Some(MessageMetadata::incomplete_llm_response(unix_timestamp_millis(), message.estimate_tokens(), error));
     message
 }
 
@@ -252,6 +287,8 @@ pub(super) struct StreamDeadlineTracker {
 }
 
 pub(super) struct GenerationTelemetry {
+    metric_sink: ProviderMetricSink,
+    mode: ProviderMode,
     // Starts before calling the provider router, so first-token and total
     // latency include any wait at the router's shared admission gate.
     started_at: Instant,
@@ -259,6 +296,14 @@ pub(super) struct GenerationTelemetry {
     estimated_output_tokens: u64,
     runtime: ProviderRequestRuntime,
     finished: bool,
+}
+
+pub(super) struct GenerationFailure<'a> {
+    pub(super) runtime: &'a ProviderRequestRuntime,
+    pub(super) retry_count: u32,
+    pub(super) retry_disposition: RetryDisposition,
+    pub(super) retry_delay: Option<Duration>,
+    pub(super) error: &'a LLMError,
 }
 
 impl StreamDeadlineTracker {
@@ -293,79 +338,5 @@ impl StreamDeadlineTracker {
         .into_iter()
         .flatten()
         .min_by_key(|(_phase, deadline)| *deadline)
-    }
-}
-
-/// Generate a response, retrying transient failures within the policy.
-pub(super) async fn generate_with_retry(
-    provider: &dyn LLMProvider,
-    request: LLMRequest,
-    runtime: &ProviderRequestRuntime,
-    cancellation: &SessionCancellation,
-    failure_sink: Option<&dyn AttemptFailureSink>,
-) -> Result<LLMResponse, ProviderCallError> {
-    let policy = runtime.retry_policy();
-    let mut attempt_index = 0;
-
-    loop {
-        let permit = runtime.acquire(cancellation).await?;
-        let mut telemetry = GenerationTelemetry::start(runtime);
-        let deadline_policy = runtime.deadline_policy();
-        let total_deadline = deadline_after(deadline_policy.total_generation);
-        let result = tokio::select! {
-            () = cancellation.cancelled() => return Err(ProviderCallError::Cancelled),
-            () = sleep_until_optional(total_deadline) => {
-                Err(provider_timeout_error(
-                    runtime.provider_name(),
-                    StreamTimeoutPhase::TotalGeneration,
-                    deadline_policy.total_generation,
-                ))
-            }
-            result = provider.generate(request.clone()).instrument(tracing::info_span!(
-                "acp_provider_generate",
-                provider = runtime.provider_name()
-            )) => result,
-        };
-        match result {
-            Ok(response) => {
-                if let Some(content) = response.content.as_deref() {
-                    telemetry.observe_output(runtime, content, attempt_index);
-                }
-                if let Some(reasoning) = response.reasoning.as_deref() {
-                    telemetry.observe_output(runtime, reasoning, attempt_index);
-                }
-                telemetry.complete(runtime, &response, attempt_index, true);
-                drop(permit);
-                return Ok(response);
-            }
-            Err(error) => {
-                let decision = policy.decision_for_llm_error(&error, attempt_index);
-                telemetry.failed(runtime, attempt_index, retry_disposition(&decision), &error);
-                drop(permit);
-                let retry_delay = decision
-                    .retryable
-                    .then(|| decision.delay.unwrap_or_else(|| policy.delay_for_attempt(attempt_index)));
-                if let Some(sink) = failure_sink {
-                    // The runtime label is shared by every built-in provider,
-                    // so the notice must name the provider that returned the
-                    // error rather than the runtime that hosts it.
-                    sink.announce(provider.name(), &error, retry_delay).await;
-                }
-                if !decision.retryable {
-                    return Err(ProviderCallError::Failed(error.to_string()));
-                }
-                let delay = retry_delay.unwrap_or_else(|| policy.delay_for_attempt(attempt_index));
-                info!(
-                    provider = runtime.provider_name(),
-                    next_attempt = attempt_index + 2,
-                    retry_count = attempt_index + 1,
-                    max_retries = policy.max_attempts.saturating_sub(1),
-                    ?delay,
-                    "Retrying transient ACP provider request"
-                );
-                cancellable_backoff(delay, cancellation).await?;
-                attempt_index = attempt_index.saturating_add(1);
-            }
-        }
     }
 }
