@@ -209,6 +209,10 @@ fn bootstrap_main() -> Result<BootstrapOutcome> {
     };
     tracing::debug!(target = "diapason.startup", elapsed_ms = cli_start.elapsed().as_millis() as u64, "cli parsed");
     let args = Cli::from_arg_matches(&matches)?;
+    if let Some(diapason_core::cli::args::Commands::Telemetry { command }) = &args.command {
+        startup::telemetry::inspect(&args, command)?;
+        return Ok(BootstrapOutcome::ExitEarly);
+    }
     // Usage is offline. Preserve explicit one-shot and session requests.
     if args.command.is_none()
         && !args.ide
