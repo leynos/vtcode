@@ -62,7 +62,11 @@ With VidaiMock on PATH, run
 `python3 -B scripts/acp-replay/verify_telemetry.py target/debug/diapason` from
 the repository root. The script starts a loopback collector, checks workspace
 and command vetoes, then inspects trusted export for prompt, path and
-credential canaries. It does not measure ACP throughput.
+credential canaries. It checks one HTTP attempt on ask. A second provider uses
+the local streaming fixture to verify first output, agent attempt identity and
+a single provider send through exec. Only that subprocess receives full-auto
+trust for the disposable workspace, with the fixture's tool allowlist. These
+checks do not measure ACP throughput.
 
 ## Check a paired exec turn
 

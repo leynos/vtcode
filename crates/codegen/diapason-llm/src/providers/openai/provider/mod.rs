@@ -11,6 +11,7 @@
 use crate::error_display;
 use crate::provider;
 use crate::provider::LLMProvider;
+use crate::providers::common::InferenceHttp as _;
 use diapason_commons::file_input::{MAX_INPUT_FILE_BYTES, decoded_base64_size};
 use diapason_commons::model_family::find_family_for_model;
 use diapason_config::TimeoutsConfig;
@@ -609,12 +610,15 @@ impl OpenAIProvider {
         F: Fn(&OpenAIRequestAuth) -> reqwest::RequestBuilder,
     {
         let auth = self.current_request_auth().await?;
-        let response = build_request(&auth).send().await.map_err(|e| self.format_network_error(&e))?;
+        let response = build_request(&auth)
+            .send_inference()
+            .await
+            .map_err(|e| self.format_network_error(&e))?;
 
         if self.uses_refreshable_auth() && Self::auth_retryable_status(response.status()) {
             let retry_auth = self.refresh_request_auth_for_retry().await?;
             return build_request(&retry_auth)
-                .send()
+                .send_inference()
                 .await
                 .map_err(|e| self.format_network_error(&e));
         }
