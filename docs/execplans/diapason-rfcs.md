@@ -217,8 +217,9 @@ shadow comparison.
 The [ACP driver](../../scripts/acp-replay/README.md) now correlates permission
 requests with tool calls and rejects an unexpected listing. A denied listing
 must fail without progress or locations. The default, denial and cancellation
-runs all completed their second turns with VidaiMock 0.4.0. This checks reuse
-of a live session. Recovery from persisted history still needs its own run.
+runs all completed their second turns with VidaiMock 0.4.0. A separate clean
+restart loaded the saved session ID in a fresh process and answered without a
+second listing. Interrupted writes remain a separate recovery case.
 
 The draft stack preserves existing shell authority and allocator selection. The
 [experiment controls](../development/diapason-replay-controls.md)
