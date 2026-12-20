@@ -52,6 +52,21 @@ starts on `turn.started`. Its first completion, failure or block closes it. An
 overlapping start abandons an unfinished turn. Later turns beyond the cap can
 still produce logs and metrics.
 
+The single-response collector and the exec model adapter measure one logical
+inference from dispatch through the terminal response. This includes internal
+retries. A sampled command can keep 16 inference spans alongside its turn and
+root spans. A call without an active turn attaches to the command. The
+`gen_ai.client.inference.duration` histogram records seconds even when a
+request fails. Streaming calls also record
+`gen_ai.client.inference.time_to_first_chunk` once when text, reasoning or tool
+output arrives. Usage, stage transitions and empty chunks do not count. A
+complete non-streaming reply has no chunk measurement.
+
+The exact provider labels are `openai`, `anthropic` and `ollama`. Only OpenAI's
+`gpt-4`, `gpt-4o` and `gpt-4o-mini` have exact model labels. Other values use
+the custom provider or model group `other`. Prompt and tool content never
+supply labels.
+
 Completion metrics and the root span share one outcome. A command error or
 failed or unknown thread completion records failure even when exec returns a
 zero exit code. A cancelled thread records cancellation unless the command also

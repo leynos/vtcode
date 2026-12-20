@@ -142,6 +142,12 @@ inconclusive allocator results.
   All 61 guarded agents completed two turns each. All 366 per-agent samples
   lacked PSS. The comparison stopped before paired release trials. Retain
   deployed defaults. No candidate or performance improvement was established.
+- [x] (2026-12-12 04:23Z) Verify 26 draft heads and bases through #293.
+  Dependency and coverage checks were still failing on some layers.
+- [x] (2026-12-12 04:35Z) M2 logical inference timing. The single-response
+  collector and exec adapter own their stream lifetime. The first decoded
+  output sets the optional first-chunk measurement. Preserve separate
+  accounting for transport attempts, outer task retries and token totals.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries

@@ -1,12 +1,29 @@
 #[cfg(feature = "profiling")]
 use super::provider::LLMNormalizedStream;
 use super::provider::{LLMError, LLMProvider, LLMRequest, LLMResponse, NormalizedStreamEvent};
+use diapason_telemetry::{Inference, InferenceResult};
 use futures::StreamExt as _;
 
 #[cfg_attr(feature = "profiling", hotpath::measure)]
 pub async fn collect_single_response(
     provider: &(impl LLMProvider + ?Sized),
     request: LLMRequest,
+) -> Result<LLMResponse, LLMError> {
+    let mut inference = Inference::start(provider.name(), &request.model);
+    let result = collect(provider, request, &mut inference).await;
+    inference.finish(match &result {
+        Ok(response) if !matches!(response.finish_reason, super::provider::FinishReason::Error(_)) => {
+            InferenceResult::Complete
+        }
+        _ => InferenceResult::Failed,
+    });
+    result
+}
+
+async fn collect(
+    provider: &(impl LLMProvider + ?Sized),
+    request: LLMRequest,
+    inference: &mut Inference,
 ) -> Result<LLMResponse, LLMError> {
     if provider.supports_non_streaming(&request.model) {
         #[cfg(feature = "profiling")]
@@ -26,7 +43,11 @@ pub async fn collect_single_response(
     let mut completed = None;
 
     while let Some(event) = stream.next().await {
-        match event? {
+        let event = event?;
+        if event.has_output() {
+            inference.output();
+        }
+        match event {
             NormalizedStreamEvent::TextDelta { delta } => streamed_content.push_str(&delta),
             NormalizedStreamEvent::ReasoningDelta { delta } => streamed_reasoning.push_str(&delta),
             NormalizedStreamEvent::ReasoningStage { .. } => {}

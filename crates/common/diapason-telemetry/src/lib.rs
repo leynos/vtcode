@@ -1,6 +1,8 @@
 //! Bounded, best-effort observation. Runtime owners retain authority over
 //! durable storage and supply event identity before fan-out.
 
+mod inference;
+pub use inference::{Inference, InferenceResult};
 mod logs;
 mod metrics;
 mod outcome;
