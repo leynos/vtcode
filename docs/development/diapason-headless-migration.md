@@ -38,9 +38,9 @@ WebMCP feature states.
 - The binary owns startup, panic reporting, logging and progress. Move
   preflight errors to stderr. Keep approval on the existing authorized protocol
   path and fail closed when it is unavailable.
-- Move the active WebMCP pairing operation from the slash-command handler
-  to a headless session owner using the same prompt channel, policy and
-  `ThreadEvent` stream. This handoff remains pending.
+- The binary owns [active pairing](webmcp.md#pair-a-headless-exec-session).
+  Exec accepts one prompt through the shared adapter and forwards its
+  `ThreadEvent` stream. The slash command still serves interactive sessions.
 - Core owns PTY execution, ANSI sanitization and plain unified diffs.
   Separate these from terminal foreground takeover, keyboard enhancement, style
   conversion, highlighted Markdown, theme and compatibility exports. Keep image
