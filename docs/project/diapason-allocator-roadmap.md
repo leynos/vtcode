@@ -1,9 +1,10 @@
 # Allocator switchover spike roadmap
 
 This roadmap delivers [RFC 0005](../rfcs/rfc-0005-diapason-allocator-spike.md),
-codename `ytmnd`. Status: proposed; no new measurements or allocator switch
-ship with this plan. Phases are decision gates, steps are bounded workstreams,
-and numbered tasks have observable acceptance criteria.
+codename `ytmnd`. The [decision](../development/diapason-allocator-decision.md)
+retains the existing settings. Missing PSS stopped the paired experiment before
+launch. Phases are decision gates, steps are bounded workstreams, and numbered
+tasks have observable acceptance criteria.
 
 The total budget is one engineer-day, at most eight active hours including
 conditional implementation. At most two allocator builds and one additional
@@ -59,6 +60,9 @@ and do not consume equivalent resources through CPU, faults, or threads.
 ### 2.1. Compare the bounded candidates
 
 - [ ] 2.1.1. Run paired synthetic and production-path workloads.
+  - [x] Exercise guarded sampling and resumed prompts with 1, 10 and 50
+    agents. All 366 process samples lacked PSS. The deciding comparison
+    stopped here.
   - Build at most the two variants through the normal shared cache/admission
     path; reuse local mock-provider ACP fixtures without paid inference.
   - Collect at least five paired fresh-process repetitions, burst/idle
@@ -82,7 +86,7 @@ allocator research project.
 
 ### 3.1. Implement only the evidence-supported outcome
 
-- [ ] 3.1.1. Apply and verify the minimal winning selection, only on go.
+- 3.1.1. Not applicable. No candidate qualified for a switch.
   - Limit the change to validated Linux packaging/configuration and necessary
     identity/selection tests; preserve other platforms and profiling behaviour.
   - Retest the final artefact and document the exact rollback to the deployed
@@ -92,7 +96,7 @@ allocator research project.
   - Requires a go from 2.1.2 and sufficient remaining budget.
   - See [RFC section 4](../rfcs/rfc-0005-diapason-allocator-spike.md).
 
-- [ ] 3.1.2. Publish the report and retire unsupported claims in every outcome.
+- [x] 3.1.2. Publish the report and retire unsupported claims in every outcome.
   - Preserve historical numbers with provenance labels; correct the old report
     and benchmark guidance, remove losing scaffolding, and retain useful tests.
   - On no-go/inconclusive, record 3.1.1 as not applicable, not unfinished work.
