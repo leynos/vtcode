@@ -52,6 +52,7 @@ use main_helpers::{
 };
 
 struct PreparedRun {
+    observation: startup::observation::Launch,
     args: Cli,
     startup: startup::StartupContext,
     print_mode: Option<String>,
@@ -209,8 +210,9 @@ fn bootstrap_main() -> Result<BootstrapOutcome> {
     };
     tracing::debug!(target = "diapason.startup", elapsed_ms = cli_start.elapsed().as_millis() as u64, "cli parsed");
     let args = Cli::from_arg_matches(&matches)?;
+    let no_otel = matches.get_flag("no_otel");
     if let Some(diapason_core::cli::args::Commands::Telemetry { command }) = &args.command {
-        startup::telemetry::inspect(&args, command)?;
+        startup::telemetry::inspect(&args, command, no_otel)?;
         return Ok(BootstrapOutcome::ExitEarly);
     }
     // Usage is offline. Preserve explicit one-shot and session requests.
@@ -237,6 +239,8 @@ fn bootstrap_main() -> Result<BootstrapOutcome> {
     let tui_log_capture_enabled = debug_runtime_flag_enabled(args.debug, "DIAPASON_TUI_LOGS");
     diapason_ui::tui::log::set_tui_log_capture_enabled(tui_log_capture_enabled);
 
+    let observation = startup::observation::Launch::capture(no_otel);
+    startup::observation::Launch::clear_exporter_environment();
     // Load environment files only when the command needs provider credentials.
     if startup_policy.load_dotenv() {
         let environment_phase = diapason_commons::startup_trace::phase_started();
@@ -245,6 +249,7 @@ fn bootstrap_main() -> Result<BootstrapOutcome> {
             && !args.quiet
         {}
 
+        startup::observation::Launch::clear_exporter_environment();
         diapason_commons::startup_trace::record_phase("dotenv", environment_phase);
     }
 
@@ -332,6 +337,7 @@ fn bootstrap_main() -> Result<BootstrapOutcome> {
 
     Ok(BootstrapOutcome::Ready(Box::new(BootstrapReady {
         prepared: PreparedRun {
+            observation,
             args,
             startup,
             print_mode,
@@ -344,6 +350,7 @@ fn bootstrap_main() -> Result<BootstrapOutcome> {
 
 async fn run(prepared: PreparedRun) -> Result<()> {
     let PreparedRun {
+        observation,
         args,
         startup,
         print_mode,
@@ -404,7 +411,25 @@ async fn run(prepared: PreparedRun) -> Result<()> {
         });
     }
 
-    let dispatch_result = cli::dispatch(&args, &startup, print_mode).await;
+    use diapason_core::cli::args::Commands;
+    let one_shot = print_mode.is_some()
+        || startup.automation_prompt.is_some()
+        || matches!(args.command, Some(Commands::Ask { .. } | Commands::Exec { .. } | Commands::Review(_)));
+    let telemetry = if one_shot {
+        observation
+            .runtime(startup.telemetry_settings.as_ref())
+            .unwrap_or_else(|_redacted| {
+                eprintln!("warning: telemetry initialization failed");
+                None
+            })
+    } else {
+        None
+    };
+    let dispatch = cli::dispatch(&args, &startup, print_mode);
+    let dispatch_result = match telemetry {
+        Some(runtime) => runtime.run(dispatch).await,
+        None => dispatch.await,
+    };
     perform_queued_runtime_relaunch();
     diapason_core::utils::trace_writer::flush_trace_log();
     dispatch_result?;
