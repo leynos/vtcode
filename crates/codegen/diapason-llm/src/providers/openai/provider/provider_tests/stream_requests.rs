@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod token_refresh;
+
 #[tokio::test]
 async fn chatgpt_backend_uses_oauth_access_token_and_account_header() {
     let Some(server) = start_mock_server_or_skip().await else {
@@ -73,6 +75,7 @@ async fn api_key_responses_stream_sends_metadata_and_preserves_usage() {
         .mount(&server)
         .await;
 
+    let sink = Arc::new(RecordingResponsesSink::default());
     let provider = OpenAIProvider::new_with_client(
         "test-key".to_string(),
         None,
@@ -80,7 +83,8 @@ async fn api_key_responses_stream_sends_metadata_and_preserves_usage() {
         reqwest::Client::builder().no_proxy().build().expect("test client"),
         native_openai_mock_base_url(&server),
         TimeoutsConfig::default(),
-    );
+    )
+    .with_responses_telemetry(sink.clone());
 
     let mut stream = provider
         .stream(provider::LLMRequest {
@@ -103,7 +107,9 @@ async fn api_key_responses_stream_sends_metadata_and_preserves_usage() {
             }
             provider::LLMStreamEvent::Reasoning { .. }
             | provider::LLMStreamEvent::ReasoningSignature { .. }
-            | provider::LLMStreamEvent::ReasoningStage { .. } => {}
+            | provider::LLMStreamEvent::ReasoningStage { .. }
+            | provider::LLMStreamEvent::ToolCallStart { .. }
+            | provider::LLMStreamEvent::ToolCallDelta { .. } => {}
         }
     }
 
@@ -116,6 +122,15 @@ async fn api_key_responses_stream_sends_metadata_and_preserves_usage() {
     assert_eq!(usage.completion_tokens, 6);
     assert_eq!(usage.total_tokens, 27);
     assert_eq!(usage.cached_prompt_tokens, None);
+
+    assert_eq!(
+        sink.observations.lock().expect("sink mutex should lock").as_slice(),
+        &[crate::providers::shared::ResponsesObservation {
+            path: crate::providers::shared::ResponsesStreamPath::Legacy,
+            provider: "OpenAI".to_string(),
+            outcome: crate::providers::shared::ResponsesStreamOutcome::Completed,
+        }],
+    );
 
     let captured = captured.lock().expect("not poisoned").clone().expect("request captured");
     assert_eq!(captured.get("beta").and_then(Value::as_str), Some("responses=v1"));
@@ -130,6 +145,54 @@ async fn api_key_responses_stream_sends_metadata_and_preserves_usage() {
     assert_eq!(payload.get("stream").and_then(Value::as_bool), Some(true));
     assert_eq!(payload.get("store").and_then(Value::as_bool), Some(false));
     assert_ne!(payload.get("include").and_then(Value::as_array), Some(&vec![json!("reasoning.encrypted_content")]));
+}
+
+#[tokio::test]
+async fn normalized_responses_stream_uses_provider_sink() {
+    let Some(server) = start_mock_server_or_skip().await else {
+        return;
+    };
+    Mock::given(method("POST"))
+        .and(path("/responses"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(
+                    "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"object\":\"response\",\"created_at\":1,\"status\":\"completed\",\"error\":null,\"incomplete_details\":null,\"instructions\":null,\"max_output_tokens\":null,\"model\":\"gpt-5\",\"usage\":null,\"output\":[{\"type\":\"message\",\"id\":\"msg_1\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"hello\"}]}],\"tools\":[]}}\n\n",
+                ),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let sink = Arc::new(RecordingResponsesSink::default());
+    let provider = OpenAIProvider::new_with_client(
+        "test-key".to_string(),
+        None,
+        models::openai::GPT_5.to_string(),
+        reqwest::Client::builder().no_proxy().build().expect("test client"),
+        native_openai_mock_base_url(&server),
+        TimeoutsConfig::default(),
+    )
+    .with_responses_telemetry(sink.clone());
+    let mut stream = provider
+        .stream_normalized(provider::LLMRequest {
+            messages: vec![provider::Message::user("Hello".to_string())].into(),
+            model: models::openai::GPT_5.to_string(),
+            ..Default::default()
+        })
+        .await
+        .expect("normalized stream should start");
+    while let Some(event) = stream.next().await {
+        event.expect("normalized stream event should parse");
+    }
+    assert_eq!(
+        sink.observations.lock().expect("sink mutex should lock").as_slice(),
+        &[crate::providers::shared::ResponsesObservation {
+            path: crate::providers::shared::ResponsesStreamPath::Shared,
+            provider: "OpenAI".to_string(),
+            outcome: crate::providers::shared::ResponsesStreamOutcome::Completed,
+        }],
+    );
 }
 
 #[tokio::test]
@@ -197,7 +260,9 @@ async fn chatgpt_responses_stream_accepts_empty_final_output_after_text_delta() 
             }
             provider::LLMStreamEvent::Reasoning { .. }
             | provider::LLMStreamEvent::ReasoningSignature { .. }
-            | provider::LLMStreamEvent::ReasoningStage { .. } => {}
+            | provider::LLMStreamEvent::ReasoningStage { .. }
+            | provider::LLMStreamEvent::ToolCallStart { .. }
+            | provider::LLMStreamEvent::ToolCallDelta { .. } => {}
         }
     }
 
@@ -224,109 +289,68 @@ async fn chatgpt_responses_stream_accepts_empty_final_output_after_text_delta() 
     assert_eq!(payload.get("include").and_then(Value::as_array), Some(&vec![json!("reasoning.encrypted_content")]));
 }
 
+/// A `custom_tool_call_input.done` frame with no input must fail closed.
+///
+/// An empty snapshot is a prefix of any accumulated input, so the reconciler
+/// accepts it as unchanged and marks the input complete. Adopting that track
+/// would turn the partial streamed text into an executable call once the
+/// completed response carries an empty `output`.
 #[tokio::test]
-async fn external_chatgpt_auth_retries_with_refreshed_tokens_after_401() {
+async fn responses_stream_rejects_custom_tool_input_done_without_input() {
     let Some(server) = start_mock_server_or_skip().await else {
         return;
     };
-    let refresh_calls = Arc::new(Mutex::new(0usize));
-    let seen_bearer_tokens = Arc::new(Mutex::new(Vec::new()));
+    let stream_body = concat!(
+        "data: {\"type\":\"response.output_item.added\",\"sequence_number\":1,\"item_id\":\"ct_1\",\"output_index\":0,\"item\":{\"type\":\"custom_tool_call\",\"id\":\"ct_1\",\"call_id\":\"call_patch_1\",\"name\":\"apply_patch\",\"input\":\"\",\"status\":\"in_progress\"}}\n\n",
+        "data: {\"type\":\"response.custom_tool_call_input.delta\",\"sequence_number\":2,\"item_id\":\"ct_1\",\"call_id\":\"call_patch_1\",\"output_index\":0,\"delta\":\"*** Begin\"}\n\n",
+        "data: {\"type\":\"response.custom_tool_call_input.done\",\"sequence_number\":3,\"item_id\":\"ct_1\",\"call_id\":\"call_patch_1\",\"output_index\":0}\n\n",
+        "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_missing_input\",\"output\":[],\"usage\":{\"input_tokens\":5,\"output_tokens\":2,\"total_tokens\":7}}}\n\n",
+    );
 
-    Mock::given(method("GET"))
-        .and(path("/auth-retry"))
-        .respond_with(mock_retry_by_call_count(Arc::clone(&seen_bearer_tokens)))
-        .expect(2)
+    Mock::given(method("POST"))
+        .and(path("/responses"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(stream_body),
+        )
         .mount(&server)
         .await;
 
     let provider = OpenAIProvider::new_with_client(
-        "api-key".to_string(),
-        Some(OpenAIChatGptAuthHandle::new_external(
-            OpenAIChatGptSession {
-                openai_api_key: String::new(),
-                id_token: "id-token".to_string(),
-                access_token: "oauth-access".to_string(),
-                refresh_token: String::new(),
-                account_id: Some("acc_123".to_string()),
-                email: Some("test@example.com".to_string()),
-                plan: Some("plus".to_string()),
-                obtained_at: 1,
-                refreshed_at: u64::MAX / 2,
-                expires_at: None,
-            },
-            true,
-            Arc::new(ExternalSessionRefresher { calls: Arc::clone(&refresh_calls) }),
-        )),
-        models::openai::GPT_5.to_string(),
+        String::new(),
+        Some(sample_chatgpt_auth_handle()),
+        models::openai::GPT_5_6_SOL.to_string(),
         reqwest::Client::builder().no_proxy().build().expect("test client"),
         chatgpt_mock_base_url(&server),
         TimeoutsConfig::default(),
     );
 
-    let response = provider
-        .send_authorized(|auth| {
-            provider
-                .authorize_with_api_key(provider.http_client.get(format!("{}{}", server.uri(), "/auth-retry")), auth)
+    let mut stream = provider
+        .stream(provider::LLMRequest {
+            messages: vec![provider::Message::user("Hello".to_string())].into(),
+            model: models::openai::GPT_5_6_SOL.to_string(),
+            ..Default::default()
         })
         .await
-        .expect("request should succeed after refresh");
+        .expect("stream should start");
 
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        seen_bearer_tokens.lock().expect("mutex not poisoned").as_slice(),
-        &[
-            "Bearer oauth-access".to_string(),
-            "Bearer oauth-access-refreshed".to_string()
-        ]
-    );
-    assert_eq!(*refresh_calls.lock().expect("mutex not poisoned"), 1);
-}
-
-#[tokio::test]
-async fn custom_provider_auth_retries_with_refreshed_tokens_after_401() {
-    let Some(server) = start_mock_server_or_skip().await else {
-        return;
+    let mut saw_partial_delta = false;
+    let error = loop {
+        match stream.next().await {
+            Some(Ok(provider::LLMStreamEvent::ToolCallDelta { delta, .. })) => {
+                assert_eq!(delta, "*** Begin", "the partial delta is progress only");
+                saw_partial_delta = true;
+            }
+            Some(Ok(provider::LLMStreamEvent::Completed { .. })) => {
+                panic!("a custom-tool-input frame without input must not complete the stream");
+            }
+            Some(Ok(_)) => {}
+            Some(Err(error)) => break error,
+            None => panic!("the stream must reject the frame instead of ending cleanly"),
+        }
     };
-    let tempdir = TempDir::new().expect("tempdir");
-    let seen_bearer_tokens = Arc::new(Mutex::new(Vec::new()));
 
-    Mock::given(method("GET"))
-        .and(path("/custom-auth-retry"))
-        .respond_with(mock_retry_by_call_count(Arc::clone(&seen_bearer_tokens)))
-        .expect(2)
-        .mount(&server)
-        .await;
-
-    let provider = OpenAIProvider::from_custom_config(
-        "mycorp".to_string(),
-        "MyCorp".to_string(),
-        None,
-        Some(models::openai::GPT_5.to_string()),
-        Some(native_openai_mock_base_url(&server)),
-        None,
-        None,
-        None,
-        None,
-        Some(CustomProviderAuthHandle::new(
-            custom_provider_auth_fixture(&tempdir, &["first-token", "second-token"]),
-            None,
-        )),
-        None,
-    );
-
-    let response = provider
-        .send_authorized(|auth| {
-            provider.authorize_with_api_key(
-                provider.http_client.get(format!("{}{}", server.uri(), "/custom-auth-retry")),
-                auth,
-            )
-        })
-        .await
-        .expect("request should succeed after command-auth refresh");
-
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        seen_bearer_tokens.lock().expect("mutex not poisoned").as_slice(),
-        &["Bearer first-token".to_string(), "Bearer second-token".to_string()]
-    );
+    assert!(saw_partial_delta, "precondition: the partial input reached the stream");
+    assert!(error.to_string().contains("input"), "the rejection must name the missing field: {error}");
 }

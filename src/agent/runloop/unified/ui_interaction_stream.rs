@@ -1,3 +1,8 @@
+//! Render streamed provider output in the legacy interactive UI.
+//! The legacy LLM event loop ignores ToolCallStart and ToolCallDelta for
+//! rendering and execution. Only the completed response supplies tool calls.
+//! The normalized path can forward partial input as progress to observers.
+
 use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -827,6 +832,10 @@ pub(crate) async fn render_stream_with_options_and_copilot_runtime_impl(
             }
             Ok(LLMStreamEvent::ReasoningSignature { .. }) => {
                 // Signature field not currently processed in UI stream
+            }
+            Ok(LLMStreamEvent::ToolCallStart { .. } | LLMStreamEvent::ToolCallDelta { .. }) => {
+                // Partial input is provider progress, not an executable call.
+                // The completed response supplies the authoritative tool payload.
             }
             Ok(LLMStreamEvent::Completed { response }) => {
                 final_response = Some(*response);

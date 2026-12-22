@@ -14,6 +14,10 @@ impl From<&crate::llm::LLMError> for ErrorCategory {
             crate::llm::LLMError::InvalidRequest { .. } => ErrorCategory::InvalidParameters,
             crate::llm::LLMError::Network { .. } => ErrorCategory::Network,
             crate::llm::LLMError::Provider { message, metadata } => {
+                // Swallow transient hints from the underlying transport once output began.
+                if metadata.as_ref().and_then(|m| m.code.as_deref()) == Some("responses_output_started") {
+                    return ErrorCategory::ExecutionError;
+                }
                 let metadata_category = classify_llm_metadata(metadata.as_deref(), ErrorCategory::ExecutionError);
                 if metadata_category != ErrorCategory::ExecutionError {
                     return metadata_category;

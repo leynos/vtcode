@@ -15,6 +15,21 @@ performance:
 
 ## **Running Tests**
 
+### Responses reducer proofs
+
+Run the six bounded checks separately from `make test`. Install Kani 0.67.0 as
+pinned in `tools/kani/VERSION` and put `prover-tools` on PATH. From the
+repository root, run the following commands.
+
+```sh
+prover-tools kani check-version --expected-version 0.67.0
+scripts/verify-responses-state-kani.sh
+```
+
+Keep unwind checks enabled. The
+[Responses proof bounds](responses-hardening.md) describe the event and
+identity domains covered by these checks.
+
 ### Standalone startup benchmark
 
 Startup measurements use the release executable directly. Build it once, then
@@ -227,7 +242,7 @@ integration test:
   mid-stream disconnect physics through the custom-provider adapter.
 
 Run the deterministic layers with normal crate tests. Run the wall-clock
-physics layer explicitly when VidaiMock 0.1.3 is installed:
+physics layer explicitly when VidaiMock 0.3.1 is installed:
 
 ```bash
 cargo nextest run --run-ignored ignored-only \

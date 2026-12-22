@@ -2,6 +2,20 @@
 
 use super::*;
 
+#[derive(Default)]
+pub(super) struct RecordingResponsesSink {
+    pub(super) observations: Mutex<Vec<crate::providers::shared::ResponsesObservation>>,
+}
+
+impl ResponsesTelemetrySink for RecordingResponsesSink {
+    fn record(&self, observation: &crate::providers::shared::ResponsesObservation) {
+        self.observations
+            .lock()
+            .expect("sink mutex should lock")
+            .push(observation.clone());
+    }
+}
+
 pub(super) struct ExternalSessionRefresher {
     pub(super) calls: Arc<Mutex<usize>>,
 }
