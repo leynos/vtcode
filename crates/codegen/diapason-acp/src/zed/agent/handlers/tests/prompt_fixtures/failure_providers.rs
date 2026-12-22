@@ -153,12 +153,24 @@ impl LLMProvider for PartialThenFailProvider {
     }
 
     /// Emit one token and then a terminal network failure.
+    ///
+    /// The failure carries marker text in every diagnostic field so a
+    /// transport test can prove the ACP projection exposes only the category
+    /// and HTTP status.
     async fn stream(&self, _request: LLMRequest) -> Result<LLMStream, LLMError> {
         Ok(Box::pin(futures::stream::iter(vec![
             Ok(LLMStreamEvent::Token { delta: "partial answer".to_string() }),
             Err(LLMError::Network {
-                message: "fixture stream disconnected".to_string(),
-                metadata: None,
+                message: "provider-marker-body".to_string(),
+                metadata: Some(LLMErrorMetadata::new(
+                    "provider-marker-body",
+                    Some(503),
+                    Some("provider-marker-body".to_string()),
+                    Some("provider-marker-body".to_string()),
+                    Some("provider-marker-body".to_string()),
+                    None,
+                    Some("provider-marker-body".to_string()),
+                )),
             }),
         ])))
     }
@@ -196,15 +208,18 @@ impl LLMProvider for PartialThenRateLimitProvider {
         Ok(Box::pin(futures::stream::iter(vec![
             Ok(LLMStreamEvent::Token { delta: "partial answer".to_string() }),
             Err(LLMError::RateLimit {
-                metadata: Some(LLMErrorMetadata::new(
-                    "wire-test",
-                    Some(429),
-                    Some("rate_limit_error".to_string()),
-                    None,
-                    None,
-                    Some("12".to_string()),
-                    None,
-                )),
+                metadata: Some(
+                    LLMErrorMetadata::new(
+                        "wire-test",
+                        Some(429),
+                        Some("rate_limit_error".to_string()),
+                        None,
+                        None,
+                        Some("12".to_string()),
+                        None,
+                    )
+                    .with_retry_hint(Some(diapason_commons::llm::RetryHint::Delay(Duration::from_secs(12)))),
+                ),
             }),
         ])))
     }
@@ -241,15 +256,18 @@ impl LLMProvider for RetryableRateLimitThenAnswerProvider {
     async fn stream(&self, _request: LLMRequest) -> Result<LLMStream, LLMError> {
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
             return Err(LLMError::RateLimit {
-                metadata: Some(LLMErrorMetadata::new(
-                    "wire-test",
-                    Some(429),
-                    Some("rate_limit_error".to_string()),
-                    None,
-                    None,
-                    Some("0.5".to_string()),
-                    None,
-                )),
+                metadata: Some(
+                    LLMErrorMetadata::new(
+                        "wire-test",
+                        Some(429),
+                        Some("rate_limit_error".to_string()),
+                        None,
+                        None,
+                        Some("0.5".to_string()),
+                        None,
+                    )
+                    .with_retry_hint(Some(diapason_commons::llm::RetryHint::Delay(Duration::from_millis(500)))),
+                ),
             });
         }
         Ok(Box::pin(futures::stream::iter(vec![
@@ -297,15 +315,18 @@ impl LLMProvider for BufferedRetryableRateLimitProvider {
     async fn generate(&self, _request: LLMRequest) -> Result<LLMResponse, LLMError> {
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
             return Err(LLMError::RateLimit {
-                metadata: Some(LLMErrorMetadata::new(
-                    "wire-test",
-                    Some(429),
-                    Some("rate_limit_error".to_string()),
-                    None,
-                    None,
-                    Some("0.5".to_string()),
-                    None,
-                )),
+                metadata: Some(
+                    LLMErrorMetadata::new(
+                        "wire-test",
+                        Some(429),
+                        Some("rate_limit_error".to_string()),
+                        None,
+                        None,
+                        Some("0.5".to_string()),
+                        None,
+                    )
+                    .with_retry_hint(Some(diapason_commons::llm::RetryHint::Delay(Duration::from_millis(500)))),
+                ),
             });
         }
         Ok(LLMResponse::new("wire-model", "retried answer"))

@@ -1,6 +1,8 @@
 //! Collects provider stream events and projects text, tool, timeout, and retry outcomes into ACP turns.
 use super::super::provider::*;
 
+mod startup;
+use startup::{StreamStartError, StreamStartRequest, start_provider_stream, stream_attempt_span, streaming_request};
 mod event_collection;
 use super::buffered::refresh_resolved_tool_state;
 use super::*;
@@ -8,8 +10,15 @@ use event_collection::classify_stream_failure;
 
 enum StreamAttemptOutcome {
     Completed(Box<LLMResponse>),
-    Retry { delay: Duration, error: LLMError },
-    Failed(LLMError),
+    Retry {
+        delay: Duration,
+        error: LLMError,
+        observed_at: SystemTime,
+    },
+    Failed {
+        error: LLMError,
+        observed_at: SystemTime,
+    },
     Cancelled,
 }
 
@@ -26,6 +35,8 @@ struct StreamCollectionRequest<'a> {
     deadlines: &'a mut StreamDeadlineTracker,
     telemetry: &'a mut GenerationTelemetry,
     output: &'a mut ProviderOutput,
+    backoff: &'a mut RetryBackoff,
+    retry_observed_at: &'a RetryObservationClock<'a>,
 }
 
 struct StreamFailureRequest<'a> {
@@ -34,6 +45,25 @@ struct StreamFailureRequest<'a> {
     output: &'a ProviderOutput,
     attempt_index: u32,
     error: LLMError,
+    backoff: &'a mut RetryBackoff,
+    retry_observed_at: &'a RetryObservationClock<'a>,
+}
+
+struct StreamAttemptRequest<'a> {
+    turn: &'a mut PromptExecution,
+    request: &'a LLMRequest,
+    output: &'a mut ProviderOutput,
+    attempt_index: u32,
+    backoff: &'a mut RetryBackoff,
+    retry_observed_at: &'a RetryObservationClock<'a>,
+}
+
+struct StreamHandleRequest<'a> {
+    turn: &'a mut PromptExecution,
+    output: &'a mut ProviderOutput,
+    attempt: StreamAttemptOutcome,
+    attempt_index: u32,
+    tool_loop_count: &'a mut usize,
 }
 
 struct StreamDeltaRequest<'a> {
@@ -57,10 +87,14 @@ enum StreamingTurnOutcome {
 /// The attempt counter resets after a tool round because a fresh provider call
 /// follows tool output. Output is only stored back on the turn when the turn
 /// ends, so a retried attempt cannot leak a partial answer into history.
-pub(super) async fn run_streaming_provider_turn(turn: &mut PromptExecution) -> Result<ProviderTurnOutcome, SdkError> {
+pub(super) async fn run_streaming_provider_turn(
+    turn: &mut PromptExecution,
+    retry_observed_at: &RetryObservationClock<'_>,
+) -> Result<ProviderTurnOutcome, SdkError> {
     let mut output = ProviderOutput::take_from(turn);
     let mut tool_loop_count = 0usize;
     let mut attempt_index = 0u32;
+    let mut backoff = RetryBackoff::new();
 
     loop {
         if turn.session.cancellation.is_cancelled() {
@@ -68,10 +102,29 @@ pub(super) async fn run_streaming_provider_turn(turn: &mut PromptExecution) -> R
             return Ok(ProviderTurnOutcome::StopReason(acp::StopReason::Cancelled));
         }
         let request = streaming_request(turn);
-        let attempt = collect_streaming_attempt(turn, &request, &mut output, attempt_index).await?;
-        match handle_streaming_attempt(turn, &mut output, attempt, attempt_index, &mut tool_loop_count).await? {
+        let attempt = collect_streaming_attempt(StreamAttemptRequest {
+            turn,
+            request: &request,
+            output: &mut output,
+            attempt_index,
+            backoff: &mut backoff,
+            retry_observed_at,
+        })
+        .await?;
+        match handle_streaming_attempt(StreamHandleRequest {
+            turn,
+            output: &mut output,
+            attempt,
+            attempt_index,
+            tool_loop_count: &mut tool_loop_count,
+        })
+        .await?
+        {
             StreamingTurnOutcome::Retry => attempt_index = attempt_index.saturating_add(1),
-            StreamingTurnOutcome::ContinueAfterTools => attempt_index = 0,
+            StreamingTurnOutcome::ContinueAfterTools => {
+                attempt_index = 0;
+                backoff.reset();
+            }
             StreamingTurnOutcome::Finished(outcome) => {
                 return Ok(preserve_streaming_output(turn, output, outcome));
             }
@@ -95,13 +148,14 @@ fn preserve_streaming_output(
 ///
 /// A completed attempt either starts a tool round, finishes the turn, or asks
 /// for a retry after publishing the provider's rate-limit notice.
-async fn handle_streaming_attempt(
-    turn: &mut PromptExecution,
-    output: &mut ProviderOutput,
-    attempt: StreamAttemptOutcome,
-    attempt_index: u32,
-    tool_loop_count: &mut usize,
-) -> Result<StreamingTurnOutcome, SdkError> {
+async fn handle_streaming_attempt(request: StreamHandleRequest<'_>) -> Result<StreamingTurnOutcome, SdkError> {
+    let StreamHandleRequest {
+        turn,
+        output,
+        attempt,
+        attempt_index,
+        tool_loop_count,
+    } = request;
     match attempt {
         StreamAttemptOutcome::Completed(response) => {
             match process_stream_response(turn, output, *response, tool_loop_count).await? {
@@ -111,19 +165,40 @@ async fn handle_streaming_attempt(
                 }
             }
         }
-        StreamAttemptOutcome::Retry { delay, error } => {
+        StreamAttemptOutcome::Retry { delay, error, observed_at } => {
             turn.agent
-                .publish_rate_limit_notice(&turn.args.session_id, &turn.provider_key, &error, Some(delay))
+                .publish_rate_limit_notice_with_context(RateLimitNotice {
+                    session_id: &turn.args.session_id,
+                    provider: &turn.provider_key,
+                    model: &turn.session_model,
+                    error: &error,
+                    retry_delay: Some(delay),
+                    observed_at,
+                    metric_sink: &turn.metric_sink,
+                    provider_class: turn.provider_runtime.provider_class(),
+                })
                 .await;
             retry_stream_attempt(turn, output, delay, attempt_index).await
         }
-        StreamAttemptOutcome::Failed(error) => {
+        StreamAttemptOutcome::Failed { error, observed_at } => {
             turn.agent
-                .publish_rate_limit_notice(&turn.args.session_id, &turn.provider_key, &error, None)
+                .publish_rate_limit_notice_with_context(RateLimitNotice {
+                    session_id: &turn.args.session_id,
+                    provider: &turn.provider_key,
+                    model: &turn.session_model,
+                    error: &error,
+                    retry_delay: None,
+                    observed_at,
+                    metric_sink: &turn.metric_sink,
+                    provider_class: turn.provider_runtime.provider_class(),
+                })
                 .await;
-            let response =
-                finish_failed_output(turn, std::mem::replace(output, ProviderOutput::empty()), &error.to_string())
-                    .await?;
+            let response = finish_failed_output(
+                turn,
+                std::mem::replace(output, ProviderOutput::empty()),
+                SafeProviderProjection::from_llm_error(&error),
+            )
+            .await?;
             Ok(StreamingTurnOutcome::Finished(response))
         }
         StreamAttemptOutcome::Cancelled => {
@@ -144,46 +219,36 @@ async fn retry_stream_attempt(
 ) -> Result<StreamingTurnOutcome, SdkError> {
     let policy = turn.provider_runtime.retry_policy();
     info!(
-        provider = turn.provider_runtime.provider_name(),
+        provider_class = turn.provider_runtime.provider_class().as_str(),
         next_attempt = attempt_index + 2,
         retry_count = attempt_index + 1,
         max_retries = policy.max_attempts.saturating_sub(1),
         ?delay,
         "Retrying transient ACP provider stream"
     );
-    match cancellable_backoff(delay, &turn.session.cancellation).await {
+    match cancellable_backoff(delay, &turn.session.cancellation, turn.provider_runtime.provider_class()).await {
         Ok(()) => Ok(StreamingTurnOutcome::Retry),
         Err(ProviderCallError::Cancelled) => {
             Ok(StreamingTurnOutcome::Finished(ProviderTurnOutcome::StopReason(acp::StopReason::Cancelled)))
         }
         Err(ProviderCallError::Failed(error)) => {
             let response =
-                finish_failed_output(turn, std::mem::replace(output, ProviderOutput::empty()), &error).await?;
+                finish_failed_output(turn, std::mem::replace(output, ProviderOutput::empty()), error).await?;
             Ok(StreamingTurnOutcome::Finished(response))
         }
     }
 }
 
-/// Build a streaming request from the turn's current state.
-fn streaming_request(turn: &PromptExecution) -> LLMRequest {
-    LLMRequest {
-        messages: Arc::new(turn.tool_state.messages.clone()),
-        model: turn.session_model.clone(),
-        stream: true,
-        tools: turn.tool_state.tool_definitions.clone(),
-        tool_choice: turn.agent.tool_choice(turn.tool_state.tools_allowed),
-        reasoning_effort: turn.reasoning_effort,
-        ..Default::default()
-    }
-}
-
 /// Run one provider stream attempt under admission and deadline control.
-async fn collect_streaming_attempt(
-    turn: &mut PromptExecution,
-    request: &LLMRequest,
-    output: &mut ProviderOutput,
-    attempt_index: u32,
-) -> Result<StreamAttemptOutcome, SdkError> {
+async fn collect_streaming_attempt(request: StreamAttemptRequest<'_>) -> Result<StreamAttemptOutcome, SdkError> {
+    let StreamAttemptRequest {
+        turn,
+        request,
+        output,
+        attempt_index,
+        backoff,
+        retry_observed_at,
+    } = request;
     let provider_runtime = &turn.provider_runtime;
     let deadline_policy = provider_runtime.deadline_policy();
     let permit = match provider_runtime.acquire(&turn.session.cancellation).await {
@@ -191,42 +256,35 @@ async fn collect_streaming_attempt(
         Err(ProviderAdmissionError::Cancelled) => return Ok(StreamAttemptOutcome::Cancelled),
         Err(error) => return Err(SdkError::internal_error().data(error.to_string())),
     };
-    let mut telemetry = GenerationTelemetry::start(provider_runtime);
+    let mut telemetry = GenerationTelemetry::start(provider_runtime, turn.metric_sink.clone(), ProviderMode::Stream);
+    telemetry.record_attempt(provider_runtime).await;
     let mut deadlines = StreamDeadlineTracker::new(deadline_policy, Instant::now());
     let started_at = Instant::now();
-    let span = tracing::info_span!(
-        "acp_provider_stream_attempt",
-        operation = "provider_stream_attempt",
-        provider = provider_runtime.provider_name(),
-        outcome = tracing::field::Empty,
-        elapsed_ms = tracing::field::Empty,
-    );
-    let next_deadline = deadlines.next();
-    let stream_result = tokio::select! {
-        () = turn.session.cancellation.cancelled() => {
-            record_stream_attempt(&span, started_at, "cancelled");
-            return Ok(StreamAttemptOutcome::Cancelled);
-        }
-        phase = sleep_until_stream_deadline(next_deadline) => {
-            Err(provider_timeout_error(
-                provider_runtime.provider_name(),
-                phase,
-                phase.timeout(deadline_policy),
-            ))
-        }
-        result = turn.provider.stream(request.clone()).instrument(span.clone()) => result,
-    };
-    let mut stream = match stream_result {
+    let span = stream_attempt_span(provider_runtime, attempt_index);
+    let mut stream = match start_provider_stream(StreamStartRequest {
+        turn,
+        request,
+        deadline_policy,
+        deadlines: &mut deadlines,
+        span: &span,
+        started_at,
+    })
+    .await
+    {
         Ok(stream) => stream,
-        Err(error) => {
-            record_stream_attempt(&span, started_at, "failure");
+        Err(StreamStartError::Cancelled) => return Ok(StreamAttemptOutcome::Cancelled),
+        Err(StreamStartError::Failed(error)) => {
+            record_stream_failure(&span, started_at, &error);
             return Ok(classify_stream_failure(StreamFailureRequest {
                 turn,
                 telemetry: &mut telemetry,
                 output,
                 attempt_index,
                 error,
-            }));
+                backoff,
+                retry_observed_at,
+            })
+            .await);
         }
     };
 
@@ -240,6 +298,8 @@ async fn collect_streaming_attempt(
             deadlines: &mut deadlines,
             telemetry: &mut telemetry,
             output,
+            backoff,
+            retry_observed_at,
         },
     )
     .await;

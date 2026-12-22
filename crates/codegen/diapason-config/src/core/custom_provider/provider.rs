@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::ReasoningEffortLevel;
 
+use super::RateLimitHeaderConfig;
 use super::api_format::{CustomProviderApiFormat, skip_serializing_custom_provider_api_format};
 use super::auth::CustomProviderCommandAuthConfig;
 use super::pricing::CustomProviderPricingConfig;
@@ -154,6 +155,17 @@ pub struct CustomProviderConfig {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub profiles: BTreeMap<String, CustomProviderProfileConfig>,
 
+    /// Provider response-header names carrying typed rate-limit metadata.
+    ///
+    /// Omitting the field selects the provider-specific defaults for this
+    /// provider's name, so an Anthropic-compatible proxy reads its
+    /// `anthropic-ratelimit-*` headers without repeating the mapping. An
+    /// explicitly configured mapping stays authoritative, including one that
+    /// deliberately names the generic `x-ratelimit-*` headers; only fields it
+    /// leaves unset fall back to the provider defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_limit_headers: Option<RateLimitHeaderConfig>,
+
     /// Per-process request admission and transient retry policy.
     #[serde(default)]
     pub request_policy: CustomProviderRequestPolicyConfig,
@@ -209,6 +221,22 @@ impl CustomProviderConfig {
     pub fn resolved_profile(&self, model: &str) -> ResolvedCustomProviderProfile {
         let defaults = self.provider_defaults_profile();
         ResolvedCustomProviderProfile::from_layers(&defaults, self.profile(model))
+    }
+
+    /// Resolve response header mappings.
+    ///
+    /// An omitted mapping resolves to the provider-specific defaults for this
+    /// provider's name. An explicit mapping is preserved and only has its unset
+    /// fields filled from those defaults, so a deliberately generic header name
+    /// is never replaced.
+    pub fn effective_rate_limit_headers(&self) -> RateLimitHeaderConfig {
+        let provider_defaults = RateLimitHeaderConfig::for_provider_name(&self.name);
+        let Some(configured) = self.rate_limit_headers.as_ref() else {
+            return provider_defaults;
+        };
+        let mut headers = configured.clone();
+        headers.fill_missing_from(&provider_defaults);
+        headers
     }
 
     /// Collect the provider-wide fields as a profile layer.

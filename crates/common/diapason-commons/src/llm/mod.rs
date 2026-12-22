@@ -7,7 +7,7 @@ mod errors;
 mod tool_calls;
 mod usage;
 
-pub use errors::{LLMError, LLMErrorMetadata};
+pub use errors::{LLMError, LLMErrorMetadata, RateLimitMetadata, RateLimitResetDimension, RetryHint};
 pub use tool_calls::{FunctionCall, ToolCall};
 pub use usage::{
     BackendKind, BalanceInfo, DeepSeekBalanceResponse, DeepSeekCurrencyBalance, FinishReason, InputTokenSemantics,
