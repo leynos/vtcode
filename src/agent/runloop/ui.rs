@@ -1,3 +1,5 @@
+//! Builds runloop UI status and badges from core configuration and child records.
+//! The terminal runloop uses these projections to show delegated child state.
 use anstyle::{AnsiColor, Color as AnsiColourEnum, Effects, RgbColor};
 use anyhow::{Context, Result};
 use diapason_core::config::WorkspaceTrustLevel;
@@ -489,6 +491,7 @@ mod tests {
 
     fn status_entry(agent_name: &str, colour: Option<&str>, status: SubagentStatus) -> SubagentStatusEntry {
         SubagentStatusEntry {
+            terminal_classification: None,
             id: format!("id-{agent_name}"),
             session_id: "session".to_string(),
             parent_thread_id: "parent".to_string(),

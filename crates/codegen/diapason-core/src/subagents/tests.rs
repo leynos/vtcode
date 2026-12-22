@@ -107,6 +107,7 @@ fn test_child_record(
         completed_at: status.is_terminal().then_some(Utc::now()),
         summary: None,
         error: None,
+        terminal_classification: None,
         archive_metadata: None,
         archive_path: None,
         transcript_path: None,
@@ -170,6 +171,7 @@ mod background_liveness_projection_tests;
 mod background_liveness_support;
 mod background_output_query_tests;
 mod child_config_tests;
+mod child_error_tests;
 mod child_lifecycle_tests;
 mod child_tool_filter_tests;
 mod close_semantics_tests;

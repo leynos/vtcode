@@ -3,6 +3,7 @@ use super::*;
 use agent_client_protocol::schema::v1::{CloseSessionRequest, InitializeRequest, NewSessionRequest};
 use std::time::Duration;
 
+mod child_planning;
 mod concurrent_prompt;
 
 #[test]

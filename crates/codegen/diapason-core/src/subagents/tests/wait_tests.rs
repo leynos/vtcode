@@ -73,6 +73,7 @@ async fn wait_returns_first_terminal_child() {
             summary: "done".to_string(),
             outcome: TaskOutcome::Success,
             transcript_path: None,
+            archive_warning: None,
         };
         assert!(!record.apply_result(Ok(result)), "a single run leaves no queued work behind");
     }

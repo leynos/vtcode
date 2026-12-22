@@ -1,7 +1,10 @@
 //! Durable session archive metadata and bounded opaque extensions.
 use super::SESSION_ARCHIVE_LEGACY_FIELDS_NAMESPACE;
+use crate::subagents::ChildTerminalClassification;
 use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
+
+const CHILD_TERMINAL_NAMESPACE: &str = "dev.diapason.subagent.terminal";
 
 /// Metadata that accompanies every durable session snapshot.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -18,9 +21,10 @@ pub struct SessionArchiveMetadata {
     pub theme: String,
     /// Reasoning effort configured for the session.
     pub reasoning_effort: String,
-    /// Opaque values owned by protocol adapters and keyed by stable namespace.
+    /// Namespaced values owned by adapters or a bounded core feature.
     ///
-    /// Core preserves these values without interpreting their contents. The
+    /// Unknown values are preserved without interpretation. The reserved
+    /// child-terminal namespace carries only a typed, content-free reason. The
     /// number of namespaces and their serialized size are bounded by
     /// [`super::MAX_SESSION_ARCHIVE_EXTENSION_NAMESPACES`] and
     /// [`super::MAX_SESSION_ARCHIVE_EXTENSION_BYTES`].
@@ -262,6 +266,31 @@ fn micros_to_usd(value: u64) -> f64 {
 }
 
 impl SessionArchiveMetadata {
+    /// Read the content-free child outcome from a freshly loaded archive.
+    pub fn child_terminal_classification(&self) -> Option<ChildTerminalClassification> {
+        self.extensions
+            .as_ref()?
+            .get(CHILD_TERMINAL_NAMESPACE)
+            .and_then(|value| serde_json::from_value(value.clone()).ok())
+    }
+
+    pub(crate) fn set_child_terminal_classification(&mut self, classification: Option<ChildTerminalClassification>) {
+        match classification {
+            Some(classification) => {
+                drop(
+                    self.extensions
+                        .get_or_insert_with(SessionArchiveExtensions::new)
+                        .insert(CHILD_TERMINAL_NAMESPACE, serde_json::json!(classification)),
+                );
+            }
+            None => {
+                if let Some(extensions) = self.extensions.as_mut() {
+                    drop(extensions.remove(CHILD_TERMINAL_NAMESPACE));
+                }
+            }
+        }
+    }
+
     /// Create metadata with the required workspace, model, provider, theme, and reasoning fields.
     pub fn new(
         workspace_label: impl Into<String>,
