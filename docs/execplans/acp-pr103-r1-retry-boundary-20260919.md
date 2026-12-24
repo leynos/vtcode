@@ -689,3 +689,8 @@ CodeRabbit's reconciliation of that head found two further gaps, both repaired:
 The notice send command also takes its clock in the request. Its third point,
 that the unified turn loop normalizes usage by provider name, is inherited:
 this branch does not change those files.
+
+Hosted CI then failed on `Check Unmaintained Dependencies`, which reports
+`wiremock` 0.6.5 on every branch. That repair is separate work, so PR #402
+carries it underneath this layer, and the series was replayed onto it without
+conflicts.
