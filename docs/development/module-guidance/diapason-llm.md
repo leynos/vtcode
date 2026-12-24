@@ -24,6 +24,15 @@ environment policy
 
 ## Architecture Notes
 
+Several provider implementations are split by responsibility. The
+`merge_gateway/` modules separate request routing and payload construction from
+response handling and stream state/events. Hugging Face has distinct `chat`,
+`responses`, `transport`, and provider wiring modules. `openai/responses_api/`
+owns request construction, response parsing, and tool call conversion;
+`openai/stream_decoder/` separates Chat Completions, Responses, reasoning, and
+tool-call events. The `shared/cache_usage.rs` helpers parse cache-read and
+cache-write counts for provider usage adapters.
+
 - **Canonical home** for all provider code. Core's `llm/` is a thin re-export
   layer + factory/CGP. Merge Gateway defaults to native `/v1/responses`; an
   explicit `/v1/openai` base selects legacy Chat Completions. Native snapshots

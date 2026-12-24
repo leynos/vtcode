@@ -146,8 +146,8 @@ Instead of pre-loading everything, we use lightweight references:
     relevant
 - **Search Before Read**: Use shell `rg` through `exec_command.cmd` to
     identify relevant files
-- **Chunked Reading**: Auto-truncate large files (>2000 lines) to first/last
-    portions
+- **Chunked Reading**: `read_file` bounds each window at the source.
+    [History preserves its continuation metadata](../developers-guide.md#tool-result-reduction).
 - **Pagination**: Tools support `per_page` and `page` parameters for large
     results
 

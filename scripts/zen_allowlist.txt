@@ -145,7 +145,7 @@ src/agent/runloop/unified/settings_interactive/docs.rs:30 | static quoted-value 
 
 # from_utf8 on validated SSE buffer segments.
 diapason-llm/src/providers/anthropic/stream_decoder.rs | from_utf8 on validated SSE buffer segments
-diapason-llm/src/providers/openai/stream_decoder.rs | from_utf8 on validated SSE buffer segments
+diapason-llm/src/providers/openai/stream_decoder/*.rs | from_utf8 on validated SSE buffer segments
 diapason-llm/src/providers/openresponses/provider.rs | from_utf8 on validated SSE buffer segments
 diapason-llm/src/providers/openrouter/provider/provider_impl.rs | from_utf8 on validated SSE buffer segments
 diapason-llm/src/providers/shared/mod.rs | from_utf8 on validated SSE buffer segments
@@ -163,5 +163,5 @@ diapason-llm/src/providers/openai/responses_api.rs:252 | tool_call_id present wh
 
 # Binary invariants.
 src/agent/runloop/model_picker/rendering/mod.rs:54 | rendering rows are laid out before draw
-src/agent/runloop/unified/session_setup/init.rs:526 | MCP config requires a loaded DiapasonConfig
+src/agent/runloop/unified/session_setup/init.rs:528 | MCP config requires a loaded DiapasonConfig
 

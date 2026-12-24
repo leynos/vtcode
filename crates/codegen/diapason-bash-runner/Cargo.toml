@@ -6,7 +6,6 @@ rust-version = "1.93.0"
 description = "Cross-platform shell execution helpers extracted from Diapason"
 license.workspace = true
 readme = "README.md"
-homepage = "https://github.com/leynos/vtcode"
 repository = "https://github.com/leynos/vtcode"
 documentation = "https://docs.rs/diapason-bash-runner"
 categories = ["development-tools", "command-line-utilities"]

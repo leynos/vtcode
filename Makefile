@@ -3,7 +3,6 @@ PYTHON ?= python3
 YAMLLINT ?= yamllint
 ACTIONLINT ?= actionlint
 GIT ?= git
-TYPOS ?= typos
 UV ?= uv
 BUILD_JOBS ?= --jobs 6
 NEXTEST_PROFILE ?= default
@@ -21,7 +20,7 @@ MDLINT ?= $(shell command -v markdownlint-cli2 2>/dev/null || printf '%s' "$$HOM
 
 .NOTPARALLEL:
 
-.PHONY: check check-fmt fmt spelling test-spelling test-github-actions-validation \
+.PHONY: check check-fmt fmt spelling test-github-actions-validation \
 	interrogate lint lint-clippy lint-docs lint-policies lint-shell github-actions-lint \
 	advisory build typecheck test test-harness check-ast-grep
 
@@ -39,11 +38,16 @@ fmt:
 	$(MDTABLEFIX) --in-place $(MDTABLEFIX_SELECT) $(MDTABLEFIX_RULES)
 	$(MDLINT) --fix "**/*.md"
 
-spelling:
-	GIT="$(GIT)" TYPOS="$(TYPOS)" ./scripts/check-spelling.sh
+# The gate regenerates typos.toml from the shared en-GB-oxendict dictionary and
+# typos.local.toml, then checks every tracked file and the shared phrase
+# corrections. The builder interpreter is pinned: it requires Python 3.14.
+TYPOS_CONFIG_BUILDER_VERSION ?= v0.1.4
+TYPOS_CONFIG_BUILDER = $(UV) tool run --python 3.14 --from \
+  "git+https://github.com/leynos/typos-config-builder.git@$(TYPOS_CONFIG_BUILDER_VERSION)" \
+  typos-config-builder
 
-test-spelling:
-	PYTHONPATH=scripts $(PYTHON) -m unittest discover -s scripts/tests -p 'test_spelling*.py'
+spelling:
+	$(TYPOS_CONFIG_BUILDER) gate --repository . --scope all
 
 test-github-actions-validation:
 	PYTHONPATH=scripts $(UV) run --no-project --with 'PyYAML==6.0.3' $(PYTHON) -m unittest \

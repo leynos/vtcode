@@ -9,6 +9,12 @@ fn custom_provider_round_trip_config() -> CustomProviderConfig {
         base_url: "https://llm.corp.example/v1".to_string(),
         api_format: CustomProviderApiFormat::OpenAIChat,
         context_window: Some(256_000),
+        pricing: CustomProviderPricingConfig {
+            input_per_million_usd: Some(0.13),
+            output_per_million_usd: Some(0.26),
+            cache_read_per_million_usd: Some(0.028),
+            cache_write_per_million_usd: None,
+        },
         temperature: None,
         top_p: None,
         top_k: None,
@@ -24,6 +30,7 @@ fn custom_provider_round_trip_config() -> CustomProviderConfig {
         supports_parallel_tool_calls: Some(false),
         supports_context_caching: Some(true),
         supports_responses_compaction: Some(false),
+        supports_stream_usage: Some(true),
         supports_context_edits: Some(true),
         api_key_env: "MYCORP_API_KEY".to_string(),
         auth: None,
@@ -34,6 +41,10 @@ fn custom_provider_round_trip_config() -> CustomProviderConfig {
             CustomProviderProfileConfig {
                 api_format: CustomProviderApiFormat::OpenAIResponses,
                 context_window: None,
+                pricing: CustomProviderPricingConfig {
+                    output_per_million_usd: Some(0.50),
+                    ..Default::default()
+                },
                 temperature: Some(0.2),
                 top_p: Some(0.9),
                 top_k: Some(40),
@@ -49,6 +60,7 @@ fn custom_provider_round_trip_config() -> CustomProviderConfig {
                 supports_parallel_tool_calls: None,
                 supports_context_caching: None,
                 supports_responses_compaction: None,
+                supports_stream_usage: Some(false),
                 supports_context_edits: None,
             },
         )]),
@@ -62,6 +74,15 @@ fn assert_custom_provider_round_trip(provider: &CustomProviderConfig) {
     assert_eq!(provider.base_url, "https://llm.corp.example/v1");
     assert_eq!(provider.api_format, CustomProviderApiFormat::OpenAIChat);
     assert_eq!(provider.context_window, Some(256_000));
+    assert_eq!(
+        provider.pricing,
+        CustomProviderPricingConfig {
+            input_per_million_usd: Some(0.13),
+            output_per_million_usd: Some(0.26),
+            cache_read_per_million_usd: Some(0.028),
+            cache_write_per_million_usd: None,
+        }
+    );
     assert_eq!(provider.supports_tools, Some(true));
     assert_eq!(provider.supports_reasoning, Some(false));
     assert_eq!(provider.supports_reasoning_effort, Some(true));
@@ -70,6 +91,7 @@ fn assert_custom_provider_round_trip(provider: &CustomProviderConfig) {
     assert_eq!(provider.supports_parallel_tool_calls, Some(false));
     assert_eq!(provider.supports_context_caching, Some(true));
     assert_eq!(provider.supports_responses_compaction, Some(false));
+    assert_eq!(provider.supports_stream_usage, Some(true));
     assert_eq!(provider.supports_context_edits, Some(true));
     assert_eq!(provider.api_key_env, "MYCORP_API_KEY");
     assert_eq!(provider.model, "gpt-5-mini");
@@ -79,6 +101,10 @@ fn assert_custom_provider_round_trip(provider: &CustomProviderConfig) {
         CustomProviderProfileConfig {
             api_format: CustomProviderApiFormat::OpenAIResponses,
             context_window: None,
+            pricing: CustomProviderPricingConfig {
+                output_per_million_usd: Some(0.50),
+                ..Default::default()
+            },
             temperature: Some(0.2),
             top_p: Some(0.9),
             top_k: Some(40),
@@ -94,6 +120,7 @@ fn assert_custom_provider_round_trip(provider: &CustomProviderConfig) {
             supports_parallel_tool_calls: None,
             supports_context_caching: None,
             supports_responses_compaction: None,
+            supports_stream_usage: Some(false),
             supports_context_edits: None,
         }
     );
@@ -132,10 +159,12 @@ base_url = "https://llm.corp.example/v1"
 api_format = "openai-chat"
 context_window = 256000
 supports_tools = true
+supports_stream_usage = true
 
 [custom_providers.profiles."gpt-5-mini"]
 supports_tools = false
 supports_parallel_tool_calls = true
+supports_stream_usage = false
 "#,
     )
     .expect("nested custom provider config should parse");
@@ -154,6 +183,7 @@ supports_parallel_tool_calls = true
         crate::core::ResolvedCustomProviderProfile {
             api_format: Some(CustomProviderApiFormat::OpenAIChat),
             context_window: Some(256_000),
+            pricing: Default::default(),
             temperature: None,
             top_p: None,
             top_k: None,
@@ -169,8 +199,34 @@ supports_parallel_tool_calls = true
             supports_parallel_tool_calls: Some(true),
             supports_context_caching: None,
             supports_responses_compaction: None,
+            supports_stream_usage: Some(false),
             supports_context_edits: None,
         }
+    );
+}
+
+#[test]
+fn custom_provider_profiles_inherit_the_provider_stream_usage_default() {
+    let config: DiapasonConfig = toml::from_str(
+        r#"
+[[custom_providers]]
+name = "mycorp"
+display_name = "MyCorp"
+base_url = "https://llm.corp.example/v1"
+supports_stream_usage = true
+
+[custom_providers.profiles."inherits-usage"]
+supports_tools = true
+"#,
+    )
+    .expect("a profile that omits the stream usage flag should parse");
+
+    let provider = config.custom_providers.first().expect("provider should exist");
+    assert_eq!(provider.supports_stream_usage, Some(true));
+    assert_eq!(
+        provider.resolved_profile("inherits-usage").supports_stream_usage,
+        Some(true),
+        "an omitted profile flag must inherit the provider's streaming usage default"
     );
 }
 

@@ -28,6 +28,13 @@ hash for bytes that were never saved. The comparison covers the returned window
 only: an unsaved edit outside it is invisible to this check, and the certified
 hash still describes the on-disk bytes rather than the buffer.
 
+The agent's recorded `read_file` result keeps this hash alongside the content
+kind, encoding, truncation fields and any `has_more` and `next_read_args`
+continuation. A partial read remains visibly partial in conversation history;
+use `next_read_args` when present to continue before editing unseen content.
+The runner does not apply a second content limit because that could skip text
+ahead of the read tool's continuation.
+
 The hash is sampled around the read itself rather than after it, so a file that
 changes while it is being read does not silently produce a hash describing
 bytes the model never received. If the content moved during the read, the read

@@ -59,7 +59,14 @@ async fn handle_initialize(
             INITIALIZE_VERSION_MISMATCH_LOG
         );
     }
-    let mut capabilities = advertised_agent_capabilities();
+    let controller = agent.local_tool_registry.subagent_controller();
+    let mut capabilities = advertised_agent_capabilities(
+        controller.is_some(),
+        controller
+            .as_deref()
+            .is_some_and(diapason_core::subagents::SubagentController::background_subagents_enabled),
+        agent.lody_usage_version(),
+    );
     capabilities.prompt_capabilities.embedded_context = true;
     capabilities.prompt_capabilities.image = true;
     capabilities.prompt_capabilities.audio = true;
@@ -74,13 +81,22 @@ async fn handle_initialize(
     request_cx.respond(response)
 }
 
-pub(super) fn advertised_agent_capabilities() -> acp::AgentCapabilities {
+pub(super) fn advertised_agent_capabilities(
+    has_subagent_controller: bool,
+    background_enabled: bool,
+    usage_version: u8,
+) -> acp::AgentCapabilities {
     let mut capabilities = acp::AgentCapabilities::default();
     capabilities.load_session = true;
     capabilities.session_capabilities = acp::SessionCapabilities::new()
         .list(acp::SessionListCapabilities::new())
         .resume(acp::SessionResumeCapabilities::new())
         .close(acp::SessionCloseCapabilities::new());
+    super::super::lody_usage::add_lody_usage_capability(&mut capabilities, usage_version);
+    super::super::lody_activity::add_lody_compaction_capability(&mut capabilities);
+    if has_subagent_controller {
+        super::super::lody::add_lody_subagent_management_capability(&mut capabilities, background_enabled);
+    }
     capabilities
 }
 
@@ -170,4 +186,49 @@ async fn handle_authenticate(
     request_cx: Responder<AuthenticateResponse>,
 ) -> Result<(), SdkError> {
     request_cx.respond(AuthenticateResponse::default())
+}
+
+/// The original client validates the whole capability object as version one.
+/// Only advertise disjoint deltas to clients that explicitly request them.
+fn negotiated_usage_version(client: Option<&acp::ClientCapabilities>) -> u8 {
+    let version = client
+        .and_then(|caps| caps.meta.as_ref())
+        .and_then(|meta| meta.get("lody"))
+        .and_then(|lody| lody.pointer("/usage/version"))
+        .and_then(serde_json::Value::as_u64);
+    if version == Some(2) { 2 } else { 1 }
+}
+
+impl ZedAgent {
+    pub(in crate::zed::agent) fn lody_usage_version(&self) -> u8 {
+        let client = self.client_capabilities.lock().unwrap_or_else(|error| error.into_inner());
+        negotiated_usage_version(client.as_ref())
+    }
+}
+
+#[cfg(test)]
+mod negotiation_tests {
+    use super::*;
+    use rstest::rstest;
+    use serde_json::{Value, json};
+
+    #[rstest]
+    #[case(json!(null), 1)]
+    #[case(json!(1), 1)]
+    #[case(json!("2"), 1)]
+    #[case(json!(3), 1)]
+    #[case(json!(2), 2)]
+    fn usage_opt_in_preserves_subagent_capabilities(#[case] version: Value, #[case] expected: u8) {
+        let client: acp::ClientCapabilities = serde_json::from_value(json!({
+            "_meta": {"lody": {"usage": {"version": version}}}
+        }))
+        .unwrap();
+        let negotiated = negotiated_usage_version(Some(&client));
+        let caps = advertised_agent_capabilities(true, true, negotiated);
+        let meta = caps.meta.unwrap();
+        assert_eq!(meta["lody"]["usage"]["version"], expected);
+        assert_eq!(meta["lody"]["subagents"]["version"], 1);
+        assert_eq!(meta["lody"]["tasks"]["version"], 1);
+        assert_eq!(negotiated_usage_version(None), 1);
+    }
 }

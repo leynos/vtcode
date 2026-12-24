@@ -7,7 +7,6 @@ authors = ["Vinh Nguyen <vinhnguyen2308@gmail.com>", "df12 Productions"]
 description = "LLM provider abstraction, client implementations, and streaming for Diapason"
 license.workspace = true
 readme = "README.md"
-homepage = "https://github.com/leynos/vtcode"
 repository = "https://github.com/leynos/vtcode"
 documentation = "https://docs.rs/diapason-llm"
 categories = ["development-tools"]

@@ -3,6 +3,10 @@
 - [Development setup and workflows](./development/README.md)
 - [Architecture](./ARCHITECTURE.md)
 - [ACP runtime](./development/acp-runtime.md)
+- [ACP runtime: compaction activity and failure reporting](./development/acp-runtime.md#compaction-activity-and-failure-reporting)
+- [ACP runtime: retry notices](./development/acp-runtime.md#retry-notices)
+- [ACP protocol contracts](./acp/ACP_INTEGRATION.md)
+- [ACP quick reference](./acp/ACP_QUICK_REFERENCE.md)
 - [Custom-provider request policy](./development/CUSTOM_PROVIDER_REQUEST_POLICY.md)
 - [Apply-patch safety contract](./development/patch-safety-contract.md)
 - [Diapason shell-policy proposal](./rfcs/rfc-0001-diapason-shell-policy.md):
@@ -127,8 +131,28 @@ the GitHub Actions-specific checks. The full configuration details are in
 
 - `make test-github-actions-validation` runs the controlled-linter contract
   tests through `uv` with PyYAML 6.0.3.
+- The `Fast Checks` job (`fast-checks` in `.github/workflows/ci.yml`) runs the
+  six shortest checks as named steps: the workflow security policy, the custom
+  invariants, the unwrap/expect policy, the Zen warnings, changed-Markdown lint
+  and `make check-fmt`. A failing step does not hide the others, and only the
+  Zen steps are warn-only. Add a new short check as another named step with the
+  same `!cancelled()` guard, and keep slower checks in their own jobs; see
+  [docs/development/ci-cd.md](./development/ci-cd.md).
 - CI pins yamllint 1.38.0 and actionlint 1.7.12, and verifies the actionlint
   archive checksum before running the reviewed installer.
+
+## Tool result reduction
+
+The [runner](../crates/codegen/diapason-core/src/core/agent/runner/tool_exec.rs)
+uses the
+[result reducer](../crates/codegen/diapason-core/src/core/agent/result_reducers.rs)
+re-exported by `harness_kernel` before recording tool output in history. The
+reader bounds `READ_FILE` results at the source. The reducer preserves the
+entire returned window, including `content_hash`, `truncated`, `has_more` and
+`next_read_args`. Removing lines here could leave a gap before the next window
+and break a conditional edit. The reducer still shortens long `UNIFIED_EXEC`
+command output. See the
+[read window decision](execplans/issue-40-read-result-metadata.md#decisions-and-discoveries).
 
 ## ACP interrupted tool recovery
 
@@ -215,3 +239,66 @@ Related design records and protocol references:
 - [ACP PR convergence ExecPlan](./execplans/review-acp-pr13-convergence-20260908.md)
 - [Zed ACP guide](./guides/zed-acp.md)
 - [Tool specifications](./tools/TOOL_SPECS.md)
+
+## ACP and Lody runtime
+
+The [ACP runtime](./development/acp-runtime.md) guide describes the developer
+surface behind the Zed integration:
+
+- session-scoped subagent controller resolution, ownership, and descendant
+  routing;
+- lifecycle projection into standard ACP `session/update` messages;
+- the `_lody/subagents/list`, `_lody/subagents/cancel`, and
+  `_lody/subagents/output` management RPCs;
+- `_lody/session/usage_update` publication; and
+- the `supports_stream_usage` custom-provider opt-in.
+
+The [runtime guide](./development/acp-runtime.md#retry-notices) documents the
+internal boundaries used by these features. Provider retries report through
+`AttemptFailureSink`, with ACP notices adapted by `RateLimitNoticeSink`.
+[Compaction activity](./development/acp-runtime.md#compaction-activity-and-failure-reporting)
+uses an injected `CompactionActivitySource` for identifiers and timestamps, and
+`CompactionRecorder` for metrics.
+[`PublicationClock`](./development/acp-runtime.md#usage-publication) supplies
+monotonic instants for send timing; `PublicationRecorder` records send attempts
+and failures. The prompt handler injects the per-prompt `UsageScopeSource` used
+to identify cumulative usage snapshots. These seams let tests supply fixed
+identifiers and times or isolated recorders.
+
+`InputTokenSemantics` and the cache-rate helpers are documented in the
+[`diapason-commons` module guidance](./development/module-guidance/diapason-commons.md).
+`Usage::cache_hit_rate` uses inclusive counts; use `Usage::cache_hit_rate_for`
+when the provider reports cache tokens separately.
+
+The user-facing capability and extension contract is in the
+[Zed ACP guide](./guides/zed-acp.md#acp-capability-negotiation-and-lody-extensions).
+
+### Controller locks and background ledger
+
+`SubagentLockScope` owns the two locks a controller tree shares: an adoption
+mutex that serializes subtree grafting and child-id allocation, and a
+persistence mutex that serializes background-ledger saves.
+`SubagentControllerConfig.lock_scope: Option<Arc<SubagentLockScope>>` selects
+the scope. `None` resolves to `default_lock_scope()`, one process-global
+instance, so controllers built without a scope still exclude each other across
+the process. A nested child controller starts with `None` and then calls
+`inherit_lock_scope` to join its parent's scope. An injected scope is
+deliberately isolated: grafting a controller bound to a different scope is
+rejected rather than merged into one tree.
+
+A ledger save also takes an advisory inter-process lock on
+`.diapason/state/background_subagents.lock` (under the configured workspace
+directory) and holds it across the reload, merge and write. Acquisition retries
+a non-blocking `flock` with async backoff from 5 ms, doubling to 250 ms, under
+a 10 s deadline. On expiry the save fails with a contextual error and writes
+nothing; see `subagents/background_lock.rs`.
+
+Background record ids are owner-scoped. `background_record_id_for_owner` appends
+`@<owner>` to `background-<agent>` and percent-encodes every owner byte outside
+`[A-Za-z0-9_-]` as uppercase `%XX`, so distinct owners cannot collide. An
+absent or empty owner keeps the unscoped id. A save merges rather than
+replaces: records join on their canonical id, the copy with the newest
+`updated_at` wins, a record only one side holds is kept, and an owner-scoped
+save removes the records its session no longer tracks. A persisted cancellation
+of an exec session outranks a later refresh of the same launch, so a stale copy
+cannot resurrect a stopped task.

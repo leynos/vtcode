@@ -25,6 +25,7 @@ context.
 - [audits/code-review-2026-08-10.md](audits/code-review-2026-08-10.md)
 - [debugging/debugging-plan-2026-09-05.md](debugging/debugging-plan-2026-09-05.md)
 - [debugging/debugging-plan-20260905-hook-stdin.md](debugging/debugging-plan-20260905-hook-stdin.md)
+- [debugging/debugging-plan-20260907-acp-gh-policy.md](debugging/debugging-plan-20260907-acp-gh-policy.md)
 - [development/async-performance-audit.md](development/async-performance-audit.md)
 - [development/TUI_ONLY_REFACTORING.md](development/TUI_ONLY_REFACTORING.md)
 - [development/diapason-crate-audit.md](development/diapason-crate-audit.md)

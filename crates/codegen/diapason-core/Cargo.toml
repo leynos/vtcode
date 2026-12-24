@@ -7,7 +7,6 @@ authors = ["Vinh Nguyen <vinhnguyen2308@gmail.com>", "df12 Productions"]
 description = "Core library for Diapason - a Rust-based terminal coding agent"
 license.workspace = true
 readme = "README.md"
-homepage = "https://github.com/leynos/vtcode"
 repository = "https://github.com/leynos/vtcode"
 documentation = "https://docs.rs/diapason-core"
 keywords = ["ai", "coding", "agent", "llm", "rust"]
@@ -194,6 +193,10 @@ sqlite = ["dep:rusqlite"]
 hotpath = ["dep:hotpath"]
 profiling = ["hotpath", "hotpath/hotpath", "hotpath/hotpath-cpu", "hotpath/futures", "diapason-llm/profiling"]
 # profiling — function timing + CPU sampling + future poll instrumentation + alloc tracking
+# test-support — exposes the fault-injection seams only this crate's own unit
+# tests would otherwise reach, so a dependent crate's tests can script the same
+# faults. Never enable it for a production build.
+test-support = []
 
 [package.metadata.cargo-machete]
 ignored = ["toml_edit", "tower"]
@@ -204,6 +207,11 @@ default-target = "x86_64-unknown-linux-gnu"
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dev-dependencies]
+# Freezes the runtime clock for the lifecycle `wait` regression, so a missing
+# notification advances the deadline deterministically instead of racing a
+# scheduler delay. `test-util` is test-only; production builds use the feature
+# set declared in `[dependencies]`.
+tokio = { workspace = true, features = ["test-util"] }
 insta = { version = "1.39", features = ["json"] }
 temp-env = { workspace = true }
 filetime = { workspace = true }

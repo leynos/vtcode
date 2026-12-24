@@ -444,7 +444,11 @@ impl AgentRunner {
         let max_tool_loops = setup.max_tool_loops;
         let max_context_tokens = setup.max_context_tokens;
         let mut runtime = setup.runtime;
-        runtime.state.stats.provider_name = self.config().agent.provider.clone();
+        runtime.state.stats.configure_usage_profile(
+            &self.config().custom_providers,
+            &self.config().agent.provider,
+            &self.model,
+        );
         let mut continuation_controller = setup.continuation_controller;
         let effective_task = setup.effective_task;
         let orchestration_enabled = setup.orchestration_enabled;

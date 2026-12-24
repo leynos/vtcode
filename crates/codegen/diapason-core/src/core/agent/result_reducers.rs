@@ -1,9 +1,7 @@
 //! Token-efficient tool result reducers.
 //!
-//! When tool results are too large for the context window, reducers truncate
-//! them to keep only high-signal information. This follows the context
-//! engineering principle: "return only summaries or a small number of results
-//! to the model."
+//! Large command results are truncated for context economy. Read results pass
+//! through intact so their content, version and continuation stay consistent.
 
 use std::borrow::Cow;
 
@@ -18,7 +16,11 @@ use crate::tools::tool_intent;
 pub fn reduce_tool_result(tool_name: &str, result: Value) -> Value {
     let canonical_tool_name = tool_intent::canonical_command_session_tool_name(tool_name).unwrap_or(tool_name);
     match canonical_tool_name {
-        tools::READ_FILE => reduce_read_file_result(result),
+        // A read result is a contract: its version, content shape, truncation,
+        // and continuation fields must travel together. The source read is
+        // already bounded; a second line limit here cannot safely advance the
+        // continuation without knowing the original request's window.
+        tools::READ_FILE => result,
         tools::UNIFIED_EXEC => reduce_command_result(result),
         _ => result,
     }
@@ -55,45 +57,6 @@ pub fn strip_tui_display_fields<'a>(tool_name: &str, value: &'a Value) -> Cow<'a
     let mut stripped = obj.clone();
     stripped.remove("view");
     Cow::Owned(Value::Object(stripped))
-}
-
-fn reduce_read_file_result(result: Value) -> Value {
-    const MAX_FILE_LINES: usize = 2000;
-
-    let Some(obj) = result.as_object() else {
-        return result;
-    };
-    let Some(content) = obj.get("content").and_then(Value::as_str) else {
-        return result;
-    };
-
-    let (content, is_truncated) = truncate_lines(content, MAX_FILE_LINES)
-        .map(|(truncated, _)| (truncated, true))
-        .unwrap_or_else(|| (content.to_string(), false));
-
-    let mut reduced = serde_json::Map::new();
-    reduced.insert("success".to_string(), Value::Bool(true));
-    reduced.insert(
-        "status".to_string(),
-        obj.get("status")
-            .cloned()
-            .unwrap_or_else(|| Value::String("success".to_string())),
-    );
-    if let Some(message) = obj.get("message") {
-        reduced.insert("message".to_string(), message.clone());
-    }
-    reduced.insert("content".to_string(), Value::String(content));
-    if let Some(path) = obj.get("path").or_else(|| obj.get("file")) {
-        reduced.insert("path".to_string(), path.clone());
-    }
-    if let Some(metadata) = obj.get("metadata") {
-        reduced.insert("metadata".to_string(), metadata.clone());
-    }
-    if is_truncated {
-        reduced.insert("is_truncated".to_string(), Value::Bool(true));
-    }
-
-    Value::Object(reduced)
 }
 
 fn reduce_command_result(result: Value) -> Value {
@@ -148,7 +111,73 @@ pub fn truncate_lines(text: &str, max_lines: usize) -> Option<(String, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rstest::rstest;
     use serde_json::json;
+
+    proptest::proptest! {
+        #[test]
+        fn read_reduction_preserves_content_and_continuation(
+            lines in proptest::prop_oneof![0usize..=4096, 1999usize..=2001],
+            offset in 0u32..=u32::MAX,
+            limit in 1u16..=u16::MAX,
+            has_more in proptest::bool::ANY,
+            capped in proptest::bool::ANY,
+            truncated in proptest::bool::ANY,
+            line in "[a-z]{0,40}",
+            line_truncated in proptest::bool::ANY,
+            reason in "[a-z_]{1,24}",
+            kind in "[a-z]{1,16}",
+            encoding in "[a-z0-9-]{1,16}",
+            hash in "[0-9a-f]{64}",
+        ) {
+            let mut result = json!({
+                "success": true, "path": "read.txt", "content": format!("{line}\n").repeat(lines),
+                "is_truncated": truncated, "line_truncated": line_truncated, "truncation_reason": reason,
+                "offset": offset, "limit": limit, "has_more": has_more,
+                "capped_by_limit": capped, "truncated": truncated,
+                "content_kind": kind, "encoding": encoding, "content_hash": hash,
+            });
+            if has_more {
+                result["next_read_args"] = json!({
+                    "path": "read.txt", "offset": u64::from(offset) + lines as u64, "limit": limit,
+                });
+            }
+            let reduced = reduce_tool_result(tools::READ_FILE, result.clone());
+            proptest::prop_assert_eq!(reduced.get("content_hash"), result.get("content_hash"));
+            proptest::prop_assert_eq!(reduced.get("next_read_args"), result.get("next_read_args"));
+            proptest::prop_assert_eq!(reduced, result);
+        }
+    }
+
+    #[rstest]
+    #[case::already_partial(json!({
+        "has_more": true,
+        "next_read_args": { "path": "large.txt", "offset": 2_101, "limit": 400 },
+        "truncated": true,
+        "truncation_reason": "oversized_line",
+        "is_truncated": true,
+        "line_truncated": true,
+    }))]
+    #[case::complete(json!({ "has_more": false }))]
+    fn oversized_read_does_not_gain_an_unsafe_second_limit(#[case] contract: Value) {
+        let content = (1..=2_100).map(|line| format!("line {line}\n")).collect::<String>();
+        let mut result = json!({
+            "success": true,
+            "path": "large.txt",
+            "content": content,
+            "content_hash": "sha256:original-version",
+            "content_kind": "text",
+            "encoding": "utf8",
+        });
+        result
+            .as_object_mut()
+            .expect("read object")
+            .extend(contract.as_object().expect("contract object").clone());
+
+        // An additional 2,000-line limit would lose the remaining content
+        // while any existing continuation would still jump past line 2,100.
+        assert_eq!(reduce_tool_result(tools::READ_FILE, result.clone()), result);
+    }
 
     #[test]
     fn strip_view_removes_view_from_task_tracker_result() {

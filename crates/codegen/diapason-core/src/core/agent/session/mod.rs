@@ -117,16 +117,33 @@ pub struct SessionStats {
     pub turn_durations: Vec<Duration>,
     pub total_usage: Usage,
     /// Provider name for the active session, used to normalize per-turn usage
-    /// (see [`crate::llm::usage_cost::provider_reports_exclusive_input`]). An
+    /// (see [`crate::llm::provider_usage::provider_reports_exclusive_input`]). An
     /// empty string is treated as a non-exclusive-input provider, which
     /// preserves existing behaviour for callers that never set it.
     pub provider_name: String,
+    /// Resolved wire semantics for a configured provider and model, including custom aliases.
+    pub exclusive_input: Option<bool>,
 }
 
 impl SessionStats {
+    /// Bind resolved provider usage semantics to the active session.
+    pub(super) fn configure_usage_profile(
+        &mut self,
+        custom_providers: &[diapason_config::CustomProviderConfig],
+        provider_name: &str,
+        model: &str,
+    ) {
+        self.provider_name = provider_name.to_string();
+        self.exclusive_input =
+            Some(crate::llm::provider_usage::usage_profile(custom_providers, provider_name, model).exclusive_input);
+    }
+
     pub fn merge_usage(&mut self, usage: &crate::llm::provider::Usage) {
-        self.total_usage
-            .add(&crate::llm::usage_cost::normalized_turn_usage(&self.provider_name, usage));
+        let normalized = match self.exclusive_input {
+            Some(exclusive) => crate::llm::usage_cost::normalized_turn_usage_with_input_semantics(exclusive, usage),
+            None => crate::normalized_turn_usage(&self.provider_name, usage),
+        };
+        self.total_usage.add(&normalized);
     }
 }
 
@@ -611,10 +628,46 @@ impl AgentSessionState {
 /// always skipped; this cap limits unique-but-repetitive warnings. One extra
 /// elision marker may be appended beyond this count.
 const MAX_SESSION_WARNINGS: usize = 200;
+
 const WARNINGS_ELIDED_MARKER: &str = "[Additional unique warnings elided — session warning cap reached]";
 
 #[cfg(test)]
 mod tests {
+    #[rstest::rstest]
+    #[case::anthropic("anthropic", true)]
+    #[case::openai("openai", false)]
+    fn session_stats_configures_resolved_input_semantics(#[case] provider: &str, #[case] expected_exclusive: bool) {
+        let mut stats = super::SessionStats::default();
+        stats.configure_usage_profile(&[], provider, "test-model");
+
+        assert_eq!(stats.provider_name, provider);
+        assert_eq!(stats.exclusive_input, Some(expected_exclusive));
+    }
+
+    #[rstest::rstest]
+    #[case("acme", Some(true), 12)]
+    #[case("anthropic", Some(false), 0)]
+    #[case("anthropic", None, 12)]
+    fn merge_usage_respects_resolved_cache_semantics(
+        #[case] provider: &str,
+        #[case] exclusive_input: Option<bool>,
+        #[case] expected_input: u64,
+    ) {
+        let mut stats = super::SessionStats {
+            provider_name: provider.to_owned(),
+            exclusive_input,
+            ..Default::default()
+        };
+        stats.merge_usage(&crate::llm::provider::Usage {
+            cache_read_tokens: Some(10),
+            cache_creation_tokens: Some(2),
+            ..Default::default()
+        });
+        assert_eq!(stats.total_usage.input_tokens, expected_input);
+        assert_eq!(stats.total_usage.cached_input_tokens, 10);
+        assert_eq!(stats.total_usage.cache_creation_tokens, 2);
+    }
+
     use super::AgentSessionState;
     use crate::config::types::ReasoningEffortLevel;
     use crate::llm::provider::Message;

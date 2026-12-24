@@ -1,20 +1,259 @@
-# ACP (Agent Communication Protocol) Integration Guide
+# ACP (Agent Client Protocol) Integration Guide
 
 ## Overview
 
-Diapason now supports Agent Communication Protocol (ACP) for inter-agent
-communication. This enables diapason to act as an ACP client, discovering and
-communicating with other agents in a distributed system.
+Diapason exposes two ACP-related surfaces. The current integration is a
+stdio-based ACP server for editor clients such as Zed. It negotiates ACP
+capabilities during `initialize`, serves sessions, and sends `session/update`
+notifications over the protocol connection. This is the integration described
+in the [Zed ACP guide](../guides/zed-acp.md).
+
+This document also retains the original REST-based `AcpClient` reference. That
+client is a legacy inter-agent API and is not the transport used by the current
+ACP server; its sections are explicitly marked below.
 
 **Key Features:**
 
-- REST-based HTTP protocol (no special SDKs required)
-- Agent discovery (online and offline metadata)
-- Synchronous and asynchronous request handling
-- Health monitoring and agent registry management
-- Three MCP tools for main agent integration
+- stdio ACP server with `session/new`, `session/prompt`, and session resume
+  support
+- capability negotiation for usage, task progress, and subagent management
+- streaming message, thought, and tool updates through `session/update`
+- legacy REST client and registry support for existing inter-agent callers
 
-## Architecture
+## Current ACP server
+
+### Initialization and capability negotiation
+
+The server responds to ACP `initialize` with protocol version 1 and advertises
+the standard session capabilities it implements. The Lody extension
+capabilities live inside the returned agent capabilities, not beside them in
+the top-level `_meta`: read them from `result.agentCapabilities._meta.lody`.
+The server advertises `result.agentCapabilities._meta.lody.usage` with
+`version: 1` by default. A client can request version 2 by setting
+`clientCapabilities._meta.lody.usage.version` to the number `2` during
+`initialize`. Read the returned version before processing updates. Usage
+notifications are sent only when the provider response includes usage data.
+
+When the launch workspace has a subagent controller, the response additionally
+includes `result.agentCapabilities._meta.lody.subagents` version 1, with
+`lifecycle`, `list`, `cancel`, and `output` set to `true` under that object. If
+background subagents are enabled, it also advertises the tasks capability:
+
+```json
+{ "agentCapabilities": { "_meta": { "lody": { "tasks": { "version": 1, "background": true } } } } }
+```
+
+Reading `result._meta.lody` instead finds nothing and would disable every
+extension feature a client supports. These extension capabilities describe the
+launch workspace configuration, not the workspace selected by an individual
+session. A client must not assume that subagent management or background tasks
+are available when they are absent from the handshake. The converse is also not
+guaranteed: Diapason creates a session-scoped controller for the selected
+session workspace, and if that setup fails, Lody management requests for the
+session return `subagent_management_unavailable`.
+
+Subagent and background-process progress uses ordinary ACP `session/update`
+tool calls and tool-call updates. The update carries task description and
+status in standard fields, while `_meta.lody.task` contains the additional Lody
+task snapshot, such as task ID, kind, actor, timestamps, summary, and error
+details.
+
+The following Lody extension requests are available when subagent management
+was advertised:
+
+- `_lody/subagents/list` lists the caller session's owned tasks;
+- `_lody/subagents/cancel` requests cancellation of an owned task; and
+- `_lody/subagents/output` returns a bounded output tail for an owned task.
+
+The server also sends the `_lody/session/usage_update` extension notification,
+described under [Usage notification](#usage-notification).
+
+All three require `sessionId`; `cancel` and `output` also require `taskId`.
+Requests and responses use `camelCase` field names.
+
+`_lody/subagents/list` accepts an optional `activeOnly` boolean (default
+`false`) and returns the caller session's owned tasks:
+
+<!-- tested-example: acp-integration-subagent-list-request -->
+```json
+{
+  "sessionId": "session-id",
+  "activeOnly": false
+}
+```
+
+<!-- tested-example: acp-integration-subagent-list-response -->
+```json
+{
+  "tasks": [
+    {
+      "taskId": "task-id",
+      "description": "Review the parser",
+      "status": "running",
+      "agentId": "agent-session-id",
+      "subagentType": "reviewer",
+      "startedAtEpochSeconds": 1756339200.0,
+      "endedAtEpochSeconds": null
+    }
+  ]
+}
+```
+
+Each task carries `taskId`, `description`, `status`, `startedAtEpochSeconds`,
+and `endedAtEpochSeconds` (a number, or `null` while the task is active), plus
+optional `agentId`, `subagentType`, and `stopReason`. `status` is one of
+`running`, `completed`, `failed`, or `killed`.
+
+`_lody/subagents/cancel` requires `sessionId` and `taskId`; an optional
+`reason` is accepted and currently ignored. It returns an empty object:
+
+<!-- tested-example: acp-integration-subagent-cancel-request -->
+```json
+{
+  "sessionId": "session-id",
+  "taskId": "task-id"
+}
+```
+
+<!-- tested-example: acp-integration-subagent-cancel-response -->
+```json
+{}
+```
+
+A task id the session does not own fails with error data
+`{"reason": "unknown_task"}`.
+
+`_lody/subagents/output` requires `sessionId` and `taskId` and accepts an
+optional `tail` (default 200 lines, hard maximum 10,000). It returns the last
+`tail` lines: `tail` limits the line count only, not the byte size, so each
+selected line is returned unchanged and one very long line can exceed any
+expected size:
+
+<!-- tested-example: acp-integration-subagent-output-request -->
+```json
+{
+  "sessionId": "session-id",
+  "taskId": "task-id",
+  "tail": 200
+}
+```
+
+<!-- tested-example: acp-integration-subagent-output-response -->
+```json
+{
+  "output": "last lines of task output"
+}
+```
+
+Reading output is a pure query. It neither advances lifecycle state nor
+restarts a background process, and a failure while reading one task cannot
+affect another. When the live exec session for a background task is gone, the
+tail is served from the recorded transcript or archive instead. If there is no
+output to serve, the response carries an empty `output` string. If the
+transcript or archive cannot be read, the request fails with
+`subagent_management_failed` and a bounded failure category in `detail`. The
+category never carries an exec-session identifier or a recorded path.
+
+### Usage notification
+
+The server reports provider usage with the `_lody/session/usage_update`
+extension notification. It is server-to-client and has no request or response.
+Its parameters contain `sessionId`, a `usage` object with normalized input,
+output, and cache token counts, and `modelUsage`, keyed by model name.
+`cacheCreationInputTokens` is omitted when the provider reports none.
+
+Example of a version 2 response delta
+
+<!-- tested-example: acp-integration-usage-update -->
+```json
+{
+  "sessionId": "session-id",
+  "usage": {
+    "inputTokens": 123,
+    "outputTokens": 45,
+    "cacheReadInputTokens": 0
+  },
+  "modelUsage": {
+    "model-name": {
+      "inputTokens": 123,
+      "outputTokens": 45,
+      "cacheReadInputTokens": 0
+    }
+  }
+}
+```
+
+Version 1 uses a fresh random UUID in `_meta.lody.usageScopeId` for each
+prompt, including after a restart. All snapshots within the prompt share this
+identifier. Keep the latest snapshot per scope and sum across scopes. Two
+prompts reporting 10 and 7 input tokens for the same model therefore total 17.
+
+Each snapshot includes all reported responses so far, with per-model totals in
+`modelUsage`. For example, if two calls report 10 and 7 input tokens, the
+snapshots contain 10 and 17. Persist 17 at the end of the prompt. Adding the
+snapshots would count the first call twice.
+
+For version 2, add the per-response deltas instead. The same calls send 10 and
+7. Both versions omit notifications for responses without usage data.
+
+The normalized usage object may contain:
+
+- `inputTokens`, `outputTokens`, `cacheReadInputTokens`, and
+  `cacheCreationInputTokens`; `inputTokens` is the full prompt count and
+  already includes the cache-read and cache-creation tokens reported
+  separately, whether the backend reports an inclusive or an exclusive prompt
+  count;
+- `reasoningOutputTokens`, when the provider reports reasoning usage (including
+  the nested `completion_tokens_details.reasoning_tokens` field used by
+  Baseten's OpenAI-compatible responses). Under usage version 2, `outputTokens`
+  is the visible completion count and `reasoningOutputTokens` is disjoint from
+  it, so the two never double count. Version 1 carries the full completion
+  total in `outputTokens`, so a client that treats `outputTokens` as the total
+  must add the two fields under version 2;
+- `contextWindow`, from the resolved provider/model profile; and
+- `costUSD`, when the resolved profile supplies both input and output rates:
+  catalogue pricing for catalogue models, or opt-in custom-provider pricing.
+  Pricing is expressed in USD per million tokens, with optional cache-read and
+  cache-write rates. When a cache rate is omitted, cache reads are estimated at
+  10% of the input rate and cache writes at 125% of the input rate. `costUSD`
+  is an estimate to reconcile against provider billing, not a reproduction of
+  the invoice. Cost normalization uses the input-token semantics of the backend
+  the request was routed to, so a custom provider on the Anthropic Messages API
+  is priced with cache reads reported separately.
+
+Automatic context compaction is advertised as
+`_meta.lody.compaction = { "version": 1 }`. Each compaction is represented by
+standard ACP `tool_call`/`tool_call_update` session updates. The updates use a
+stable tool call ID and carry `_meta.lody.activity` with the activity kind, the
+terminal `compacted` outcome, token counts, and duration. A failed attempt adds
+`failureReason` as a closed-set category — `cancelled`, `timeout`,
+`admission_budget`, `pre_compact_hook`, or `provider` — and never a raw
+provider or filesystem diagnostic. A completed activity with `compacted: false`
+reports that the attempt made no change, and it omits `usedTokensAfter` because
+no token count was reduced. No private ACP update type is required.
+
+Diapason does not advertise `_meta.lody.rateLimits` unless it has trustworthy
+quota state. A Baseten HTTP 429 is not treated as a quota window. A warning
+notice reports the HTTP status when the provider supplied one, a `Retry-After`
+hint when it supplied one, and whether Diapason scheduled another attempt. The
+notice omits a hint longer than 64 bytes, one containing control characters, or
+one that is not an HTTP delay in seconds or a date. Provider failure telemetry
+instead records the HTTP status, a bounded error code, and the retry
+disposition; it does not carry the `Retry-After` header. This avoids presenting
+fabricated reset times or usage percentages.
+
+The current server is launched with `diapason acp` and communicates over stdio;
+it does not expose the legacy `/messages`, `/metadata`, or `/health` HTTP
+endpoints described below.
+
+## Legacy REST/client reference
+
+The material in the remaining sections documents the original REST-based
+`AcpClient`, agent registry, and MCP wrappers. Keep it for callers that still
+use that API, but do not use it as launch or wire-format documentation for the
+current stdio ACP server.
+
+## Legacy REST/client architecture
 
 ```
 
@@ -46,7 +285,7 @@ communicating with other agents in a distributed system.
 
 ```
 
-## Module Structure
+## Legacy REST/client module structure
 
 ### `diapason-acp` Library
 

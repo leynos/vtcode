@@ -24,14 +24,73 @@
   `tool_catalog_cache_metrics` kind and `tool_catalog` change reason, so
   archived logs keep working.
 
+## ACP usage, compaction, and subagents
+
+The Zed ACP integration advertises its Lody extensions during `initialize` and
+falls back cleanly when a client ignores them. The
+[Zed ACP guide](./guides/zed-acp.md) covers setup and session behaviour, and the
+[ACP integration guide](./acp/ACP_INTEGRATION.md) documents the wire contracts.
+
+- **Usage and cost.** `_lody/session/usage_update` reports per-response input,
+  output, cache, and reasoning token counts. `contextWindow` comes from the
+  resolved model profile. `costUSD` appears whenever that profile supplies both
+  input and output rates: catalogue pricing for catalogue models, or the opt-in
+  `custom_providers.*.pricing` block for custom providers. Cost normalization
+  follows the backend the request was routed to, so an Anthropic Messages
+  backend reports cache reads separately even under a custom provider name. An
+  update is published only for a response whose provider reported usage;
+  `cacheCreationInputTokens` and `reasoningOutputTokens` appear only when the
+  provider reported them, `contextWindow` only when the resolved profile
+  supplies one, and `costUSD` only when both rates are known.
+- **Automatic compaction.** `_meta.lody.compaction` announces the capability.
+  Each compaction is a standard tool call whose terminal update carries
+  `_meta.lody.activity` with the `compacted` outcome, token counts, duration,
+  and any failure reason.
+- **Subagent management.** `_lody/subagents/list`, `_lody/subagents/cancel`, and
+  `_lody/subagents/output` act only on tasks owned by the calling session.
+  Progress arrives as standard ACP tool calls with `_meta.lody.task`.
+- **Rate limits.** A provider rate limit produces a warning notice. Each part
+  is reported only when it applies: the HTTP status and the provider's
+  `Retry-After` value only when the provider supplied them, and the retry delay
+  only when Diapason scheduled a further attempt. When no further attempt is
+  scheduled the notice says so. Diapason does not invent quota windows, reset
+  times, or statuses.
+- **Custom-provider pricing.** Opt in per provider or per profile under
+  `custom_providers.*.pricing`; rates are USD per million tokens. See the
+  [configuration guide](./config/config.md).
+
+### Compaction metrics for library consumers
+
+Programs that embed the ACP bridge can read the same bounded counters the
+runtime records. `diapason_acp::metrics::compaction_metrics()` returns a
+`CompactionMetrics` snapshot with `started`, `compacted`, `no_change`, `failed`,
+`cancelled`, `elapsed_ms_total`, and `elapsed_ms_max`. The snapshot is
+cumulative for the process and never reset, and `cancelled` is a subset of
+`failed`. The fields are read from separate atomics, so one snapshot can
+reflect slightly different instants; the snapshot loads `cancelled` first and
+clamps `failed` to at least `cancelled`, so the subset relationship holds in
+every snapshot. Cardinality is fixed by construction: no session, provider,
+model, or path value is recorded, so the counters are safe to export as-is.
+
+`diapason_acp::metrics::notice_metrics()` and
+`diapason_acp::metrics::compaction_update_metrics()` report `attempts` and
+`failures` for the two ACP send boundaries that publish activity to a client.
+The full contract, including what a snapshot can and cannot prove about client
+receipt, is in the [ACP runtime guide](./development/acp-runtime.md).
+
 ## Patch safety in brief
 
-`read_file` returns a whole-file `content_hash` alongside the text, whenever
-the content can be certified against the bytes on disk. Truncated responses,
-unsaved buffer content that diverges from disk, and append-only output that
-grows mid-read return no hash rather than one the model could not rely on.
+`read_file` returns a whole-file `content_hash` when it can verify the returned
+text against the file on disk. A ranged read can include both `truncated: true`
+and a hash. Check for `content_hash` directly. If an editable file changes
+during the read, the reader returns an error. An append-only tool output spool
+can grow during the read. In that case the reader returns the chunk without a
+hash.
+
 Passing a returned hash back to `apply_patch` as `expected_content_hash` makes
-the edit conditional on the file still being the version the model read.
+the edit conditional on the file still being the version the model read. The
+recorded read result also retains its content kind, encoding, truncation
+indicators and any `next_read_args` continuation for partial reads.
 
 - If the hash matches, the patch applies normally.
 - If the file changed, the patch is rejected before any write. The rejection
@@ -154,6 +213,21 @@ Agents that embed Diapason can read the same vocabulary from
 event with `MetricsCollector::record_tool_recovery`, or a batch with
 `record_tool_recovery_events`, rather than incrementing a private counter.
 
+ACP extension activity is counted separately in the `acp_extension` object of
+the metrics snapshot JSON, not in the typed `MetricsSummary` struct: management
+requests started, succeeded, failed and in flight, their total duration, usage
+notifications enqueued for delivery and failed, and initial snapshots enqueued
+or rejected. These are queue outcomes rather than delivery outcomes: a
+notification counted as enqueued may still be dropped by a later transport
+failure. `list`, `cancel` and `output` are all counted, because the counters
+measure use of the management surface rather than state mutation. The same
+counters are exported as `diapason_acp_*` series in the Prometheus snapshot.
+
+Both snapshot families are read from a `MetricsCollector` through
+`ToolRegistry::metrics_collector()`. The running `diapason acp` process does
+not yet expose a scrapeable endpoint or a metrics command; adding one is
+tracked as [issue #199](https://github.com/leynos/vtcode/issues/199).
+
 A host that builds more than one `ToolRegistry` can install one shared
 collector with `ToolRegistry::set_metrics_collector`. The replacement affects
 only the registry instance it is called on: counters already recorded in the
@@ -188,3 +262,43 @@ does not depend on the current one. Both are the supported way to stage
 incomplete tool results and replace them with terminal results. The callback
 must not call back into the handle, await, or perform I/O, because it runs with
 the history lock taken.
+
+### Embedding API changes
+
+The complete list of Rust API changes in this release, including the new
+required struct fields on `MetricsSummary`, `ToolExecutionError`, and
+`SubagentControllerConfig`, is in the
+[0.157.0 release notes](./releases/0.157.0.md#breaking-rust-api-changes).
+Embedders that serve sessions over ACP can substitute background output storage
+access with `SubagentControllerConfig.output_reader`; the default
+`ExecSessionOutputReader` reads live exec-session output and falls back to the
+session archive. See the
+[background output reader](./development/acp-runtime.md#background-output-reader).
+
+## Lody ACP extensions in brief
+
+`diapason acp` serves the Agent Client Protocol over stdio. During
+`initialize`, Diapason advertises Lody extensions at
+`result.agentCapabilities._meta.lody`. `usage` is always present directly under
+`lody`. When a subagent controller exists for the launch workspace, the
+capability object at `result.agentCapabilities._meta.lody.subagents` is
+advertised with `version`, `lifecycle`, `list`, `cancel`, and `output`.
+`result.agentCapabilities._meta.lody.tasks.background` appears only when
+background subagents are enabled. These capabilities describe the launch
+workspace. Management is session-scoped, so a request can still fail with
+`subagent_management_unavailable`.
+
+Subagent and background-process lifecycle is published as standard ACP
+`session/update` tool calls and tool-call updates, with the task snapshot under
+`_meta.lody.task`. The earlier `_diapason/taskLifecycle` extension notification
+is no longer emitted, so a client that read task state from it must read the
+tool call and tool-call updates instead. When management is available, the
+`_lody/subagents/list`, `_lody/subagents/cancel`, and `_lody/subagents/output`
+requests operate only on tasks owned by the calling session. Provider usage is
+reported through `_lody/session/usage_update` as a per-response delta. Custom
+providers opt in to streamed usage with `supports_stream_usage`; Diapason only
+requests it when the provider declares that support.
+
+For the full contract, see
+[ACP capability negotiation and Lody extensions](./guides/zed-acp.md#acp-capability-negotiation-and-lody-extensions)
+and the [ACP runtime guide](./development/acp-runtime.md).

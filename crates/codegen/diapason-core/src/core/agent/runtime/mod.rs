@@ -1,3 +1,10 @@
+//! Coordinates model calls, steering, and lifecycle events for each agent turn.
+//!
+//! At the end of a successful turn, the runtime merges provider usage into
+//! the session statistics owned by [`AgentSessionState`]. A cache hit can
+//! account for the entire input, so the runtime includes cache-only turns
+//! even when the provider reports zero ordinary input tokens.
+
 use crate::core::agent::events::{EventSink, SharedLifecycleEmitter};
 use crate::core::agent::session::AgentSessionState;
 use crate::core::agent::steering::{
@@ -943,9 +950,8 @@ impl AgentRuntime {
         let mut turn_recorded = false;
         self.state.record_turn(&start_time, &mut turn_recorded);
 
-        if final_usage.prompt_tokens > 0 || final_usage.completion_tokens > 0 {
-            self.state.stats.merge_usage(&final_usage);
-        }
+        // A cache hit can account for the entire input on exclusive-input backends.
+        self.state.stats.merge_usage(&final_usage);
 
         aggregated_tool_calls = aggregated_tool_calls.filter(|calls| !calls.is_empty());
 
@@ -1036,6 +1042,8 @@ impl AgentRuntime {
 
 #[cfg(test)]
 mod tests {
+    mod usage;
+
     use super::*;
     use async_trait::async_trait;
     use futures::stream;

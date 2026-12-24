@@ -19,7 +19,7 @@
       "version": "0.3.0",
       "repo_status": { "Age": 1097 },
       "outdated_deps": [
-        { "name": "console", "req": "^0.15.0", "version_used": "0.15.11", "version_latest": "0.16.6" }
+        { "name": "console", "req": "^0.15.0", "version_used": "0.15.11", "version_latest": "0.16.8" }
       ],
       "classification": "direct-stale-dependency-requirement",
       "rationale": "Direct Diapason dependency with a stale console requirement; tracked for focused review in #108.",
@@ -48,7 +48,7 @@
       "version": "0.5.1",
       "repo_status": { "Age": 902 },
       "outdated_deps": [
-        { "name": "sha2", "req": "^0.10", "version_used": "0.10.9", "version_latest": "0.11.2" }
+        { "name": "sha2", "req": "^0.10", "version_used": "0.10.9", "version_latest": "0.11.3" }
       ],
       "classification": "transitive-stale-dependency-requirement",
       "rationale": "Transitive dependency with a stale sha2 requirement; tracked for dependency-owner review in #108.",
@@ -59,7 +59,7 @@
       "version": "0.6.9",
       "repo_status": { "Age": 461 },
       "outdated_deps": [
-        { "name": "rand", "req": "^0.8", "version_used": "0.8.7", "version_latest": "0.10.4" }
+        { "name": "rand", "req": "^0.8", "version_used": "0.8.7", "version_latest": "0.10.5" }
       ],
       "classification": "transitive-stale-dependency-requirement",
       "rationale": "Transitive dependency with a stale rand requirement; tracked for dependency-owner review in #108.",
@@ -96,7 +96,7 @@
       "version": "0.11.0",
       "repo_status": { "Age": 1864 },
       "outdated_deps": [
-        { "name": "rand", "req": "^0.8", "version_used": "0.8.7", "version_latest": "0.10.4" }
+        { "name": "rand", "req": "^0.8", "version_used": "0.8.7", "version_latest": "0.10.5" }
       ],
       "classification": "transitive-stale-dependency-requirement",
       "rationale": "Transitive dependency with a stale rand requirement; tracked for dependency-owner review in #108.",
@@ -134,7 +134,7 @@
       "version": "0.4.1",
       "repo_status": { "Age": 406 },
       "outdated_deps": [
-        { "name": "rand", "req": "^0.8", "version_used": "0.8.7", "version_latest": "0.10.4" }
+        { "name": "rand", "req": "^0.8", "version_used": "0.8.7", "version_latest": "0.10.5" }
       ],
       "classification": "transitive-stale-dependency-requirement",
       "rationale": "Transitive dependency with a stale rand requirement; tracked for dependency-owner review in #108.",
@@ -176,7 +176,7 @@
       "version": "2.6.1",
       "repo_status": { "Age": 809 },
       "outdated_deps": [
-        { "name": "rand", "req": "^0.8", "version_used": "0.8.7", "version_latest": "0.10.4" }
+        { "name": "rand", "req": "^0.8", "version_used": "0.8.7", "version_latest": "0.10.5" }
       ],
       "classification": "transitive-stale-dependency-requirement",
       "rationale": "Transitive dependency with a stale rand requirement; tracked for dependency-owner review in #108.",
@@ -209,8 +209,8 @@
       "version": "1.1.0",
       "repo_status": { "Age": 626 },
       "outdated_deps": [
-        { "name": "getrandom", "req": "^0.2", "version_used": "0.2.17", "version_latest": "0.4.3" },
-        { "name": "rand", "req": "^0.8", "version_used": "0.8.7", "version_latest": "0.10.4" }
+        { "name": "getrandom", "req": "^0.2", "version_used": "0.2.17", "version_latest": "0.4.4" },
+        { "name": "rand", "req": "^0.8", "version_used": "0.8.7", "version_latest": "0.10.5" }
       ],
       "classification": "transitive-stale-dependency-requirement",
       "rationale": "Transitive dependency with stale upstream requirements; tracked for dependency-owner review in #108.",
@@ -349,10 +349,21 @@
       "version": "0.6.1",
       "repo_status": { "Age": 373 },
       "outdated_deps": [
-        { "name": "rand", "req": "^0.8.0", "version_used": "0.8.7", "version_latest": "0.10.4" }
+        { "name": "rand", "req": "^0.8.0", "version_used": "0.8.7", "version_latest": "0.10.5" }
       ],
       "classification": "windows-target-transitive-dependency",
       "rationale": "Windows PTY dependency through rio-vt and teletypewriter; tracked for terminal-backend owner review in #108.",
+      "issue": 108
+    },
+    {
+      "name": "wiremock",
+      "version": "0.6.5",
+      "repo_status": { "Age": 486 },
+      "outdated_deps": [
+        { "name": "reqwest", "req": "^0.12.23", "version_used": "0.12.28", "version_latest": "0.13.5" }
+      ],
+      "classification": "test-only-stale-dependency-requirement",
+      "rationale": "Test-only HTTP mock server at its latest release. The stale reqwest requirement is wiremock's own dev-dependency, so Diapason does not build it through wiremock; tracked for dependency-owner review in #108.",
       "issue": 108
     }
   ]

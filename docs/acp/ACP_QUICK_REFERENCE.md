@@ -1,5 +1,200 @@
 # ACP Quick Reference
 
+The current Diapason ACP integration is a stdio server. The REST `AcpClient`
+snippets below are retained as a legacy client reference and do not describe
+the server handshake or transport.
+
+## Current ACP server
+
+Launch the server with:
+
+```bash
+diapason acp
+```
+
+The server negotiates protocol version 1 during `initialize`. The server
+advertises `result.agentCapabilities._meta.lody.usage` with `version: 1` by
+default. A client can request version 2 by setting
+`clientCapabilities._meta.lody.usage.version` to the number `2` during
+`initialize`. Read the returned version before processing updates. When a
+subagent controller is configured, the handshake also advertises
+`result.agentCapabilities._meta.lody.subagents` version 1 with `lifecycle`,
+`list`, `cancel`, and `output` operations. The
+`result.agentCapabilities._meta.lody.tasks` capability, whose value is
+`{ "version": 1, "background": true }`, is included only when background
+subagents are enabled.
+
+Subagent and background-process progress is sent through standard ACP
+`session/update` tool calls and tool-call updates. The standard task fields
+carry the title and status; the additional task snapshot is in
+`_meta.lody.task`.
+
+The conditional Lody management requests are:
+
+```text
+_lody/subagents/list
+_lody/subagents/cancel
+_lody/subagents/output
+```
+
+All three require `sessionId`; `cancel` and `output` also require `taskId`.
+Requests and responses use `camelCase` field names.
+
+`_lody/subagents/list` accepts an optional `activeOnly` boolean (default
+`false`) and returns the caller session's owned tasks:
+
+<!-- tested-example: acp-quick-reference-subagent-list-request -->
+```json
+{
+  "sessionId": "session-id",
+  "activeOnly": false
+}
+```
+
+<!-- tested-example: acp-quick-reference-subagent-list-response -->
+```json
+{
+  "tasks": [
+    {
+      "taskId": "task-id",
+      "description": "Review the parser",
+      "status": "running",
+      "agentId": "agent-session-id",
+      "subagentType": "reviewer",
+      "startedAtEpochSeconds": 1756339200.0,
+      "endedAtEpochSeconds": null
+    }
+  ]
+}
+```
+
+Each task carries `taskId`, `description`, `status`, `startedAtEpochSeconds`,
+and `endedAtEpochSeconds` (a number, or `null` while the task is active), plus
+optional `agentId`, `subagentType`, and `stopReason`. `status` is one of
+`running`, `completed`, `failed`, or `killed`.
+
+`_lody/subagents/cancel` requires `sessionId` and `taskId`; an optional
+`reason` is accepted and currently ignored. It returns an empty object:
+
+<!-- tested-example: acp-quick-reference-subagent-cancel-request -->
+```json
+{
+  "sessionId": "session-id",
+  "taskId": "task-id"
+}
+```
+
+<!-- tested-example: acp-quick-reference-subagent-cancel-response -->
+```json
+{}
+```
+
+A task id the session does not own fails with error data
+`{"reason": "unknown_task"}`.
+
+`_lody/subagents/output` requires `sessionId` and `taskId` and accepts an
+optional `tail` (default 200 lines, hard maximum 10,000). The response carries
+the requested lines:
+
+<!-- tested-example: acp-quick-reference-subagent-output-request -->
+```json
+{
+  "sessionId": "session-id",
+  "taskId": "task-id",
+  "tail": 200
+}
+```
+
+<!-- tested-example: acp-quick-reference-subagent-output-response -->
+```json
+{
+  "output": "last lines of task output"
+}
+```
+
+Reading output is a pure query: it sends no lifecycle update, restarts no
+background process, and cannot be failed by an unrelated task. A background
+task whose live exec session has exited is served from its recorded transcript
+or archive. A task with no output to serve yet returns an empty `output`
+string. A transcript or archive that exists but cannot be read fails the
+request with `subagent_management_failed` and a bounded failure category in
+`detail`, so an unreadable archive is never reported as an empty task and the
+reply never names the session or the file it could not read.
+
+The server reports provider usage through the extension notification
+`_lody/session/usage_update`. Its parameters contain:
+
+Example of a version 2 response delta
+
+<!-- tested-example: acp-quick-reference-usage-update -->
+```json
+{
+  "sessionId": "session-id",
+  "usage": {
+    "inputTokens": 123,
+    "outputTokens": 45,
+    "cacheReadInputTokens": 0,
+    "reasoningOutputTokens": 12,
+    "contextWindow": 524288
+  },
+  "modelUsage": {
+    "model-name": {
+      "inputTokens": 123,
+      "outputTokens": 45,
+      "cacheReadInputTokens": 0,
+      "reasoningOutputTokens": 12,
+      "contextWindow": 524288
+    }
+  }
+}
+```
+
+`modelUsage` is keyed by the response model. When the provider supplies usage
+but the response names no model, the session model is used as the key instead.
+For version 1, keep the latest snapshot for each prompt. It includes all
+reported responses so far, with per-model totals in `modelUsage`. For example,
+if two calls report 10 and 7 input tokens, the snapshots contain 10 and 17.
+Persist 17 at the end of the prompt. Adding the snapshots would count the first
+call twice.
+
+For version 2, add the per-response deltas instead. The same calls send 10 and
+7. Both versions omit notifications for responses without usage data.
+
+`inputTokens` is the full prompt count and already includes the tokens also
+reported separately as `cacheReadInputTokens` and `cacheCreationInputTokens`,
+whether the backend reports an inclusive or an exclusive prompt count. Adding
+the three fields together double-counts the cached tokens.
+
+`reasoningOutputTokens`, `contextWindow`, and `costUSD` are optional. Under
+usage version 2, `outputTokens` is the visible completion count and
+`reasoningOutputTokens` is disjoint from it, so the two never double count;
+version 1 carries the full completion total in `outputTokens`. Baseten's nested
+`completion_tokens_details.reasoning_tokens` field is preserved during
+normalization. `costUSD` is emitted when the resolved model profile supplies
+both input and output rates (USD per million tokens): catalogue pricing for
+catalogue models, or explicitly configured custom provider pricing. The example
+above shows a profile that declares a window but no rates, so it carries no
+cost. Cache pricing is optional; when a cache rate is omitted, cache reads are
+estimated at 10% of the input rate and cache writes at 125% of the input rate,
+and `costUSD` remains an estimate to reconcile against provider billing.
+Normalization follows the selected backend's input-token semantics rather than
+the provider name.
+
+Automatic context compaction is advertised as `_meta.lody.compaction` version 1
+and is emitted through standard `tool_call` and `tool_call_update` updates. The
+updates carry `_meta.lody.activity` for the `compacted` outcome, token counts,
+and duration; a failed attempt adds a closed-set `failureReason` category
+(`cancelled`, `timeout`, `admission_budget`, `pre_compact_hook`, `provider`)
+rather than a raw diagnostic. Diapason does not advertise
+`_meta.lody.rateLimits` without trustworthy quota state. A warning notice
+reports the rate limit, the provider's HTTP status when supplied, a
+`Retry-After` hint when supplied, and whether another attempt is scheduled; a
+hint longer than 64 bytes, containing control characters, or not an HTTP delay
+in seconds or a date is omitted. Provider failure telemetry records the HTTP
+status, a bounded error code, and the retry disposition, not the retry hint.
+
+## Legacy REST ACP client reference
+
 ## Initialize ACP Client
 
 ```rust

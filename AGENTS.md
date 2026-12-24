@@ -34,6 +34,19 @@ files are user-controlled context, not a security boundary.
 - Every major feature updates relevant user docs and quick references, agent
   prompt/schema surfaces, and `ThreadEvent` contracts. Keep detailed-guide
   links valid.
+- **No cold compilation in tests.** A running test must never pay for a cold
+  dependency build. If a test starts its own Cargo or compiler build (through
+  `trybuild`, for example), a warm-up step must fill the target directory that
+  build uses before the timed suite starts, with that build's own features,
+  compiler flags, target and profile. Add the test to the repository's warm-up
+  step, or create one if there is none. Do not raise a timeout, add a retry or
+  rerun the suite to get past a cold build.
+- **No online Cargo installations in tests.** Tests must not run `cargo install`
+  or `cargo binstall` against a registry or any other network source, nor
+  download tools or crates in any other way. Install the tools a test needs
+  before the suite, at a pinned version, and run nested Cargo commands with
+  `--offline` against dependencies that `cargo fetch --locked` has already
+  fetched. Tests of installation logic must use a stand-in for the installer.
 
 ## Guides
 
@@ -111,3 +124,19 @@ use `cargo test`; use `cargo nextest run`.
 Use `cargo fmt`, `cargo clippy`, `cargo check --locked`, and
 `cargo nextest run` for focused gates. See
 [testing](docs/development/testing.md) for profiles.
+
+<!-- typos-config-builder:agents-md:start -->
+
+## Spelling
+
+- `make spelling` runs the pinned `typos-config-builder gate`, which
+  regenerates `typos.toml` from the shared en-GB-oxendict dictionary and
+  `typos.local.toml`, then checks spelling and the shared phrase corrections.
+- `typos.toml` is generated: never edit it by hand. Put narrow
+  repository-specific exceptions in `typos.local.toml`, as exact or full-line
+  patterns rather than bare accepted words.
+- When `make spelling` changes `typos.toml`, commit the regenerated file. If
+  the change is unrelated to your work, commit it in a separate base pull
+  request and stack your branch on it, so each review diff stays focused.
+
+<!-- typos-config-builder:agents-md:end -->
