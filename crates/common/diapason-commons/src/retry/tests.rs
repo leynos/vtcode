@@ -323,3 +323,40 @@ fn overflowing_provider_deadline_stops_automatic_retry() {
     assert_eq!(decision.delay, None);
     assert_eq!(decision.retry_after, Some(Duration::MAX));
 }
+
+#[test]
+fn scheduling_limit_is_inclusive_and_never_revives_a_declined_retry() {
+    let beyond_limit = MAX_SCHEDULABLE_RETRY_DELAY + Duration::from_nanos(1);
+    let decision = |retryable| RetryDecision {
+        category: ErrorCategory::RateLimit,
+        retryable,
+        delay: None,
+        retry_after: None,
+    };
+
+    let at_limit = decision(true).scheduled_after(MAX_SCHEDULABLE_RETRY_DELAY);
+    assert!(at_limit.retryable, "the limit itself is schedulable");
+    assert_eq!(at_limit.delay, Some(MAX_SCHEDULABLE_RETRY_DELAY));
+
+    let excessive = decision(true).scheduled_after(beyond_limit);
+    assert!(!excessive.retryable, "a wait past the limit must be declined");
+    assert_eq!(excessive.delay, None);
+
+    let declined = decision(false).scheduled_after(Duration::from_secs(1));
+    assert!(!declined.retryable, "a short wait must not revive a declined retry");
+    assert_eq!(declined.delay, None);
+}
+
+/// Pin the typed attempt ordinal in the policy's public signatures.
+///
+/// These coercions are checked by the compiler: this module stops compiling if
+/// any of the entry points goes back to accepting a bare `u32`.
+#[test]
+fn policy_entry_points_require_typed_attempt_indices() {
+    let _delay: fn(&RetryPolicy, AttemptIndex) -> Duration = RetryPolicy::delay_for_attempt;
+    let _floored: fn(&RetryPolicy, AttemptIndex, Option<Duration>) -> Duration =
+        RetryPolicy::delay_for_attempt_with_floor;
+    let _budget: fn(&RetryPolicy, AttemptIndex) -> bool = RetryPolicy::has_remaining_attempts;
+    let _decision: fn(&RetryPolicy, ErrorCategory, AttemptIndex, Option<Duration>) -> RetryDecision =
+        RetryPolicy::decision_for_category;
+}

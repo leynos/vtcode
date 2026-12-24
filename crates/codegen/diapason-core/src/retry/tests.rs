@@ -113,6 +113,28 @@ fn retry_backoff_does_not_retain_an_absolute_deadline_floor() {
     assert_eq!((later.retry_after, later.delay), (None, Some(Duration::from_secs(2))));
 }
 
+/// A deadline past the scheduling limit must stop the retry on both the plain
+/// and the retained-backoff path, and must not linger as a floor.
+#[test]
+fn unschedulable_deadline_is_declined_on_every_decision_path() {
+    let policy = floor_policy();
+    let observed_at = SystemTime::UNIX_EPOCH;
+    let wait = MAX_SCHEDULABLE_RETRY_DELAY + Duration::from_secs(1);
+    let error = rate_limit_error(Some(RetryHint::Deadline(observed_at + wait)));
+    let mut backoff = RetryBackoff::new();
+
+    let plain = policy.decision_for_llm_error_at(&error, 0, observed_at);
+    let retained =
+        policy.decision_for_llm_error_with_backoff_at(&error, LlmRetryAttempt::new(0, observed_at), &mut backoff);
+
+    for (path, decision) in [("plain", plain), ("retained", retained)] {
+        assert!(!decision.retryable, "the {path} path must decline the retry");
+        assert_eq!(decision.delay, None, "the {path} path must not schedule a delay");
+        assert_eq!(decision.retry_after, Some(wait), "the {path} path must report the provider wait");
+    }
+    assert_eq!(backoff.provider_floor(), None, "a deadline is not a retained floor");
+}
+
 #[test]
 fn quota_exhaustion_is_not_retryable() {
     let policy = RetryPolicy::from_retries(3, Duration::from_secs(1), Duration::from_secs(8), 2.0);

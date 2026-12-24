@@ -17,6 +17,13 @@ use num_traits::ToPrimitive;
 
 use crate::error_category::{ErrorCategory, classify_anyhow_error};
 
+/// Longest wait an automatic retry may schedule.
+///
+/// The bound is a fixed 100 years rather than a probe of the current clock, so
+/// retry decisions stay deterministic. It sits below the range that platform
+/// timers can represent, and no useful retry waits that long.
+pub const MAX_SCHEDULABLE_RETRY_DELAY: Duration = Duration::from_secs(100 * 365 * 24 * 60 * 60);
+
 fn saturating_float_to_u64(value: f64) -> u64 {
     if value.is_nan() || value <= 0.0 {
         return 0;
@@ -212,14 +219,13 @@ impl RetryPolicy {
         }
 
         let delay = self.delay_for_attempt_with_floor(attempt_index, retry_after);
-        // An overflowing deadline must never turn into an earlier retry.
-        let schedulable = std::time::Instant::now().checked_add(delay).is_some();
         RetryDecision {
             category,
-            retryable: schedulable,
-            delay: schedulable.then_some(delay),
+            retryable: true,
+            delay: None,
             retry_after,
         }
+        .scheduled_after(delay)
     }
 
     /// Make a retry decision while retaining provider backoff state across
@@ -338,6 +344,21 @@ pub struct RetryDecision {
     pub delay: Option<Duration>,
     /// Provider-supplied retry delay, when one was reported.
     pub retry_after: Option<Duration>,
+}
+
+impl RetryDecision {
+    /// Schedule this retry after `delay`, or decline it when the wait exceeds
+    /// [`MAX_SCHEDULABLE_RETRY_DELAY`].
+    ///
+    /// An excessive wait must never turn into an earlier retry, so it clears
+    /// both the delay and the retry instead of being shortened. A decision that
+    /// already declined the retry stays declined.
+    #[must_use]
+    pub fn scheduled_after(mut self, delay: Duration) -> Self {
+        self.retryable &= delay <= MAX_SCHEDULABLE_RETRY_DELAY;
+        self.delay = self.retryable.then_some(delay);
+        self
+    }
 }
 
 #[cfg(test)]

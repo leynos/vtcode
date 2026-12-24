@@ -18,7 +18,9 @@ use crate::tools::tool_intent::is_command_tool;
 use crate::tools::unified_error::UnifiedToolError;
 use diapason_commons::llm::{LLMError, LLMErrorMetadata};
 
-pub use diapason_commons::retry::{AttemptIndex, RetryAttempt, RetryBackoff, RetryDecision, RetryPolicy};
+pub use diapason_commons::retry::{
+    AttemptIndex, MAX_SCHEDULABLE_RETRY_DELAY, RetryAttempt, RetryBackoff, RetryDecision, RetryPolicy,
+};
 
 /// One LLM retry attempt paired with the wall-clock instant it was observed.
 ///
@@ -328,8 +330,10 @@ fn decision_for_llm_error_with_backoff_at_impl(
     if let Some(retry_after) = retry_after
         && decision.retryable
     {
+        // Raising the delay can push it past the scheduling limit, so the limit
+        // is applied again rather than assumed from the policy's own delay.
         let local_delay = decision.delay.unwrap_or(Duration::ZERO);
-        decision.delay = Some(local_delay.max(retry_after));
+        decision = decision.scheduled_after(local_delay.max(retry_after));
         decision.retry_after = Some(decision.retry_after.map_or(retry_after, |floor| floor.max(retry_after)));
     }
     decision
