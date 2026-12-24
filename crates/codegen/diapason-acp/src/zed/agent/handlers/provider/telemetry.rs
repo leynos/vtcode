@@ -196,13 +196,7 @@ impl GenerationTelemetry {
     }
 
     pub(in crate::zed::agent::handlers) async fn failed(&mut self, failure: GenerationFailure<'_>) {
-        let GenerationFailure {
-            runtime,
-            retry_count,
-            retry_disposition,
-            retry_delay,
-            error,
-        } = failure;
+        let GenerationFailure { runtime, retry_count, retry_disposition, error, .. } = failure;
         let elapsed_ms = duration_millis(self.started_at.elapsed());
         let first_output_ms = self
             .first_output_at
@@ -230,39 +224,29 @@ impl GenerationTelemetry {
             provider_timeout_phase = error_telemetry.timeout_phase,
             "ACP provider generation attempt failed"
         );
-        let error_category = diapason_commons::ErrorCategory::from(error);
-        if error_category == diapason_commons::ErrorCategory::RateLimit {
-            self.metric_sink
-                .record(ProviderMetricObservation::RateLimited(ProviderMetricContext::failure(
-                    self.mode,
-                    runtime.provider_class(),
-                    error_category,
-                    retry_disposition,
-                )))
-                .await;
+        self.record_failure_metrics(&failure).await;
+    }
+
+    /// Record the rate-limit, retry, and delay metrics one failure produces.
+    async fn record_failure_metrics(&self, failure: &GenerationFailure<'_>) {
+        let category = diapason_commons::ErrorCategory::from(failure.error);
+        let context = ProviderMetricContext::failure(
+            self.mode,
+            failure.runtime.provider_class(),
+            category,
+            failure.retry_disposition,
+        );
+        if category == diapason_commons::ErrorCategory::RateLimit {
+            self.metric_sink.record(ProviderMetricObservation::RateLimited(context)).await;
         }
-        if retry_disposition == RetryDisposition::RetryScheduled {
+        if failure.retry_disposition != RetryDisposition::RetryScheduled {
+            return;
+        }
+        self.metric_sink.record(ProviderMetricObservation::Retry(context)).await;
+        if let Some(delay) = failure.retry_delay {
             self.metric_sink
-                .record(ProviderMetricObservation::Retry(ProviderMetricContext::failure(
-                    self.mode,
-                    runtime.provider_class(),
-                    error_category,
-                    RetryDisposition::RetryScheduled,
-                )))
+                .record(ProviderMetricObservation::RetryDelay { context, delay })
                 .await;
-            if let Some(delay) = retry_delay {
-                self.metric_sink
-                    .record(ProviderMetricObservation::RetryDelay {
-                        context: ProviderMetricContext::failure(
-                            self.mode,
-                            runtime.provider_class(),
-                            error_category,
-                            RetryDisposition::RetryScheduled,
-                        ),
-                        delay,
-                    })
-                    .await;
-            }
         }
     }
 }

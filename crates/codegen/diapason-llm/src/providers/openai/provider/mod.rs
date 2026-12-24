@@ -12,7 +12,7 @@ use crate::error_display;
 use crate::provider;
 use crate::provider::LLMProvider;
 use crate::providers::error_handling::{
-    ProviderFailure, ProviderHttpError, error_metadata_from_headers, parse_api_error,
+    ProviderFailure, ProviderHttpError, error_metadata_from_headers, is_rate_limit_error, parse_api_error,
 };
 use diapason_commons::file_input::{MAX_INPUT_FILE_BYTES, decoded_base64_size};
 use diapason_commons::model_family::find_family_for_model;
@@ -207,6 +207,36 @@ impl OpenAIProvider {
                 &rate_limit_headers,
             ))),
         }
+    }
+
+    /// Build a provider error whose message names the failed `operation`.
+    fn labelled_provider_error(
+        &self,
+        failure: ProviderFailure<'_>,
+        operation: &str,
+        client_request_id: &str,
+    ) -> provider::LLMError {
+        let message = super::errors::format_openai_error(
+            failure.status,
+            failure.body,
+            failure.headers,
+            operation,
+            Some(client_request_id),
+        );
+        self.provider_error(error_display::format_llm_error("OpenAI", &message), failure)
+    }
+
+    /// Classify a terminal response as a rate limit or a labelled provider error.
+    fn terminal_response_error(
+        &self,
+        failure: ProviderFailure<'_>,
+        operation: &str,
+        client_request_id: &str,
+    ) -> provider::LLMError {
+        if is_rate_limit_error(failure.status.as_u16(), failure.body) {
+            return self.rate_limit_error(failure);
+        }
+        self.labelled_provider_error(failure, operation, client_request_id)
     }
 
     /// Build a rate-limit error that retains mapped quota headers.

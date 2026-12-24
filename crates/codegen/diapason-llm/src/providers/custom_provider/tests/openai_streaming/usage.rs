@@ -25,11 +25,30 @@ async fn collect_completed_response(
     panic!("stream should yield a completed response");
 }
 
+const OPTED_IN_MODEL: &str = "baseten/usage";
+const OPTED_OUT_MODEL: &str = "baseten/no-usage";
+
+/// A provider that requests stream usage except where one profile opts out.
+fn stream_usage_config(base_url: String) -> CustomProviderConfig {
+    let opted_out_profile = CustomProviderProfileConfig {
+        supports_stream_usage: Some(false),
+        ..Default::default()
+    };
+    CustomProviderConfig {
+        name: "baseten".to_string(),
+        display_name: "Baseten".to_string(),
+        base_url,
+        api_format: CustomProviderApiFormat::OpenAIChat,
+        supports_stream_usage: Some(true),
+        model: OPTED_IN_MODEL.to_string(),
+        models: vec![OPTED_IN_MODEL.to_string(), OPTED_OUT_MODEL.to_string()],
+        profiles: std::collections::BTreeMap::from([(OPTED_OUT_MODEL.to_string(), opted_out_profile)]),
+        ..Default::default()
+    }
+}
+
 #[tokio::test]
 async fn openai_chat_stream_usage_obeys_profile_precedence_and_decodes_terminal_usage() {
-    const OPTED_IN_MODEL: &str = "baseten/usage";
-    const OPTED_OUT_MODEL: &str = "baseten/no-usage";
-
     let server = MockServer::start().await;
     let captured = Arc::new(Mutex::new(Vec::<Value>::new()));
     let captured_for_mock = Arc::clone(&captured);
@@ -58,25 +77,8 @@ async fn openai_chat_stream_usage_obeys_profile_precedence_and_decodes_terminal_
         .mount(&server)
         .await;
 
-    let config = CustomProviderConfig {
-        name: "baseten".to_string(),
-        display_name: "Baseten".to_string(),
-        base_url: server.uri(),
-        api_format: CustomProviderApiFormat::OpenAIChat,
-        supports_stream_usage: Some(true),
-        model: OPTED_IN_MODEL.to_string(),
-        models: vec![OPTED_IN_MODEL.to_string(), OPTED_OUT_MODEL.to_string()],
-        profiles: std::collections::BTreeMap::from([(
-            OPTED_OUT_MODEL.to_string(),
-            CustomProviderProfileConfig {
-                supports_stream_usage: Some(false),
-                ..Default::default()
-            },
-        )]),
-        ..Default::default()
-    };
     let router = CustomProviderBackendRouter::from_config(
-        config,
+        stream_usage_config(server.uri()),
         Some("fixture-key".to_string()),
         Some(OPTED_IN_MODEL.to_string()),
         server.uri(),

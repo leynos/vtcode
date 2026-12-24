@@ -646,3 +646,32 @@ and the `documented_examples` suite (8 of 8). CodeRabbit had auto-paused on the
 head, so a full review was queued through `comenq` as request `a2fa0cfd`; the
 queue ETA is several hours and the request is observed rather than assumed
 complete.
+
+## Sixth restack and typed-hint repairs
+
+On 2026-12-24 the layer was replayed onto `main` at `abaaf5e3b` from the
+boundary `36629618c`. The parent stack had already landed, so `main` is the
+direct base. The replay had no conflicts, all 75 commits map one to one, and
+the net diff was unchanged. Recovery refs are kept under
+`refs/recovery/pr103-20261224/`.
+
+Reading the unreviewed `Retry-After` refactor before publication found defects
+that the earlier gates had not exposed:
+
+- `error_metadata_from_headers` discarded the typed `RetryHint`, so an
+  OpenAI-family failure other than a 429 lost its provider floor. Every
+  response-error path now builds its metadata through one conversion, and
+  `every_response_error_path_carries_the_typed_retry_hint` pins that.
+- A `Retry-After` value whose whole part overflows now saturates when it also
+  carries a fraction, instead of being discarded.
+- The compatibility default of `decision_for_llm_error_with_backoff_at` no
+  longer passes an absolute deadline to external implementers as a relative
+  floor.
+- `RetryHint` is not deserializable and is skipped during serialization, so a
+  process-local deadline cannot cross a wire boundary.
+
+The CodeScene delta against `main` then reported nine files with introduced or
+degraded findings. Each was cleared by refactoring, without a suppression: the
+three publication-failure loggers became one `log_publication_failure` over a
+closed `FailedPublication` enum, OpenAI error construction moved to shared
+helpers, and duplicated tests became parameterized cases.

@@ -60,14 +60,7 @@ fn responses_stream_error(
     failure: ProviderFailure<'_>,
     request_id: &str,
 ) -> provider::LLMError {
-    if is_rate_limit_error(failure.status.as_u16(), failure.body) {
-        return provider.rate_limit_error(failure);
-    }
-    let formatted_error = error_display::format_llm_error(
-        "OpenAI",
-        &format_openai_error(failure.status, failure.body, failure.headers, "Responses API error", Some(request_id)),
-    );
-    provider.provider_error(formatted_error, failure)
+    provider.terminal_response_error(failure, "Responses API error", request_id)
 }
 
 impl OpenAIProvider {

@@ -29,6 +29,14 @@ fn wire_test_provider() -> CustomProviderConfig {
     }
 }
 
+/// A classified 429 whose response carried no retry or quota headers.
+fn headerless_rate_limit_error() -> LLMError {
+    let code = Some("rate_limit_error".to_string());
+    LLMError::RateLimit {
+        metadata: Some(LLMErrorMetadata::new("baseten", Some(429), code, None, None, None, None)),
+    }
+}
+
 /// Drive one prompt through a duplex ACP connection and return every session
 /// update the client received.
 async fn prompt_updates(factory: Arc<PromptProviderFactory>) -> Vec<serde_json::Value> {
@@ -197,17 +205,7 @@ fn disconnected_client_counts_a_failed_notice_publication() {
         // duration exactly one step instead of a wall-clock measurement.
         agent.set_publication_clock(Arc::new(SteppedPublicationClock::new(Duration::from_millis(NOTICE_STEP_MS))));
         let session_id = acp::SessionId::new(Arc::from("notice-span-session"));
-        let error = LLMError::RateLimit {
-            metadata: Some(LLMErrorMetadata::new(
-                "baseten",
-                Some(429),
-                Some("rate_limit_error".to_string()),
-                None,
-                None,
-                None,
-                None,
-            )),
-        };
+        let error = headerless_rate_limit_error();
         let trace = TraceCapture::default();
         let before = notice_counts.metrics();
 

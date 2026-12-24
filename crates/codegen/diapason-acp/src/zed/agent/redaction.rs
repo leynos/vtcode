@@ -63,67 +63,70 @@ fn bounded_digest(value: &str) -> String {
         .collect()
 }
 
-/// Report a compaction activity update that could not be serialized or sent.
+/// An ACP publication that failed, with the closed-set fields its log carries.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum FailedPublication {
+    /// A compaction activity update; the compaction itself is unaffected.
+    CompactionUpdate { stage: &'static str },
+    /// A provider rate-limit notice.
+    RateLimitNotice,
+    /// A Lody rate-limit snapshot; the provider attempt is unaffected.
+    RateLimitSnapshot { stage: &'static str },
+}
+
+/// Fixed log fields describing one [`FailedPublication`].
+struct PublicationFields {
+    operation: &'static str,
+    error_category: &'static str,
+    stage: &'static str,
+    summary: &'static str,
+}
+
+impl FailedPublication {
+    const fn fields(self) -> PublicationFields {
+        match self {
+            Self::CompactionUpdate { stage } => PublicationFields {
+                operation: "context_compaction_update",
+                error_category: "compaction_update_failed",
+                stage,
+                summary: "Failed to publish an ACP compaction activity update",
+            },
+            Self::RateLimitNotice => PublicationFields {
+                operation: "provider_rate_limit_notice",
+                error_category: "rate_limit_notice_publish_failed",
+                stage: "publish_rate_limit_notice",
+                summary: "Failed to publish an ACP provider rate-limit notice",
+            },
+            Self::RateLimitSnapshot { stage } => PublicationFields {
+                operation: "lody_rate_limits_publish",
+                error_category: "rate_limit_snapshot_publish_failed",
+                stage,
+                summary: "Failed to publish a Lody rate-limit snapshot",
+            },
+        }
+    }
+}
+
+/// Report an ACP publication that could not be serialized or sent.
 ///
-/// A failed update never fails the compaction itself, but the transport or
-/// serialization error may embed workspace, archive, or provider detail, so the
-/// warning carries fixed fields and a bounded digest instead of any part of the
-/// error's rendering.
-pub(super) fn log_compaction_update_failure(
+/// The serialization or transport error may embed workspace, archive, provider,
+/// or session detail, so the warning carries fixed fields and a bounded digest
+/// instead of the error's rendering or the raw session identifier.
+pub(super) fn log_publication_failure(
     error: &impl std::fmt::Display,
     session_correlation: &str,
-    stage: &'static str,
+    publication: FailedPublication,
 ) {
     let detail = error.to_string();
+    let PublicationFields { operation, error_category, stage, summary } = publication.fields();
     tracing::warn!(
         session_correlation = %session_correlation,
         stage,
-        operation = "context_compaction_update",
-        error_category = "compaction_update_failed",
+        operation,
+        error_category,
         error_bytes = detail.len(),
         detail_correlation = %detail_correlation(&detail),
-        "Failed to publish an ACP compaction activity update"
-    );
-}
-
-/// Report a provider rate-limit notice that could not be delivered.
-///
-/// The transport error may embed provider payload or session detail, so the
-/// warning carries fixed fields and a bounded digest instead of the raw error
-/// or the raw session identifier.
-pub(super) fn log_notice_publish_failure(error: &impl std::fmt::Display, session_correlation: &str) {
-    let detail = error.to_string();
-    tracing::warn!(
-        session_correlation = %session_correlation,
-        stage = "publish_rate_limit_notice",
-        operation = "provider_rate_limit_notice",
-        error_category = "rate_limit_notice_publish_failed",
-        error_bytes = detail.len(),
-        detail_correlation = %detail_correlation(&detail),
-        "Failed to publish an ACP provider rate-limit notice"
-    );
-}
-
-/// Report a Lody rate-limit snapshot that could not be serialized or sent.
-///
-/// A snapshot failure never fails the provider attempt, but the serialization
-/// or transport error may embed workspace, provider, or session detail, so the
-/// warning carries fixed fields and a bounded digest instead of the error's
-/// rendering or the raw session identifier.
-pub(super) fn log_rate_limit_snapshot_failure(
-    error: &impl std::fmt::Display,
-    session_correlation: &str,
-    stage: &'static str,
-) {
-    let detail = error.to_string();
-    tracing::warn!(
-        session_correlation = %session_correlation,
-        stage,
-        operation = "lody_rate_limits_publish",
-        error_category = "rate_limit_snapshot_publish_failed",
-        error_bytes = detail.len(),
-        detail_correlation = %detail_correlation(&detail),
-        "Failed to publish a Lody rate-limit snapshot"
+        "{summary}"
     );
 }
 
@@ -137,6 +140,7 @@ mod tests {
     //! carry.
 
     use super::*;
+    use rstest::rstest;
     use std::sync::{Arc, Mutex};
 
     /// A `tracing` writer that collects formatted output for one test only.
@@ -206,59 +210,45 @@ mod tests {
         }
     }
 
-    /// Assert the compaction update warning carries fixed fields only.
-    #[test]
-    fn compaction_update_failure_logs_fixed_fields_only() {
-        let correlation = session_correlation("session-alpha");
-        let output = capture(|| {
-            log_compaction_update_failure(&std::io::Error::other(ADVERSARIAL_DETAIL), &correlation, "publish_started");
-        });
-
-        assert!(output.contains("operation=\"context_compaction_update\""), "{output}");
-        assert!(output.contains("error_category=\"compaction_update_failed\""), "{output}");
-        assert!(output.contains("stage=\"publish_started\""), "{output}");
-        assert!(output.contains(&format!("session_correlation={correlation}")), "{output}");
-        assert!(output.contains(&format!("error_bytes={}", ADVERSARIAL_DETAIL.len())), "{output}");
-        assert!(output.contains("detail_correlation="), "the bounded digest must remain: {output}");
-        assert!(!output.contains("session-alpha"), "the raw session id must not reach the log: {output}");
-        assert_detail_is_absent(&output);
-    }
-
-    /// Assert the rate-limit warning carries fixed fields only.
-    #[test]
-    fn notice_publish_failure_logs_fixed_fields_only() {
+    /// Assert every publication warning carries fixed fields only.
+    #[rstest]
+    #[case::compaction_update(
+        FailedPublication::CompactionUpdate { stage: "publish_started" },
+        ["context_compaction_update", "compaction_update_failed", "publish_started"],
+        "Failed to publish an ACP compaction activity update"
+    )]
+    #[case::rate_limit_notice(
+        FailedPublication::RateLimitNotice,
+        ["provider_rate_limit_notice", "rate_limit_notice_publish_failed", "publish_rate_limit_notice"],
+        "Failed to publish an ACP provider rate-limit notice"
+    )]
+    #[case::rate_limit_snapshot(
+        FailedPublication::RateLimitSnapshot { stage: "send_snapshot_notification" },
+        ["lody_rate_limits_publish", "rate_limit_snapshot_publish_failed", "send_snapshot_notification"],
+        "Failed to publish a Lody rate-limit snapshot"
+    )]
+    fn publication_failure_logs_fixed_fields_only(
+        #[case] publication: FailedPublication,
+        #[case] fields: [&str; 3],
+        #[case] summary: &str,
+    ) {
+        let [operation, error_category, stage] = fields;
         let correlation = session_correlation("raw-session-identifier");
         let output = capture(|| {
-            log_notice_publish_failure(&std::io::Error::other(ADVERSARIAL_DETAIL), &correlation);
+            log_publication_failure(&std::io::Error::other(ADVERSARIAL_DETAIL), &correlation, publication);
         });
 
-        assert!(output.contains("operation=\"provider_rate_limit_notice\""), "{output}");
-        assert!(output.contains("error_category=\"rate_limit_notice_publish_failed\""), "{output}");
-        assert!(output.contains("stage=\"publish_rate_limit_notice\""), "{output}");
-        assert!(output.contains(&format!("session_correlation={correlation}")), "{output}");
-        assert!(output.contains(&format!("error_bytes={}", ADVERSARIAL_DETAIL.len())), "{output}");
-        assert!(output.contains("detail_correlation="), "the bounded digest must remain: {output}");
-        assert_detail_is_absent(&output);
-    }
-
-    /// Assert the rate-limit snapshot warning carries fixed fields only.
-    #[test]
-    fn rate_limit_snapshot_failure_logs_fixed_fields_only() {
-        let correlation = session_correlation("raw-session-identifier");
-        let output = capture(|| {
-            log_rate_limit_snapshot_failure(
-                &std::io::Error::other(ADVERSARIAL_DETAIL),
-                &correlation,
-                "send_snapshot_notification",
-            );
-        });
-
-        assert!(output.contains("operation=\"lody_rate_limits_publish\""), "{output}");
-        assert!(output.contains("error_category=\"rate_limit_snapshot_publish_failed\""), "{output}");
-        assert!(output.contains("stage=\"send_snapshot_notification\""), "{output}");
-        assert!(output.contains(&format!("session_correlation={correlation}")), "{output}");
-        assert!(output.contains(&format!("error_bytes={}", ADVERSARIAL_DETAIL.len())), "{output}");
-        assert!(output.contains("detail_correlation="), "the bounded digest must remain: {output}");
+        for expected in [
+            format!("operation=\"{operation}\""),
+            format!("error_category=\"{error_category}\""),
+            format!("stage=\"{stage}\""),
+            format!("session_correlation={correlation}"),
+            format!("error_bytes={}", ADVERSARIAL_DETAIL.len()),
+            format!("detail_correlation={}", detail_correlation(ADVERSARIAL_DETAIL)),
+            summary.to_string(),
+        ] {
+            assert!(output.contains(&expected), "missing {expected} in: {output}");
+        }
         assert_detail_is_absent(&output);
     }
 

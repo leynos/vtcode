@@ -11,7 +11,7 @@ use tracing::{Instrument, field, info_span};
 
 use super::ZedAgent;
 use super::provider_telemetry::{ProviderMetricContext, ProviderMetricObservation, ProviderMetricSink};
-use super::redaction::{elapsed_millis, log_notice_publish_failure, session_correlation};
+use super::redaction::{FailedPublication, elapsed_millis, log_publication_failure, session_correlation};
 use crate::zed::provider_runtime::ProviderClass;
 
 const NOTICE_OPERATION: &str = "rate_limit_notice";
@@ -126,7 +126,7 @@ impl ZedAgent {
                 // The transport error and the raw session id are both
                 // operator-sensitive, so only fixed fields and a bounded
                 // correlation digest reach the log.
-                log_notice_publish_failure(error, &session_correlation);
+                log_publication_failure(error, &session_correlation, FailedPublication::RateLimitNotice);
             }
         }
         .instrument(span)

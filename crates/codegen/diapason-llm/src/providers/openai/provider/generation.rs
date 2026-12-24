@@ -4,8 +4,7 @@
 //! the API is unsupported, and returns a parsed `LLMResponse`.
 
 use super::super::errors::{
-    fallback_model_if_not_found, format_openai_error, is_flex_service_tier_unsupported, is_model_not_found,
-    is_responses_api_unsupported,
+    fallback_model_if_not_found, is_flex_service_tier_unsupported, is_model_not_found, is_responses_api_unsupported,
 };
 use super::super::headers;
 use super::super::types::ResponsesApiState;
@@ -13,7 +12,7 @@ use super::OpenAIProvider;
 use crate::error_display;
 use crate::provider;
 use crate::provider::LLMProvider;
-use crate::providers::error_handling::{ProviderFailure, is_rate_limit_error};
+use crate::providers::error_handling::ProviderFailure;
 use crate::providers::shared::parse_compacted_output_messages;
 use diapason_commons::sanitizer::sanitize_provider_diagnostic;
 use futures::StreamExt;
@@ -246,17 +245,11 @@ impl OpenAIProvider {
             let status = response.status();
             let headers = response.headers().clone();
             let error_text = crate::providers::common::read_provider_error_body(response).await;
-            let formatted_error = error_display::format_llm_error(
-                "OpenAI",
-                &format_openai_error(
-                    status,
-                    &error_text,
-                    &headers,
-                    "Compaction endpoint error",
-                    Some(&client_request_id),
-                ),
-            );
-            return Err(self.provider_error(formatted_error, ProviderFailure::new(status, &error_text, &headers)));
+            return Err(self.labelled_provider_error(
+                ProviderFailure::new(status, &error_text, &headers),
+                "Compaction endpoint error",
+                &client_request_id,
+            ));
         }
 
         let response_json: Value = response.json().await.map_err(|e| {
@@ -422,32 +415,18 @@ impl OpenAIProvider {
                             let headers = retry_response.headers().clone();
                             let body = crate::providers::common::read_provider_error_body(retry_response).await;
                             let terminal = ProviderFailure::new(status, &body, &headers);
-                            if is_rate_limit_error(status.as_u16(), &body) {
-                                return Err(self.rate_limit_error(terminal));
-                            }
-                            let message = format_openai_error(
-                                status,
-                                &body,
-                                &headers,
+                            return Err(self.terminal_response_error(
+                                terminal,
                                 "Responses API error",
-                                Some(&retry_client_request_id),
-                            );
-                            return Err(
-                                self.provider_error(error_display::format_llm_error("OpenAI", &message), terminal)
-                            );
+                                &retry_client_request_id,
+                            ));
                         }
                     }
-                    let formatted_error = error_display::format_llm_error(
-                        "OpenAI",
-                        &format_openai_error(
-                            status,
-                            &error_text,
-                            &headers,
-                            "Model not available",
-                            Some(&effective_client_request_id),
-                        ),
-                    );
-                    return Err(self.provider_error(formatted_error, failure));
+                    return Err(self.labelled_provider_error(
+                        failure,
+                        "Model not available",
+                        &effective_client_request_id,
+                    ));
                 } else if matches!(responses_state, ResponsesApiState::Allowed)
                     && is_responses_api_unsupported(status, &error_text)
                 {
@@ -456,31 +435,17 @@ impl OpenAIProvider {
                         return self.generate_chat_completions(&request).await;
                     }
 
-                    let formatted_error = error_display::format_llm_error(
-                        "OpenAI",
-                        &format_openai_error(
-                            status,
-                            &error_text,
-                            &headers,
-                            "Responses API error",
-                            Some(&effective_client_request_id),
-                        ),
-                    );
-                    return Err(self.provider_error(formatted_error, failure));
-                } else if is_rate_limit_error(status.as_u16(), &error_text) {
-                    return Err(self.rate_limit_error(ProviderFailure::new(status, &error_text, &headers)));
+                    return Err(self.labelled_provider_error(
+                        failure,
+                        "Responses API error",
+                        &effective_client_request_id,
+                    ));
                 } else {
-                    let formatted_error = error_display::format_llm_error(
-                        "OpenAI",
-                        &format_openai_error(
-                            status,
-                            &error_text,
-                            &headers,
-                            "Responses API error",
-                            Some(&effective_client_request_id),
-                        ),
-                    );
-                    return Err(self.provider_error(formatted_error, failure));
+                    return Err(self.terminal_response_error(
+                        failure,
+                        "Responses API error",
+                        &effective_client_request_id,
+                    ));
                 }
             } else {
                 let openai_response: Value = response.json().await.map_err(|e| {
@@ -555,21 +520,11 @@ impl OpenAIProvider {
                 error_text = crate::providers::common::read_provider_error_body(retry_response).await;
             }
 
-            if is_rate_limit_error(status.as_u16(), &error_text) {
-                return Err(self.rate_limit_error(ProviderFailure::new(status, &error_text, &headers)));
-            }
-
-            let formatted_error = error_display::format_llm_error(
-                "OpenAI",
-                &format_openai_error(
-                    status,
-                    &error_text,
-                    &headers,
-                    "Chat Completions error",
-                    Some(&effective_client_request_id),
-                ),
-            );
-            return Err(self.provider_error(formatted_error, ProviderFailure::new(status, &error_text, &headers)));
+            return Err(self.terminal_response_error(
+                ProviderFailure::new(status, &error_text, &headers),
+                "Chat Completions error",
+                &effective_client_request_id,
+            ));
         }
 
         let openai_response: Value = response.json().await.map_err(|e| {

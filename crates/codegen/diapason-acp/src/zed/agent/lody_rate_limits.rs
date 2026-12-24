@@ -9,7 +9,7 @@ use super::{
     ZedAgent,
     lody::lody_capabilities_mut,
     provider_telemetry::{ProviderMetricContext, ProviderMetricObservation, ProviderMetricSink},
-    redaction::{log_rate_limit_snapshot_failure, session_correlation},
+    redaction::{FailedPublication, log_publication_failure, session_correlation},
 };
 use crate::acp;
 use crate::zed::provider_runtime::ProviderClass;
@@ -73,14 +73,16 @@ fn rate_limit_snapshot<'a>(
     let reset = limits
         .reset_after_millis
         .and_then(|millis| now.checked_add(millis.div_ceil(1_000)));
-    let rate_limits = quota_dimensions(limits, reset)
+    let rate_limits = counted_dimensions(limits, reset)
         .into_iter()
+        .chain(limit_only_dimensions(limits))
         .filter_map(|dimension| rate_limit_from_dimension(provider, model, dimension))
         .collect::<Vec<_>>();
     (!rate_limits.is_empty()).then_some(RateLimitsSnapshot { rate_limits, fetched_at_epoch_seconds: now })
 }
 
-fn quota_dimensions(limits: &RateLimitMetadata, reset_epoch_seconds: Option<u64>) -> [QuotaDimension; 7] {
+/// Quotas whose remaining count providers report, so utilization is known.
+fn counted_dimensions(limits: &RateLimitMetadata, reset_epoch_seconds: Option<u64>) -> [QuotaDimension; 4] {
     [
         QuotaDimension {
             id: "requests-minute",
@@ -130,6 +132,12 @@ fn quota_dimensions(limits: &RateLimitMetadata, reset_epoch_seconds: Option<u64>
                 RateLimitResetDimension::TokensPerSecond,
             ),
         },
+    ]
+}
+
+/// Throughput ceilings reported without a remaining count or reset interval.
+fn limit_only_dimensions(limits: &RateLimitMetadata) -> [QuotaDimension; 3] {
+    [
         QuotaDimension {
             id: "prompt-second",
             label: "Prompt tokens/s",
@@ -245,20 +253,20 @@ impl ZedAgent {
         let params = match serde_json::value::to_raw_value(&snapshot) {
             Ok(params) => params,
             Err(error) => {
-                log_rate_limit_snapshot_failure(
+                log_publication_failure(
                     &error,
                     &session_correlation(&session_id.to_string()),
-                    "serialize_snapshot",
+                    FailedPublication::RateLimitSnapshot { stage: "serialize_snapshot" },
                 );
                 record_snapshot_failure(metric_sink, provider_class).await;
                 return;
             }
         };
         if let Err(error) = client.send_ext_notification(acp::ExtNotification::new(UPDATE_METHOD, Arc::from(params))) {
-            log_rate_limit_snapshot_failure(
+            log_publication_failure(
                 &error,
                 &session_correlation(&session_id.to_string()),
-                "send_snapshot_notification",
+                FailedPublication::RateLimitSnapshot { stage: "send_snapshot_notification" },
             );
             record_snapshot_failure(metric_sink, provider_class).await;
         }
