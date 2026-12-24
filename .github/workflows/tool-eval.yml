@@ -51,7 +51,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ripgrep
 
       - name: Set up Rust with the compiler cache
-        uses: leynos/shared-actions/.github/actions/setup-rust@a84a9e93fef3e4698bc736833c0900e52a9fc3a1
+        uses: leynos/shared-actions/.github/actions/setup-rust@3a41b7e9cfee18d767aa0d2d94ef12c74425f7a3
 
       - name: Build
         run: cargo build --locked --workspace --quiet
