@@ -1,7 +1,7 @@
 # Configure provider rate-limit headers
 
 Use this guide when a custom provider returns quota information in response
-headers, and VT Code must include it in retry notices and optional ACP updates.
+headers, and Diapason must include it in retry notices and optional ACP updates.
 
 ## Add a mapping to a custom provider
 
@@ -25,7 +25,7 @@ tokens_limit_per_minute = "X-RateLimit-Limit-Tokens"
 tokens_remaining_per_minute = "X-RateLimit-Remaining-Tokens"
 ```
 
-Header matching is case-insensitive. Do not map `Retry-After` here: VT Code
+Header matching is case-insensitive. Do not map `Retry-After` here: Diapason
 recognizes that header independently as a retry instruction.
 
 ## Defaults and provider-specific mappings
@@ -47,26 +47,26 @@ For the complete field list and provider mapping tables, see the
 
 ## Retry timing and quota resets
 
-`Retry-After` controls when VT Code may retry a failed request. A configured
+`Retry-After` controls when Diapason may retry a failed request. A configured
 reset interval describes a provider quota window. `Retry-After` is never a
 quota reset timestamp.
 
-When both values are valid, VT Code uses the larger delay. Missing or malformed
-values are ignored, and the normal retry policy remains in effect; any other
-valid delay can still provide the retry minimum.
+When both values are valid, Diapason uses the larger delay. Missing or
+malformed values are ignored, and the normal retry policy remains in effect;
+any other valid delay can still provide the retry minimum.
 
 ## ACP and Lody updates
 
 For a provider HTTP 429, ACP receives the ordinary warning `session/update`
-notice. VT Code can also push optional Lody rate-limit snapshots through
+notice. Diapason can also push optional Lody rate-limit snapshots through
 `_lody/rate_limits/update`, advertised by
 `_meta.lody.rateLimits = { "version": 1 }`. These are push-only updates: there
-is no rate-limit query API, and VT Code does not infer a provider account
+is no rate-limit query API, and Diapason does not infer a provider account
 identity from response headers.
 
 ## Incomplete or inconsistent headers
 
-VT Code ignores missing or malformed header values. It does not invent
+Diapason ignores missing or malformed header values. It does not invent
 utilization from a one-sided or inconsistent limit/remaining pair. A complete
 limit and remaining pair can produce `usedPercent`; limit-only information may
 be rendered as an absolute limit while utilization and an unsupported window

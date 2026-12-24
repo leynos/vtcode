@@ -829,22 +829,27 @@ mod tests {
     /// and ignores the raw header text.
     #[test]
     fn every_response_error_path_carries_the_typed_retry_hint() {
-        let mut headers = HeaderMap::new();
-        headers.insert("retry-after", "15".parse().expect("static retry-after"));
-        let request = |status| {
-            ProviderHttpError::new(ProviderFailure::new(status, "{}", &headers), "OpenAI", &NO_RATE_LIMIT_HEADERS)
-        };
-        let expected = Some(RetryHint::Delay(std::time::Duration::from_secs(15)));
+        let deadline = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_445_412_480);
+        for (raw, expected) in [
+            ("15", RetryHint::Delay(std::time::Duration::from_secs(15))),
+            ("Wed, 21 Oct 2015 07:28:00 GMT", RetryHint::Deadline(deadline)),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert("retry-after", raw.parse().expect("static retry-after"));
+            let request = |status| {
+                ProviderHttpError::new(ProviderFailure::new(status, "{}", &headers), "OpenAI", &NO_RATE_LIMIT_HEADERS)
+            };
 
-        let header_only = error_metadata_from_headers(request(reqwest::StatusCode::SERVICE_UNAVAILABLE));
-        assert_eq!(header_only.retry_hint, expected);
+            let header_only = error_metadata_from_headers(request(reqwest::StatusCode::SERVICE_UNAVAILABLE));
+            assert_eq!(header_only.retry_hint, Some(expected), "{raw}");
 
-        let LLMError::RateLimit { metadata: Some(classified) } =
-            parse_api_error(request(reqwest::StatusCode::TOO_MANY_REQUESTS))
-        else {
-            panic!("expected rate-limit metadata");
-        };
-        assert_eq!(classified.retry_hint, expected);
+            let LLMError::RateLimit { metadata: Some(classified) } =
+                parse_api_error(request(reqwest::StatusCode::TOO_MANY_REQUESTS))
+            else {
+                panic!("expected rate-limit metadata for {raw}");
+            };
+            assert_eq!(classified.retry_hint, Some(expected), "{raw}");
+        }
     }
 
     #[tokio::test]

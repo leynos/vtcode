@@ -189,8 +189,9 @@ impl LLMErrorMetadata {
     ///
     /// Prefers the adapter's typed hint. Metadata built by [`Self::new`] alone,
     /// or read back from its serialized form, carries only the raw value, so a
-    /// numeric delay is recovered from it. An HTTP date needs the adapter's
-    /// parser and is not recovered.
+    /// numeric delay is recovered from it. A raw HTTP date is not: a provider
+    /// that receives one must attach [`RetryHint::Deadline`] through
+    /// [`Self::with_retry_hint`], or the retry uses ordinary back-off.
     #[must_use]
     pub fn resolved_retry_hint(&self) -> Option<RetryHint> {
         self.retry_hint

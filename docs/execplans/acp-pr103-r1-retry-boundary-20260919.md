@@ -694,3 +694,11 @@ Hosted CI then failed on `Check Unmaintained Dependencies`, which reports
 `wiremock` 0.6.5 on every branch. That repair is separate work, so PR #402
 carries it underneath this layer, and the series was replayed onto it without
 conflicts.
+
+The whole-plan assessment of `c6d4bb0ac` found that metadata holding only a raw
+HTTP date yields no hint. That is the contract: every provider adapter here
+attaches the typed deadline, which the response-path test now checks for dates
+as well as seconds, and `resolved_retry_hint` documents what other providers
+must supply. Parsing dates outside the adapter would return HTTP grammar to the
+domain. Serialized errors do not drive retries, so an expired deadline is not
+restored from them.
