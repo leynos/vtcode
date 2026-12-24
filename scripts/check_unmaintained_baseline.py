@@ -26,6 +26,10 @@ BASELINE_ENTRY_KEYS = SCANNER_KEYS | {"classification", "rationale", "issue"}
 REPOSITORY = "leynos/diapason"
 SCHEMA_VERSION = 1
 ISSUE_NUMBER = 108
+# The scanner aborts when one repository host drops a connection, so a scan
+# that stops without a result is repeated a limited number of times.
+MAX_SCAN_ATTEMPTS = 3
+SCANNER_RESULT_STATUSES = frozenset({0, 1})
 REPOSITORY_STATUSES = frozenset(
     {"Uncloneable", "Unnamed", "Unassociated", "Nonexistent", "Archived"}
 )
@@ -214,6 +218,22 @@ def _run_scanner(scanner: str) -> subprocess.CompletedProcess[str]:
         raise ValidationError(f"could not launch scanner: {error}") from error
 
 
+def _scan_with_retries(scanner: str) -> subprocess.CompletedProcess[str]:
+    """Repeat an aborted scan, returning the first result or the last failure."""
+    completed = _run_scanner(scanner)
+    for attempt in range(1, MAX_SCAN_ATTEMPTS):
+        if completed.returncode in SCANNER_RESULT_STATUSES:
+            break
+        print(
+            f"scan attempt {attempt} of {MAX_SCAN_ATTEMPTS} aborted with status "
+            f"{completed.returncode}; retrying: {completed.stderr.strip()}",
+            file=sys.stderr,
+            flush=True,
+        )
+        completed = _run_scanner(scanner)
+    return completed
+
+
 def _parse_scanner_output(
     completed: subprocess.CompletedProcess[str], scanner: str
 ) -> list[object]:
@@ -232,7 +252,7 @@ def _parse_scanner_output(
 
 def _validate_scanner_status(status: int, output: list[object]) -> None:
     """Check that the exit status agrees with the number of findings."""
-    if status not in (0, 1):
+    if status not in SCANNER_RESULT_STATUSES:
         raise ValidationError(f"scanner exited with unexpected status {status}")
     if (status == 0) != (not output):
         raise ValidationError(
@@ -242,7 +262,7 @@ def _validate_scanner_status(status: int, output: list[object]) -> None:
 
 def _load_scanner_output(scanner: str) -> tuple[int, list[object]]:
     """Run the scanner and return its exit status and validated findings."""
-    completed = _run_scanner(scanner)
+    completed = _scan_with_retries(scanner)
     output = _parse_scanner_output(completed, scanner)
     _validate_scanner_status(completed.returncode, output)
     return completed.returncode, output

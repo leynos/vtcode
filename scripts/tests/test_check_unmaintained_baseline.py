@@ -45,6 +45,15 @@ def baseline_entry(
     }
 
 
+def baseline_document(*entries: dict[str, object]) -> dict[str, object]:
+    """Build a baseline document that holds the given entries."""
+    return {
+        "schema_version": 1,
+        "repository": "leynos/diapason",
+        "entries": list(entries),
+    }
+
+
 class CheckerHarness:
     """Copy the checker into a temporary repository and run its real wrapper."""
 
@@ -83,11 +92,42 @@ class CheckerHarness:
         scanner.chmod(scanner.stat().st_mode | stat.S_IXUSR)
         return scanner
 
+    def aborting_scanner(self, aborted_scans: int) -> Path:
+        """Write a fake scanner that aborts before it emits the configured output."""
+        scanner = self.scanner("aborting-scanner")
+        script = (
+            "#!/usr/bin/env python3\n"
+            "from pathlib import Path\n"
+            "import sys\n"
+            f"calls = Path({str(self.calls_path)!r})\n"
+            "count = int(calls.read_text()) + 1 if calls.exists() else 1\n"
+            "calls.write_text(str(count))\n"
+            f"if count <= {aborted_scans}:\n"
+            "    sys.stderr.write('Error: [18] Transferred a partial file')\n"
+            "    raise SystemExit(2)\n"
+            f"sys.stdout.write({self.scanner_output!r})\n"
+            f"raise SystemExit({self.scanner_status})\n"
+        )
+        scanner.write_text(script, encoding="utf-8")
+        return scanner
+
+    @property
+    def calls_path(self) -> Path:
+        """Return the file in which the aborting scanner counts its runs."""
+        return self.root / "scanner-calls"
+
+    def run_aborting(self, aborted_scans: int) -> subprocess.CompletedProcess[str]:
+        """Run the checker against a scanner that aborts the given number of times."""
+        return self._check(self.aborting_scanner(aborted_scans))
+
     def run(
         self, scanner_name: str = "fake-scanner"
     ) -> subprocess.CompletedProcess[str]:
         """Run the checker against a fake scanner and return the result."""
-        scanner = self.scanner(scanner_name)
+        return self._check(self.scanner(scanner_name))
+
+    def _check(self, scanner: Path) -> subprocess.CompletedProcess[str]:
+        """Run the checker with the given scanner executable."""
         return subprocess.run(
             [sys.executable, str(self.checker), "--scanner", str(scanner)],
             cwd=self.root,
@@ -111,6 +151,7 @@ class CheckerHarness:
 
 class CheckUnmaintainedBaselineTests(unittest.TestCase):
     """Exercise the cargo-unmaintained baseline ratchet end to end."""
+
     def run_checker(
         self,
         scanner_output: object,
@@ -123,11 +164,7 @@ class CheckUnmaintainedBaselineTests(unittest.TestCase):
             if isinstance(scanner_output, str)
             else json.dumps(scanner_output)
         )
-        baseline = {
-            "schema_version": 1,
-            "repository": "leynos/diapason",
-            "entries": baseline_entries if baseline_entries is not None else [],
-        }
+        baseline = baseline_document(*(baseline_entries or []))
         with CheckerHarness(output, scanner_status, baseline) as harness:
             return harness.run()
 
@@ -333,6 +370,49 @@ class CheckUnmaintainedBaselineTests(unittest.TestCase):
 
                 self.assertEqual(result.returncode, 2)
                 self.assertIn(f"unexpected status {scanner_status}", result.stderr)
+
+    def test_aborted_scans_are_retried_until_one_reports(self) -> None:
+        """Check that a scan is repeated after an abort, but not after a result."""
+        for aborted_scans in (0, 1, 2):
+            with (
+                self.subTest(aborted_scans=aborted_scans),
+                CheckerHarness(
+                    json.dumps([finding()]),
+                    1,
+                    baseline_document(baseline_entry(finding())),
+                ) as harness,
+            ):
+                result = harness.run_aborting(aborted_scans)
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(harness.calls_path.read_text(), str(aborted_scans + 1))
+                self.assertEqual(
+                    result.stderr.count("aborted with status 2"), aborted_scans
+                )
+
+    def test_persistently_aborted_scans_fail_closed(self) -> None:
+        """Check that the retry limit is honoured and the scanner error is kept."""
+        with CheckerHarness(
+            json.dumps([finding()]), 1, baseline_document(baseline_entry(finding()))
+        ) as harness:
+            result = harness.run_aborting(3)
+
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(harness.calls_path.read_text(), "3")
+            self.assertIn("error: invalid JSON from scanner", result.stderr)
+            self.assertIn("Transferred a partial file", result.stderr)
+
+    def test_unreviewed_finding_after_an_aborted_scan_still_fails(self) -> None:
+        """Check that a retry does not hide a finding missing from the baseline."""
+        with CheckerHarness(
+            json.dumps([finding(name="new-package")]),
+            1,
+            baseline_document(baseline_entry(finding())),
+        ) as harness:
+            result = harness.run_aborting(1)
+
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("unreviewed or changed finding new-package", result.stderr)
 
     def test_contradictory_scanner_status_and_output_fail_closed(self) -> None:
         """Check that a scanner status contradicting the finding count fails closed."""
