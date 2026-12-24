@@ -46,7 +46,18 @@ def baseline_entry(
 
 
 def baseline_document(*entries: dict[str, object]) -> dict[str, object]:
-    """Build a baseline document that holds the given entries."""
+    """Build a baseline document that holds the given entries.
+
+    Parameters
+    ----------
+    *entries
+        Baseline entries, in document order.
+
+    Returns
+    -------
+    dict[str, object]
+        A document that matches the checker's baseline schema.
+    """
     return {
         "schema_version": 1,
         "repository": "leynos/diapason",
@@ -93,7 +104,18 @@ class CheckerHarness:
         return scanner
 
     def aborting_scanner(self, aborted_scans: int) -> Path:
-        """Write a fake scanner that aborts before it emits the configured output."""
+        """Write a fake scanner that aborts before it emits the configured output.
+
+        Parameters
+        ----------
+        aborted_scans
+            Number of initial runs that exit with status 2 and no output.
+
+        Returns
+        -------
+        Path
+            The executable scanner script.
+        """
         scanner = self.scanner("aborting-scanner")
         script = (
             "#!/usr/bin/env python3\n"
@@ -113,11 +135,28 @@ class CheckerHarness:
 
     @property
     def calls_path(self) -> Path:
-        """Return the file in which the aborting scanner counts its runs."""
+        """Return the file in which the aborting scanner counts its runs.
+
+        Returns
+        -------
+        Path
+            The counter file, which exists only after the first run.
+        """
         return self.root / "scanner-calls"
 
     def run_aborting(self, aborted_scans: int) -> subprocess.CompletedProcess[str]:
-        """Run the checker against a scanner that aborts the given number of times."""
+        """Run the checker against a scanner that aborts the given number of times.
+
+        Parameters
+        ----------
+        aborted_scans
+            Number of initial runs that exit with status 2 and no output.
+
+        Returns
+        -------
+        subprocess.CompletedProcess[str]
+            The finished checker process with its captured output.
+        """
         return self._check(self.aborting_scanner(aborted_scans))
 
     def run(
