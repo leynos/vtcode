@@ -12,9 +12,13 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn chat_completion_test_provider(base_url: &str, model: &str) -> OpenAIProvider {
+    named_chat_completion_provider(("custom", "Custom"), base_url, model)
+}
+
+fn named_chat_completion_provider((key, display): (&str, &str), base_url: &str, model: &str) -> OpenAIProvider {
     OpenAIProvider::from_custom_config(
-        "custom".to_string(),
-        "Custom".to_string(),
+        key.to_string(),
+        display.to_string(),
         Some("test-key".to_string()),
         Some(model.to_string()),
         Some(base_url.to_string()),
@@ -355,6 +359,49 @@ async fn chat_rate_limit_errors_keep_mapped_quota_metadata() {
         Ok(_) => panic!("chat stream should fail"),
     };
     assert_rate_limit_metadata(&stream_error, "req_chat_rate_limited");
+}
+
+#[rstest]
+#[case::key_selects_the_mapping("fireworks", "Production", Some(6_000))]
+#[case::display_name_is_only_a_label("custom", "Fireworks", None)]
+#[tokio::test]
+async fn default_header_mappings_follow_the_provider_key(
+    #[case] key: &str,
+    #[case] display: &str,
+    #[case] expected_prompt_limit: Option<u64>,
+) {
+    let Some(server) = start_mock_server_or_skip().await else {
+        return;
+    };
+    let model = models::openai::GPT_5_6;
+    let provider = named_chat_completion_provider((key, display), &server.uri(), model);
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(rate_limited_template().insert_header("x-ratelimit-limit-tokens-prompt", "6000"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let error = provider
+        .generate(provider::LLMRequest {
+            messages: vec![provider::Message::user("Hello".to_string())].into(),
+            model: model.to_string(),
+            ..Default::default()
+        })
+        .await
+        .expect_err("chat generate should fail");
+
+    let provider::LLMError::RateLimit { metadata: Some(metadata) } = &error else {
+        panic!("expected a rate-limit error with header metadata: {error:?}");
+    };
+    let serialized = serde_json::to_value(metadata).expect("metadata should serialize");
+    let label = serialized.get("provider").and_then(Value::as_str);
+    assert_eq!(label, Some(display), "diagnostics keep the display name");
+    let prompt_limit = metadata
+        .rate_limit
+        .as_ref()
+        .and_then(|quota| quota.prompt_tokens_limit_per_second);
+    assert_eq!(prompt_limit, expected_prompt_limit);
 }
 
 #[tokio::test]

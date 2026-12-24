@@ -189,9 +189,13 @@ impl OpenAIProvider {
         self.provider_display_override.as_deref().unwrap_or("OpenAI")
     }
 
+    /// Header mappings for this provider's quota metadata.
+    ///
+    /// Defaults follow the provider key, as they do for configured custom
+    /// providers. The display name is free text and only labels diagnostics.
     fn rate_limit_headers(&self) -> RateLimitHeaderConfig {
         self.custom_provider_config.as_ref().map_or_else(
-            || RateLimitHeaderConfig::for_provider_name(self.error_provider_name()),
+            || RateLimitHeaderConfig::for_provider_name(self.provider_key_override.as_deref().unwrap_or("openai")),
             |config| config.effective_rate_limit_headers(),
         )
     }
