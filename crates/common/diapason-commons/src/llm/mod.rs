@@ -4,10 +4,12 @@
 //! calls, responses, and sanitized error metadata at a stable public path.
 
 mod errors;
+mod retry_hint;
 mod tool_calls;
 mod usage;
 
-pub use errors::{LLMError, LLMErrorMetadata, RateLimitMetadata, RateLimitResetDimension, RetryHint};
+pub use errors::{LLMError, LLMErrorMetadata, RateLimitMetadata, RateLimitResetDimension};
+pub use retry_hint::RetryHint;
 pub use tool_calls::{FunctionCall, ToolCall};
 pub use usage::{
     BackendKind, BalanceInfo, DeepSeekBalanceResponse, DeepSeekCurrencyBalance, FinishReason, InputTokenSemantics,

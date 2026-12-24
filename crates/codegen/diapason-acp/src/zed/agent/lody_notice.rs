@@ -11,6 +11,7 @@ use tracing::{Instrument, field, info_span};
 
 use super::ZedAgent;
 use super::provider_telemetry::{ProviderMetricContext, ProviderMetricObservation, ProviderMetricSink};
+use super::publication_clock::PublicationClock;
 use super::redaction::{FailedPublication, elapsed_millis, log_publication_failure, session_correlation};
 use crate::zed::provider_runtime::ProviderClass;
 
@@ -61,6 +62,7 @@ impl ZedAgent {
         self.publish_rate_limit_notice_update(RateLimitNoticeUpdate {
             session_id,
             update,
+            clock: self.publication_clock.as_ref(),
             metric_sink,
             provider_class,
         })
@@ -92,10 +94,16 @@ impl ZedAgent {
 
     /// Send one prepared notice update, recording its outcome.
     ///
-    /// Owns the span, publication recorder, and failure metric. The clock comes
-    /// from the agent and the sink from the caller, so both are explicit.
+    /// Owns the span, publication recorder, and failure metric. The request
+    /// carries the clock and metric sink, so the caller chooses both.
     async fn publish_rate_limit_notice_update(&self, request: RateLimitNoticeUpdate<'_>) {
-        let RateLimitNoticeUpdate { session_id, update, metric_sink, provider_class } = request;
+        let RateLimitNoticeUpdate {
+            session_id,
+            update,
+            clock,
+            metric_sink,
+            provider_class,
+        } = request;
         let session_correlation = session_correlation(&session_id.to_string());
         let span = info_span!(
             "acp_notice_publish",
@@ -105,14 +113,14 @@ impl ZedAgent {
             outcome = field::Empty,
             elapsed_ms = field::Empty,
         );
-        let started_at = self.publication_clock.now();
+        let started_at = clock.now();
         // Record on this span's own handle: `Span::current()` would fall back
         // to an enclosing span when a filter disables this one, overwriting
         // that span's fields.
         let publish_span = span.clone();
         async move {
             let result = self.send_update(session_id, update).await;
-            let finished_at = self.publication_clock.now();
+            let finished_at = clock.now();
             let sent = result.is_ok();
             let _outcome_recorded = publish_span.record("outcome", if sent { "sent" } else { "failed" });
             let _elapsed_ms_recorded = publish_span.record("elapsed_ms", elapsed_millis(started_at, finished_at));
@@ -149,6 +157,7 @@ struct RateLimitSnapshotRequest<'a> {
 struct RateLimitNoticeUpdate<'a> {
     session_id: &'a acp::SessionId,
     update: acp::SessionUpdate,
+    clock: &'a dyn PublicationClock,
     metric_sink: &'a ProviderMetricSink,
     provider_class: ProviderClass,
 }

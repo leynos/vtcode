@@ -13,8 +13,10 @@ branch after the serial gate runner reported every applicable check green.
 Provider error paths will return consistent, bounded metadata for real local
 OpenAI and OpenRouter HTTP failures. Status, request identifier, Retry-After,
 and explicitly configured numeric quota fields will survive the path. A unique
-provider-body marker must not enter error metadata. Existing formatted error
-messages and rate-limit classification stay unchanged.
+provider-body marker must not enter metadata built by the OpenAI paths.
+OpenRouter 429 metadata instead keeps a sanitized diagnostic, as described
+under Scope and constraints. Existing formatted error messages and rate-limit
+classification stay unchanged.
 
 ## Scope and constraints
 
@@ -26,11 +28,11 @@ dependency is permitted. `openai/stream_decoder.rs` and
 `shared/responses_reconciler.rs` belong to PR104 and are excluded.
 
 Metadata privacy is narrower than outer error-message or ACP projection
-privacy: this milestone proves only that metadata excludes the body marker.
-Gemini helper semantics have no real caller in this scope and are not claimed
-as end-to-end coverage. Anthropic numeric-header mapping remains proven by B2
-configuration tests; native error-path coverage requires separate evidence or a
-scope escalation.
+privacy: this milestone proves only that OpenAI metadata excludes the body
+marker. Gemini helper semantics have no real caller in this scope and are not
+claimed as end-to-end coverage. Anthropic numeric-header mapping remains proven
+by B2 configuration tests; native error-path coverage requires separate
+evidence or a scope escalation.
 
 OpenRouter 429 paths deliberately retain `parse_api_error_with_headers`, whose
 established rate-error metadata contains a sanitized diagnostic. Their
@@ -55,11 +57,12 @@ error contract, and `ThreadEvent` is untouched.
 1. **Define executions that matter.** Add local Wiremock regressions before
    production consolidation where a path lacks coverage: OpenAI Responses
    buffered/streamed, Chat buffered/streamed including unsupported-Responses
-   then failing-Chat fallback, and OpenRouter ordinary/fallback 429. A test
-   proves status, request id, Retry-After, configured numeric quota fields, and
-   body-marker absence from metadata. Red evidence is recorded only if the
-   existing implementation fails the new concrete assertion; the pre-existing
-   duplication is structural rather than an observable defect.
+   then failing-Chat fallback, and OpenRouter ordinary/fallback 429. Each test
+   proves status, request id, Retry-After, and configured numeric quota fields.
+   The OpenAI tests also prove body-marker absence from metadata; the
+   OpenRouter tests make no such assertion. Red evidence is recorded only if
+   the existing implementation fails the new concrete assertion; the
+   pre-existing duplication is structural rather than an observable defect.
 2. **Extract private header reduction.** Move response metadata and the final
    reset parser to `error_handling/rate_limit_headers.rs`; retain
    classification and `LLMError` shaping in `error_handling.rs`. Strict ASCII

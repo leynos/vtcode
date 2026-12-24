@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use diapason_commons::ErrorCategory;
 use diapason_core::llm::provider::{LLMError, LLMErrorMetadata};
+#[cfg(test)]
+use diapason_core::telemetry::perf::TestPerfRecorder;
 use hashbrown::HashMap;
 
 use crate::zed::provider_runtime::ProviderClass;
@@ -219,7 +221,7 @@ impl ProviderMetricObservation {
 pub(super) enum ProviderMetricSink {
     Process,
     #[cfg(test)]
-    Test(std::sync::Arc<diapason_core::telemetry::perf::TestPerfRecorder>),
+    Test(std::sync::Arc<TestPerfRecorder>),
 }
 
 impl ProviderMetricSink {
@@ -228,7 +230,7 @@ impl ProviderMetricSink {
     }
 
     #[cfg(test)]
-    pub(super) fn test(recorder: std::sync::Arc<diapason_core::telemetry::perf::TestPerfRecorder>) -> Self {
+    pub(super) fn test(recorder: std::sync::Arc<TestPerfRecorder>) -> Self {
         Self::Test(recorder)
     }
 
@@ -240,10 +242,8 @@ impl ProviderMetricSink {
             Self::Process => diapason_core::telemetry::perf::record_value(name, value, tags),
             #[cfg(test)]
             Self::Test(recorder) => {
-                recorder
-                    .record_value(name, value, tags)
-                    .await
-                    .expect("record test provider metric");
+                let outcome = recorder.record_value(name, value, tags).await;
+                assert!(outcome.is_ok(), "record test provider metric: {outcome:?}");
             }
         }
     }

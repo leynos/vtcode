@@ -131,7 +131,7 @@ pub trait RetryPolicyCoreExt {
         // An absolute deadline has already raised this decision, so falling back
         // to `decision.retry_after` would retain it for later attempts.
         let retained_floor = match llm_metadata(error) {
-            Some(metadata) if metadata.retry_hint.is_some_and(|hint| !hint.is_retained_floor()) => {
+            Some(metadata) if metadata.resolved_retry_hint().is_some_and(|hint| !hint.is_retained_floor()) => {
                 retained_retry_floor(metadata)
             }
             _ => decision.retry_after,

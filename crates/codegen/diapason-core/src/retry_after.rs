@@ -2,7 +2,7 @@
 //!
 //! Parsing the `Retry-After` header is an adapter concern: the LLM provider
 //! layer owns the response headers and their HTTP wire grammar, and stores the
-//! result as [`LLMErrorMetadata::retry_hint`]. This module only resolves that
+//! result as [`LLMErrorMetadata::retry_hint`]. This module only resolves the
 //! typed hint against an observation instant and combines it with the quota
 //! reset interval the same adapter extracted. It never parses a wire value.
 
@@ -17,7 +17,7 @@ use diapason_commons::llm::LLMErrorMetadata;
 /// leaves the reset interval, and both absent yields `None` so the ordinary
 /// policy applies.
 pub(crate) fn retry_after_from_llm_metadata(metadata: &LLMErrorMetadata, observed_at: SystemTime) -> Option<Duration> {
-    let retry_after = metadata.retry_hint.map(|hint| hint.wait_from(observed_at));
+    let retry_after = metadata.resolved_retry_hint().map(|hint| hint.wait_from(observed_at));
     let reset_after = metadata
         .rate_limit
         .as_ref()
@@ -37,7 +37,7 @@ pub(crate) fn retained_retry_floor(metadata: &LLMErrorMetadata) -> Option<Durati
         .and_then(|rate_limit| rate_limit.reset_after_millis)
         .map(Duration::from_millis);
     let retained = metadata
-        .retry_hint
+        .resolved_retry_hint()
         .filter(|hint| hint.is_retained_floor())
         .map(|hint| hint.wait_from(SystemTime::UNIX_EPOCH));
     retained.max(reset_after)
@@ -109,6 +109,20 @@ mod tests {
             retained_retry_floor(&metadata_with(Some(RetryHint::Delay(Duration::from_secs(7))), 0)),
             Some(Duration::from_secs(7))
         );
+    }
+
+    /// Constructor callers and stored errors carry only the raw header value.
+    #[test]
+    fn a_raw_numeric_delay_survives_construction_and_serialization() {
+        let raw = Some("7".to_string());
+        let built = LLMErrorMetadata::new("Together", Some(429), None, None, None, raw, None);
+        let stored = serde_json::to_string(&built).expect("metadata should serialize");
+        let restored: LLMErrorMetadata = serde_json::from_str(&stored).expect("metadata should deserialize");
+
+        for metadata in [&*built, &restored] {
+            assert_eq!(retry_after_from_llm_metadata(metadata, OBSERVED), Some(Duration::from_secs(7)));
+            assert_eq!(retained_retry_floor(metadata), Some(Duration::from_secs(7)));
+        }
     }
 
     #[test]

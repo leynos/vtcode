@@ -675,3 +675,17 @@ degraded findings. Each was cleared by refactoring, without a suppression: the
 three publication-failure loggers became one `log_publication_failure` over a
 closed `FailedPublication` enum, OpenAI error construction moved to shared
 helpers, and duplicated tests became parameterized cases.
+
+CodeRabbit's reconciliation of that head found two further gaps, both repaired:
+
+- Metadata built by `LLMErrorMetadata::new` alone, or read back from its
+  serialized form, holds only the raw `retry_after` string, so its numeric
+  floor was lost. `resolved_retry_hint` recovers it. The relative-delay grammar
+  moved to `RetryHint::from_delay_seconds` in `diapason-commons`, which the
+  adapter shares; only the adapter parses HTTP dates, and core parses nothing.
+- An overflowing whole part with a fraction reached `u64::MAX` seconds rather
+  than `Duration::MAX`. It now saturates exactly.
+
+The notice send command also takes its clock in the request. Its third point,
+that the unified turn loop normalizes usage by provider name, is inherited:
+this branch does not change those files.

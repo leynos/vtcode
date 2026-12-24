@@ -2,8 +2,8 @@
 
 use serde::{Deserialize, Serialize, ser::SerializeStruct};
 use std::fmt;
-use std::time::{Duration, SystemTime};
 
+use super::RetryHint;
 use crate::sanitizer::sanitize_provider_diagnostic;
 
 /// Quota window to which a provider reset interval applies.
@@ -68,42 +68,6 @@ impl RateLimitMetadata {
     }
 }
 
-/// A parsed provider `Retry-After` hint.
-///
-/// The provider adapter owns the header grammar and produces this value, so the
-/// domain never re-parses a wire format. The two forms stay distinct because
-/// only a relative delay is a durable provider minimum.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RetryHint {
-    /// A relative delay the provider asked for.
-    Delay(Duration),
-    /// An absolute instant by which the provider expects the retry.
-    Deadline(SystemTime),
-}
-
-impl RetryHint {
-    /// The wait this hint asks for when observed at `now`.
-    ///
-    /// A deadline already in the past asks for no additional wait.
-    #[must_use]
-    pub fn wait_from(self, now: SystemTime) -> Duration {
-        match self {
-            Self::Delay(delay) => delay,
-            Self::Deadline(deadline) => deadline.duration_since(now).unwrap_or(Duration::ZERO),
-        }
-    }
-
-    /// Whether the hint may be retained as a provider minimum for later
-    /// attempts that omit the header.
-    ///
-    /// An absolute deadline may not: it describes one point in time, not a
-    /// duration the provider is asking for.
-    #[must_use]
-    pub const fn is_retained_floor(self) -> bool {
-        matches!(self, Self::Delay(_))
-    }
-}
-
 /// Input details attached to an LLM provider error.
 ///
 /// This structure groups provider response identity, retry guidance, and the
@@ -120,8 +84,8 @@ pub struct LLMErrorMetadata {
     /// Raw retry delay reported by the provider, if any.
     ///
     /// Kept for the serialized error contract and for display. A retry decision
-    /// reads [`Self::retry_hint`] instead, so the domain never re-parses an
-    /// HTTP wire format.
+    /// reads [`Self::resolved_retry_hint`] instead, so the domain never parses
+    /// an HTTP wire format.
     pub retry_after: Option<String>,
     /// Parsed `Retry-After` hint, resolved by the adapter that owns the
     /// headers.
@@ -132,7 +96,9 @@ pub struct LLMErrorMetadata {
     /// must not be retained as a provider minimum.
     ///
     /// The hint is not part of the serialized error contract: serialization
-    /// omits it and deserialization leaves it unset.
+    /// omits it and deserialization leaves it unset. Read it through
+    /// [`Self::resolved_retry_hint`], which recovers a numeric delay from
+    /// `retry_after` when this field is unset.
     #[serde(skip)]
     pub retry_hint: Option<RetryHint>,
     /// Typed quota metadata from response headers.
@@ -217,6 +183,18 @@ impl LLMErrorMetadata {
     pub fn with_retry_hint(mut self: Box<Self>, retry_hint: Option<RetryHint>) -> Box<Self> {
         self.retry_hint = retry_hint;
         self
+    }
+
+    /// The hint a retry decision must observe.
+    ///
+    /// Prefers the adapter's typed hint. Metadata built by [`Self::new`] alone,
+    /// or read back from its serialized form, carries only the raw value, so a
+    /// numeric delay is recovered from it. An HTTP date needs the adapter's
+    /// parser and is not recovered.
+    #[must_use]
+    pub fn resolved_retry_hint(&self) -> Option<RetryHint> {
+        self.retry_hint
+            .or_else(|| RetryHint::from_delay_seconds(self.retry_after.as_deref()?))
     }
 
     /// Attach bounded, typed rate-limit response metadata.
