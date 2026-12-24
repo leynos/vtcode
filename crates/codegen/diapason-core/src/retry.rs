@@ -128,7 +128,14 @@ pub trait RetryPolicyCoreExt {
         let mut decision = self.decision_for_llm_error_at(error, attempt.index().get(), attempt.observed_at());
         // The shared policy owns RetryBackoff's state transition. Its decision
         // is discarded: this implementer's decision remains authoritative.
-        let retained_floor = llm_metadata(error).and_then(retained_retry_floor).or(decision.retry_after);
+        // An absolute deadline has already raised this decision, so falling back
+        // to `decision.retry_after` would retain it for later attempts.
+        let retained_floor = match llm_metadata(error) {
+            Some(metadata) if metadata.retry_hint.is_some_and(|hint| !hint.is_retained_floor()) => {
+                retained_retry_floor(metadata)
+            }
+            _ => decision.retry_after,
+        };
         let _ = RetryPolicy::DEFAULT.decision_for_category_with_backoff(RetryAttempt::new(
             decision.category,
             attempt.index(),

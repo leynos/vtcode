@@ -42,10 +42,12 @@ impl LLMProvider for RateLimitedProvider {
         if attempt < 2 {
             // The adapter parses the header, so the fixture carries the typed
             // relative floor the first attempt would have produced.
+            // Later failures omit the header altogether.
+            let retry_after = (attempt == 0).then(|| "15".to_string());
             let retry_hint = (attempt == 0).then(|| diapason_commons::llm::RetryHint::Delay(Duration::from_secs(15)));
             return Err(LLMError::RateLimit {
                 metadata: Some(
-                    LLMErrorMetadata::new("timing", Some(429), None, None, None, Some("15".to_string()), None)
+                    LLMErrorMetadata::new("timing", Some(429), None, None, None, retry_after, None)
                         .with_retry_hint(retry_hint),
                 ),
             });
@@ -125,7 +127,7 @@ fn http_date_rate_limit_error(attempt_index: usize) -> LLMError {
                 Some("rate_limit_error".to_string()),
                 None,
                 None,
-                Some(FIXED_RETRY_AFTER_DATE.to_string()),
+                (attempt_index == 0).then(|| FIXED_RETRY_AFTER_DATE.to_string()),
                 Some("fixture rate limit".to_string()),
             )
             .with_retry_hint(retry_hint),

@@ -107,6 +107,34 @@ struct ApiResponseMetadata {
     rate_limit: Option<RateLimitMetadata>,
 }
 
+/// Provider-supplied details that accompany the header-derived metadata.
+struct ErrorDescription<'a> {
+    provider_name: &'a str,
+    status: reqwest::StatusCode,
+    code: Option<String>,
+    message: Option<String>,
+}
+
+impl ApiResponseMetadata {
+    /// Build error metadata that carries every header-derived field.
+    ///
+    /// Every response-error path goes through here, so none can keep the raw
+    /// `Retry-After` text while dropping the typed hint the retry policy reads.
+    fn into_error_metadata(self, description: ErrorDescription<'_>) -> Box<LLMErrorMetadata> {
+        LLMErrorMetadata::new(
+            description.provider_name,
+            Some(description.status.as_u16()),
+            description.code,
+            self.request_id,
+            self.organization_id,
+            self.retry_after,
+            description.message,
+        )
+        .with_retry_hint(self.retry_hint)
+        .with_rate_limit(self.rate_limit)
+    }
+}
+
 /// The transport details of a failed provider response.
 ///
 /// Grouping the status, body, and headers keeps call sites from threading the
@@ -424,19 +452,12 @@ fn parse_api_error_with_metadata(
     let error_message = sanitize_provider_diagnostic(extract_human_error_message(failure.body).as_bytes());
     let diagnostic = sanitize_provider_diagnostic(failure.body.as_bytes());
     let detail = ErrorDetail { message: &error_message, diagnostic: &diagnostic };
-    let status_code = failure.status.as_u16();
-
-    let metadata = LLMErrorMetadata::new(
+    let metadata = response_metadata.into_error_metadata(ErrorDescription {
         provider_name,
-        Some(status_code),
-        kind.metadata_code().map(str::to_owned),
-        response_metadata.request_id,
-        response_metadata.organization_id,
-        response_metadata.retry_after,
-        Some(kind.metadata_detail(&detail).to_owned()),
-    )
-    .with_retry_hint(response_metadata.retry_hint)
-    .with_rate_limit(response_metadata.rate_limit);
+        status: failure.status,
+        code: kind.metadata_code().map(str::to_owned),
+        message: Some(kind.metadata_detail(&detail).to_owned()),
+    });
 
     match kind {
         ApiErrorKind::Authentication => LLMError::Authentication {
@@ -552,17 +573,12 @@ pub fn extract_human_error_message(body: &str) -> String {
 }
 
 pub(crate) fn error_metadata_from_headers(error: ProviderHttpError<'_>) -> Box<LLMErrorMetadata> {
-    let metadata = extract_response_metadata(error.failure.headers, error.rate_limit_headers);
-    LLMErrorMetadata::new(
-        error.provider_name,
-        Some(error.failure.status.as_u16()),
-        None,
-        metadata.request_id,
-        metadata.organization_id,
-        metadata.retry_after,
-        None,
-    )
-    .with_rate_limit(metadata.rate_limit)
+    extract_response_metadata(error.failure.headers, error.rate_limit_headers).into_error_metadata(ErrorDescription {
+        provider_name: error.provider_name,
+        status: error.failure.status,
+        code: None,
+        message: None,
+    })
 }
 
 #[cfg(test)]
@@ -809,6 +825,28 @@ mod tests {
         assert!(!serialized.contains("customer-record=confidential-123"));
     }
 
+    /// Both constructors must carry the typed hint: the retry policy reads it
+    /// and ignores the raw header text.
+    #[test]
+    fn every_response_error_path_carries_the_typed_retry_hint() {
+        let mut headers = HeaderMap::new();
+        headers.insert("retry-after", "15".parse().expect("static retry-after"));
+        let request = |status| {
+            ProviderHttpError::new(ProviderFailure::new(status, "{}", &headers), "OpenAI", &NO_RATE_LIMIT_HEADERS)
+        };
+        let expected = Some(RetryHint::Delay(std::time::Duration::from_secs(15)));
+
+        let header_only = error_metadata_from_headers(request(reqwest::StatusCode::SERVICE_UNAVAILABLE));
+        assert_eq!(header_only.retry_hint, expected);
+
+        let LLMError::RateLimit { metadata: Some(classified) } =
+            parse_api_error(request(reqwest::StatusCode::TOO_MANY_REQUESTS))
+        else {
+            panic!("expected rate-limit metadata");
+        };
+        assert_eq!(classified.retry_hint, expected);
+    }
+
     #[tokio::test]
     async fn gemini_http_errors_keep_retry_after_without_baseten_quota_metadata() {
         use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
@@ -830,7 +868,7 @@ mod tests {
             .send()
             .await
             .expect("offline Gemini response should be available");
-        let error = handle_provider_http_error(response, "Gemini", &NO_RATE_LIMIT_HEADERS)
+        let error = handle_gemini_http_error(response)
             .await
             .expect_err("Gemini 429 response should become an LLM error");
 

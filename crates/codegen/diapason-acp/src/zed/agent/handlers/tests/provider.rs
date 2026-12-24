@@ -23,6 +23,28 @@ fn capture_trace(body: impl Future<Output = ()>) -> String {
 
 mod telemetry;
 
+/// A local queue timeout must not read as a provider failure or leak operator detail.
+#[test]
+fn queue_timeout_reports_local_admission_without_operator_detail() {
+    use crate::zed::provider_runtime::ProviderAdmissionError;
+
+    let error = ProviderAdmissionError::QueueTimeout {
+        provider: "private-gateway".into(),
+        limit: 37,
+        waited: Duration::from_millis(1_234),
+    };
+    let ProviderCallError::Failed(projection) = ProviderCallError::from(error) else {
+        panic!("a queue timeout is a failure, not a cancellation");
+    };
+    let message = projection.client_message();
+
+    assert_eq!(message, "Local provider admission timed out before the request was sent.");
+    for detail in ["private-gateway", "37", "1234", "1.234"] {
+        assert!(!message.contains(detail), "{detail} must stay out of {message:?}");
+    }
+    assert!(matches!(ProviderCallError::from(ProviderAdmissionError::Cancelled), ProviderCallError::Cancelled));
+}
+
 /// Assert stream polling runs in the attempt span without leaking prompt data.
 #[test]
 fn stream_poll_runs_inside_safe_attempt_span() {

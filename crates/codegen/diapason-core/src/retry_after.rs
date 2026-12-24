@@ -95,7 +95,8 @@ mod tests {
     #[test]
     fn absolute_deadline_is_not_a_retained_floor() {
         let deadline = OBSERVED + Duration::from_secs(60);
-        let only_deadline = metadata_with(Some(RetryHint::Deadline(deadline)), 0);
+        let only_deadline = LLMErrorMetadata::new("Together", Some(429), None, None, None, None, None)
+            .with_retry_hint(Some(RetryHint::Deadline(deadline)));
         let deadline_and_reset = metadata_with(Some(RetryHint::Deadline(deadline)), 500);
 
         assert_eq!(retained_retry_floor(&only_deadline), None);

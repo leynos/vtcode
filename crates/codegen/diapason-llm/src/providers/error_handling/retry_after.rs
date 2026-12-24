@@ -46,10 +46,12 @@ struct DecimalSeconds<'a> {
 
 impl DecimalSeconds<'_> {
     /// Whole and fractional parts, or `None` when either side is not decimal
-    /// digits or the whole part overflows.
+    /// digits.
     ///
-    /// A sub-nanosecond fraction rounds up, so a wait is never shortened below
-    /// what the provider asked for.
+    /// Either side may be empty, but not both. A whole part beyond `u64`
+    /// saturates, so an oversized wait never becomes a shorter one, and a
+    /// sub-nanosecond fraction rounds up, so a wait is never shortened
+    /// below what the provider asked for.
     fn parts(&self) -> Option<(Duration, Duration)> {
         if self.whole.is_empty() && self.fraction.is_empty() {
             return None;
@@ -63,7 +65,8 @@ impl DecimalSeconds<'_> {
         let whole_seconds = if self.whole.is_empty() {
             0
         } else {
-            self.whole.parse::<u64>().ok()?
+            // Only digits reach here, so the parse can fail only on overflow.
+            self.whole.parse::<u64>().unwrap_or(u64::MAX)
         };
         let digits = self.fraction.get(..self.fraction.len().min(9))?;
         let scale = 10_u32.checked_pow(u32::try_from(9 - digits.len()).ok()?)?;
@@ -79,7 +82,7 @@ impl DecimalSeconds<'_> {
             .is_some_and(|tail| tail.iter().any(|digit| *digit != b'0'));
         let nanoseconds = base.checked_mul(scale)?.checked_add(u32::from(rounds_up))?;
 
-        Some((Duration::from_secs(whole_seconds), Duration::new(0, nanoseconds)))
+        Some((Duration::from_secs(whole_seconds), Duration::from_nanos(u64::from(nanoseconds))))
     }
 }
 
@@ -93,7 +96,14 @@ mod tests {
     fn delta_seconds_values_are_retained_floors() {
         assert_eq!(parse_retry_after(" 7 "), Some(RetryHint::Delay(Duration::from_secs(7))));
         assert_eq!(parse_retry_after("0.5"), Some(RetryHint::Delay(Duration::from_millis(500))));
+        assert_eq!(parse_retry_after(".5"), Some(RetryHint::Delay(Duration::from_millis(500))));
+        assert_eq!(parse_retry_after("1."), Some(RetryHint::Delay(Duration::from_secs(1))));
         assert!(parse_retry_after("7").is_some_and(RetryHint::is_retained_floor));
+    }
+
+    #[test]
+    fn sub_nanosecond_fractions_round_up() {
+        assert_eq!(parse_retry_after("0.0000000001"), Some(RetryHint::Delay(Duration::from_nanos(1))));
     }
 
     #[test]
@@ -103,9 +113,13 @@ mod tests {
             parse_retry_after("172800.001").map(|hint| hint.wait_from(SystemTime::UNIX_EPOCH)),
             Some(Duration::from_millis(172_800_001))
         );
-        assert_eq!(
-            parse_retry_after("18446744073709551616").map(|hint| hint.wait_from(SystemTime::UNIX_EPOCH)),
-            Some(Duration::MAX)
+        for overflow in ["18446744073709551616", "18446744073709551615.9999999999"] {
+            assert_eq!(parse_retry_after(overflow), Some(RetryHint::Delay(Duration::MAX)), "{overflow}");
+        }
+        assert!(
+            parse_retry_after("18446744073709551616.5")
+                .is_some_and(|hint| hint.wait_from(SystemTime::UNIX_EPOCH) >= Duration::from_secs(u64::MAX)),
+            "a fractional overflow must saturate instead of being discarded"
         );
     }
 
@@ -138,8 +152,7 @@ mod tests {
             "inf",
             "1e20",
             "+5",
-            ".5",
-            "1.",
+            ".",
             "Wed, 99 Oct 2015 07:28:00 GMT",
         ] {
             assert_eq!(parse_retry_after(raw), None, "{raw:?} must be rejected");

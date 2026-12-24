@@ -4,6 +4,7 @@
 )]
 use std::time::Duration;
 
+use diapason_commons::llm::RetryHint;
 use diapason_core::llm::provider::{LLMError, LLMErrorMetadata};
 use diapason_core::{RetryPolicy, RetryPolicyCoreExt};
 
@@ -12,15 +13,18 @@ fn retry_policy_uses_retry_after_and_blocks_quota_exhaustion() {
     let policy = RetryPolicy::from_retries(2, Duration::from_secs(1), Duration::from_secs(4), 2.0);
 
     let rate_limited = LLMError::RateLimit {
-        metadata: Some(LLMErrorMetadata::new(
-            "Anthropic",
-            Some(429),
-            Some("rate_limit_error".to_string()),
-            None,
-            None,
-            Some("5".to_string()),
-            Some("try again later".to_string()),
-        )),
+        metadata: Some(
+            LLMErrorMetadata::new(
+                "Anthropic",
+                Some(429),
+                Some("rate_limit_error".to_string()),
+                None,
+                None,
+                Some("5".to_string()),
+                Some("try again later".to_string()),
+            )
+            .with_retry_hint(Some(RetryHint::Delay(Duration::from_secs(5)))),
+        ),
     };
     let limited_decision = policy.decision_for_llm_error(&rate_limited, 0);
     assert!(limited_decision.retryable);

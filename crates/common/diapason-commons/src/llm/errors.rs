@@ -73,7 +73,7 @@ impl RateLimitMetadata {
 /// The provider adapter owns the header grammar and produces this value, so the
 /// domain never re-parses a wire format. The two forms stay distinct because
 /// only a relative delay is a durable provider minimum.
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetryHint {
     /// A relative delay the provider asked for.
     Delay(Duration),
@@ -120,7 +120,7 @@ pub struct LLMErrorMetadata {
     /// Raw retry delay reported by the provider, if any.
     ///
     /// Kept for the serialized error contract and for display. A retry decision
-    /// reads [`Self::retry_floor`] instead, so the domain never re-parses an
+    /// reads [`Self::retry_hint`] instead, so the domain never re-parses an
     /// HTTP wire format.
     pub retry_after: Option<String>,
     /// Parsed `Retry-After` hint, resolved by the adapter that owns the
@@ -131,9 +131,9 @@ pub struct LLMErrorMetadata {
     /// resolved against an observation instant; it is also the only form that
     /// must not be retained as a provider minimum.
     ///
-    /// `retry_hint` is not part of the serialized error contract, so a
-    /// deserialized payload leaves it unset.
-    #[serde(default, skip_serializing)]
+    /// The hint is not part of the serialized error contract: serialization
+    /// omits it and deserialization leaves it unset.
+    #[serde(skip)]
     pub retry_hint: Option<RetryHint>,
     /// Typed quota metadata from response headers.
     pub rate_limit: Option<RateLimitMetadata>,
