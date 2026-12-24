@@ -354,6 +354,17 @@
       "classification": "windows-target-transitive-dependency",
       "rationale": "Windows PTY dependency through rio-vt and teletypewriter; tracked for terminal-backend owner review in #108.",
       "issue": 108
+    },
+    {
+      "name": "wiremock",
+      "version": "0.6.5",
+      "repo_status": { "Age": 486 },
+      "outdated_deps": [
+        { "name": "reqwest", "req": "^0.12.23", "version_used": "0.12.28", "version_latest": "0.13.5" }
+      ],
+      "classification": "test-only-stale-dependency-requirement",
+      "rationale": "Test-only HTTP mock server at its latest release. The stale reqwest requirement is wiremock's own dev-dependency, so Diapason does not build it through wiremock; tracked for dependency-owner review in #108.",
+      "issue": 108
     }
   ]
 }
