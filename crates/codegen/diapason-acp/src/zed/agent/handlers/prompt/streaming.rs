@@ -6,7 +6,7 @@ use startup::{StreamStartError, StreamStartRequest, start_provider_stream, strea
 mod event_collection;
 use super::buffered::refresh_resolved_tool_state;
 use super::*;
-use event_collection::classify_stream_failure;
+use event_collection::resolve_stream_failure;
 
 enum StreamAttemptOutcome {
     Completed(Box<LLMResponse>),
@@ -275,7 +275,7 @@ async fn collect_streaming_attempt(request: StreamAttemptRequest<'_>) -> Result<
         Err(StreamStartError::Cancelled) => return Ok(StreamAttemptOutcome::Cancelled),
         Err(StreamStartError::Failed(error)) => {
             record_stream_failure(&span, started_at, &error);
-            return Ok(classify_stream_failure(StreamFailureRequest {
+            return Ok(resolve_stream_failure(StreamFailureRequest {
                 turn,
                 telemetry: &mut telemetry,
                 output,

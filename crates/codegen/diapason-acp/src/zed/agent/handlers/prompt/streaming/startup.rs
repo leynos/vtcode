@@ -1,4 +1,7 @@
 //! Construct the streaming request and instrument the provider startup deadline.
+//!
+//! `handlers/prompt/streaming.rs` calls this module to open each stream attempt,
+//! then hands the open stream to its sibling `event_collection`.
 use super::*;
 
 pub(super) struct StreamStartRequest<'a> {

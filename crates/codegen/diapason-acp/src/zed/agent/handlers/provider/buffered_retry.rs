@@ -1,4 +1,8 @@
 //! Buffered provider attempts, backoff and retry observations.
+//!
+//! `handlers/provider.rs` re-exports these items for the buffered prompt path
+//! and for compaction. Streaming attempts have their own loop in
+//! `handlers/prompt/streaming.rs` and share only the retry policy and telemetry.
 use super::*;
 
 pub(in crate::zed::agent::handlers) type RetryObservationClock<'clock> = dyn Fn() -> SystemTime + Send + Sync + 'clock;
