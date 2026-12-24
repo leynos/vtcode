@@ -82,6 +82,11 @@ deliberately ignores only the changing age count. A new package, version,
 status, requirement, malformed result, scanner error, or invalid baseline fails
 CI.
 
+One dropped connection to a dependency's repository host makes the scanner stop
+without a result. The checker therefore runs an aborted scan up to three times
+and logs each retry. It never repeats a scan that produced a result, and it
+fails when every attempt aborts.
+
 Do not add packages to `[package.metadata.unmaintained].ignore` to pass this
 check. Do not add `--no-exit-code`, `continue-on-error`, or an automated
 baseline refresh. A missing previous finding is reported as eligible for manual
