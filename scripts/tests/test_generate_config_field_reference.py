@@ -410,9 +410,13 @@ def test_render_markdown_escapes_pipes_inside_backtick_safe_code_span() -> None:
 
 def test_relative_home_preserves_ordinary_defaults() -> None:
     """Only absolute paths below the supplied home are normalized."""
-    assert json.loads(generator.format_default("inline", home_dir=".")) == "inline"
+    assert json.loads(generator.format_default("inline", home_dir=".")) == "inline", (
+        "a default that is not a path must be left unchanged"
+    )
     absolute = str(Path.cwd() / ".state")
-    assert json.loads(generator.format_default(absolute, home_dir=".")) == "$HOME/.state"
+    assert json.loads(generator.format_default(absolute, home_dir=".")) == "$HOME/.state", (
+        "an absolute path below a relative home must use the $HOME prefix"
+    )
 
 
 if __name__ == "__main__":

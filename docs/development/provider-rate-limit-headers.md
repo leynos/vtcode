@@ -7,10 +7,13 @@ tokens is a meaningful value and is shown.
 
 Each custom provider can map response header names to specific metrics under
 `[custom_providers.rate_limit_headers]`. Header matching is case-insensitive.
-The defaults recognize Baseten's four per-minute headers, including when the
-provider has a local alias such as `baseten-glm`. Known Fireworks and Together
-provider names also select their provider-specific defaults. Explicit mappings
-allow other aliases and gateways to use the same metrics.
+Every custom provider starts from the four per-minute headers that Baseten
+uses, whatever its name. A provider name that contains `anthropic`, `fireworks`
+or `together` also selects that provider's documented defaults. Anthropic's
+defaults replace the four header names; the Fireworks and Together defaults add
+their own fields to them. Matching uses the provider's configured `name`, not
+its display name. Explicit mappings allow other aliases and gateways to use the
+same metrics.
 
 ```toml
 # Place this table after the corresponding [[custom_providers]] entry.
@@ -75,9 +78,9 @@ retained for later failures that omit the header.
 
 Jitter can add time but cannot shorten the minimum. The local maximum back-off
 caps the ordinary delay curve; it cannot shorten the provider's exponential
-minimum. Extremely large intervals remain cancellable and do not overflow the
-timer. Retry budgets and the rule against replaying a stream after visible
-output still apply.
+minimum. A wait longer than 100 years is never scheduled: the failure becomes
+terminal instead of being retried early. Retry budgets and the rule against
+replaying a stream after visible output still apply.
 
 ## ACP and Lody rendering
 

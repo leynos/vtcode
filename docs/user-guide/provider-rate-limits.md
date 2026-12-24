@@ -31,16 +31,16 @@ recognizes that header independently as a retry instruction.
 ## Defaults and provider-specific mappings
 
 Omitting `rate_limit_headers` entirely selects the defaults for that provider:
-four standard per-minute request and token mappings, replaced by the
-provider-specific `anthropic-ratelimit-*`, Fireworks, or Together header names
-when the provider name identifies one of them. A name containing `anthropic`
-selects Anthropic headers. Setting `api_format` alone leaves the mapping
-unchanged. For a proxy named `proxy-gateway`, configure the Anthropic header
-names explicitly.
+four standard per-minute request and token mappings. When the provider name
+identifies Anthropic, `anthropic-ratelimit-*` names replace those four; when it
+identifies Fireworks or Together, that provider's own fields are added. A name
+containing `anthropic` selects Anthropic headers. Setting `api_format` alone
+leaves the mapping unchanged. For a proxy named `proxy-gateway`, configure the
+Anthropic header names explicitly.
 
-A table you do write stays authoritative. Values set in `rate_limit_headers`
-take precedence for those fields, while fields it leaves unset continue to use
-the effective provider defaults.
+An explicit table stays authoritative. Values set in `rate_limit_headers` take
+precedence for those fields, while fields it leaves unset continue to use the
+effective provider defaults.
 
 For the complete field list and provider mapping tables, see the
 [provider rate-limit header developer reference](../development/provider-rate-limit-headers.md).

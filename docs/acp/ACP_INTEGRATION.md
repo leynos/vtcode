@@ -246,10 +246,11 @@ added to usage deltas. See
 [provider rate-limit headers](../development/provider-rate-limit-headers.md)
 for configuration and retry semantics.
 
-Warning notices omit retry hints longer than 64 bytes, containing control
-characters or outside the HTTP delay and date formats. Failure telemetry
-includes the status, bounded error code and retry disposition. It omits the
-header value.
+Warning notices accept retry hints in the HTTP delay and date formats. As an
+extension, they also accept fractional seconds, such as `0.5`. They omit hints
+in any other format, longer than 64 bytes or containing control characters.
+Failure telemetry includes the status, bounded error code and retry
+disposition. It omits the header value.
 
 The current server is launched with `diapason acp` and communicates over stdio;
 it does not expose the legacy `/messages`, `/metadata`, or `/health` HTTP

@@ -385,7 +385,7 @@ let client = AcpClientBuilder::new("local-agent".to_string())
 
 ## MCP Tool Usage (From Main Agent)
 
-### MCP tool: Discover agents
+### MCP tool: discover agents
 
 ```json
 {
@@ -408,7 +408,7 @@ let client = AcpClientBuilder::new("local-agent".to_string())
 }
 ```
 
-### MCP tool: Call remote agent (sync)
+### MCP tool: call remote agent (sync)
 
 ```json
 {
@@ -422,7 +422,7 @@ let client = AcpClientBuilder::new("local-agent".to_string())
 }
 ```
 
-### MCP tool: Call remote agent (async)
+### MCP tool: call remote agent (async)
 
 ```json
 {
@@ -436,7 +436,7 @@ let client = AcpClientBuilder::new("local-agent".to_string())
 }
 ```
 
-### MCP tool: Check agent health
+### MCP tool: check agent health
 
 ```json
 {

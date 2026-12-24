@@ -2,6 +2,13 @@
     missing_docs,
     reason = "Intentional compatibility, platform, test, or API-shape suppression."
 )]
+//! Reliability checks for the retry policy as consumers of the binary see it.
+//!
+//! These tests build provider failures from `diapason-commons` metadata,
+//! including its typed `RetryHint`, and pass them to the `diapason-core`
+//! `RetryPolicyCoreExt` adapter. They check that a rate-limit error waits for at
+//! least the provider's delay and that an exhausted quota is never retried.
+
 use std::time::Duration;
 
 use diapason_commons::llm::RetryHint;
