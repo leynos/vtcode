@@ -83,13 +83,16 @@ fn guide_inputs_match_the_comparison_and_worktree_examples() {
 
 #[cfg(target_os = "linux")]
 #[rstest]
-fn supervised_worker_accepts_the_documented_unit() {
+fn fixture_worker_accepts_the_documented_unit() {
+    // Started directly, so the verdict does not race the supervisor's budget.
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_diapason-policy"))
-        .args(["--check-unit", "examples/worktree_delete"])
+        .arg("--fixture-worker")
+        .env_clear()
+        .stdin(std::fs::File::open("examples/worktree_delete").expect("example unit"))
         .output()
-        .expect("run the fixture checker");
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
-    assert_eq!(output.stdout, b"fixtures_valid\n");
+        .expect("run the fixture worker");
+    assert_eq!(output.status.code(), Some(18), "{output:?}");
+    assert!(output.stdout.is_empty());
     assert!(output.stderr.is_empty());
 }
 

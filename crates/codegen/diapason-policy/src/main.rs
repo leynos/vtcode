@@ -206,6 +206,17 @@ mod tests {
     }
 
     #[test]
+    fn a_fixture_worker_is_stopped_at_the_production_budget() {
+        assert_eq!(fixtures::BUDGET_MS, 500);
+        let mut child = Command::new("/usr/bin/sleep").arg("600").spawn().unwrap();
+        let clock = StdMonotonicClock;
+        let budget = Duration::from_millis(fixtures::BUDGET_MS);
+        let result = collect(&mut child, clock.now(), budget, &clock);
+        assert_eq!(result, Err("fault:timeout"));
+        assert!(!child.try_wait().unwrap().unwrap().success());
+    }
+
+    #[test]
     fn timeout_kills_and_reaps_waiting_worker() {
         let mut child = Command::new("/usr/bin/sleep").arg("30").spawn().unwrap();
         let clock = StdMonotonicClock;

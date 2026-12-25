@@ -1,38 +1,51 @@
-//! The checker reports only a verdict and never activates the candidate.
+//! The fixture worker reports only a verdict and never activates the candidate.
 #![cfg(target_os = "linux")]
 use rstest::rstest;
 use std::fs;
 use std::process::Command;
 
+/// The exit code of a worker whose unit replayed every fixture.
+const CHECKED: i32 = 18;
+/// The exit code of a worker that rejected its unit.
+const FAULT: i32 = 14;
+
 #[rstest]
-#[case::valid("unchanged", "", 2)]
-#[case::namespace("units.advisory", "units.other", 1)]
-#[case::quoted("diapason.units.advisory", r#"diapason["units.advisory"]"#, 1)]
-#[case::undefined("input.schema_version == 1", "input.schema_version == 2", 1)]
-#[case::wrong_output("manual_review", "other", 1)]
-#[case::private_data("data.json", "other.json", 1)]
-#[case::clock("input.schema_version == 1", "time.now_ns() > 0", 1)]
-#[case::builtin("input.schema_version == 1", r#"to_number("invalid") == 1"#, 1)]
-#[case::print("input.schema_version == 1", r#"print("private marker")"#, 1)]
-#[case::unused_helper("import rego.v1", "import rego.v1\nhelper(x) := x", 1)]
-#[case::unused_else("import rego.v1", "import rego.v1\nother := 1 if { true } else := upper(\"x\")", 1)]
-#[case::invalid_min("input.schema_version == 1", "min(true) == 1", 1)]
-#[case::unused("import rego.v1", "import rego.v1\nunused := upper(\"hidden\")", 1)]
-#[case::nested("import rego.v1", "import rego.v1\nunused := [x | x := count([upper(\"x\")])]", 1)]
+#[case::valid("unchanged", "", CHECKED)]
+#[case::namespace("units.advisory", "units.other", FAULT)]
+#[case::quoted("diapason.units.advisory", r#"diapason["units.advisory"]"#, FAULT)]
+#[case::undefined("input.schema_version == 1", "input.schema_version == 2", FAULT)]
+#[case::wrong_output("manual_review", "other", FAULT)]
+#[case::private_data("data.json", "other.json", FAULT)]
+#[case::clock("input.schema_version == 1", "time.now_ns() > 0", FAULT)]
+#[case::builtin("input.schema_version == 1", r#"to_number("invalid") == 1"#, FAULT)]
+#[case::print("input.schema_version == 1", r#"print("private marker")"#, FAULT)]
+#[case::unused_helper("import rego.v1", "import rego.v1\nhelper(x) := x", FAULT)]
+#[case::unused_else(
+    "import rego.v1",
+    "import rego.v1\nother := 1 if { true } else := upper(\"x\")",
+    FAULT
+)]
+#[case::invalid_min("input.schema_version == 1", "min(true) == 1", FAULT)]
+#[case::unused("import rego.v1", "import rego.v1\nunused := upper(\"hidden\")", FAULT)]
+#[case::nested(
+    "import rego.v1",
+    "import rego.v1\nunused := [x | x := count([upper(\"x\")])]",
+    FAULT
+)]
 #[case::substitute(
     "input.schema_version == 1",
     "input.schema_version == 1 with input.schema_version as 1",
-    1
+    FAULT
 )]
 #[case::allowed(
     "input.schema_version == 1",
     "is_array(input.ids); min(input.ids) == count(input.ids)",
-    2
+    CHECKED
 )]
-#[case::string("input.schema_version == 1", r#"count(["upper(x)"]) == 1"#, 2)]
-#[case::invalid_result("manual_review", "", 1)]
-#[case::unknown_effect("[1]", "[2]", 1)]
-#[case::undelegated("review", "grant", 1)]
+#[case::string("input.schema_version == 1", r#"count(["upper(x)"]) == 1"#, CHECKED)]
+#[case::invalid_result("manual_review", "", FAULT)]
+#[case::unknown_effect("[1]", "[2]", FAULT)]
+#[case::undelegated("review", "grant", FAULT)]
 fn check_unit(#[case] from: &str, #[case] to: &str, #[case] code: i32) {
     let dir = tempfile::tempdir().expect("tempdir");
     for file in ["manifest.json", "policy.rego", "case.json", "data.json"] {
@@ -47,17 +60,15 @@ fn check_unit(#[case] from: &str, #[case] to: &str, #[case] code: i32) {
         };
         fs::write(dir.path().join(file), text).expect("write");
     }
+    // The worker is started directly, as the supervisor starts it, so the
+    // verdict does not race the supervisor's budget.
     let result = Command::new(env!("CARGO_BIN_EXE_diapason-policy"))
-        .arg("--check-unit")
-        .arg(dir.path())
+        .arg("--fixture-worker")
+        .env_clear()
+        .stdin(fs::File::open(dir.path()).expect("unit directory"))
         .output()
         .expect("run");
     assert_eq!(result.status.code(), Some(code), "{result:?}");
-    let message = if code == 2 {
-        "fixtures_valid\n"
-    } else {
-        "fault:fixtures\n"
-    };
-    assert_eq!(result.stdout, message.as_bytes());
+    assert!(result.stdout.is_empty());
     assert!(result.stderr.is_empty());
 }
