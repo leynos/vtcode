@@ -244,6 +244,29 @@ Some existing code still depends on global state.
 [Issue #421](https://github.com/leynos/vtcode/issues/421) tracks its removal.
 Do not add new cases.
 
+### Time limits in tests
+
+A test must pass on a busy machine. Full local runs share the host with other
+builds, and a step that takes half a second alone can take ten.
+
+A limit that only guards against a hang is one shared, generous value of 60
+seconds. In `diapason-acp`, use `hang_guard`, `wait_until` or `TEST_HANG_LIMIT`
+from `crates/codegen/diapason-acp/src/zed/agent/test_support.rs`. A crate
+without the helper declares one named constant of the same value.
+
+Use a different limit only when the limit is the subject of the test, such as a
+deadline that must expire or a quiet window in which nothing may arrive. Do not
+let such a test depend on the machine's speed:
+
+- pause the Tokio clock (`#[tokio::test(start_paused = true)]`) so that timers
+  fire in a fixed order, as the background ledger lock tests do;
+- inject the worker or the clock, so that the test of an outcome does not race
+  the deadline, and test separately that the deadline is enforced. The policy
+  fixture tests do this; or
+- give only the party that must miss the deadline the short limit.
+
+Do not add nextest retries or serialize tests to hide a failure.
+
 ### User configuration in tests
 
 A test must never write the user's real `config.toml`. Opening an ACP session
