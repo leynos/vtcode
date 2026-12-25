@@ -354,6 +354,8 @@ impl DotManager {
         F: FnOnce(&mut DotConfig),
         S: FnOnce(&Path, &[u8]) -> Result<(), DotError> + Send + 'static,
     {
+        // The first update may precede `initialize`, as startup's does.
+        ensure_user_dir(&self.config_dir)?;
         let lock_path = self.config_dir.join("config.lock");
         let lock_file = tokio::task::spawn_blocking(move || {
             let file = OpenOptions::new()
@@ -816,6 +818,30 @@ mod tests {
         let other_workspace = temp_dir.path().join("other");
         std::fs::create_dir_all(&other_workspace).unwrap();
         assert!(manager.lifecycle_hook_approval(&other_workspace).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn update_before_initialization_is_saved_and_kept() {
+        let temp_dir = TempDir::new().unwrap();
+        let config_dir = temp_dir.path().join(diapason_commons::workspace_dir_name());
+        let manager = DotManager {
+            config_dir: config_dir.clone(),
+            cache_dir: config_dir.join("cache"),
+            state_dir: config_dir.join("state"),
+            config_file: config_dir.join("config.toml"),
+        };
+
+        manager
+            .update_model_preference("copilot", "copilot-auto")
+            .await
+            .expect("save a preference before initialization");
+        manager.initialize().await.expect("initialize the store");
+
+        let preferences = manager.load_config().await.expect("load the saved preferences").preferences;
+        assert_eq!(
+            (preferences.default_provider.as_str(), preferences.default_model.as_str()),
+            ("copilot", "copilot-auto")
+        );
     }
 
     #[tokio::test]
