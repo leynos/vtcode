@@ -67,6 +67,33 @@ fn already_initialized_manager_outside_the_temporary_root_is_rejected() {
 }
 
 #[tokio::test]
+async fn real_launch_options_save_workspace_trust_in_the_user_configuration() {
+    let _history_test_guard = HISTORY_TEST_LOCK.lock().await;
+    let workspace = TempDir::new().expect("temporary launch workspace");
+    let user_data = TempDir::new().expect("temporary user data directory");
+    let _user_data_guard = IsolatedUserDataDirs::set(user_data.path());
+    let manager = get_dot_manager()
+        .expect("look up the process-wide dot-config manager")
+        .lock()
+        .expect("lock the process-wide dot-config manager")
+        .clone();
+    assert!(manager_is_isolated(&manager, user_data.path()), "cached user data roots escaped the test directory");
+    manager.initialize().await.expect("initialize the isolated dot-config folder");
+    let vt_config = DiapasonConfig::default();
+    let options = crate::zed::session::AcpLaunchOptions::recording_user_trust(None, true);
+
+    let _startup =
+        crate::zed::session::prepare_acp_agent_startup(&test_core_config(workspace.path()), &vt_config, options)
+            .await
+            .expect("prepare a real ACP launch");
+
+    let saved = diapason_core::utils::dot_config::load_workspace_trust_level(workspace.path())
+        .await
+        .expect("read the saved workspace trust");
+    assert_eq!(saved, Some(vt_config.acp.zed.workspace_trust.to_workspace_trust_level()));
+}
+
+#[tokio::test]
 async fn new_session_restores_matching_workspace_hook_approval_before_session_start() {
     let workspace = TempDir::new().expect("temporary ACP hook workspace");
     let user_data = TempDir::new().expect("temporary user data directory");

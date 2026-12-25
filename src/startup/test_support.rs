@@ -1,4 +1,14 @@
 //! Shared isolation for tests that start Diapason or save user preferences.
+//!
+//! Startup and workspace trust write through the process-wide dot-config manager
+//! in `diapason-core`. It resolves the user directories on first use and then
+//! keeps them. [`IsolatedUserDirs`] redirects those directories to a temporary
+//! root, checks that the manager uses that root, and restores the environment
+//! when it is dropped. The caller holds the shared environment lock throughout.
+//!
+//! The startup, workspace-trust and command-dispatch tests in this crate use it.
+//! Tests that run the `diapason` binary set the same variables on the child
+//! process instead.
 use anyhow::{Context, Result, anyhow, ensure};
 use diapason_commons::env_lock::EnvGuard;
 use diapason_core::utils::dot_config::get_dot_manager;

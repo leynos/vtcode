@@ -660,9 +660,10 @@ ACP launch and each new session record trust for their workspace through a
 of both `AcpLaunchOptions` and `ZedAgentSetup`, so code that omits it does not
 compile. Launch passes the same synchronizer on to the agent.
 
-- `run_acp_agent` is the only place that selects
-  `DefaultWorkspaceTrustSynchronizer`, which saves trust in the user's real
-  `config.toml`.
+- `run_acp_agent` builds its options with
+  `AcpLaunchOptions::recording_user_trust`. That constructor is the only place
+  that selects `DefaultWorkspaceTrustSynchronizer`, which saves trust in the
+  user's real `config.toml`.
 - Tests supply `NoOpWorkspaceTrustSynchronizer`, or an implementation that
   counts or records calls.
 

@@ -158,6 +158,17 @@ pub(super) struct AcpLaunchOptions {
     pub(super) workspace_trust_synchronizer: SharedWorkspaceTrustSynchronizer,
 }
 
+impl AcpLaunchOptions {
+    /// Options for a real launch, which saves trust in the user's `config.toml`.
+    pub(super) fn recording_user_trust(title: Option<String>, skip_confirmations: bool) -> Self {
+        Self {
+            title,
+            skip_confirmations,
+            workspace_trust_synchronizer: Arc::new(DefaultWorkspaceTrustSynchronizer::new()),
+        }
+    }
+}
+
 pub(super) struct AcpAgentStartup {
     config: CoreAgentConfig,
     vt_config: DiapasonConfig,
@@ -190,11 +201,7 @@ pub async fn run_acp_agent(
     title: Option<String>,
     skip_confirmations: bool,
 ) -> Result<()> {
-    let options = AcpLaunchOptions {
-        title,
-        skip_confirmations,
-        workspace_trust_synchronizer: Arc::new(DefaultWorkspaceTrustSynchronizer::new()),
-    };
+    let options = AcpLaunchOptions::recording_user_trust(title, skip_confirmations);
     let startup = prepare_acp_agent_startup(config, vt_cfg, options).await?;
     run_acp_agent_runtime(startup).await
 }
