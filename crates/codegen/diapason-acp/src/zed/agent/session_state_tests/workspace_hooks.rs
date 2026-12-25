@@ -1,9 +1,11 @@
 //! Workspace lifecycle-hook approval and provenance tests.
 use super::*;
 use assert_fs::TempDir;
+use diapason_commons::env_lock::EnvGuard;
 use diapason_config::{HookCommandConfig, HookGroupConfig, WorkspaceHookCommand, WorkspaceLifecycleHooks};
 use diapason_core::config::DiapasonConfig;
 use diapason_core::utils::dot_config::DotManager;
+use std::ffi::OsString;
 
 /// Environment variables that locate user data, with the directory each uses.
 const USER_DIRECTORIES: [(&str, &str); 4] = [
@@ -12,6 +14,38 @@ const USER_DIRECTORIES: [(&str, &str); 4] = [
     ("XDG_STATE_HOME", "state"),
     ("XDG_CACHE_HOME", "cache"),
 ];
+
+/// Redirects the user directories that are read from the environment to a
+/// temporary root until dropped, including on panic. The caller's environment
+/// lock must outlive it.
+///
+/// This is not for the configuration store, which every test injects. It covers
+/// what still resolves those directories itself: loading the configuration
+/// layers and the user instruction and agent files (issue #413), and auth
+/// storage (issue #414). Remove it once those take injected paths.
+struct RedirectedEnvUserDirs<'a> {
+    environment: &'a EnvGuard,
+    previous: [(&'static str, Option<OsString>); 4],
+}
+
+impl<'a> RedirectedEnvUserDirs<'a> {
+    fn new(environment: &'a EnvGuard, root: &Path) -> Self {
+        let previous = USER_DIRECTORIES.map(|(variable, directory)| {
+            let previous = std::env::var_os(variable);
+            environment.set_var(variable, root.join(directory));
+            (variable, previous)
+        });
+        Self { environment, previous }
+    }
+}
+
+impl Drop for RedirectedEnvUserDirs<'_> {
+    fn drop(&mut self) {
+        for (variable, previous) in &self.previous {
+            self.environment.restore_var(variable, previous.as_ref());
+        }
+    }
+}
 
 /// A user configuration store whose directories all sit under `root`.
 async fn initialized_user_store(root: &Path) -> DotManager {
@@ -34,8 +68,11 @@ async fn initialized_user_store(root: &Path) -> DotManager {
 #[tokio::test]
 async fn real_launch_options_save_workspace_trust_in_the_user_configuration() {
     let _history_test_guard = HISTORY_TEST_LOCK.lock().await;
+    let environment = diapason_commons::env_lock::lock();
     let workspace = TempDir::new().expect("temporary launch workspace");
     let user_data = TempDir::new().expect("temporary user data directory");
+    // A real launch loads the user instruction and agent files.
+    let _redirect = RedirectedEnvUserDirs::new(&environment, user_data.path());
     let store = initialized_user_store(user_data.path()).await;
     let vt_config = DiapasonConfig::default();
     let options = crate::zed::session::AcpLaunchOptions::recording_user_trust(store.clone(), None, true);
@@ -110,38 +147,14 @@ async fn synchronizing_trust_writes_only_to_the_supplied_store() {
 
 #[tokio::test]
 async fn new_session_restores_matching_workspace_hook_approval_before_session_start() {
-    /// Restores the redirected variables when the test ends.
-    struct RestoreVariables<'a> {
-        environment: &'a diapason_commons::env_lock::EnvGuard,
-        previous: [(&'static str, Option<std::ffi::OsString>); 4],
-    }
-    impl Drop for RestoreVariables<'_> {
-        fn drop(&mut self) {
-            for (variable, previous) in &self.previous {
-                self.environment.restore_var(variable, previous.as_ref());
-            }
-        }
-    }
-
     let environment = diapason_commons::env_lock::lock();
     let workspace = TempDir::new().expect("temporary ACP hook workspace");
     let user_data = TempDir::new().expect("temporary user data directory");
     let marker = workspace.path().join("approved-session-start");
     let command = format!("touch {}", marker.display());
     let store = initialized_user_store(user_data.path()).await;
-    // Not for the configuration store, which is injected. A real session
-    // resolves other user directories from the environment. This keeps the
-    // approval cache among them (`ApprovalRecorder::default()`, issue #421)
-    // out of the developer's own, although no session path is known to create
-    // it today.
-    let _restore = RestoreVariables {
-        environment: &environment,
-        previous: USER_DIRECTORIES.map(|(variable, directory)| {
-            let previous = std::env::var_os(variable);
-            environment.set_var(variable, user_data.path().join(directory));
-            (variable, previous)
-        }),
-    };
+    // A real session reads the user instruction and agent files.
+    let _redirect = RedirectedEnvUserDirs::new(&environment, user_data.path());
 
     let mut vt_config = DiapasonConfig::default();
     vt_config.hooks.lifecycle.session_start.push(HookGroupConfig {

@@ -287,45 +287,47 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn schema_dispatch_receives_generic_profile_override_from_startup() {
+    #[test]
+    fn schema_dispatch_receives_generic_profile_override_from_startup() {
         let env_guard = env_lock::lock();
-        let (_user_dirs, store) = crate::startup::test_support::temp_user_store();
-        let temp = TempDir::new().expect("temp dir");
-        fs::write(temp.path().join("config.toml"), "[workspace]\nuse_root_config = true\n")
-            .expect("write isolated workspace config");
-        env_guard.set_var("OPENAI_API_KEY", "test");
-        // The default provider resolved from the built-in config is OpenRouter,
-        // so the startup context needs its key to initialize even though this
-        // test only exercises the offline schema dispatch path.
-        env_guard.set_var("OPENROUTER_API_KEY", "test");
-        let args = Cli::parse_from([
-            "diapason",
-            "--workspace",
-            temp.path().to_str().expect("workspace path"),
-            "-c",
-            "tools.profile=advanced_diapason",
-            "schema",
-            "tools",
-            "--format",
-            "ndjson",
-            "--name",
-            diapason_core::config::constants::tools::CODE_SEARCH,
-        ]);
-        let startup = StartupContext::from_cli_args(&args, Some(store))
-            .await
-            .expect("startup context");
-        let command = args.command.clone().expect("schema command");
+        crate::startup::test_support::block_on_with_env_user_dirs_redirected(async {
+            let (_user_dirs, store) = crate::startup::test_support::temp_user_store();
+            let temp = TempDir::new().expect("temp dir");
+            fs::write(temp.path().join("config.toml"), "[workspace]\nuse_root_config = true\n")
+                .expect("write isolated workspace config");
+            env_guard.set_var("OPENAI_API_KEY", "test");
+            // The default provider resolved from the built-in config is OpenRouter,
+            // so the startup context needs its key to initialize even though this
+            // test only exercises the offline schema dispatch path.
+            env_guard.set_var("OPENROUTER_API_KEY", "test");
+            let args = Cli::parse_from([
+                "diapason",
+                "--workspace",
+                temp.path().to_str().expect("workspace path"),
+                "-c",
+                "tools.profile=advanced_diapason",
+                "schema",
+                "tools",
+                "--format",
+                "ndjson",
+                "--name",
+                diapason_core::config::constants::tools::CODE_SEARCH,
+            ]);
+            let startup = StartupContext::from_cli_args(&args, Some(store))
+                .await
+                .expect("startup context");
+            let command = args.command.clone().expect("schema command");
 
-        assert_eq!(startup.config.tools.profile, ToolProfile::AdvancedDiapason);
-        let Commands::Schema { command } = command else {
-            panic!("expected schema command");
-        };
-        let output = dispatch_schema_command(command, &startup.config)
-            .await
-            .expect("schema dispatch");
+            assert_eq!(startup.config.tools.profile, ToolProfile::AdvancedDiapason);
+            let Commands::Schema { command } = command else {
+                panic!("expected schema command");
+            };
+            let output = dispatch_schema_command(command, &startup.config)
+                .await
+                .expect("schema dispatch");
 
-        assert!(output.contains("\"name\":\"code_search\""), "{output}");
+            assert!(output.contains("\"name\":\"code_search\""), "{output}");
+        });
     }
 
     #[test]
@@ -343,12 +345,7 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(8 * 1024 * 1024)
             .spawn(move || {
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .expect("ACP CLI test runtime");
-
-                runtime.block_on(async move {
+                crate::startup::test_support::block_on_with_env_user_dirs_redirected(async move {
                     for (target_name, target) in [
                         ("zed", AgentClientProtocolTarget::Zed),
                         ("standard", AgentClientProtocolTarget::Standard),
@@ -362,12 +359,6 @@ mod tests {
                                 "acp.enabled=true".to_owned(),
                                 "-c".to_owned(),
                                 "acp.zed.enabled=true".to_owned(),
-                                // The guardian would otherwise open its audit log and
-                                // backup directory under the real user state directory.
-                                "-c".to_owned(),
-                                "dotfile_protection.audit_logging_enabled=false".to_owned(),
-                                "-c".to_owned(),
-                                "dotfile_protection.create_backups=false".to_owned(),
                             ];
                             if skip_confirmations {
                                 arguments.push("--dangerously-skip-permissions".to_owned());

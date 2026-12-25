@@ -255,18 +255,20 @@ request without storing it. A test of `DefaultWorkspaceTrustSynchronizer` gives
 it a store on a temporary directory.
 
 User preferences, workspace trust and lifecycle-hook approvals live in a
-`DotManager` store that the binary creates once and passes on. A test builds its
-own with `DotManager::from_paths`, on paths from
+`DotManager` store that the binary creates once and passes on. A test builds
+its own with `DotManager::from_paths`, on paths from
 `DiapasonPaths::from_environment`, and needs no environment change for it. Root
 crate tests use `temp_user_store` from `src/startup/test_support.rs`.
 
-Some code reached by these tests still resolves the user directories from the
-environment. Provider credential resolution creates and reads the auth
-directory ([issue #414](https://github.com/leynos/vtcode/issues/414)), and a
-real ACP session may reach the approval cache of `ApprovalRecorder::default()`
-([issue #421](https://github.com/leynos/vtcode/issues/421)). A test that
-reaches either redirects the XDG directories for that reason only, holding the
-shared environment lock.
+Injecting the store does not isolate everything. Some code still resolves the
+user directories from the environment: loading the configuration layers and the
+user instruction and agent files
+([issue #413](https://github.com/leynos/vtcode/issues/413)), and auth storage
+([issue #414](https://github.com/leynos/vtcode/issues/414)). A test that
+reaches any of these also redirects the XDG directories, holding the shared
+environment lock for the whole test. Root crate tests use
+`block_on_with_env_user_dirs_redirected` from `src/startup/test_support.rs`.
+These redirects are temporary: #413 and #414 remove the need for them.
 
 A test that runs the `diapason` binary must set `XDG_CONFIG_HOME`,
 `XDG_STATE_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `HOME` on the child
