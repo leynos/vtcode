@@ -51,6 +51,9 @@ nix = { workspace = true, features = ["user"] }
 [features]
 default = []
 schema = ["dep:schemars"]
+# Exposes `AuthStore::in_directory` and `InMemoryKeyring` to other crates'
+# tests. Never enable it for a production build.
+test-support = []
 
 [dev-dependencies]
 assert_fs = { workspace = true }

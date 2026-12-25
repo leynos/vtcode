@@ -26,9 +26,10 @@
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
 use serde::Deserialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::AuthStore;
 use crate::openai_chatgpt_oauth::{
     OpenAIChatGptSession, OpenAIChatGptSessionRefresher, parse_jwt_claims, parse_jwt_exp,
 };
@@ -167,11 +168,14 @@ pub(crate) fn read_codex_auth_json() -> Result<CodexAuthDotJson> {
 /// present). When `auth_mode` is absent, the presence of PAT, Bedrock, or
 /// OPENAI_API_KEY (even empty) selects a non-ChatGPT mode.
 fn try_load_codex_chatgpt_session_once() -> Result<Option<OpenAIChatGptSession>> {
-    let path = codex_auth_json_path()?;
+    load_codex_chatgpt_session_at(&codex_auth_json_path()?)
+}
+
+fn load_codex_chatgpt_session_at(path: &Path) -> Result<Option<OpenAIChatGptSession>> {
     // Read directly — no exists() precheck — to avoid a TOCTOU race where the
     // file appears, then is truncated by a concurrent Codex refresh between the
     // stat and the read. Map NotFound to Ok(None); all other errors propagate.
-    let data = match std::fs::read(&path) {
+    let data = match std::fs::read(path) {
         Ok(data) => data,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(anyhow!("failed to read codex auth.json")),
@@ -222,6 +226,39 @@ fn try_load_codex_chatgpt_session_once() -> Result<Option<OpenAIChatGptSession>>
 /// cannot be read or parsed after all retries.
 pub fn try_load_codex_chatgpt_session() -> Result<Option<OpenAIChatGptSession>> {
     try_load_codex_chatgpt_session_with_retry(try_load_codex_chatgpt_session_once, std::thread::sleep)
+}
+
+impl AuthStore {
+    /// [`try_load_codex_chatgpt_session`] from this store's Codex home.
+    ///
+    /// # Errors
+    /// Returns an error when `auth.json` exists but cannot be read or parsed.
+    pub fn try_load_codex_chatgpt_session(&self) -> Result<Option<OpenAIChatGptSession>> {
+        let Some(codex_home) = self.codex_home() else {
+            return try_load_codex_chatgpt_session();
+        };
+        let path = codex_home.join("auth.json");
+        try_load_codex_chatgpt_session_with_retry(|| load_codex_chatgpt_session_at(&path), std::thread::sleep)
+    }
+
+    /// A refresher that re-reads this store's Codex `auth.json`.
+    pub(crate) fn codex_refresher(&self) -> Arc<dyn OpenAIChatGptSessionRefresher> {
+        match self.codex_home() {
+            Some(codex_home) => Arc::new(CodexAuthJsonAt(codex_home.join("auth.json"))),
+            None => codex_auth_json_refresher(),
+        }
+    }
+}
+
+/// [`CodexAuthJsonRefresher`] for an injected Codex home.
+struct CodexAuthJsonAt(PathBuf);
+
+#[async_trait]
+impl OpenAIChatGptSessionRefresher for CodexAuthJsonAt {
+    async fn refresh_session(&self, current: &OpenAIChatGptSession) -> Result<OpenAIChatGptSession> {
+        let load = || load_codex_chatgpt_session_at(&self.0);
+        refresh_codex_chatgpt_session_with_retry(current, load, tokio::time::sleep).await
+    }
 }
 
 fn try_load_codex_chatgpt_session_with_retry<LoadOnce, Sleep>(
@@ -728,7 +765,7 @@ mod tests {
         "opaque-access-token-not-a-jwt".to_string()
     }
 
-    fn write_codex_auth_json(dir: &std::path::Path, json: &str) {
+    fn write_codex_auth_json(dir: &Path, json: &str) {
         std::fs::write(dir.join("auth.json"), json).expect("write auth.json");
     }
 

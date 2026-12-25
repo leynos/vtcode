@@ -8,6 +8,7 @@
 use anyhow::{Context, Result, anyhow};
 use std::fs;
 
+use crate::AuthStore;
 use crate::storage_paths::{legacy_auth_storage_paths, read_legacy_compatible_file};
 
 #[derive(Debug, serde::Deserialize)]
@@ -24,9 +25,9 @@ pub(crate) struct LegacyAuthEntry {
 }
 
 /// Find and return a legacy auth.json entry for `provider`, if one exists.
-pub(crate) fn load_for_provider(provider: &str) -> Result<Option<LegacyAuthEntry>> {
-    for path in legacy_auth_storage_paths()? {
-        let Some(data) = read_legacy_compatible_file(&path)? else {
+pub(crate) fn load_for_provider(store: &AuthStore, provider: &str) -> Result<Option<LegacyAuthEntry>> {
+    for path in legacy_auth_storage_paths(&store.paths()?) {
+        let Some(data) = read_legacy_compatible_file(&store.paths()?, &path)? else {
             continue;
         };
 
@@ -47,9 +48,9 @@ pub(crate) fn load_for_provider(provider: &str) -> Result<Option<LegacyAuthEntry
 ///
 /// Automatic migration deliberately does not call this function: the legacy
 /// directory is retained as a rollback-safe backup.
-pub(crate) fn clear_for_provider(provider: &str) -> Result<()> {
-    for path in legacy_auth_storage_paths()? {
-        let Some(data) = read_legacy_compatible_file(&path)? else {
+pub(crate) fn clear_for_provider(store: &AuthStore, provider: &str) -> Result<()> {
+    for path in legacy_auth_storage_paths(&store.paths()?) {
+        let Some(data) = read_legacy_compatible_file(&store.paths()?, &path)? else {
             continue;
         };
 
@@ -76,29 +77,23 @@ pub(crate) fn delete_file(path: &std::path::Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use diapason_commons::env_lock;
-    use serial_test::serial;
     use tempfile::TempDir;
 
     #[test]
-    #[serial]
     fn ignores_nested_legacy_auth_file_from_explicit_diapason_home() {
-        let env = env_lock::lock();
-        let config = TempDir::new().expect("create config root");
+        let root = TempDir::new().expect("create root");
         let legacy = TempDir::new().expect("create legacy root");
-        let previous_config = std::env::var_os("XDG_CONFIG_HOME");
-        let previous_home = std::env::var_os("DIAPASON_HOME");
-        env.set_var("XDG_CONFIG_HOME", config.path());
-        env.set_var("DIAPASON_HOME", legacy.path());
+        let store = AuthStore::in_directory(root.path()).expect("temporary store");
 
         let nested_auth = legacy.path().join("auth/auth.json");
         fs::create_dir_all(nested_auth.parent().expect("nested auth parent")).expect("create legacy auth dir");
         fs::write(&nested_auth, r#"{"mode":"api_key","provider":"openai","api_key":"legacy-key"}"#)
             .expect("write nested legacy auth file");
 
-        assert!(load_for_provider("openai").expect("inspect canonical auth only").is_none());
-
-        env.restore_var("XDG_CONFIG_HOME", previous_config);
-        env.restore_var("DIAPASON_HOME", previous_home);
+        assert!(
+            load_for_provider(&store, "openai")
+                .expect("inspect canonical auth only")
+                .is_none()
+        );
     }
 }

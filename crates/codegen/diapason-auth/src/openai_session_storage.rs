@@ -11,6 +11,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use std::fs;
 use std::path::PathBuf;
 
+use crate::AuthStore;
 use crate::credentials::{AuthCredentialsStoreMode, CredentialStorage};
 use crate::storage_paths::{legacy_auth_file_paths, read_legacy_compatible_file};
 
@@ -23,12 +24,14 @@ const LEGACY_SESSION_FILE: &str = "openai_chatgpt.json";
 /// Typed persistence boundary for an OpenAI ChatGPT session.
 pub(crate) struct OpenAiSessionStorage {
     backend: CredentialStorage,
+    store: AuthStore,
 }
 
 impl OpenAiSessionStorage {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(store: AuthStore) -> Self {
         Self {
-            backend: CredentialStorage::new(STORAGE_SERVICE, STORAGE_USER),
+            backend: CredentialStorage::new(STORAGE_SERVICE, STORAGE_USER).bound_to(store.clone()),
+            store,
         }
     }
 
@@ -39,7 +42,7 @@ impl OpenAiSessionStorage {
     }
 
     pub(crate) fn load(&self, mode: AuthCredentialsStoreMode) -> Result<Option<OpenAIChatGptSession>> {
-        let effective_mode = mode.effective_mode();
+        let effective_mode = self.store.effective_mode(mode);
         let session = match effective_mode {
             AuthCredentialsStoreMode::Keyring => self
                 .backend
@@ -56,7 +59,7 @@ impl OpenAiSessionStorage {
             return Ok(Some(session));
         }
 
-        let Some(session) = load_legacy_session()? else {
+        let Some(session) = load_legacy_session(&self.store)? else {
             return Ok(None);
         };
 
@@ -66,12 +69,12 @@ impl OpenAiSessionStorage {
 
     pub(crate) fn clear(&self, mode: AuthCredentialsStoreMode) -> Result<()> {
         let mut errors = Vec::new();
-        let effective_mode = mode.effective_mode();
+        let effective_mode = self.store.effective_mode(mode);
         if let Err(err) = self.backend.clear_exact_with_mode(effective_mode) {
             errors.push(err.to_string());
         }
         if effective_mode == AuthCredentialsStoreMode::File {
-            if let Err(err) = clear_legacy_session_file() {
+            if let Err(err) = clear_legacy_session_file(&self.store) {
                 errors.push(err.to_string());
             }
         }
@@ -92,7 +95,7 @@ impl OpenAiSessionStorage {
                 errors.push(err.to_string());
             }
         }
-        if let Err(err) = clear_legacy_session_file() {
+        if let Err(err) = clear_legacy_session_file(&self.store) {
             errors.push(err.to_string());
         }
 
@@ -109,9 +112,9 @@ impl OpenAiSessionStorage {
     }
 }
 
-fn load_legacy_session() -> Result<Option<OpenAIChatGptSession>> {
-    for path in legacy_auth_file_paths(LEGACY_SESSION_FILE)? {
-        let Some(data) = read_legacy_compatible_file(&path)? else {
+fn load_legacy_session(store: &AuthStore) -> Result<Option<OpenAIChatGptSession>> {
+    for path in legacy_auth_file_paths(&store.paths()?, LEGACY_SESSION_FILE)? {
+        let Some(data) = read_legacy_compatible_file(&store.paths()?, &path)? else {
             continue;
         };
 
@@ -122,8 +125,8 @@ fn load_legacy_session() -> Result<Option<OpenAIChatGptSession>> {
     Ok(None)
 }
 
-fn clear_legacy_session_file() -> Result<()> {
-    for path in legacy_auth_file_paths(LEGACY_SESSION_FILE)? {
+fn clear_legacy_session_file(store: &AuthStore) -> Result<()> {
+    for path in legacy_auth_file_paths(&store.paths()?, LEGACY_SESSION_FILE)? {
         match fs::remove_file(&path) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -133,8 +136,9 @@ fn clear_legacy_session_file() -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn legacy_session_path() -> Result<PathBuf> {
-    legacy_auth_file_paths(LEGACY_SESSION_FILE)?
+#[cfg(test)]
+pub(crate) fn legacy_session_path(store: &AuthStore) -> Result<PathBuf> {
+    legacy_auth_file_paths(&store.paths()?, LEGACY_SESSION_FILE)?
         .into_iter()
         .next()
         .ok_or_else(|| anyhow!("no legacy openai session path available"))

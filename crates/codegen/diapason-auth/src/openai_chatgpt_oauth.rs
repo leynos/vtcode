@@ -35,7 +35,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::storage_paths::auth_storage_dir;
-use crate::{OpenAIAuthConfig, OpenAIPreferredMethod};
+use crate::{AuthStore, OpenAIAuthConfig, OpenAIPreferredMethod};
 
 pub use super::credentials::AuthCredentialsStoreMode;
 use super::pkce::PkceChallenge;
@@ -213,6 +213,7 @@ pub trait OpenAIChatGptSessionRefresher: Send + Sync {
 enum OpenAIChatGptAuthRefreshStrategy {
     Stored {
         storage_mode: AuthCredentialsStoreMode,
+        store: AuthStore,
     },
     External {
         refresher: Arc<dyn OpenAIChatGptSessionRefresher>,
@@ -222,7 +223,7 @@ enum OpenAIChatGptAuthRefreshStrategy {
 impl fmt::Debug for OpenAIChatGptAuthRefreshStrategy {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Stored { storage_mode } => f.debug_struct("Stored").field("storage_mode", storage_mode).finish(),
+            Self::Stored { storage_mode, .. } => f.debug_struct("Stored").field("storage_mode", storage_mode).finish(),
             Self::External { .. } => f.debug_struct("External").finish_non_exhaustive(),
         }
     }
@@ -256,7 +257,7 @@ impl OpenAIChatGptAuthHandle {
             session: Arc::new(Mutex::new(session)),
             refresh_gate: Arc::new(AsyncMutex::new(())),
             auto_refresh: auth_config.auto_refresh,
-            refresh_strategy: OpenAIChatGptAuthRefreshStrategy::Stored { storage_mode },
+            refresh_strategy: OpenAIChatGptAuthRefreshStrategy::Stored { storage_mode, store: AuthStore::system() },
         }
     }
 
@@ -311,8 +312,8 @@ impl OpenAIChatGptAuthHandle {
         }
 
         let refreshed = match &self.refresh_strategy {
-            OpenAIChatGptAuthRefreshStrategy::Stored { storage_mode } => {
-                refresh_openai_chatgpt_session_from_snapshot(&session, *storage_mode).await?
+            OpenAIChatGptAuthRefreshStrategy::Stored { storage_mode, store } => {
+                refresh_openai_chatgpt_session_from_snapshot(store, &session, *storage_mode).await?
             }
             OpenAIChatGptAuthRefreshStrategy::External { refresher } => refresher.refresh_session(&session).await?,
         };
@@ -530,7 +531,7 @@ pub fn resolve_openai_auth(
     storage_mode: AuthCredentialsStoreMode,
     api_key: Option<String>,
 ) -> Result<OpenAIResolvedAuth> {
-    crate::auth_service::OpenAIAccountAuthService::new(auth_config.clone(), storage_mode).resolve_runtime_auth(api_key)
+    AuthStore::system().resolve_openai_auth(auth_config, storage_mode, api_key)
 }
 
 pub fn summarize_openai_credentials(
@@ -538,7 +539,7 @@ pub fn summarize_openai_credentials(
     storage_mode: AuthCredentialsStoreMode,
     api_key: Option<String>,
 ) -> Result<OpenAICredentialOverview> {
-    crate::auth_service::OpenAIAccountAuthService::new(auth_config.clone(), storage_mode).summarize_credentials(api_key)
+    AuthStore::system().summarize_openai_credentials(auth_config, storage_mode, api_key)
 }
 
 pub fn save_openai_chatgpt_session(session: &OpenAIChatGptSession) -> Result<()> {
@@ -549,23 +550,23 @@ pub fn save_openai_chatgpt_session_with_mode(
     session: &OpenAIChatGptSession,
     mode: AuthCredentialsStoreMode,
 ) -> Result<()> {
-    OpenAiSessionStorage::new().save(session, mode)
+    AuthStore::system().save_openai_chatgpt_session(session, mode)
 }
 
 pub fn load_openai_chatgpt_session() -> Result<Option<OpenAIChatGptSession>> {
-    OpenAiSessionStorage::new().load(AuthCredentialsStoreMode::Keyring)
+    load_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::Keyring)
 }
 
 pub fn load_openai_chatgpt_session_with_mode(mode: AuthCredentialsStoreMode) -> Result<Option<OpenAIChatGptSession>> {
-    OpenAiSessionStorage::new().load(mode)
+    AuthStore::system().load_openai_chatgpt_session(mode)
 }
 
 pub fn clear_openai_chatgpt_session() -> Result<()> {
-    OpenAiSessionStorage::new().clear_all()
+    AuthStore::system().clear_all_openai_chatgpt_sessions()
 }
 
 pub fn clear_openai_chatgpt_session_with_mode(mode: AuthCredentialsStoreMode) -> Result<()> {
-    OpenAiSessionStorage::new().clear(mode)
+    AuthStore::system().clear_openai_chatgpt_session(mode)
 }
 
 pub fn get_openai_chatgpt_auth_status() -> Result<OpenAIChatGptAuthStatus> {
@@ -573,37 +574,115 @@ pub fn get_openai_chatgpt_auth_status() -> Result<OpenAIChatGptAuthStatus> {
 }
 
 pub fn get_openai_chatgpt_auth_status_with_mode(mode: AuthCredentialsStoreMode) -> Result<OpenAIChatGptAuthStatus> {
-    let Some(session) = load_openai_chatgpt_session_with_mode(mode)? else {
-        return Ok(OpenAIChatGptAuthStatus::NotAuthenticated);
-    };
-    let now = now_secs();
-    Ok(OpenAIChatGptAuthStatus::Authenticated {
-        label: session
-            .email
-            .clone()
-            .or_else(|| session.plan.clone())
-            .or_else(|| session.account_id.clone()),
-        age_seconds: now.saturating_sub(session.obtained_at),
-        expires_in: session.expires_at.map(|expires_at| expires_at.saturating_sub(now)),
-    })
+    AuthStore::system().openai_chatgpt_auth_status(mode)
 }
 
 pub async fn refresh_openai_chatgpt_session_with_mode(mode: AuthCredentialsStoreMode) -> Result<OpenAIChatGptSession> {
-    let session = load_openai_chatgpt_session_with_mode(mode)?.ok_or_else(|| anyhow!("Run diapason login openai"))?;
-    refresh_openai_chatgpt_session_from_snapshot(&session, mode).await
+    AuthStore::system().refresh_openai_chatgpt_session(mode).await
+}
+
+impl AuthStore {
+    /// Resolve the active OpenAI auth source from this store.
+    pub fn resolve_openai_auth(
+        &self,
+        auth_config: &OpenAIAuthConfig,
+        storage_mode: AuthCredentialsStoreMode,
+        api_key: Option<String>,
+    ) -> Result<OpenAIResolvedAuth> {
+        crate::auth_service::OpenAIAccountAuthService::new(auth_config.clone(), storage_mode, self.clone())
+            .resolve_runtime_auth(api_key)
+    }
+
+    /// Summarize the OpenAI credentials available to this store.
+    pub fn summarize_openai_credentials(
+        &self,
+        auth_config: &OpenAIAuthConfig,
+        storage_mode: AuthCredentialsStoreMode,
+        api_key: Option<String>,
+    ) -> Result<OpenAICredentialOverview> {
+        crate::auth_service::OpenAIAccountAuthService::new(auth_config.clone(), storage_mode, self.clone())
+            .summarize_credentials(api_key)
+    }
+
+    /// An auth handle that refreshes and persists `session` in this store.
+    #[must_use]
+    pub fn openai_auth_handle(
+        &self,
+        session: OpenAIChatGptSession,
+        auth_config: OpenAIAuthConfig,
+        storage_mode: AuthCredentialsStoreMode,
+    ) -> OpenAIChatGptAuthHandle {
+        let mut handle = OpenAIChatGptAuthHandle::new(session, auth_config, storage_mode);
+        handle.refresh_strategy = OpenAIChatGptAuthRefreshStrategy::Stored { storage_mode, store: self.clone() };
+        handle
+    }
+
+    /// Persist a ChatGPT session.
+    pub fn save_openai_chatgpt_session(
+        &self,
+        session: &OpenAIChatGptSession,
+        mode: AuthCredentialsStoreMode,
+    ) -> Result<()> {
+        self.openai_sessions().save(session, mode)
+    }
+
+    /// Load the stored ChatGPT session, migrating a legacy file if needed.
+    pub fn load_openai_chatgpt_session(&self, mode: AuthCredentialsStoreMode) -> Result<Option<OpenAIChatGptSession>> {
+        self.openai_sessions().load(mode)
+    }
+
+    /// Clear the ChatGPT session held by the selected backend.
+    pub fn clear_openai_chatgpt_session(&self, mode: AuthCredentialsStoreMode) -> Result<()> {
+        self.openai_sessions().clear(mode)
+    }
+
+    /// Clear the ChatGPT session from both backends and the legacy file.
+    pub fn clear_all_openai_chatgpt_sessions(&self) -> Result<()> {
+        self.openai_sessions().clear_all()
+    }
+
+    /// Report whether a ChatGPT session is stored.
+    pub fn openai_chatgpt_auth_status(&self, mode: AuthCredentialsStoreMode) -> Result<OpenAIChatGptAuthStatus> {
+        let Some(session) = self.load_openai_chatgpt_session(mode)? else {
+            return Ok(OpenAIChatGptAuthStatus::NotAuthenticated);
+        };
+        let now = now_secs();
+        Ok(OpenAIChatGptAuthStatus::Authenticated {
+            label: session
+                .email
+                .clone()
+                .or_else(|| session.plan.clone())
+                .or_else(|| session.account_id.clone()),
+            age_seconds: now.saturating_sub(session.obtained_at),
+            expires_in: session.expires_at.map(|expires_at| expires_at.saturating_sub(now)),
+        })
+    }
+
+    /// Refresh the stored ChatGPT session.
+    pub async fn refresh_openai_chatgpt_session(&self, mode: AuthCredentialsStoreMode) -> Result<OpenAIChatGptSession> {
+        let session = self
+            .load_openai_chatgpt_session(mode)?
+            .ok_or_else(|| anyhow!("Run diapason login openai"))?;
+        refresh_openai_chatgpt_session_from_snapshot(self, &session, mode).await
+    }
+
+    fn openai_sessions(&self) -> OpenAiSessionStorage {
+        OpenAiSessionStorage::new(self.clone())
+    }
 }
 
 async fn refresh_openai_chatgpt_session_from_snapshot(
+    store: &AuthStore,
     session: &OpenAIChatGptSession,
     storage_mode: AuthCredentialsStoreMode,
 ) -> Result<OpenAIChatGptSession> {
-    let _lock = acquire_refresh_lock().await?;
-    if let Some(current) = load_openai_chatgpt_session_with_mode(storage_mode)?
+    let _lock = acquire_refresh_lock(store).await?;
+    if let Some(current) = store.load_openai_chatgpt_session(storage_mode)?
         && session_has_newer_refresh_state(&current, session)
     {
         return Ok(current);
     }
-    refresh_openai_chatgpt_session_without_lock(session, storage_mode).await
+    refresh_openai_chatgpt_session_without_lock(store, session, storage_mode).await
 }
 
 /// Refresh the ChatGPT session using the stored refresh token.
@@ -613,6 +692,7 @@ async fn refresh_openai_chatgpt_session_from_snapshot(
 /// Omitted fields preserve the current session's values. This matches the
 /// behaviour of `openai/codex`'s `RefreshResponse` + `persist_tokens`.
 async fn refresh_openai_chatgpt_session_without_lock(
+    store: &AuthStore,
     current: &OpenAIChatGptSession,
     storage_mode: AuthCredentialsStoreMode,
 ) -> Result<OpenAIChatGptSession> {
@@ -636,7 +716,7 @@ async fn refresh_openai_chatgpt_session_without_lock(
         let status = response.status();
         // Read a bounded body for error classification — never log it raw.
         let body_text = read_bounded_text(response, MAX_ERROR_BODY_BYTES).await;
-        return Err(classify_refresh_status_error(status, &body_text));
+        return Err(classify_refresh_status_error(store, status, &body_text));
     }
 
     let refresh_response: OpenAIRefreshResponse =
@@ -650,7 +730,7 @@ async fn refresh_openai_chatgpt_session_without_lock(
     if session.access_token.trim().is_empty() {
         bail!("openai token refresh returned no access token — the session cannot be used");
     }
-    save_openai_chatgpt_session_with_mode(&session, storage_mode)?;
+    store.save_openai_chatgpt_session(&session, storage_mode)?;
     Ok(session)
 }
 
@@ -938,8 +1018,8 @@ impl Drop for RefreshLockGuard {
     }
 }
 
-async fn acquire_refresh_lock() -> Result<RefreshLockGuard> {
-    let path = auth_storage_dir()?.join(OPENAI_REFRESH_LOCK_FILE);
+async fn acquire_refresh_lock(store: &AuthStore) -> Result<RefreshLockGuard> {
+    let path = auth_storage_dir(&store.paths()?)?.join(OPENAI_REFRESH_LOCK_FILE);
     let file = OpenOptions::new()
         .create(true)
         .read(true)
@@ -983,18 +1063,14 @@ async fn read_bounded_text(mut response: reqwest::Response, max_bytes: usize) ->
     String::from_utf8_lossy(&buf).into_owned()
 }
 
-fn classify_refresh_status_error(status: reqwest::StatusCode, body: &str) -> anyhow::Error {
+fn classify_refresh_status_error(store: &AuthStore, status: reqwest::StatusCode, body: &str) -> anyhow::Error {
     let failure = classify_refresh_failure(status, body);
     if failure.action() == RefreshFailureAction::ClearStoredSession {
-        if let Err(clear_err) = clear_session_from_all_stores() {
+        if let Err(clear_err) = store.clear_all_openai_chatgpt_sessions() {
             tracing::warn!("failed to clear expired openai chatgpt session across all stores: {clear_err}");
         }
     }
     failure.into_error()
-}
-
-fn clear_session_from_all_stores() -> Result<()> {
-    OpenAiSessionStorage::new().clear_all()
 }
 
 fn now_secs() -> u64 {
@@ -1010,8 +1086,6 @@ mod tests {
     use crate::AuthCallbackOutcome;
     use crate::generate_pkce_challenge;
     use assert_fs::TempDir;
-    use serial_test::serial;
-    use std::path::PathBuf;
     use std::sync::Arc;
 
     struct ExternalRefresher;
@@ -1027,47 +1101,11 @@ mod tests {
         }
     }
 
-    struct TestAuthDirGuard {
-        temp_dir: Option<TempDir>,
-        codex_temp_dir: Option<TempDir>,
-        previous: Option<PathBuf>,
-        previous_codex_home: Option<String>,
-    }
-
-    impl TestAuthDirGuard {
-        fn new() -> Self {
-            let temp_dir = TempDir::new().expect("create temp auth dir");
-            let previous = crate::storage_paths::auth_storage_dir_override_for_tests().expect("read auth dir override");
-            crate::storage_paths::set_auth_storage_dir_override_for_tests(Some(temp_dir.path().to_path_buf()))
-                .expect("set temp auth dir override");
-
-            // Isolate CODEX_HOME so the Codex auth.json fallback doesn't pick
-            // up a real Codex session from the user's machine during tests.
-            let codex_temp_dir = TempDir::new().expect("create temp codex home");
-            let previous_codex_home = std::env::var("CODEX_HOME").ok();
-            diapason_commons::env_lock::set_var("CODEX_HOME", codex_temp_dir.path());
-
-            Self {
-                temp_dir: Some(temp_dir),
-                codex_temp_dir: Some(codex_temp_dir),
-                previous,
-                previous_codex_home,
-            }
-        }
-    }
-
-    impl Drop for TestAuthDirGuard {
-        fn drop(&mut self) {
-            crate::storage_paths::set_auth_storage_dir_override_for_tests(self.previous.clone())
-                .expect("restore auth dir override");
-            if let Some(temp_dir) = self.temp_dir.take() {
-                temp_dir.close().expect("remove temp auth dir");
-            }
-            diapason_commons::env_lock::lock().restore_var("CODEX_HOME", self.previous_codex_home.as_deref());
-            if let Some(codex_temp_dir) = self.codex_temp_dir.take() {
-                codex_temp_dir.close().expect("remove temp codex home");
-            }
-        }
+    /// A store on its own temporary directory, including an empty Codex home.
+    fn temp_store() -> (TempDir, AuthStore) {
+        let root = TempDir::new().expect("create temp root");
+        let store = AuthStore::in_directory(root.path()).expect("temporary store");
+        (root, store)
     }
 
     fn sample_session() -> OpenAIChatGptSession {
@@ -1250,9 +1288,8 @@ mod tests {
     }
 
     #[tokio::test]
-    #[serial]
     async fn external_auth_handle_refreshes_without_persisting_session() {
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let mut session = sample_session();
         session.openai_api_key.clear();
         session.expires_at = Some(now_secs().saturating_sub(1));
@@ -1260,7 +1297,8 @@ mod tests {
 
         assert!(handle.using_external_tokens());
         assert!(
-            load_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File)
+            store
+                .load_openai_chatgpt_session(AuthCredentialsStoreMode::File)
                 .expect("load session")
                 .is_none()
         );
@@ -1269,7 +1307,8 @@ mod tests {
 
         assert_eq!(handle.current_api_key().expect("current api key"), "oauth-access-refreshed");
         assert!(
-            load_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File)
+            store
+                .load_openai_chatgpt_session(AuthCredentialsStoreMode::File)
                 .expect("load session")
                 .is_none()
         );
@@ -1321,58 +1360,67 @@ mod tests {
     }
 
     #[test]
-    #[serial]
     fn resolve_openai_auth_prefers_chatgpt_in_auto_permission() {
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let session = sample_session();
-        save_openai_chatgpt_session_with_mode(&session, AuthCredentialsStoreMode::File).expect("save session");
-        let resolved = resolve_openai_auth(
-            &OpenAIAuthConfig::default(),
-            AuthCredentialsStoreMode::File,
-            Some("api-key".to_string()),
-        )
-        .expect("resolved auth");
+        store
+            .save_openai_chatgpt_session(&session, AuthCredentialsStoreMode::File)
+            .expect("save session");
+        let resolved = store
+            .resolve_openai_auth(
+                &OpenAIAuthConfig::default(),
+                AuthCredentialsStoreMode::File,
+                Some("api-key".to_string()),
+            )
+            .expect("resolved auth");
         assert!(resolved.using_chatgpt());
-        clear_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File).expect("clear session");
+        store
+            .clear_openai_chatgpt_session(AuthCredentialsStoreMode::File)
+            .expect("clear session");
     }
 
     #[test]
-    #[serial]
     #[cfg(unix)]
     fn file_storage_uses_private_permissions() {
         use std::fs;
         use std::os::unix::fs::PermissionsExt;
 
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let session = sample_session();
 
-        save_openai_chatgpt_session_with_mode(&session, AuthCredentialsStoreMode::File).expect("save session");
+        store
+            .save_openai_chatgpt_session(&session, AuthCredentialsStoreMode::File)
+            .expect("save session");
 
-        let metadata = fs::metadata(OpenAiSessionStorage::new().current_file_path().expect("session path"))
+        let metadata = fs::metadata(store.openai_sessions().current_file_path().expect("session path"))
             .expect("read session metadata");
         assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
     }
 
     #[test]
-    #[serial]
     fn legacy_file_session_migrates_to_shared_storage() {
         use std::fs;
 
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let session = sample_session();
         let encrypted = encrypt_session(&session).expect("encrypt legacy session");
-        let legacy_path = get_session_path().expect("legacy session path");
-        fs::write(&legacy_path, serde_json::to_vec(&encrypted).expect("serialize legacy session"))
-            .expect("write legacy session");
+        let legacy_path = get_session_path(&store).expect("legacy session path");
+        crate::storage_paths::write_private_file(
+            &legacy_path,
+            &serde_json::to_vec(&encrypted).expect("serialize legacy session"),
+        )
+        .expect("write legacy session");
 
-        let loaded = load_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File)
+        let loaded = store
+            .load_openai_chatgpt_session(AuthCredentialsStoreMode::File)
             .expect("load migrated session")
             .expect("session should be present");
 
         assert_eq!(loaded.account_id, session.account_id);
         assert!(legacy_path.exists(), "legacy session should remain as a rollback source after migration");
         assert!(
-            OpenAiSessionStorage::new()
+            store
+                .openai_sessions()
                 .current_file_path()
                 .expect("shared session path")
                 .exists()
@@ -1380,101 +1428,118 @@ mod tests {
     }
 
     #[test]
-    #[serial]
     fn resolve_openai_auth_auto_falls_back_to_api_key_without_session() {
-        let _guard = TestAuthDirGuard::new();
-        clear_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File).expect("clear session");
-        let resolved = resolve_openai_auth(
-            &OpenAIAuthConfig::default(),
-            AuthCredentialsStoreMode::File,
-            Some("api-key".to_string()),
-        )
-        .expect("resolved auth");
+        let (_root, store) = temp_store();
+        store
+            .clear_openai_chatgpt_session(AuthCredentialsStoreMode::File)
+            .expect("clear session");
+        let resolved = store
+            .resolve_openai_auth(
+                &OpenAIAuthConfig::default(),
+                AuthCredentialsStoreMode::File,
+                Some("api-key".to_string()),
+            )
+            .expect("resolved auth");
         assert!(matches!(resolved, OpenAIResolvedAuth::ApiKey { .. }));
     }
 
     #[test]
-    #[serial]
     fn resolve_openai_auth_auto_rejects_blank_api_key_without_session() {
-        let _guard = TestAuthDirGuard::new();
-        clear_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File).expect("clear session");
-        let error =
-            resolve_openai_auth(&OpenAIAuthConfig::default(), AuthCredentialsStoreMode::File, Some("   ".to_string()))
-                .expect_err("blank api key should fail");
+        let (_root, store) = temp_store();
+        store
+            .clear_openai_chatgpt_session(AuthCredentialsStoreMode::File)
+            .expect("clear session");
+        let error = store
+            .resolve_openai_auth(&OpenAIAuthConfig::default(), AuthCredentialsStoreMode::File, Some("   ".to_string()))
+            .expect_err("blank api key should fail");
         assert!(error.to_string().contains("OpenAI API key not found"));
     }
 
     #[test]
-    #[serial]
     fn resolve_openai_auth_api_key_mode_ignores_stored_chatgpt_session() {
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let session = sample_session();
-        save_openai_chatgpt_session_with_mode(&session, AuthCredentialsStoreMode::File).expect("save session");
-        let resolved = resolve_openai_auth(
-            &OpenAIAuthConfig {
-                preferred_method: OpenAIPreferredMethod::ApiKey,
-                ..OpenAIAuthConfig::default()
-            },
-            AuthCredentialsStoreMode::File,
-            Some("api-key".to_string()),
-        )
-        .expect("resolved auth");
+        store
+            .save_openai_chatgpt_session(&session, AuthCredentialsStoreMode::File)
+            .expect("save session");
+        let resolved = store
+            .resolve_openai_auth(
+                &OpenAIAuthConfig {
+                    preferred_method: OpenAIPreferredMethod::ApiKey,
+                    ..OpenAIAuthConfig::default()
+                },
+                AuthCredentialsStoreMode::File,
+                Some("api-key".to_string()),
+            )
+            .expect("resolved auth");
         assert!(matches!(resolved, OpenAIResolvedAuth::ApiKey { .. }));
-        clear_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File).expect("clear session");
+        store
+            .clear_openai_chatgpt_session(AuthCredentialsStoreMode::File)
+            .expect("clear session");
     }
 
     #[test]
-    #[serial]
     fn resolve_openai_auth_chatgpt_mode_requires_stored_session() {
-        let _guard = TestAuthDirGuard::new();
-        clear_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File).expect("clear session");
-        let error = resolve_openai_auth(
-            &OpenAIAuthConfig {
-                preferred_method: OpenAIPreferredMethod::Chatgpt,
-                ..OpenAIAuthConfig::default()
-            },
-            AuthCredentialsStoreMode::File,
-            Some("api-key".to_string()),
-        )
-        .expect_err("chatgpt mode should require a stored session");
+        let (_root, store) = temp_store();
+        store
+            .clear_openai_chatgpt_session(AuthCredentialsStoreMode::File)
+            .expect("clear session");
+        let error = store
+            .resolve_openai_auth(
+                &OpenAIAuthConfig {
+                    preferred_method: OpenAIPreferredMethod::Chatgpt,
+                    ..OpenAIAuthConfig::default()
+                },
+                AuthCredentialsStoreMode::File,
+                Some("api-key".to_string()),
+            )
+            .expect_err("chatgpt mode should require a stored session");
         assert!(error.to_string().contains("diapason login openai"));
     }
 
     #[test]
-    #[serial]
     fn summarize_openai_credentials_reports_dual_source_notice() {
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let session = sample_session();
-        save_openai_chatgpt_session_with_mode(&session, AuthCredentialsStoreMode::File).expect("save session");
-        let overview = summarize_openai_credentials(
-            &OpenAIAuthConfig::default(),
-            AuthCredentialsStoreMode::File,
-            Some("api-key".to_string()),
-        )
-        .expect("overview");
+        store
+            .save_openai_chatgpt_session(&session, AuthCredentialsStoreMode::File)
+            .expect("save session");
+        let overview = store
+            .summarize_openai_credentials(
+                &OpenAIAuthConfig::default(),
+                AuthCredentialsStoreMode::File,
+                Some("api-key".to_string()),
+            )
+            .expect("overview");
         assert_eq!(overview.active_source, Some(OpenAIResolvedAuthSource::ChatGpt));
         assert!(overview.notice.is_some());
         assert!(overview.recommendation.is_some());
-        clear_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File).expect("clear session");
+        store
+            .clear_openai_chatgpt_session(AuthCredentialsStoreMode::File)
+            .expect("clear session");
     }
 
     #[test]
-    #[serial]
     fn summarize_openai_credentials_respects_api_key_preference() {
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let session = sample_session();
-        save_openai_chatgpt_session_with_mode(&session, AuthCredentialsStoreMode::File).expect("save session");
-        let overview = summarize_openai_credentials(
-            &OpenAIAuthConfig {
-                preferred_method: OpenAIPreferredMethod::ApiKey,
-                ..OpenAIAuthConfig::default()
-            },
-            AuthCredentialsStoreMode::File,
-            Some("api-key".to_string()),
-        )
-        .expect("overview");
+        store
+            .save_openai_chatgpt_session(&session, AuthCredentialsStoreMode::File)
+            .expect("save session");
+        let overview = store
+            .summarize_openai_credentials(
+                &OpenAIAuthConfig {
+                    preferred_method: OpenAIPreferredMethod::ApiKey,
+                    ..OpenAIAuthConfig::default()
+                },
+                AuthCredentialsStoreMode::File,
+                Some("api-key".to_string()),
+            )
+            .expect("overview");
         assert_eq!(overview.active_source, Some(OpenAIResolvedAuthSource::ApiKey));
-        clear_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File).expect("clear session");
+        store
+            .clear_openai_chatgpt_session(AuthCredentialsStoreMode::File)
+            .expect("clear session");
     }
 
     #[test]
@@ -1488,60 +1553,65 @@ mod tests {
     }
 
     #[test]
-    #[serial]
     fn default_loader_falls_back_to_file_session() {
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let session = sample_session();
-        save_openai_chatgpt_session_with_mode(&session, AuthCredentialsStoreMode::File).expect("save session");
+        store
+            .save_openai_chatgpt_session(&session, AuthCredentialsStoreMode::File)
+            .expect("save session");
 
-        let loaded = load_openai_chatgpt_session()
+        let loaded = store
+            .load_openai_chatgpt_session(AuthCredentialsStoreMode::Keyring)
             .expect("load session")
             .expect("stored session should be found");
 
         assert_eq!(loaded.account_id, session.account_id);
-        clear_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File).expect("clear session");
+        store
+            .clear_openai_chatgpt_session(AuthCredentialsStoreMode::File)
+            .expect("clear session");
     }
 
     #[test]
-    #[serial]
     fn keyring_mode_loader_falls_back_to_file_session() {
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let session = sample_session();
-        save_openai_chatgpt_session_with_mode(&session, AuthCredentialsStoreMode::File).expect("save session");
+        store
+            .save_openai_chatgpt_session(&session, AuthCredentialsStoreMode::File)
+            .expect("save session");
 
-        let loaded = load_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::Keyring)
+        let loaded = store
+            .load_openai_chatgpt_session(AuthCredentialsStoreMode::Keyring)
             .expect("load session")
             .expect("stored session should be found");
 
         assert_eq!(loaded.email, session.email);
-        clear_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File).expect("clear session");
+        store
+            .clear_openai_chatgpt_session(AuthCredentialsStoreMode::File)
+            .expect("clear session");
     }
 
     #[test]
-    #[serial]
     fn clear_openai_chatgpt_session_removes_file_and_keyring_sessions() {
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let session = sample_session();
-        save_openai_chatgpt_session_with_mode(&session, AuthCredentialsStoreMode::File).expect("save file session");
+        store
+            .save_openai_chatgpt_session(&session, AuthCredentialsStoreMode::File)
+            .expect("save file session");
 
-        if save_openai_chatgpt_session_with_mode(&session, AuthCredentialsStoreMode::Keyring).is_err() {
-            clear_openai_chatgpt_session().expect("clear session");
-            assert!(
-                load_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File)
-                    .expect("load file session")
-                    .is_none()
-            );
-            return;
-        }
+        store
+            .save_openai_chatgpt_session(&session, AuthCredentialsStoreMode::Keyring)
+            .expect("save keyring session");
 
-        clear_openai_chatgpt_session().expect("clear session");
+        store.clear_all_openai_chatgpt_sessions().expect("clear session");
         assert!(
-            load_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File)
+            store
+                .load_openai_chatgpt_session(AuthCredentialsStoreMode::File)
                 .expect("load file session")
                 .is_none()
         );
         assert!(
-            load_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::Keyring)
+            store
+                .load_openai_chatgpt_session(AuthCredentialsStoreMode::Keyring)
                 .expect("load keyring session")
                 .is_none()
         );
@@ -1587,18 +1657,18 @@ mod tests {
     }
 
     #[tokio::test]
-    #[serial]
     async fn refresh_lock_serializes_parallel_acquisition() {
-        let _guard = TestAuthDirGuard::new();
-        let first = tokio::spawn(async {
-            let _lock = acquire_refresh_lock().await.expect("first lock");
+        let (_root, store) = temp_store();
+        let holder = store.clone();
+        let first = tokio::spawn(async move {
+            let _lock = acquire_refresh_lock(&holder).await.expect("first lock");
             tokio::time::sleep(std::time::Duration::from_millis(150)).await;
         });
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
 
         let start = std::time::Instant::now();
-        let second = tokio::spawn(async {
-            let _lock = acquire_refresh_lock().await.expect("second lock");
+        let second = tokio::spawn(async move {
+            let _lock = acquire_refresh_lock(&store).await.expect("second lock");
         });
 
         first.await.expect("first task");
@@ -1632,9 +1702,9 @@ mod tests {
 
     #[test]
     fn debug_impl_redacts_resolved_auth_chatgpt_handle() {
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let session = sample_session();
-        let handle = OpenAIChatGptAuthHandle::new(session, OpenAIAuthConfig::default(), AuthCredentialsStoreMode::File);
+        let handle = store.openai_auth_handle(session, OpenAIAuthConfig::default(), AuthCredentialsStoreMode::File);
         let resolved = OpenAIResolvedAuth::ChatGpt { api_key: "sk-secret-bearer".to_string(), handle };
         let debug_str = format!("{resolved:?}");
         assert!(!debug_str.contains("sk-secret-bearer"), "bearer leaked: {debug_str}");
@@ -1642,15 +1712,18 @@ mod tests {
 
     #[test]
     fn credential_overview_carries_no_token_fields() {
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let session = sample_session();
-        save_openai_chatgpt_session_with_mode(&session, AuthCredentialsStoreMode::File).expect("save");
-        let overview = summarize_openai_credentials(
-            &OpenAIAuthConfig::default(),
-            AuthCredentialsStoreMode::File,
-            Some("sk-overview-key".to_string()),
-        )
-        .expect("overview");
+        store
+            .save_openai_chatgpt_session(&session, AuthCredentialsStoreMode::File)
+            .expect("save");
+        let overview = store
+            .summarize_openai_credentials(
+                &OpenAIAuthConfig::default(),
+                AuthCredentialsStoreMode::File,
+                Some("sk-overview-key".to_string()),
+            )
+            .expect("overview");
         // The overview is a display struct — verify it only carries metadata,
         // not the raw session or token strings.
         let debug_str = format!("{overview:?}");
@@ -1659,7 +1732,9 @@ mod tests {
         assert!(!debug_str.contains("api-key"), "openai_api_key leaked: {debug_str}");
         // The overview should not contain the raw API key value either.
         assert!(!debug_str.contains("sk-overview-key"), "api key value leaked: {debug_str}");
-        clear_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File).expect("clear");
+        store
+            .clear_openai_chatgpt_session(AuthCredentialsStoreMode::File)
+            .expect("clear");
     }
 
     // ── Partial refresh response merge tests ──
@@ -1913,22 +1988,27 @@ mod tests {
 
     #[test]
     fn classify_refresh_status_error_invalid_grant_clears_session() {
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         // Store a session so we can verify it gets cleared.
         let session = sample_session();
-        save_openai_chatgpt_session_with_mode(&session, AuthCredentialsStoreMode::File).expect("save");
+        store
+            .save_openai_chatgpt_session(&session, AuthCredentialsStoreMode::File)
+            .expect("save");
         assert!(
-            load_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File)
+            store
+                .load_openai_chatgpt_session(AuthCredentialsStoreMode::File)
                 .expect("load")
                 .is_some()
         );
 
-        let err = classify_refresh_status_error(reqwest::StatusCode::BAD_REQUEST, r#"{"error": "invalid_grant"}"#);
+        let err =
+            classify_refresh_status_error(&store, reqwest::StatusCode::BAD_REQUEST, r#"{"error": "invalid_grant"}"#);
         assert!(err.to_string().contains("session expired"));
 
         // Session should have been cleared.
         assert!(
-            load_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File)
+            store
+                .load_openai_chatgpt_session(AuthCredentialsStoreMode::File)
                 .expect("load")
                 .is_none()
         );
@@ -1936,18 +2016,22 @@ mod tests {
 
     #[test]
     fn classify_refresh_status_error_nested_refresh_token_expired_clears_session() {
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let session = sample_session();
-        save_openai_chatgpt_session_with_mode(&session, AuthCredentialsStoreMode::File).expect("save");
+        store
+            .save_openai_chatgpt_session(&session, AuthCredentialsStoreMode::File)
+            .expect("save");
 
         let err = classify_refresh_status_error(
+            &store,
             reqwest::StatusCode::BAD_REQUEST,
             r#"{"error": {"code": "refresh_token_expired", "message": "The refresh token has expired"}}"#,
         );
         assert!(err.to_string().contains("session expired"));
 
         assert!(
-            load_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File)
+            store
+                .load_openai_chatgpt_session(AuthCredentialsStoreMode::File)
                 .expect("load")
                 .is_none()
         );
@@ -1955,15 +2039,18 @@ mod tests {
 
     #[test]
     fn classify_refresh_status_error_unauthorized_preserves_session() {
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let session = sample_session();
-        save_openai_chatgpt_session_with_mode(&session, AuthCredentialsStoreMode::File).expect("save");
+        store
+            .save_openai_chatgpt_session(&session, AuthCredentialsStoreMode::File)
+            .expect("save");
 
-        let err = classify_refresh_status_error(reqwest::StatusCode::UNAUTHORIZED, "");
+        let err = classify_refresh_status_error(&store, reqwest::StatusCode::UNAUTHORIZED, "");
         assert!(err.to_string().contains("HTTP 401"), "should report HTTP 401: {err}");
         // 401 without a confirmed terminal code preserves the session.
         assert!(
-            load_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File)
+            store
+                .load_openai_chatgpt_session(AuthCredentialsStoreMode::File)
                 .expect("load")
                 .is_some(),
             "session should be preserved on ambiguous 401"
@@ -1972,16 +2059,22 @@ mod tests {
 
     #[test]
     fn classify_refresh_status_error_server_error_does_not_clear_session() {
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let session = sample_session();
-        save_openai_chatgpt_session_with_mode(&session, AuthCredentialsStoreMode::File).expect("save");
+        store
+            .save_openai_chatgpt_session(&session, AuthCredentialsStoreMode::File)
+            .expect("save");
 
-        let err =
-            classify_refresh_status_error(reqwest::StatusCode::INTERNAL_SERVER_ERROR, r#"{"error": "internal_error"}"#);
+        let err = classify_refresh_status_error(
+            &store,
+            reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+            r#"{"error": "internal_error"}"#,
+        );
         assert!(err.to_string().contains("HTTP 500"));
         // Transient error → session preserved for retry.
         assert!(
-            load_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File)
+            store
+                .load_openai_chatgpt_session(AuthCredentialsStoreMode::File)
                 .expect("load")
                 .is_some()
         );
@@ -1989,8 +2082,9 @@ mod tests {
 
     #[test]
     fn classify_refresh_status_error_never_includes_raw_body() {
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let err = classify_refresh_status_error(
+            &store,
             reqwest::StatusCode::BAD_REQUEST,
             r#"{"error": "invalid_grant", "sensitive_data": "secret-leak-attempt"}"#,
         );
@@ -2009,13 +2103,15 @@ mod tests {
     }
 
     fn run_classify_matrix(status: reqwest::StatusCode, body: &str, expected: ClassifyOutcome) {
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let session = sample_session();
-        save_openai_chatgpt_session_with_mode(&session, AuthCredentialsStoreMode::File).expect("save");
+        store
+            .save_openai_chatgpt_session(&session, AuthCredentialsStoreMode::File)
+            .expect("save");
 
-        let err = classify_refresh_status_error(status, body);
+        let err = classify_refresh_status_error(&store, status, body);
         let msg = err.to_string();
-        let loaded = load_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File).expect("load");
+        let loaded = store.load_openai_chatgpt_session(AuthCredentialsStoreMode::File).expect("load");
 
         match expected {
             ClassifyOutcome::Terminal => {
@@ -2182,8 +2278,9 @@ mod tests {
     #[test]
     fn classify_matrix_never_leaks_body_in_any_branch() {
         // Terminal branch
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let err = classify_refresh_status_error(
+            &store,
             reqwest::StatusCode::BAD_REQUEST,
             r#"{"error": "invalid_grant", "leak": "TERMINAL_LEAK"}"#,
         );
@@ -2191,6 +2288,7 @@ mod tests {
 
         // Preserved branch (invalid_client)
         let err = classify_refresh_status_error(
+            &store,
             reqwest::StatusCode::BAD_REQUEST,
             r#"{"error": "invalid_client", "leak": "CLIENT_LEAK"}"#,
         );
@@ -2198,6 +2296,7 @@ mod tests {
 
         // Preserved branch (429)
         let err = classify_refresh_status_error(
+            &store,
             reqwest::StatusCode::TOO_MANY_REQUESTS,
             r#"{"error": "rate_limited", "leak": "THROTTLE_LEAK"}"#,
         );
@@ -2230,16 +2329,20 @@ mod tests {
         let code = extract_error_code(r#"{"error": "invalid_grant_really_not_a_real_code"}"#);
         assert_eq!(code, "invalid_grant_really_not_a_real_code");
         // Verify classify does NOT treat this as terminal.
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let session = sample_session();
-        save_openai_chatgpt_session_with_mode(&session, AuthCredentialsStoreMode::File).expect("save");
+        store
+            .save_openai_chatgpt_session(&session, AuthCredentialsStoreMode::File)
+            .expect("save");
         let err = classify_refresh_status_error(
+            &store,
             reqwest::StatusCode::BAD_REQUEST,
             r#"{"error": "invalid_grant_really_not_a_real_code"}"#,
         );
         assert!(!err.to_string().contains("session expired"));
         assert!(
-            load_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File)
+            store
+                .load_openai_chatgpt_session(AuthCredentialsStoreMode::File)
                 .expect("load")
                 .is_some()
         );

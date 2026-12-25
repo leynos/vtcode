@@ -11,6 +11,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use std::fs;
 use std::path::PathBuf;
 
+use crate::AuthStore;
 use crate::credentials::{AuthCredentialsStoreMode, CredentialStorage};
 use crate::storage_paths::{legacy_auth_file_paths, read_legacy_compatible_file};
 
@@ -23,12 +24,14 @@ const LEGACY_TOKEN_FILE: &str = "openrouter.json";
 /// Typed persistence boundary for an OpenRouter token.
 pub(crate) struct OpenRouterTokenStorage {
     backend: CredentialStorage,
+    store: AuthStore,
 }
 
 impl OpenRouterTokenStorage {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(store: AuthStore) -> Self {
         Self {
-            backend: CredentialStorage::new(STORAGE_SERVICE, STORAGE_USER),
+            backend: CredentialStorage::new(STORAGE_SERVICE, STORAGE_USER).bound_to(store.clone()),
+            store,
         }
     }
 
@@ -43,11 +46,11 @@ impl OpenRouterTokenStorage {
             return Ok(Some(token));
         }
 
-        if mode.effective_mode() != AuthCredentialsStoreMode::File {
+        if self.store.effective_mode(mode) != AuthCredentialsStoreMode::File {
             return Ok(None);
         }
 
-        let Some(token) = load_legacy_token()? else {
+        let Some(token) = load_legacy_token(&self.store)? else {
             return Ok(None);
         };
 
@@ -57,12 +60,12 @@ impl OpenRouterTokenStorage {
 
     pub(crate) fn clear(&self, mode: AuthCredentialsStoreMode) -> Result<()> {
         let mut errors = Vec::new();
-        let effective_mode = mode.effective_mode();
+        let effective_mode = self.store.effective_mode(mode);
         if let Err(err) = self.backend.clear_exact_with_mode(effective_mode) {
             errors.push(err.to_string());
         }
         if effective_mode == AuthCredentialsStoreMode::File {
-            if let Err(err) = clear_legacy_token_file() {
+            if let Err(err) = clear_legacy_token_file(&self.store) {
                 errors.push(err.to_string());
             }
         }
@@ -83,7 +86,7 @@ impl OpenRouterTokenStorage {
                 errors.push(err.to_string());
             }
         }
-        if let Err(err) = clear_legacy_token_file() {
+        if let Err(err) = clear_legacy_token_file(&self.store) {
             errors.push(err.to_string());
         }
 
@@ -100,9 +103,9 @@ impl OpenRouterTokenStorage {
     }
 }
 
-fn load_legacy_token() -> Result<Option<OpenRouterToken>> {
-    for path in legacy_auth_file_paths(LEGACY_TOKEN_FILE)? {
-        let Some(data) = read_legacy_compatible_file(&path)? else {
+fn load_legacy_token(store: &AuthStore) -> Result<Option<OpenRouterToken>> {
+    for path in legacy_auth_file_paths(&store.paths()?, LEGACY_TOKEN_FILE)? {
+        let Some(data) = read_legacy_compatible_file(&store.paths()?, &path)? else {
             continue;
         };
 
@@ -113,8 +116,8 @@ fn load_legacy_token() -> Result<Option<OpenRouterToken>> {
     Ok(None)
 }
 
-fn clear_legacy_token_file() -> Result<()> {
-    for path in legacy_auth_file_paths(LEGACY_TOKEN_FILE)? {
+fn clear_legacy_token_file(store: &AuthStore) -> Result<()> {
+    for path in legacy_auth_file_paths(&store.paths()?, LEGACY_TOKEN_FILE)? {
         match fs::remove_file(&path) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -124,8 +127,9 @@ fn clear_legacy_token_file() -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn legacy_token_path() -> Result<PathBuf> {
-    legacy_auth_file_paths(LEGACY_TOKEN_FILE)?
+#[cfg(test)]
+pub(crate) fn legacy_token_path(store: &AuthStore) -> Result<PathBuf> {
+    legacy_auth_file_paths(&store.paths()?, LEGACY_TOKEN_FILE)?
         .into_iter()
         .next()
         .ok_or_else(|| anyhow!("no legacy openrouter token path available"))
