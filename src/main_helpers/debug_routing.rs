@@ -168,6 +168,7 @@ mod tests {
 
         let args = Cli::default();
         let startup = StartupContext {
+            telemetry_settings: None,
             workspace: PathBuf::from("."),
             agent_config: startup_agent_config(),
             config: DiapasonConfig::default(),
@@ -195,6 +196,7 @@ mod tests {
 
         let args = Cli::parse_from(["diapason", "exec", "resume", "session-456", "continue"]);
         let startup = StartupContext {
+            telemetry_settings: None,
             workspace: PathBuf::from("."),
             agent_config: startup_agent_config(),
             config: DiapasonConfig::default(),

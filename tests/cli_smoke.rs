@@ -180,3 +180,54 @@ fn telemetry_is_offline_when_invalid() -> anyhow::Result<()> {
     assert_eq!(status, serde_json::json!({"valid":false,"export_started":false}));
     Ok(())
 }
+
+#[rstest::rstest]
+#[case(&["--no-otel", "telemetry", "status", "--json"], "false")]
+#[case(&["telemetry", "status", "--json"], "true")]
+fn telemetry_is_offline_with_veto(#[case] options: &[&str], #[case] disabled: &str) -> anyhow::Result<()> {
+    let (home, mut cmd) = isolated_diapason_command();
+    std::fs::write(home.path().join("trusted.toml"), "[telemetry.otel]\nenabled = true")?;
+    let _configured = cmd
+        .env_clear()
+        .env("HOME", home.path())
+        .env("USER", "fixture")
+        .env("OTEL_SDK_DISABLED", disabled)
+        .args(["-c", "trusted.toml"])
+        .args(options)
+        .timeout(std::time::Duration::from_secs(5));
+    let output = cmd.output()?;
+    assert!(output.status.success());
+    let status: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(status["enabled"], false);
+    Ok(())
+}
+
+#[rstest::rstest]
+#[case(&["--no-otel", "telemetry", "doctor", "--send-test"], "false")]
+#[case(&["telemetry", "doctor", "--send-test"], "true")]
+fn telemetry_is_offline_when_probe_vetoed(#[case] options: &[&str], #[case] disabled: &str) -> anyhow::Result<()> {
+    let (home, mut cmd) = isolated_diapason_command();
+    std::fs::write(
+        home.path().join("trusted.toml"),
+        r#"
+        [telemetry.otel]
+        enabled = true
+        [telemetry.otel.traces]
+        exporter = "otlp"
+        endpoint = "http://127.0.0.1:1/v1/traces"
+    "#,
+    )?;
+    let output = cmd
+        .env_clear()
+        .env("HOME", home.path())
+        .env("USER", "fixture")
+        .env("OTEL_SDK_DISABLED", disabled)
+        .args(["-c", "trusted.toml"])
+        .args(options)
+        .timeout(std::time::Duration::from_secs(5))
+        .output()?;
+    assert!(!output.status.success());
+    let status: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(status["export_started"], false);
+    Ok(())
+}
