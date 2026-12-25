@@ -1680,6 +1680,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "regex",
+ "rstest",
  "schemars 1.2.2",
  "semver",
  "serde",

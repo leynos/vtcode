@@ -2048,6 +2048,8 @@ mod tests {
         store
             .save_openai_chatgpt_session(&session, AuthCredentialsStoreMode::File)
             .expect("save");
+        let saved = store.load_openai_chatgpt_session(AuthCredentialsStoreMode::File).expect("load");
+        assert!(saved.is_some(), "the session must exist before classification");
 
         let err = classify_refresh_status_error(&store, status, body);
         let msg = err.to_string();

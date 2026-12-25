@@ -45,6 +45,8 @@ bootstrap = []
 schema = ["dep:schemars", "diapason-auth/schema", "diapason-commons/schema"]
 
 [dev-dependencies]
+diapason-auth = { workspace = true, features = ["test-support"] }
+rstest = { workspace = true }
 assert_fs = { workspace = true }
 serial_test = { workspace = true }
 

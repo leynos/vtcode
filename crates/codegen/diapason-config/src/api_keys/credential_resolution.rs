@@ -118,9 +118,12 @@ pub fn get_api_key_from_store(
         _ => {}
     }
 
-    if let Some(resolved) =
-        resolve_credential_in(SecureSource { auth, mode: storage_mode }, &normalized_provider, &inferred_env, None)?
-    {
+    if let Some(resolved) = resolve_credential_in(
+        Sources::with_process_environment(auth, storage_mode),
+        &normalized_provider,
+        &inferred_env,
+        None,
+    )? {
         if let Some(secret) = resolved.secret {
             return Ok(secret);
         }
@@ -223,14 +226,23 @@ pub fn resolve_credential_with_mode(
     storage_mode: crate::auth::AuthCredentialsStoreMode,
 ) -> Result<Option<ResolvedCredential>> {
     let auth = AuthStore::system();
-    resolve_credential_in(SecureSource { auth: &auth, mode: storage_mode }, provider, key_name, workspace)
+    resolve_credential_in(Sources::with_process_environment(&auth, storage_mode), provider, key_name, workspace)
 }
 
-/// The secure storage one lookup reads: which store, and which of its backends.
+/// Where one lookup reads from: the environment, and which store and backend
+/// hold sign-ins and saved keys.
 #[derive(Clone, Copy)]
-struct SecureSource<'a> {
+struct Sources<'a> {
+    environment: fn(&str) -> Option<String>,
     auth: &'a AuthStore,
     mode: crate::auth::AuthCredentialsStoreMode,
+}
+
+impl<'a> Sources<'a> {
+    /// The process environment with the given secure storage.
+    fn with_process_environment(auth: &'a AuthStore, mode: crate::auth::AuthCredentialsStoreMode) -> Self {
+        Self { environment: read_env_var, auth, mode }
+    }
 }
 
 /// Looks up `provider`'s `key_name`.
@@ -238,7 +250,7 @@ struct SecureSource<'a> {
 /// The order of the sources below is the credential precedence. The first one
 /// that holds the credential reports it, and no later source is read.
 fn resolve_credential_in(
-    secure: SecureSource<'_>,
+    sources: Sources<'_>,
     provider: &str,
     key_name: &str,
     workspace: Option<&Path>,
@@ -246,16 +258,16 @@ fn resolve_credential_in(
     let Some(request) = CredentialRequest::new(provider, key_name)? else {
         return Ok(None);
     };
-    if let Some(found) = request.from_environment() {
+    if let Some(found) = request.find_in_environment(sources) {
         return Ok(Some(found));
     }
-    if let Some(found) = request.from_workspace(workspace)? {
+    if let Some(found) = request.find_in_workspace(workspace)? {
         return Ok(Some(found));
     }
-    if let Some(found) = request.from_oauth(secure)? {
+    if let Some(found) = request.find_in_oauth(sources)? {
         return Ok(Some(found));
     }
-    request.from_secure_storage(secure)
+    request.find_in_secure_storage(sources)
 }
 
 /// The key identities one lookup accepts.
@@ -297,14 +309,14 @@ impl CredentialRequest {
         std::iter::once(&self.identity).chain(&self.alternate)
     }
 
-    fn from_environment(&self) -> Option<ResolvedCredential> {
+    fn find_in_environment(&self, sources: Sources<'_>) -> Option<ResolvedCredential> {
         self.candidates().find_map(|identity| {
-            let secret = read_env_var(identity.key_name()).filter(|value| !value.trim().is_empty())?;
+            let secret = (sources.environment)(identity.key_name()).filter(|value| !value.trim().is_empty())?;
             Some(named_variable(identity, CredentialSource::Env, &secret))
         })
     }
 
-    fn from_workspace(&self, workspace: Option<&Path>) -> Result<Option<ResolvedCredential>> {
+    fn find_in_workspace(&self, workspace: Option<&Path>) -> Result<Option<ResolvedCredential>> {
         let Some(workspace) = workspace else {
             return Ok(None);
         };
@@ -318,20 +330,23 @@ impl CredentialRequest {
     }
 
     /// A provider's own sign-in stands in only for its default key.
-    fn from_oauth(&self, secure: SecureSource<'_>) -> Result<Option<ResolvedCredential>> {
+    fn find_in_oauth(&self, sources: Sources<'_>) -> Result<Option<ResolvedCredential>> {
         if !self.uses_default_key {
             return Ok(None);
         }
         // A ChatGPT session is reported without a secret.
         let secret = match self.provider.as_str() {
-            "openrouter" => secure.auth.load_openrouter_token(secure.mode)?.map(|token| Some(token.api_key)),
-            "openai" => secure.auth.load_openai_chatgpt_session(secure.mode)?.map(|_session| None),
+            "openrouter" => sources
+                .auth
+                .load_openrouter_token(sources.mode)?
+                .map(|token| Some(token.api_key)),
+            "openai" => sources.auth.load_openai_chatgpt_session(sources.mode)?.map(|_session| None),
             _ => None,
         };
         Ok(secret.map(|secret| self.stored(CredentialSource::OAuth, secret)))
     }
 
-    fn from_secure_storage(&self, secure: SecureSource<'_>) -> Result<Option<ResolvedCredential>> {
+    fn find_in_secure_storage(&self, sources: Sources<'_>) -> Result<Option<ResolvedCredential>> {
         // Tests explicitly override an environment variable to model an unset
         // variable. Do not let host credentials make those tests depend on the
         // developer's keyring or home directory.
@@ -343,8 +358,8 @@ impl CredentialRequest {
             return Ok(None);
         }
 
-        let storage = secure.auth.custom_api_key_for_identity(self.identity.clone())?;
-        let secret = storage.load_with_legacy_fallback(secure.mode, self.uses_default_key)?;
+        let storage = sources.auth.custom_api_key_for_identity(self.identity.clone())?;
+        let secret = storage.load_with_legacy_fallback(sources.mode, self.uses_default_key)?;
         Ok(secret.map(|secret| self.stored(CredentialSource::SecureStorage, Some(secret))))
     }
 
@@ -433,3 +448,7 @@ fn load_stored_credential_in(
         .load_with_legacy_fallback(storage_mode, allow_legacy)
         .map(|value| value.filter(|key| !key.trim().is_empty()))
 }
+
+#[cfg(test)]
+#[path = "credential_precedence_tests.rs"]
+mod precedence_tests;
