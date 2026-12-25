@@ -118,15 +118,15 @@ build:
 typecheck:
 	$(CARGO) check --locked --workspace --all-targets --all-features $(BUILD_JOBS)
 
-# The flags of the timed run, shared with the warm-up so that they match.
 NEXTEST_RUN_FLAGS = --locked --workspace --all-features --no-fail-fast --profile $(NEXTEST_PROFILE) $(BUILD_JOBS)
 
-# Run the tests that start their own Rust build once, before the timed run.
-# They are listed in .config/nextest.toml.
+# A convenience that runs only the tests that start their own Rust build, which
+# .config/nextest.toml lists. `make test` does not need it: nextest's setup
+# script warms those builds before any timed test.
 test-warmup:
 	CARGO="$(CARGO)" $(PYTHON) scripts/nested_build_warmup.py warm -- $(NEXTEST_RUN_FLAGS)
 
-test: test-warmup
+test:
 	$(CARGO) nextest run $(NEXTEST_RUN_FLAGS)
 
 # These focused suites are a separate full-gate step in scripts/check.sh.

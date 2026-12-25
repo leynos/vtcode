@@ -20,7 +20,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from nested_build_warmup import CONFIG, ROOT, listed_binaries
+from nested_build_warmup import ROOT, listed_binaries
 
 SKIPPED_DIRECTORIES = {"fixtures", "node_modules", "patches", "target"}
 TEST_DIRECTORIES = {"benches", "tests"}
@@ -247,7 +247,7 @@ def violations(root: Path, listed: list[str]) -> list[str]:
 def main() -> int:
     """Check this repository."""
     try:
-        found = violations(ROOT, listed_binaries(CONFIG))
+        found = violations(ROOT, listed_binaries())
     except (OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

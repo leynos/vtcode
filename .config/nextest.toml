@@ -1,4 +1,7 @@
-# Setup scripts and list wrappers warm the builds that some tests start.
+# Setup scripts and list wrappers warm the builds that some tests start. Both
+# are experimental in nextest and are enabled here; `relative-to =
+# "workspace-root"` needs 0.9.99.
+nextest-version = "0.9.99"
 experimental = ["setup-scripts", "wrapper-scripts"]
 
 [scripts.wrapper.record-nested-build-binary]
@@ -15,9 +18,11 @@ final-status-level = "flaky"
 
 # THE NESTED-BUILD LIST: every test binary that starts its own Cargo or rustc
 # build (trybuild included). Its nested build is warmed before the timed tests.
-# Write `none()`, or `binary_id(...)` terms joined with `|`, for example
-# `binary_id(diapason-llm::compile_time_api)`. `make lint-policies` fails when
-# such a test is missing here. See docs/development/testing.md.
+# Write `none()`, or `binary_id(...)` terms joined with `|`. To add the first,
+# replace the `filter` line below with, for example:
+#   filter = 'binary_id(diapason-llm::compile_time_api)'
+# `make lint-policies` fails when such a test is missing here. See
+# docs/development/testing.md.
 [[profile.default.scripts]]
 filter = 'none()'
 list-wrapper = "record-nested-build-binary"

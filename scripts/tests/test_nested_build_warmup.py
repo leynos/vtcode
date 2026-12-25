@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -29,25 +30,29 @@ def config_text(expression: str) -> str:
 
 
 class Runs:
-    """Stand in for ``subprocess.run``, keeping what it was asked to run."""
+    """Stand in for ``subprocess.run``, answering ``cargo metadata`` itself."""
 
-    def __init__(self, *codes: int) -> None:
-        """Answer the calls with ``codes`` in turn, then with success."""
-        self.codes = list(codes)
+    def __init__(self, target: Path, **codes: int) -> None:
+        """Report ``target`` as the target directory; ``codes`` fail commands."""
+        self.target = target
+        self.codes = codes
         self.calls: list[tuple[list[str], dict]] = []
 
     def __call__(self, command: list[str], **options) -> subprocess.CompletedProcess:
-        """Record one call and return its planned exit code."""
+        """Record one call and return its planned result."""
+        if command[1:2] == ["metadata"]:
+            output = json.dumps({"target_directory": str(self.target)})
+            return subprocess.CompletedProcess(command, 0, stdout=output)
         self.calls.append((command, options))
-        code = self.codes.pop(0) if self.codes else 0
-        return subprocess.CompletedProcess(command, code)
+        kind = command[1] if command[0] == "cargo" else "binary"
+        return subprocess.CompletedProcess(command, self.codes.get(kind, 0))
 
 
 class Workspace(unittest.TestCase):
-    """Give each test a temporary directory."""
+    """Give each test a repository with one built test binary."""
 
     def setUp(self) -> None:
-        """Create the directory and the paths used inside it."""
+        """Create the repository, its binary and the nextest env file."""
         for redirect in (contextlib.redirect_stdout, contextlib.redirect_stderr):
             quiet = redirect(io.StringIO())
             quiet.__enter__()
@@ -55,24 +60,28 @@ class Workspace(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.records = self.root / "records"
+        self.target = self.root / "target"
+        self.binary = self.root / "compile-1"
+        self.binary.write_text("one", encoding="utf-8")
         self.config = self.root / ".config" / "nextest.toml"
         self.config.parent.mkdir()
 
-    def repository(self, runs: Runs) -> warmup.Repository:
-        """Return the temporary repository, running commands through ``runs``."""
-        return warmup.Repository(root=self.root, run=runs)
+    def repository(self, **codes: int) -> tuple[warmup.Repository, Runs]:
+        """Return the repository and the stand-in that runs its commands."""
+        runs = Runs(self.target, **codes)
+        return warmup.Repository(root=self.root, run=runs), runs
 
-    def record(self) -> None:
-        """Record one listed binary."""
+    def record(self, pid: int = os.getpid()) -> None:
+        """Record the binary as listed by the nextest process ``pid``."""
         warmup.record(
-            ["/target/compile-1", "--list"],
+            str(self.binary),
             {
                 "CARGO_MANIFEST_DIR": "/repo/demo",
                 "CARGO_PKG_NAME": "demo",
-                "TOKEN": "s",
+                "CARGO_BIN_EXE_demo": "/target/demo",
+                "TOKEN": "secret",
             },
-            self.records,
+            self.repository()[0].records({}, pid),
             "/repo/demo",
         )
 
@@ -106,86 +115,104 @@ class ListTests(Workspace):
         warmup.listed_binaries()
 
 
-class RecordTests(Workspace):
-    """The list wrapper keeps the binary and its package variables only."""
-
-    def test_keeps_no_other_environment(self) -> None:
-        """Variables outside the package set are not written to disk."""
-        self.record()
-        entry = json.loads((self.records / "compile-1.json").read_text("utf-8"))
-        self.assertEqual(entry["binary"], "/target/compile-1")
-        self.assertEqual(sorted(entry["env"]), ["CARGO_MANIFEST_DIR", "CARGO_PKG_NAME"])
-
-
 class SetupTests(Workspace):
-    """The setup script runs what was recorded, unless it is guarded."""
+    """The setup script runs what its own nextest process listed."""
 
     def test_runs_each_recorded_binary_offline_after_fetching(self) -> None:
-        """The binary runs with the run's flags and its package variables."""
+        """The binary runs in its package, with the run's flags."""
         self.record()
-        runs = Runs()
+        repository, runs = self.repository()
         nextest_env = self.root / "nextest-env"
         environ = {
-            "CARGO": "cargo",
             "RUSTFLAGS": "-Dwarnings",
             "NEXTEST_ENV": str(nextest_env),
+            "LLVM_PROFILE_FILE": "/coverage/%p.profraw",
         }
-        self.assertEqual(warmup.setup(environ, self.records, self.repository(runs)), 0)
-        fetch, binary = runs.calls
+        self.assertEqual(warmup.setup(environ, os.getpid(), repository), 0)
+        fetch, (command, options) = runs.calls
         self.assertEqual(fetch[0], ["cargo", "fetch", "--locked"])
-        self.assertEqual(binary[0][0], "/target/compile-1")
-        self.assertEqual(binary[1]["cwd"], "/repo/demo")
-        self.assertEqual(binary[1]["env"]["RUSTFLAGS"], "-Dwarnings")
-        self.assertEqual(binary[1]["env"]["CARGO_MANIFEST_DIR"], "/repo/demo")
-        self.assertEqual(binary[1]["env"]["CARGO_NET_OFFLINE"], "true")
+        self.assertEqual(command[0], str(self.binary))
+        self.assertNotIn("--include-ignored", command)
+        self.assertEqual(options["cwd"], "/repo/demo")
+        environment = options["env"]
+        self.assertEqual(environment["RUSTFLAGS"], "-Dwarnings")
+        self.assertEqual(environment["CARGO_BIN_EXE_demo"], "/target/demo")
+        self.assertEqual(environment["CARGO_NET_OFFLINE"], "true")
+        self.assertNotIn("TOKEN", environment)
+        self.assertNotIn("/coverage/", environment["LLVM_PROFILE_FILE"])
         self.assertEqual(nextest_env.read_text("utf-8"), "CARGO_NET_OFFLINE=true\n")
-        self.assertFalse(self.records.exists())
+        self.assertEqual(list(self.target.rglob("*.json")), [])
 
-    def test_guard_stops_the_warm_up_starting_itself(self) -> None:
-        """Under the guard variable nothing is run."""
+    def test_records_of_other_processes_are_not_used(self) -> None:
+        """A leftover record, or a concurrent run's, does not count."""
+        self.record(pid=os.getppid())
+        repository, runs = self.repository()
+        self.assertEqual(warmup.setup({}, os.getpid(), repository), 1)
+        self.assertEqual(len(runs.calls), 1, "only the fetch may run")
+        self.assertEqual(len(list(self.target.rglob("*.json"))), 1)
+
+    def test_a_rebuilt_binary_is_refused(self) -> None:
+        """A record of an earlier build does not stand for the new one."""
         self.record()
-        runs = Runs()
-        self.assertEqual(
-            warmup.setup({warmup.GUARD: "1"}, self.records, self.repository(runs)), 0
-        )
-        self.assertEqual(runs.calls, [])
+        self.binary.write_text("rebuilt", encoding="utf-8")
+        repository, runs = self.repository()
+        self.assertEqual(warmup.setup({}, os.getpid(), repository), 1)
+        self.assertEqual(len(runs.calls), 1, "only the fetch may run")
 
-    def test_a_failed_build_fails_the_setup(self) -> None:
+    def test_a_failed_command_fails_the_setup(self) -> None:
         """A failing fetch or binary gives a non-zero exit."""
-        for name, codes in {"fetch": (101,), "binary": (0, 101)}.items():
-            with self.subTest(name):
+        for kind in ("fetch", "binary"):
+            with self.subTest(kind):
                 self.record()
-                status = warmup.setup({}, self.records, self.repository(Runs(*codes)))
-                self.assertNotEqual(status, 0)
+                repository, _ = self.repository(**{kind: 101})
+                self.assertNotEqual(warmup.setup({}, os.getpid(), repository), 0)
 
-    def test_fails_when_nothing_was_recorded(self) -> None:
-        """A selected listed test without a record is an error, not a skip."""
-        self.assertEqual(warmup.setup({}, self.records, self.repository(Runs())), 1)
+
+class WrapperTests(Workspace):
+    """The list wrapper leaves the listing as it was."""
+
+    def test_passes_arguments_output_and_status_through(self) -> None:
+        """A path with a space runs unchanged, even when recording fails."""
+        binary = self.root / "a dir" / "test binary"
+        binary.parent.mkdir()
+        binary.write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$@"\necho note >&2\nexit 7\n',
+            encoding="utf-8",
+        )
+        binary.chmod(0o755)
+        script = Path(warmup.__file__)
+        listed = subprocess.run(
+            [sys.executable, script, "record", binary, "--list", "a b"],
+            env={**os.environ, "CARGO": "false"},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(listed.returncode, 7)
+        self.assertEqual(listed.stdout, "--list\na b\n")
+        self.assertIn("note", listed.stderr)
+        self.assertIn("was not recorded", listed.stderr)
 
 
 class WarmTests(Workspace):
-    """``make test-warmup`` runs the list under the guard."""
+    """``make test-warmup`` runs the listed tests through nextest."""
 
-    def test_empty_list_only_fetches(self) -> None:
+    def test_empty_list_runs_nothing(self) -> None:
         """No nextest run is started for an empty list."""
         self.config.write_text(config_text("none()"), encoding="utf-8")
-        runs = Runs()
-        self.assertEqual(warmup.warm([], {}, self.repository(runs)), 0)
-        self.assertEqual(
-            [call[0] for call in runs.calls], [["cargo", "fetch", "--locked"]]
-        )
+        repository, runs = self.repository()
+        self.assertEqual(warmup.warm([], {}, repository), 0)
+        self.assertEqual(runs.calls, [])
 
     def test_runs_the_listed_tests_with_the_given_flags(self) -> None:
-        """Flags pass through, the guard is set and failure is reported."""
+        """Flags pass through and a failure is reported."""
         self.config.write_text(config_text(LISTED), encoding="utf-8")
-        runs = Runs(0, 100)
-        status = warmup.warm(["--all-features"], {}, self.repository(runs))
-        self.assertEqual(status, 100)
-        command, options = runs.calls[1]
+        repository, runs = self.repository(nextest=100)
+        self.assertEqual(warmup.warm(["--all-features"], {}, repository), 100)
         self.assertEqual(
-            command, ["cargo", "nextest", "run", "--all-features", "-E", LISTED]
+            runs.calls[0][0],
+            ["cargo", "nextest", "run", "--all-features", "-E", LISTED],
         )
-        self.assertEqual(options["env"][warmup.GUARD], "1")
 
 
 if __name__ == "__main__":
