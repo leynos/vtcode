@@ -13,6 +13,8 @@ use tempfile::TempDir;
 
 use crate::config::{HookCommandConfig, HookGroupConfig, HooksConfig, LifecycleHooksConfig};
 use crate::primary_agent::ActivePrimaryAgent;
+use crate::utils::dot_config::DotManager;
+use diapason_commons::DiapasonPaths;
 use diapason_config::{SubagentSource, SubagentSpec};
 
 fn session_start_config(commands: &[&str]) -> HooksConfig {
@@ -44,6 +46,27 @@ fn build_engine(workspace: &Path, config: &HooksConfig, workspace_gated: bool) -
     )
     .expect("engine constructs")
     .expect("non-empty hooks config produces an engine")
+}
+
+/// A user configuration store whose directories all sit under `root`.
+fn user_store(root: &Path) -> DotManager {
+    let directory = |name: &str| root.join(name).to_string_lossy().into_owned();
+    let (home, config, data, state, cache) = (
+        directory("home"),
+        directory("xdg-config"),
+        directory("xdg-data"),
+        directory("xdg-state"),
+        directory("xdg-cache"),
+    );
+    let paths = DiapasonPaths::from_environment(&[
+        ("HOME", &home),
+        ("XDG_CONFIG_HOME", &config),
+        ("XDG_DATA_HOME", &data),
+        ("XDG_STATE_HOME", &state),
+        ("XDG_CACHE_HOME", &cache),
+    ])
+    .expect("resolve temporary user directories");
+    DotManager::from_paths(&paths).expect("create a temporary user store")
 }
 
 #[tokio::test]
@@ -176,38 +199,26 @@ async fn workspace_sourced_agent_with_hooks_contributes_to_gate() {
 
 #[tokio::test]
 async fn persisted_approval_restores_only_when_digest_matches() {
-    use crate::utils::dot_config::{
-        initialize_dot_folder, load_lifecycle_hook_approval, update_lifecycle_hook_approval,
-    };
-    use diapason_commons::env_lock::lock;
-
     let temp_dir = TempDir::new().expect("tempdir");
     let workspace = temp_dir.path();
     let marker = workspace.join("vt-restored-marker");
     let command = format!("cat >/dev/null; touch {}", marker.display());
 
-    // Isolate the canonical XDG roots used by the approval store.
-    let env_guard = lock();
-    let previous_config = std::env::var_os("XDG_CONFIG_HOME");
-    let previous_data = std::env::var_os("XDG_DATA_HOME");
-    let previous_state = std::env::var_os("XDG_STATE_HOME");
-    let previous_cache = std::env::var_os("XDG_CACHE_HOME");
-    env_guard.set_var("XDG_CONFIG_HOME", temp_dir.path().join("xdg-config").to_string_lossy().into_owned());
-    env_guard.set_var("XDG_DATA_HOME", temp_dir.path().join("xdg-data").to_string_lossy().into_owned());
-    env_guard.set_var("XDG_STATE_HOME", temp_dir.path().join("xdg-state").to_string_lossy().into_owned());
-    env_guard.set_var("XDG_CACHE_HOME", temp_dir.path().join("xdg-cache").to_string_lossy().into_owned());
-    initialize_dot_folder().await.expect("init dot folder");
+    let store = user_store(temp_dir.path());
+    store.initialize().await.expect("init dot folder");
 
     // A gated engine whose exact command set was approved persists a record
     // keyed by workspace + digest; `restore_workspace_hook_approval` must
     // re-approve a rebuilt engine with the same command set...
     let first = build_engine(workspace, &session_start_config(&[&command]), true);
     let digest = first.command_digest().to_string();
-    update_lifecycle_hook_approval(workspace, digest.clone())
+    store
+        .update_lifecycle_hook_approval(workspace, digest.clone())
         .await
         .expect("persist approval");
     assert_eq!(
-        load_lifecycle_hook_approval(workspace)
+        store
+            .lifecycle_hook_approval(workspace)
             .await
             .expect("load approval")
             .expect("record")
@@ -216,7 +227,7 @@ async fn persisted_approval_restores_only_when_digest_matches() {
     );
 
     let rebuilt = build_engine(workspace, &session_start_config(&[&command]), true);
-    restore_workspace_hook_approval(&rebuilt, workspace).await;
+    restore_workspace_hook_approval(&rebuilt, Some(&store), workspace).await;
     assert!(!rebuilt.workspace_hooks_need_approval().await);
     rebuilt.run_session_start().await.expect("run session start");
     assert!(marker.exists(), "matching persisted approval must restore the gate");
@@ -225,71 +236,41 @@ async fn persisted_approval_restores_only_when_digest_matches() {
     let changed_marker = workspace.join("vt-changed-marker");
     let changed_command = format!("touch {}", changed_marker.display());
     let changed = build_engine(workspace, &session_start_config(&[&changed_command]), true);
-    restore_workspace_hook_approval(&changed, workspace).await;
+    restore_workspace_hook_approval(&changed, Some(&store), workspace).await;
     assert!(changed.workspace_hooks_need_approval().await);
     changed.run_session_start().await.expect("run session start");
     assert!(!changed_marker.exists(), "a changed command set must not inherit the persisted approval");
-
-    env_guard.restore_var("XDG_CONFIG_HOME", previous_config);
-    env_guard.restore_var("XDG_DATA_HOME", previous_data);
-    env_guard.restore_var("XDG_STATE_HOME", previous_state);
-    env_guard.restore_var("XDG_CACHE_HOME", previous_cache);
 }
 
 #[tokio::test]
 async fn carry_or_restore_keeps_session_only_approval_across_rebuild() {
-    use diapason_commons::env_lock::lock;
-
     let temp_dir = TempDir::new().expect("tempdir");
     let workspace = temp_dir.path();
     let marker = workspace.join("vt-carried-marker");
     let command = format!("cat >/dev/null; touch {}", marker.display());
 
-    // Isolate the XDG config so NO persisted record exists: only the in-memory
-    // approval can survive the rebuild.
-    let env_guard = lock();
-    let previous_config = std::env::var_os("XDG_CONFIG_HOME");
-    let previous_data = std::env::var_os("XDG_DATA_HOME");
-    let previous_state = std::env::var_os("XDG_STATE_HOME");
-    let previous_cache = std::env::var_os("XDG_CACHE_HOME");
-    env_guard.set_var("XDG_CONFIG_HOME", temp_dir.path().join("xdg-config").to_string_lossy().into_owned());
-    env_guard.set_var("XDG_DATA_HOME", temp_dir.path().join("xdg-data").to_string_lossy().into_owned());
-    env_guard.set_var("XDG_STATE_HOME", temp_dir.path().join("xdg-state").to_string_lossy().into_owned());
-    env_guard.set_var("XDG_CACHE_HOME", temp_dir.path().join("xdg-cache").to_string_lossy().into_owned());
+    // An empty store holds NO persisted record: only the in-memory approval can
+    // survive the rebuild.
+    let store = user_store(temp_dir.path());
 
     let previous_engine = build_engine(workspace, &session_start_config(&[&command]), true);
     previous_engine.approve_workspace_hooks().await; // in-memory only (nothing persisted)
 
     let rebuilt = build_engine(workspace, &session_start_config(&[&command]), true);
-    carry_or_restore_workspace_hook_approval(Some(&previous_engine), &rebuilt, workspace).await;
+    carry_or_restore_workspace_hook_approval(Some(&previous_engine), &rebuilt, Some(&store), workspace).await;
     assert!(!rebuilt.workspace_hooks_need_approval().await, "unchanged set must carry the approval");
     rebuilt.run_session_start().await.expect("run session start");
     assert!(marker.exists(), "carried approval must keep hooks running after a rebuild");
-
-    env_guard.restore_var("XDG_CONFIG_HOME", previous_config);
-    env_guard.restore_var("XDG_DATA_HOME", previous_data);
-    env_guard.restore_var("XDG_STATE_HOME", previous_state);
-    env_guard.restore_var("XDG_CACHE_HOME", previous_cache);
 }
 
 #[tokio::test]
 async fn carry_or_restore_fails_closed_on_changed_set_or_unapproved_previous() {
-    use diapason_commons::env_lock::lock;
-
     let temp_dir = TempDir::new().expect("tempdir");
     let workspace = temp_dir.path();
     let marker = workspace.join("vt-not-carried-marker");
     let command = format!("touch {}", marker.display());
 
-    let env_guard = lock();
-    let previous_config = std::env::var_os("XDG_CONFIG_HOME");
-    let previous_data = std::env::var_os("XDG_DATA_HOME");
-    let previous_state = std::env::var_os("XDG_STATE_HOME");
-    let previous_cache = std::env::var_os("XDG_CACHE_HOME");
-    env_guard.set_var("XDG_CONFIG_HOME", temp_dir.path().join("xdg-config").to_string_lossy().into_owned());
-    env_guard.set_var("XDG_DATA_HOME", temp_dir.path().join("xdg-data").to_string_lossy().into_owned());
-    env_guard.set_var("XDG_STATE_HOME", temp_dir.path().join("xdg-state").to_string_lossy().into_owned());
-    env_guard.set_var("XDG_CACHE_HOME", temp_dir.path().join("xdg-cache").to_string_lossy().into_owned());
+    let store = user_store(temp_dir.path());
 
     // Previous engine approved, but the rebuild changed the command set: the
     // approval must NOT carry and nothing is persisted, so the rebuild gates.
@@ -297,7 +278,7 @@ async fn carry_or_restore_fails_closed_on_changed_set_or_unapproved_previous() {
     previous_engine.approve_workspace_hooks().await;
 
     let rebuilt = build_engine(workspace, &session_start_config(&[&command]), true);
-    carry_or_restore_workspace_hook_approval(Some(&previous_engine), &rebuilt, workspace).await;
+    carry_or_restore_workspace_hook_approval(Some(&previous_engine), &rebuilt, Some(&store), workspace).await;
     assert!(rebuilt.workspace_hooks_need_approval().await, "changed set must not carry the approval");
     rebuilt.run_session_start().await.expect("run session start");
     assert!(!marker.exists(), "rebuild with a changed set must stay fail-closed");
@@ -305,17 +286,34 @@ async fn carry_or_restore_fails_closed_on_changed_set_or_unapproved_previous() {
     // Previous engine was gated but never approved: nothing carries.
     let unapproved_previous = build_engine(workspace, &session_start_config(&[&command]), true);
     let rebuilt_again = build_engine(workspace, &session_start_config(&[&command]), true);
-    carry_or_restore_workspace_hook_approval(Some(&unapproved_previous), &rebuilt_again, workspace).await;
+    carry_or_restore_workspace_hook_approval(Some(&unapproved_previous), &rebuilt_again, Some(&store), workspace).await;
     assert!(rebuilt_again.workspace_hooks_need_approval().await);
 
     // Previous engine was ungated: nothing carries into a gated rebuild.
     let ungated_previous = build_engine(workspace, &session_start_config(&[&command]), false);
     let gated_rebuild = build_engine(workspace, &session_start_config(&[&command]), true);
-    carry_or_restore_workspace_hook_approval(Some(&ungated_previous), &gated_rebuild, workspace).await;
+    carry_or_restore_workspace_hook_approval(Some(&ungated_previous), &gated_rebuild, Some(&store), workspace).await;
     assert!(gated_rebuild.workspace_hooks_need_approval().await);
+}
 
-    env_guard.restore_var("XDG_CONFIG_HOME", previous_config);
-    env_guard.restore_var("XDG_DATA_HOME", previous_data);
-    env_guard.restore_var("XDG_STATE_HOME", previous_state);
-    env_guard.restore_var("XDG_CACHE_HOME", previous_cache);
+#[tokio::test]
+async fn approval_is_not_restored_without_the_store_that_holds_it() {
+    let temp_dir = TempDir::new().expect("tempdir");
+    let workspace = temp_dir.path();
+    let config = session_start_config(&["echo approved"]);
+    let holder = user_store(&temp_dir.path().join("holder"));
+    let other = user_store(&temp_dir.path().join("other"));
+    holder.initialize().await.expect("init the holding store");
+    other.initialize().await.expect("init the other store");
+    let approved = build_engine(workspace, &config, true);
+    holder
+        .update_lifecycle_hook_approval(workspace, approved.command_digest().to_string())
+        .await
+        .expect("persist approval");
+
+    for store in [None, Some(&other)] {
+        let rebuilt = build_engine(workspace, &config, true);
+        restore_workspace_hook_approval(&rebuilt, store, workspace).await;
+        assert!(rebuilt.workspace_hooks_need_approval().await);
+    }
 }

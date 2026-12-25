@@ -91,8 +91,13 @@ async fn run_server(startup: &StartupContext, args: &WebmcpServeArgs, pairing_or
         && (full_auto_allows_tool(startup, diapason_core::config::constants::tools::APPLY_PATCH)
             || full_auto_allows_tool(startup, diapason_core::config::constants::tools::EXEC_COMMAND))
     {
-        require_full_auto_workspace_trust(&workspace_root, "headless WebMCP mutations and checks", "webmcp serve")
-            .await?;
+        require_full_auto_workspace_trust(
+            startup.user_store()?,
+            &workspace_root,
+            "headless WebMCP mutations and checks",
+            "webmcp serve",
+        )
+        .await?;
     }
     let mutations_allowed = full_auto_allows_tool(startup, diapason_core::config::constants::tools::APPLY_PATCH);
     let checks_allowed = full_auto_allows_tool(startup, diapason_core::config::constants::tools::EXEC_COMMAND);

@@ -47,6 +47,7 @@ async fn prompt_driven_agent_tool_fails_closed_when_only_the_workspace_has_a_con
             workspace_gated: false,
             defer_background_restore: false,
             owner_migration_failed: false,
+            user_store: None,
         },
     )
     .await;

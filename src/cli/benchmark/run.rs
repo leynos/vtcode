@@ -5,6 +5,7 @@ use diapason_core::config::types::AgentConfig as CoreAgentConfig;
 use diapason_core::core::agent::runner::{AgentRunner, RunnerSettings};
 use diapason_core::core::agent::types::AgentType;
 use diapason_core::core::threads::ThreadBootstrap;
+use diapason_core::utils::dot_config::DotManager;
 use diapason_core::utils::file_utils::write_file_with_context_sync;
 
 use crate::startup::ensure_full_auto_workspace_trust;
@@ -19,6 +20,7 @@ const ERROR_SPEC_EMPTY: &str = "Benchmark specification is empty.";
 pub async fn handle_benchmark_command(
     config: &CoreAgentConfig,
     vt_cfg: &DiapasonConfig,
+    user_store: &DotManager,
     options: BenchmarkCommandOptions,
     full_auto_requested: bool,
 ) -> Result<()> {
@@ -31,7 +33,7 @@ pub async fn handle_benchmark_command(
         bail!(ERROR_FULL_AUTO_REQUIRED);
     }
 
-    if !ensure_full_auto_workspace_trust(&config.workspace).await? {
+    if !ensure_full_auto_workspace_trust(user_store, &config.workspace).await? {
         return Ok(());
     }
 

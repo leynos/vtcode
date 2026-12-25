@@ -360,9 +360,7 @@ pub use tools::{ToolRegistration, ToolRegistry};
 pub use utils::diapasongitignore::initialize_diapason_gitignore;
 pub use utils::dot_config::{
     CacheConfig, DotConfig, DotManager, LifecycleHookApprovalRecord, ProviderConfigs, UiConfig, UserPreferences,
-    WorkspaceTrustRecord, WorkspaceTrustStore, initialize_dot_folder, load_lifecycle_hook_approval, load_user_config,
-    load_workspace_trust_level, save_user_config, update_lifecycle_hook_approval, update_model_preference,
-    update_theme_preference, update_workspace_trust,
+    WorkspaceTrustRecord, WorkspaceTrustStore,
 };
 
 #[cfg(test)]

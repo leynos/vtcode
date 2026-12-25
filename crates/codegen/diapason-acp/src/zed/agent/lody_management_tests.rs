@@ -83,6 +83,7 @@ async fn listing_projects_liveness_without_mutating_records() {
                 pty_manager: pty_sessions.manager().clone(),
                 managed_background_runtime: false,
                 lock_scope: None,
+                user_store: None,
             },
             Some("session-a"),
         )
@@ -144,6 +145,7 @@ fn agent_with_launch_subagent_controller(workspace: &std::path::Path) -> impl Fu
                 workspace_gated: false,
                 defer_background_restore: false,
                 owner_migration_failed: false,
+                user_store: None,
             },
         )
         .await;

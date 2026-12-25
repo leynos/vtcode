@@ -89,6 +89,7 @@ async fn optional_setup_reports_subagents_disabled_by_provider_concurrency_polic
         workspace_gated: false,
         defer_background_restore: false,
         owner_migration_failed: false,
+        user_store: None,
     })
     .await;
 
@@ -118,6 +119,7 @@ async fn optional_setup_reports_subagent_initialization_failure() {
         workspace_gated: false,
         defer_background_restore: false,
         owner_migration_failed: false,
+        user_store: None,
     })
     .await;
 

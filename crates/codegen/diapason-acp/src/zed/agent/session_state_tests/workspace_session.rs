@@ -157,6 +157,7 @@ async fn launch_and_sessions_record_trust_through_the_supplied_synchronizer() {
         title: None,
         skip_confirmations: true,
         workspace_trust_synchronizer: synchronizer.clone(),
+        user_store: None,
     };
 
     let startup = crate::zed::session::prepare_acp_agent_startup(

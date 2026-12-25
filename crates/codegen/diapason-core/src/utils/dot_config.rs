@@ -9,7 +9,6 @@ use hashbrown::HashMap;
 use serde::{Deserialize, Serialize};
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
 use tokio::fs;
 
 /// Diapason's auxiliary user configuration and cache/state metadata.
@@ -233,8 +232,11 @@ impl Default for UiConfig {
     }
 }
 
-/// Dot folder manager for Diapason configuration and cache.
-#[derive(Clone)]
+/// Store for Diapason's user configuration and cache.
+///
+/// The binary creates one at startup and passes it to every consumer. The store
+/// holds only paths, so clones share the same files.
+#[derive(Debug, Clone)]
 pub struct DotManager {
     config_dir: PathBuf,
     cache_dir: PathBuf,
@@ -243,9 +245,16 @@ pub struct DotManager {
 }
 
 impl DotManager {
-    /// Creates a new `DotManager` using the centralized Diapason path policy.
+    /// Creates a store on the user directories resolved from the environment.
+    ///
+    /// Call this only where the process starts. Other code receives the store.
     pub fn new() -> Result<Self, DotError> {
         let paths = DiapasonPaths::resolve().map_err(|_error| DotError::HomeDirNotFound)?;
+        Self::from_paths(&paths)
+    }
+
+    /// Creates a store on explicit user directories.
+    pub fn from_paths(paths: &DiapasonPaths) -> Result<Self, DotError> {
         let config_dir = paths.config_dir().to_path_buf();
         let cache_dir = paths.cache_dir().to_path_buf();
         let state_dir = paths.state_dir().to_path_buf();
@@ -430,11 +439,21 @@ impl DotManager {
         .await
     }
 
-    /// Path of the configuration file this manager reads and writes.
-    ///
-    /// The path is fixed when the manager is created, so callers that must
-    /// prove where a write will land should read it from the cached manager
-    /// rather than re-resolving the user directories.
+    /// Persist the preferred UI theme.
+    pub async fn update_theme_preference(&self, theme: &str) -> Result<(), DotError> {
+        self.update_config(|cfg| cfg.preferences.theme = theme.to_string()).await
+    }
+
+    /// Persist the preferred provider and model combination.
+    pub async fn update_model_preference(&self, provider: &str, model: &str) -> Result<(), DotError> {
+        self.update_config(|cfg| {
+            cfg.preferences.default_provider = provider.to_string();
+            cfg.preferences.default_model = model.to_string();
+        })
+        .await
+    }
+
+    /// Path of the configuration file this store reads and writes.
     pub fn config_path(&self) -> &Path {
         &self.config_file
     }
@@ -689,10 +708,6 @@ pub enum DotError {
     #[error("Backup not found: {0}")]
     BackupNotFound(PathBuf),
 
-    /// The dot manager mutex was poisoned.
-    #[error("Dot manager lock poisoned: {0}")]
-    LockPoisoned(String),
-
     /// A blocking configuration-lock task failed to join.
     #[error("Configuration lock task failed: {0}")]
     LockJoin(String),
@@ -710,85 +725,6 @@ fn ensure_user_dir(path: &Path) -> Result<(), DotError> {
     DiapasonPaths::ensure_user_dir(path)
         .map(|_| ())
         .map_err(|error| DotError::Io(std::io::Error::other(error.to_string())))
-}
-
-/// Global dot manager instance
-static DOT_MANAGER: OnceLock<Mutex<DotManager>> = OnceLock::new();
-
-/// Get global dot manager instance
-pub fn get_dot_manager() -> Result<&'static Mutex<DotManager>, DotError> {
-    if let Some(manager) = DOT_MANAGER.get() {
-        return Ok(manager);
-    }
-
-    let manager = DotManager::new()?;
-    Ok(DOT_MANAGER.get_or_init(|| Mutex::new(manager)))
-}
-
-fn clone_manager() -> Result<DotManager, DotError> {
-    let manager = get_dot_manager()?;
-    let guard = manager.lock().map_err(|err| DotError::LockPoisoned(err.to_string()))?;
-    Ok(guard.clone())
-}
-
-/// Initialize dot folder (should be called at startup)
-pub async fn initialize_dot_folder() -> Result<(), DotError> {
-    let manager = clone_manager()?;
-    manager.initialize().await
-}
-
-/// Load user configuration
-pub async fn load_user_config() -> Result<DotConfig, DotError> {
-    let manager = clone_manager()?;
-    manager.load_config().await
-}
-
-/// Save user configuration
-pub async fn save_user_config(config: &DotConfig) -> Result<(), DotError> {
-    let manager = clone_manager()?;
-    manager.save_config(config).await
-}
-
-/// Load the trust level recorded for a workspace, if any.
-pub async fn load_workspace_trust_level(workspace: &Path) -> Result<Option<WorkspaceTrustLevel>, DotError> {
-    let manager = clone_manager()?;
-    manager.workspace_trust_level(workspace).await
-}
-
-/// Persist the trust level recorded for a workspace.
-pub async fn update_workspace_trust(workspace: &Path, level: WorkspaceTrustLevel) -> Result<(), DotError> {
-    let manager = clone_manager()?;
-    manager.update_workspace_trust(workspace, level).await
-}
-
-/// Load the lifecycle hook approval record recorded for a workspace, if any.
-pub async fn load_lifecycle_hook_approval(workspace: &Path) -> Result<Option<LifecycleHookApprovalRecord>, DotError> {
-    let manager = clone_manager()?;
-    manager.lifecycle_hook_approval(workspace).await
-}
-
-/// Persist an approval of the current workspace-controlled lifecycle hook
-/// command set for a workspace.
-pub async fn update_lifecycle_hook_approval(workspace: &Path, config_digest: String) -> Result<(), DotError> {
-    let manager = clone_manager()?;
-    manager.update_lifecycle_hook_approval(workspace, config_digest).await
-}
-
-/// Persist the preferred UI theme in the user's dot configuration.
-pub async fn update_theme_preference(theme: &str) -> Result<(), DotError> {
-    let manager = clone_manager()?;
-    manager.update_config(|cfg| cfg.preferences.theme = theme.to_string()).await
-}
-
-/// Persist the preferred provider and model combination.
-pub async fn update_model_preference(provider: &str, model: &str) -> Result<(), DotError> {
-    let manager = clone_manager()?;
-    manager
-        .update_config(|cfg| {
-            cfg.preferences.default_provider = provider.to_string();
-            cfg.preferences.default_model = model.to_string();
-        })
-        .await
 }
 
 #[cfg(test)]
@@ -980,5 +916,46 @@ mod tests {
         let config = manager.load_config().await.unwrap();
         assert_eq!(config.preferences.default_model, "first");
         assert_eq!(config.preferences.default_provider, "second");
+    }
+
+    fn store_at(root: &Path) -> DotManager {
+        let directory = |name: &str| root.join(name).to_string_lossy().into_owned();
+        let (home, config, data, state, cache) =
+            (directory("home"), directory("config"), directory("data"), directory("state"), directory("cache"));
+        let paths = DiapasonPaths::from_environment(&[
+            ("HOME", &home),
+            ("XDG_CONFIG_HOME", &config),
+            ("XDG_DATA_HOME", &data),
+            ("XDG_STATE_HOME", &state),
+            ("XDG_CACHE_HOME", &cache),
+        ])
+        .unwrap();
+        DotManager::from_paths(&paths).unwrap()
+    }
+
+    #[tokio::test]
+    async fn stores_on_different_roots_do_not_share_trust_or_approvals() {
+        let first_root = TempDir::new().unwrap();
+        let second_root = TempDir::new().unwrap();
+        let workspace = TempDir::new().unwrap();
+        let first = store_at(first_root.path());
+        let second = store_at(second_root.path());
+        first.initialize().await.unwrap();
+        second.initialize().await.unwrap();
+
+        first
+            .update_workspace_trust(workspace.path(), WorkspaceTrustLevel::FullAuto)
+            .await
+            .unwrap();
+        first
+            .update_lifecycle_hook_approval(workspace.path(), "digest".to_owned())
+            .await
+            .unwrap();
+
+        assert!(first.config_path().starts_with(first_root.path()));
+        assert!(second.config_path().starts_with(second_root.path()));
+        assert_eq!(first.workspace_trust_level(workspace.path()).await.unwrap(), Some(WorkspaceTrustLevel::FullAuto));
+        assert_eq!(second.workspace_trust_level(workspace.path()).await.unwrap(), None);
+        assert!(second.lifecycle_hook_approval(workspace.path()).await.unwrap().is_none());
     }
 }

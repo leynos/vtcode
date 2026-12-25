@@ -15,6 +15,7 @@ use diapason_core::core::agent::runner::{AgentRunner, RunnerSettings};
 use diapason_core::core::agent::task::{ContextItem, Task, TaskOutcome};
 use diapason_core::core::agent::types::AgentType;
 use diapason_core::core::threads::ThreadBootstrap;
+use diapason_core::utils::dot_config::DotManager;
 use diapason_eval::{
     EvalRunResult, EvalSuite, EvalTask, RunOutcome,
     environment::{CommandProbe, EnvironmentProbe},
@@ -30,6 +31,7 @@ use super::run::task_spec;
 pub(crate) async fn handle_eval_command(
     config: &CoreAgentConfig,
     vt_cfg: &DiapasonConfig,
+    user_store: &DotManager,
     suite_path: &Path,
     output_path: Option<&Path>,
 ) -> Result<()> {
@@ -46,7 +48,7 @@ pub(crate) async fn handle_eval_command(
     eprintln!("Running eval suite: {} ({} tasks, {} attempts each)", suite.name, suite.tasks.len(), suite.attempts);
 
     // H1: require full-auto workspace trust
-    require_full_auto_workspace_trust(config.workspace.as_path(), "eval runs", "eval").await?;
+    require_full_auto_workspace_trust(user_store, config.workspace.as_path(), "eval runs", "eval").await?;
 
     // H2: require full-auto enabled
     if !vt_cfg.automation.full_auto.enabled {

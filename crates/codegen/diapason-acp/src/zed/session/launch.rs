@@ -16,6 +16,7 @@ use crate::zed::constants::{
 use anyhow::{Context, Result};
 use diapason_core::config::DiapasonConfig;
 use diapason_core::config::types::AgentConfig as CoreAgentConfig;
+use diapason_core::utils::dot_config::DotManager;
 use std::sync::Arc;
 use tracing::info;
 
@@ -25,15 +26,23 @@ pub(in crate::zed) struct AcpLaunchOptions {
     pub(in crate::zed) skip_confirmations: bool,
     /// Records trust for the launch workspace and for each session workspace.
     pub(in crate::zed) workspace_trust_synchronizer: SharedWorkspaceTrustSynchronizer,
+    /// Store from which the agent restores lifecycle-hook approvals. `None`
+    /// restores no approval, so workspace hooks stay gated.
+    pub(in crate::zed) user_store: Option<DotManager>,
 }
 
 impl AcpLaunchOptions {
-    /// Options for a real launch, which saves trust in the user's `config.toml`.
-    pub(in crate::zed) fn recording_user_trust(title: Option<String>, skip_confirmations: bool) -> Self {
+    /// Options for a real launch, which saves trust in the store's `config.toml`.
+    pub(in crate::zed) fn recording_user_trust(
+        store: DotManager,
+        title: Option<String>,
+        skip_confirmations: bool,
+    ) -> Self {
         Self {
             title,
             skip_confirmations,
-            workspace_trust_synchronizer: Arc::new(DefaultWorkspaceTrustSynchronizer::new()),
+            workspace_trust_synchronizer: Arc::new(DefaultWorkspaceTrustSynchronizer::new(store.clone())),
+            user_store: Some(store),
         }
     }
 }

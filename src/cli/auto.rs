@@ -9,6 +9,7 @@ use diapason_core::core::agent::task::{ContextItem, Task};
 use diapason_core::core::agent::types::AgentType;
 use diapason_core::core::threads::ThreadBootstrap;
 use diapason_core::utils::colours::style;
+use diapason_core::utils::dot_config::DotManager;
 
 use crate::startup::require_full_auto_workspace_trust;
 
@@ -19,6 +20,7 @@ const AUTO_TASK_TITLE: &str = "Autonomous Task";
 pub async fn handle_auto_task_command(
     config: &CoreAgentConfig,
     vt_cfg: &DiapasonConfig,
+    user_store: &DotManager,
     prompt: &str,
     primary_agent_explicitly_configured: bool,
 ) -> Result<()> {
@@ -27,7 +29,7 @@ pub async fn handle_auto_task_command(
         bail!("Automation prompt is empty. Provide instructions after --auto/--full-auto.");
     }
 
-    require_full_auto_workspace_trust(&config.workspace, "autonomous runs", "--auto/--full-auto").await?;
+    require_full_auto_workspace_trust(user_store, &config.workspace, "autonomous runs", "--auto/--full-auto").await?;
 
     let automation_cfg = &vt_cfg.automation.full_auto;
     if !automation_cfg.enabled {

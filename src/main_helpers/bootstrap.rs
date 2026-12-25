@@ -4,6 +4,7 @@ use clap::builder::Styles;
 use clap::builder::styling::{AnsiColor as ClapAnsiColour, Effects as ClapEffects};
 use clap::{ColorChoice as CliColourChoice, CommandFactory};
 use diapason_commons::colour_policy::{self, ColourOutputPolicy, ColourOutputPolicySource};
+use diapason_core::DotManager;
 use diapason_core::cli::args::Cli;
 use std::time::Instant;
 
@@ -125,10 +126,10 @@ fn parse_help_colour_choice(value: &str) -> Option<CliColourChoice> {
     }
 }
 
-pub(crate) async fn resolve_startup_context(args: &Cli) -> Result<StartupContext> {
+pub(crate) async fn resolve_startup_context(args: &Cli, user_store: Option<DotManager>) -> Result<StartupContext> {
     let startup_start = Instant::now();
     let startup_phase = diapason_commons::startup_trace::phase_started();
-    let startup = StartupContext::from_cli_args(args)
+    let startup = StartupContext::from_cli_args(args, user_store)
         .await
         .context("failed to initialize Diapason startup context")?;
     let startup_ms = startup_start.elapsed().as_millis() as u64;

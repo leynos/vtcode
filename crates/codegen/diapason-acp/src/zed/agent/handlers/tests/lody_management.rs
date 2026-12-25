@@ -45,6 +45,7 @@ async fn lody_subagent_management_extensions_round_trip_over_official_acp_duplex
             workspace_gated: false,
             defer_background_restore: false,
             owner_migration_failed: false,
+            user_store: None,
         },
     )
     .await;

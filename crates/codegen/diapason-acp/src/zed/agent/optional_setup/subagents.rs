@@ -9,6 +9,7 @@ use diapason_config::core::CustomProviderConfig;
 use diapason_core::config::types::AgentConfig as CoreAgentConfig;
 use diapason_core::subagents::{SubagentController, SubagentControllerConfig};
 use diapason_core::tools::registry::ToolRegistry as CoreToolRegistry;
+use diapason_core::utils::dot_config::DotManager;
 use futures::future::BoxFuture;
 use std::sync::Arc;
 use tracing::debug;
@@ -20,6 +21,8 @@ pub(in crate::zed::agent) struct AcpSubagentControllerSetup<'a> {
     pub(in crate::zed::agent) custom_providers: &'a [CustomProviderConfig],
     pub(in crate::zed::agent) vt_config: Option<&'a DiapasonConfig>,
     pub(in crate::zed::agent) workspace_gated: bool,
+    /// Store that holds lifecycle-hook approvals for the controller's hooks.
+    pub(in crate::zed::agent) user_store: Option<&'a DotManager>,
     /// Builds the controller without restoring its background sub-agents, so
     /// a caller can run a durability checkpoint before any child is launched.
     ///
@@ -88,6 +91,7 @@ pub(in crate::zed::agent) fn attach_acp_subagent_controller<'a>(
             custom_providers,
             vt_config,
             workspace_gated,
+            user_store,
             defer_background_restore,
             owner_migration_failed,
         } = setup;
@@ -110,6 +114,7 @@ pub(in crate::zed::agent) fn attach_acp_subagent_controller<'a>(
             openai_chatgpt_auth: agent_config.openai_chatgpt_auth.clone(),
             depth: 0,
             workspace_gated,
+            user_store: user_store.cloned(),
             exec_sessions: registry.exec_session_manager(),
             output_reader: None,
             pty_manager: registry.pty_manager().clone(),

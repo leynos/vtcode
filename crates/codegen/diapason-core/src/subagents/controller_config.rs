@@ -10,6 +10,7 @@ use crate::config::DiapasonConfig;
 use crate::config::types::ReasoningEffortLevel;
 use crate::tools::exec_session::ExecSessionManager;
 use crate::tools::pty::PtyManager;
+use crate::utils::dot_config::DotManager;
 use diapason_config::auth::OpenAIChatGptAuthHandle;
 
 use super::background_output::BackgroundOutputReader;
@@ -43,6 +44,9 @@ pub struct SubagentControllerConfig {
     /// here would let workspace hooks run without user approval in a
     /// subagent context.
     pub workspace_gated: bool,
+    /// User configuration store that holds lifecycle-hook approvals. `None`
+    /// restores no approval, so workspace hooks stay gated.
+    pub user_store: Option<DotManager>,
     /// Manager for exec sessions (PTY and pipe).
     pub exec_sessions: ExecSessionManager,
     /// Reader for live and archived background output; `None` uses the exec-session default.

@@ -66,6 +66,7 @@ pub(crate) async fn handle_background_subagent_command(
         openai_chatgpt_auth: startup.agent_config.openai_chatgpt_auth.clone(),
         depth: 0,
         workspace_gated: true,
+        user_store: startup.user_store.clone(),
         exec_sessions,
         output_reader: None,
         pty_manager: pty_sessions.manager().clone(),

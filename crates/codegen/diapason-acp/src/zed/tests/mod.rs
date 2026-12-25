@@ -85,6 +85,7 @@ async fn build_agent_with_vt_config(workspace: &Path, vt_cfg: Option<&DiapasonCo
         vt_config: vt_cfg,
         audit_logger: None,
         workspace_trust_synchronizer: Arc::new(NoOpWorkspaceTrustSynchronizer),
+        user_store: None,
     }))
     .await
     .expect("build test ACP agent")

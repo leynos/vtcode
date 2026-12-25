@@ -23,8 +23,14 @@ pub struct ZedAcpAdapter;
 #[async_trait(?Send)]
 impl AcpClientAdapter for ZedAcpAdapter {
     async fn serve(&self, params: AcpLaunchParams<'_>) -> Result<()> {
-        run_acp_agent(params.agent_config, params.runtime_config, Some("Zed".to_string()), params.skip_confirmations)
-            .await
+        run_acp_agent(
+            params.agent_config,
+            params.runtime_config,
+            Some("Zed".to_string()),
+            params.skip_confirmations,
+            params.user_store,
+        )
+        .await
     }
 }
 
@@ -34,7 +40,8 @@ pub struct StandardAcpAdapter;
 #[async_trait(?Send)]
 impl AcpClientAdapter for StandardAcpAdapter {
     async fn serve(&self, params: AcpLaunchParams<'_>) -> Result<()> {
-        run_acp_agent(params.agent_config, params.runtime_config, None, params.skip_confirmations).await
+        run_acp_agent(params.agent_config, params.runtime_config, None, params.skip_confirmations, params.user_store)
+            .await
     }
 }
 

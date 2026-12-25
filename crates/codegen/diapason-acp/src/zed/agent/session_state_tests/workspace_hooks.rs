@@ -3,42 +3,61 @@ use super::*;
 use assert_fs::TempDir;
 use diapason_config::{HookCommandConfig, HookGroupConfig, WorkspaceHookCommand, WorkspaceLifecycleHooks};
 use diapason_core::config::DiapasonConfig;
-use diapason_core::utils::dot_config::{DotManager, get_dot_manager};
+use diapason_core::utils::dot_config::DotManager;
 use std::ffi::OsString;
 
-/// Points the user data roots at `root` for the life of the guard.
+/// Environment variables that locate user data, with the directory each uses.
+const USER_DIRECTORIES: [(&str, &str); 4] = [
+    ("XDG_CONFIG_HOME", "config"),
+    ("XDG_DATA_HOME", "data"),
+    ("XDG_STATE_HOME", "state"),
+    ("XDG_CACHE_HOME", "cache"),
+];
+
+/// A user configuration store whose directories all sit under `root`.
+async fn initialized_user_store(root: &Path) -> DotManager {
+    let directory = |name: &str| root.join(name).to_string_lossy().into_owned();
+    let home = directory("home");
+    let [config, data, state, cache] = USER_DIRECTORIES.map(|(_, name)| directory(name));
+    let paths = diapason_commons::DiapasonPaths::from_environment(&[
+        ("HOME", &home),
+        ("XDG_CONFIG_HOME", &config),
+        ("XDG_DATA_HOME", &data),
+        ("XDG_STATE_HOME", &state),
+        ("XDG_CACHE_HOME", &cache),
+    ])
+    .expect("resolve temporary user directories");
+    let store = DotManager::from_paths(&paths).expect("create a temporary user store");
+    store.initialize().await.expect("initialize the temporary user store");
+    store
+}
+
+/// Redirects the user directories for a test that opens a real ACP session.
 ///
-/// The dot-config manager resolves its roots once per process and caches the
-/// manager, so the environment has to be redirected *before* the first lookup.
-/// `DIAPASON_CONFIG` is not one of those roots: the path resolver ignores the
-/// former application-specific overrides, so setting it would leave both the
-/// approval write and the session lookup reading the developer's real
-/// `config.toml`.
-struct IsolatedUserDataDirs {
+/// Building a session's tool registry creates the approval cache under the user
+/// directories resolved from the environment, which cannot take an injected
+/// path. The user configuration store does not need this. See issue #421.
+struct SessionCacheRedirect {
     previous: Vec<(&'static str, Option<OsString>)>,
     environment_lock: diapason_commons::env_lock::EnvGuard,
 }
 
-impl IsolatedUserDataDirs {
-    /// Redirect every canonical XDG root under `root` while holding the
-    /// process-wide environment lock, remembering the values to restore.
+impl SessionCacheRedirect {
     fn set(root: &Path) -> Self {
         let environment_lock = diapason_commons::env_lock::lock();
-        let mut previous = Vec::with_capacity(4);
-        for (variable, directory) in [
-            ("XDG_CONFIG_HOME", "config"),
-            ("XDG_DATA_HOME", "data"),
-            ("XDG_STATE_HOME", "state"),
-            ("XDG_CACHE_HOME", "cache"),
-        ] {
-            previous.push((variable, std::env::var_os(variable)));
-            environment_lock.set_var(variable, root.join(directory));
-        }
+        let previous = USER_DIRECTORIES
+            .iter()
+            .map(|(variable, directory)| {
+                let value = std::env::var_os(variable);
+                environment_lock.set_var(variable, root.join(directory));
+                (*variable, value)
+            })
+            .collect();
         Self { previous, environment_lock }
     }
 }
 
-impl Drop for IsolatedUserDataDirs {
+impl Drop for SessionCacheRedirect {
     fn drop(&mut self) {
         for (variable, previous) in &self.previous {
             self.environment_lock.restore_var(variable, previous.as_ref());
@@ -46,53 +65,22 @@ impl Drop for IsolatedUserDataDirs {
     }
 }
 
-/// Check each root used by DotManager::initialize before it creates any files.
-fn manager_is_isolated(manager: &DotManager, root: &Path) -> bool {
-    manager.config_path().starts_with(root)
-        && manager.cache_dir("").starts_with(root)
-        && manager.logs_dir().starts_with(root)
-}
-
-/// Creates the redirected user configuration, after checking where it will go.
-async fn initialize_isolated_manager(root: &Path) {
-    let manager = get_dot_manager()
-        .expect("look up the process-wide dot-config manager")
-        .lock()
-        .expect("lock the process-wide dot-config manager")
-        .clone();
-    assert!(manager_is_isolated(&manager, root), "cached user data roots escaped the test directory");
-    manager.initialize().await.expect("initialize the isolated dot-config folder");
-}
-
-#[test]
-fn already_initialized_manager_outside_the_temporary_root_is_rejected() {
-    let previous = TempDir::new().expect("previous user data directory");
-    let redirected = TempDir::new().expect("redirected user data directory");
-    let stale = {
-        let _guard = IsolatedUserDataDirs::set(previous.path());
-        DotManager::new().expect("resolve original roots")
-    };
-    let _guard = IsolatedUserDataDirs::set(redirected.path());
-    assert!(!manager_is_isolated(&stale, redirected.path()));
-    assert!(previous.path().read_dir().expect("inspect original root").next().is_none());
-}
-
 #[tokio::test]
 async fn real_launch_options_save_workspace_trust_in_the_user_configuration() {
     let _history_test_guard = HISTORY_TEST_LOCK.lock().await;
     let workspace = TempDir::new().expect("temporary launch workspace");
     let user_data = TempDir::new().expect("temporary user data directory");
-    let _user_data_guard = IsolatedUserDataDirs::set(user_data.path());
-    initialize_isolated_manager(user_data.path()).await;
+    let store = initialized_user_store(user_data.path()).await;
     let vt_config = DiapasonConfig::default();
-    let options = crate::zed::session::AcpLaunchOptions::recording_user_trust(None, true);
+    let options = crate::zed::session::AcpLaunchOptions::recording_user_trust(store.clone(), None, true);
 
     let _startup =
         crate::zed::session::prepare_acp_agent_startup(&test_core_config(workspace.path()), &vt_config, options)
             .await
             .expect("prepare a real ACP launch");
 
-    let saved = diapason_core::utils::dot_config::load_workspace_trust_level(workspace.path())
+    let saved = store
+        .workspace_trust_level(workspace.path())
         .await
         .expect("read the saved workspace trust");
     assert_eq!(saved, Some(vt_config.acp.zed.workspace_trust.to_workspace_trust_level()));
@@ -104,9 +92,8 @@ async fn synchronizing_trust_never_downgrades_a_fully_trusted_workspace() {
     use diapason_core::config::WorkspaceTrustLevel::{FullAuto, ToolsPolicy};
     let workspace = TempDir::new().expect("temporary trusted workspace");
     let user_data = TempDir::new().expect("temporary user data directory");
-    let _user_data_guard = IsolatedUserDataDirs::set(user_data.path());
-    initialize_isolated_manager(user_data.path()).await;
-    let synchronizer = DefaultWorkspaceTrustSynchronizer::new();
+    let store = initialized_user_store(user_data.path()).await;
+    let synchronizer = DefaultWorkspaceTrustSynchronizer::new(store.clone());
 
     for (requested, expected) in [
         (ToolsPolicy, WorkspaceTrustSyncOutcome::Upgraded { previous: None, new: ToolsPolicy }),
@@ -121,10 +108,38 @@ async fn synchronizing_trust_never_downgrades_a_fully_trusted_workspace() {
         assert_eq!(outcome, expected);
     }
 
-    let saved = diapason_core::utils::dot_config::load_workspace_trust_level(workspace.path())
+    let saved = store
+        .workspace_trust_level(workspace.path())
         .await
         .expect("read the saved workspace trust");
     assert_eq!(saved, Some(FullAuto));
+}
+
+#[tokio::test]
+async fn synchronizing_trust_writes_only_to_the_supplied_store() {
+    use crate::workspace::{DefaultWorkspaceTrustSynchronizer, WorkspaceTrustSynchronizer};
+    use diapason_core::config::WorkspaceTrustLevel::FullAuto;
+    let workspace = TempDir::new().expect("temporary trusted workspace");
+    let supplied_root = TempDir::new().expect("supplied user data directory");
+    let other_root = TempDir::new().expect("other user data directory");
+    let supplied = initialized_user_store(supplied_root.path()).await;
+    let other = initialized_user_store(other_root.path()).await;
+
+    let _outcome = DefaultWorkspaceTrustSynchronizer::new(supplied.clone())
+        .synchronize(workspace.path(), FullAuto)
+        .await
+        .expect("synchronize workspace trust");
+
+    let in_supplied = supplied
+        .workspace_trust_level(workspace.path())
+        .await
+        .expect("read the supplied store");
+    let in_other = other
+        .workspace_trust_level(workspace.path())
+        .await
+        .expect("read the other store");
+    assert_eq!(in_supplied, Some(FullAuto));
+    assert_eq!(in_other, None);
 }
 
 #[tokio::test]
@@ -133,25 +148,8 @@ async fn new_session_restores_matching_workspace_hook_approval_before_session_st
     let user_data = TempDir::new().expect("temporary user data directory");
     let marker = workspace.path().join("approved-session-start");
     let command = format!("touch {}", marker.display());
-    // Redirect the user data roots before the first manager lookup: the
-    // approval below is written through the process-wide dot-config manager,
-    // so without this the test would persist it into the developer's own
-    // `config.toml` and the session would read it back from there.
-    let _user_data_guard = IsolatedUserDataDirs::set(user_data.path());
-    // The process-wide manager may predate the environment guard. Check the
-    // exact instance we initialize before it creates even the default config.
-    let manager = get_dot_manager()
-        .expect("look up the process-wide dot-config manager")
-        .lock()
-        .expect("lock the process-wide dot-config manager")
-        .clone();
-    assert!(manager_is_isolated(&manager, user_data.path()), "cached user data roots escaped the test directory");
-    let config_path = diapason_commons::diapason_paths::DiapasonPaths::resolve()
-        .expect("resolve the redirected user data roots")
-        .config_path("config.toml")
-        .expect("resolve the dot-config file");
-    assert_eq!(manager.config_path(), config_path);
-    manager.initialize().await.expect("initialize the isolated dot-config folder");
+    let store = initialized_user_store(user_data.path()).await;
+    let _session_cache = SessionCacheRedirect::set(user_data.path());
 
     let mut vt_config = DiapasonConfig::default();
     vt_config.hooks.lifecycle.session_start.push(HookGroupConfig {
@@ -179,14 +177,12 @@ async fn new_session_restores_matching_workspace_hook_approval_before_session_st
     )
     .expect("build the session-gated lifecycle hook engine")
     .expect("the workspace-controlled hook must produce a preview");
-    diapason_core::utils::dot_config::update_lifecycle_hook_approval(
-        workspace.path(),
-        preview.command_digest().to_string(),
-    )
-    .await
-    .expect("persist the hook approval for the workspace");
+    store
+        .update_lifecycle_hook_approval(workspace.path(), preview.command_digest().to_string())
+        .await
+        .expect("persist the hook approval for the workspace");
 
-    let agent = build_agent_with_vt_config(workspace.path(), "duck", Some(&vt_config)).await;
+    let agent = build_agent_with_user_store(workspace.path(), "duck", Some(&vt_config), Some(store)).await;
     let result = agent.new_session(acp::NewSessionRequest::new(workspace.path())).await;
     let marker_was_created = marker.exists();
 

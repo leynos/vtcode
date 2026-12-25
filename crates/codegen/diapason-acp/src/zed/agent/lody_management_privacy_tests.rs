@@ -55,6 +55,7 @@ async fn close_race_liveness_diagnostic_never_publishes_the_exec_session_id() {
                 pty_manager: pty_sessions.manager().clone(),
                 managed_background_runtime: false,
                 lock_scope: None,
+                user_store: None,
             },
             Some("session-a"),
         )

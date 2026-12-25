@@ -54,6 +54,7 @@ pub(super) async fn build_agent_with_config(
         vt_config: vt_cfg,
         audit_logger: None,
         workspace_trust_synchronizer: Arc::new(NoOpWorkspaceTrustSynchronizer),
+        user_store: None,
     }))
     .await
     .expect("build test ACP agent")

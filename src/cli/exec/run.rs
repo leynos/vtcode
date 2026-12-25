@@ -19,6 +19,7 @@ use diapason_core::exec::events::{
 use diapason_core::git_info::get_head_commit_hash_async;
 use diapason_core::llm::provider::{FinishReason, LLMResponse};
 use diapason_core::review::ReviewTarget;
+use diapason_core::utils::dot_config::DotManager;
 use diapason_core::utils::file_utils::write_file_with_context;
 use diapason_core::utils::session_archive::{SessionMessage, SessionProgressArgs};
 use std::fs::File;
@@ -168,18 +169,19 @@ async fn checkpoint_exec_archive(
 pub(super) async fn handle_exec_command_impl(
     config: &CoreAgentConfig,
     vt_cfg: &DiapasonConfig,
+    user_store: &DotManager,
     options: ExecCommandOptions,
 ) -> Result<()> {
     // Handle eval command separately — it runs multiple tasks, not a single one.
     if let ExecCommandKind::Eval { suite_path, output_path } = &options.command {
-        return super::eval::handle_eval_command(config, vt_cfg, suite_path, output_path.as_deref()).await;
+        return super::eval::handle_eval_command(config, vt_cfg, user_store, suite_path, output_path.as_deref()).await;
     }
 
     if config.provider.eq_ignore_ascii_case(CODEX_PROVIDER) {
-        return handle_codex_exec_command_impl(config, vt_cfg, options).await;
+        return handle_codex_exec_command_impl(config, vt_cfg, user_store, options).await;
     }
 
-    let prepared = prep::prepare_exec_run(config, vt_cfg, &options).await?;
+    let prepared = prep::prepare_exec_run(config, vt_cfg, user_store, &options).await?;
     let prep::ExecPreparedRun {
         #[cfg(feature = "webmcp")]
         bridge,
@@ -316,9 +318,10 @@ pub(super) async fn handle_exec_command_impl(
 async fn handle_codex_exec_command_impl(
     config: &CoreAgentConfig,
     vt_cfg: &DiapasonConfig,
+    user_store: &DotManager,
     options: ExecCommandOptions,
 ) -> Result<()> {
-    let prepared = prep::prepare_exec_run(config, vt_cfg, &options).await?;
+    let prepared = prep::prepare_exec_run(config, vt_cfg, user_store, &options).await?;
     let prep::ExecPreparedRun {
         #[cfg(feature = "webmcp")]
         bridge,

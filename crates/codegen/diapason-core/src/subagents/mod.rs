@@ -252,7 +252,12 @@ impl SubagentController {
                 workspace_gated,
             )?;
             if let Some(engine) = lifecycle_hooks.as_ref() {
-                crate::hooks::lifecycle::restore_workspace_hook_approval(engine, &config.workspace_root).await;
+                crate::hooks::lifecycle::restore_workspace_hook_approval(
+                    engine,
+                    config.user_store.as_ref(),
+                    &config.workspace_root,
+                )
+                .await;
             }
             // A nested scope never owns background work:
             // `ensure_background_subprocess_enabled` refuses to launch one.

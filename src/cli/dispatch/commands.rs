@@ -39,8 +39,16 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
 
     match command {
         Commands::AgentClientProtocol { target } => {
-            handle_acp_command_with_adapters(core_cfg, cfg, target, skip_confirmations, zed_adapter, standard_adapter)
-                .await?;
+            handle_acp_command_with_adapters(
+                core_cfg,
+                cfg,
+                target,
+                skip_confirmations,
+                startup.user_store.as_ref(),
+                zed_adapter,
+                standard_adapter,
+            )
+            .await?;
         }
         Commands::ToolPolicy { command } => {
             diapason_core::cli::tool_policy_commands::handle_tool_policy_command(command).await?;
@@ -63,7 +71,7 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
             handle_app_server_command(core_cfg, cfg, &listen).await?;
         }
         Commands::Models { command } => {
-            diapason_core::cli::models_commands::handle_models_command(args, &command).await?;
+            diapason_core::cli::models_commands::handle_models_command(args, &command, startup.user_store()?).await?;
         }
         Commands::Pods { command } => {
             diapason_core::cli::pods_commands::handle_pods_command(command).await?;
@@ -106,7 +114,7 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
                 command,
                 primary_agent_explicitly_configured: startup.primary_agent_explicitly_configured,
             };
-            exec::handle_exec_command(core_cfg, cfg, options).await?;
+            exec::handle_exec_command(core_cfg, cfg, startup.user_store()?, options).await?;
         }
         Commands::Schedule { command } => {
             schedule::handle_schedule_command(startup, command).await?;
@@ -129,7 +137,7 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
                 spec,
                 primary_agent_explicitly_configured: startup.primary_agent_explicitly_configured,
             };
-            review::handle_review_command(core_cfg, cfg, options).await?;
+            review::handle_review_command(core_cfg, cfg, startup.user_store()?, options).await?;
         }
         Commands::Schema { command } => {
             print!("{}", dispatch_schema_command(command, cfg).await?);
@@ -183,7 +191,8 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
         }
         Commands::Benchmark { task_file, task, output, max_tasks } => {
             let options = benchmark::BenchmarkCommandOptions { task_file, inline_task: task, output, max_tasks };
-            benchmark::handle_benchmark_command(core_cfg, cfg, options, full_auto_requested).await?;
+            benchmark::handle_benchmark_command(core_cfg, cfg, startup.user_store()?, options, full_auto_requested)
+                .await?;
         }
         Commands::Man { command, output } => {
             man::handle_man_command(command, output).await?;
@@ -281,8 +290,7 @@ mod tests {
     #[tokio::test]
     async fn schema_dispatch_receives_generic_profile_override_from_startup() {
         let env_guard = env_lock::lock();
-        let _user_dirs =
-            crate::startup::test_support::IsolatedUserDirs::redirect(&env_guard).expect("isolate the user directories");
+        let (_user_dirs, store) = crate::startup::test_support::temp_user_store();
         let temp = TempDir::new().expect("temp dir");
         fs::write(temp.path().join("config.toml"), "[workspace]\nuse_root_config = true\n")
             .expect("write isolated workspace config");
@@ -304,7 +312,9 @@ mod tests {
             "--name",
             diapason_core::config::constants::tools::CODE_SEARCH,
         ]);
-        let startup = StartupContext::from_cli_args(&args).await.expect("startup context");
+        let startup = StartupContext::from_cli_args(&args, Some(store))
+            .await
+            .expect("startup context");
         let command = args.command.clone().expect("schema command");
 
         assert_eq!(startup.config.tools.profile, ToolProfile::AdvancedDiapason);
@@ -321,8 +331,7 @@ mod tests {
     #[test]
     fn parsed_acp_commands_dispatch_selected_adapter_with_startup_permission_setting() {
         let env_guard = env_lock::lock();
-        let _user_dirs =
-            crate::startup::test_support::IsolatedUserDirs::redirect(&env_guard).expect("isolate the user directories");
+        let (_user_dirs, store) = crate::startup::test_support::temp_user_store();
         let temp = TempDir::new().expect("isolated ACP CLI workspace");
         fs::write(temp.path().join("config.toml"), "[workspace]\nuse_root_config = true\n")
             .expect("write isolated workspace config");
@@ -353,6 +362,12 @@ mod tests {
                                 "acp.enabled=true".to_owned(),
                                 "-c".to_owned(),
                                 "acp.zed.enabled=true".to_owned(),
+                                // The guardian would otherwise open its audit log and
+                                // backup directory under the real user state directory.
+                                "-c".to_owned(),
+                                "dotfile_protection.audit_logging_enabled=false".to_owned(),
+                                "-c".to_owned(),
+                                "dotfile_protection.create_backups=false".to_owned(),
                             ];
                             if skip_confirmations {
                                 arguments.push("--dangerously-skip-permissions".to_owned());
@@ -360,7 +375,9 @@ mod tests {
                             arguments.push("acp".to_owned());
                             arguments.push(target_name.to_owned());
                             let args = Cli::try_parse_from(arguments).expect("parse ACP CLI boundary");
-                            let startup = StartupContext::from_cli_args(&args).await.expect("build startup context");
+                            let startup = StartupContext::from_cli_args(&args, Some(store.clone()))
+                                .await
+                                .expect("build startup context");
                             assert_eq!(startup.skip_confirmations, skip_confirmations);
                             let zed = RecordingAdapter::default();
                             let standard = RecordingAdapter::default();

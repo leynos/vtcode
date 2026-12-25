@@ -87,6 +87,7 @@ impl ZedAgent {
                 agent_config: &config,
                 custom_providers: &self.workspace_runtime_config.custom_providers,
                 vt_config: self.vt_config.as_deref(),
+                user_store: self.workspace_runtime_config.user_store.as_ref(),
                 owner_session_id: Some(session_id.0.as_ref()),
                 workspace_gated: runtime.workspace_hooks_gated,
                 defer_background_restore,

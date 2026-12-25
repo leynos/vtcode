@@ -33,19 +33,18 @@
 //!
 //! ### Configuration Management
 //! ```rust,ignore
-//! use diapason_core::utils::dot_config::{load_user_config, save_user_config, UserPreferences};
+//! use diapason_core::utils::dot_config::DotManager;
 //!
 //! #[tokio::main]
 //! async fn main() -> Result<(), Box<dyn std::error::Error>> {
-//!     // Load user configuration
-//!     let config = load_user_config().await?;
+//!     // Create the store once, at the entry point, and pass it to consumers
+//!     let store = DotManager::new()?;
 //!
-//!     // Modify preferences
-//!     let mut prefs = config.preferences;
-//!     prefs.theme = "dark".to_string();
+//!     // Change a preference under the configuration lock
+//!     store.update_theme_preference("dark").await?;
 //!
-//!     // Save changes
-//!     save_user_config(&prefs).await?;
+//!     let config = store.load_config().await?;
+//!     println!("Theme: {}", config.preferences.theme);
 //!
 //!     Ok(())
 //! }

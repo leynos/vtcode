@@ -4,31 +4,32 @@ use super::args::{Cli, ModelCommands};
 use crate::config::models::supported_models_for_provider;
 use crate::llm::factory::{ProviderConfig, create_provider_with_config, get_factory};
 use crate::utils::colours::{bold, cyan, dimmed, green, red, underline, yellow};
-use crate::utils::dot_config::{DotConfig, get_dot_manager, load_user_config};
-use anyhow::{Context, Result, anyhow};
+use crate::utils::dot_config::{DotConfig, DotManager};
+use anyhow::{Result, anyhow};
 
 /// Handle model management commands with concise output
-pub async fn handle_models_command(cli: &Cli, command: &ModelCommands) -> Result<()> {
+pub async fn handle_models_command(cli: &Cli, command: &ModelCommands, store: &DotManager) -> Result<()> {
     match command {
-        ModelCommands::List => handle_list_models(cli).await,
-        ModelCommands::SetProvider { provider } => handle_set_provider(cli, provider).await,
-        ModelCommands::SetModel { model } => handle_set_model(cli, model).await,
+        ModelCommands::List => handle_list_models(cli, store).await,
+        ModelCommands::SetProvider { provider } => handle_set_provider(cli, provider, store).await,
+        ModelCommands::SetModel { model } => handle_set_model(cli, model, store).await,
         ModelCommands::Config { provider, api_key, base_url, model } => {
-            handle_config_provider(cli, provider, api_key.as_deref(), base_url.as_deref(), model.as_deref()).await
+            handle_config_provider(cli, provider, api_key.as_deref(), base_url.as_deref(), model.as_deref(), store)
+                .await
         }
-        ModelCommands::Test { provider } => handle_test_provider(cli, provider).await,
+        ModelCommands::Test { provider } => handle_test_provider(cli, provider, store).await,
         ModelCommands::Compare => handle_compare_models(cli).await,
         ModelCommands::Info { model } => handle_model_info(cli, model).await,
     }
 }
 
 /// Display available providers and models with status
-async fn handle_list_models(_cli: &Cli) -> Result<()> {
+async fn handle_list_models(_cli: &Cli, store: &DotManager) -> Result<()> {
     println!("{}", underline(&bold("Available Providers & Models")));
     println!();
     println!("{}", dimmed("Loading available providers and models..."));
 
-    let config = load_user_config().await.unwrap_or_default();
+    let config = store.load_config().await.unwrap_or_default();
     let factory = {
         let guard = get_factory()
             .lock()
@@ -107,7 +108,7 @@ fn is_provider_configured(config: &DotConfig, provider: &str) -> bool {
 }
 
 /// Set default provider
-async fn handle_set_provider(_cli: &Cli, provider: &str) -> Result<()> {
+async fn handle_set_provider(_cli: &Cli, provider: &str, store: &DotManager) -> Result<()> {
     let available = {
         let factory = get_factory()
             .lock()
@@ -119,14 +120,7 @@ async fn handle_set_provider(_cli: &Cli, provider: &str) -> Result<()> {
         return Err(anyhow!("Unknown provider '{}'. Available: {}", provider, available.join(", ")));
     }
 
-    let manager = {
-        let guard = get_dot_manager()
-            .context("Failed to initialize dot manager while setting provider")?
-            .lock()
-            .map_err(|err| anyhow!("Dot manager lock poisoned while setting provider: {err}"))?;
-        guard.clone()
-    }; // Lock is released here when guard goes out of scope
-    manager
+    store
         .update_config(|config| {
             config.preferences.default_provider = provider.to_string();
         })
@@ -143,15 +137,8 @@ async fn handle_set_provider(_cli: &Cli, provider: &str) -> Result<()> {
 }
 
 /// Set default model
-async fn handle_set_model(_cli: &Cli, model: &str) -> Result<()> {
-    let manager = {
-        let guard = get_dot_manager()
-            .context("Failed to initialize dot manager while setting model")?
-            .lock()
-            .map_err(|err| anyhow!("Dot manager lock poisoned while setting model: {err}"))?;
-        guard.clone()
-    }; // Lock is released here when guard goes out of scope
-    manager
+async fn handle_set_model(_cli: &Cli, model: &str, store: &DotManager) -> Result<()> {
+    store
         .update_config(|config| {
             config.preferences.default_model = model.to_string();
         })
@@ -168,17 +155,9 @@ async fn handle_config_provider(
     api_key: Option<&str>,
     base_url: Option<&str>,
     model: Option<&str>,
+    store: &DotManager,
 ) -> Result<()> {
-    // Clone manager once and reuse for both operations
-    let manager = {
-        let guard = get_dot_manager()
-            .context("Failed to initialize dot manager while configuring provider")?
-            .lock()
-            .map_err(|err| anyhow!("Dot manager lock poisoned while configuring provider: {err}"))?;
-        guard.clone()
-    };
-
-    let mut config = manager.load_config().await?;
+    let mut config = store.load_config().await?;
 
     match provider {
         "openai" | "anthropic" | "gemini" | "deepseek" | "meta" | "openrouter" | "ollama" | "lmstudio" | "llamacpp"
@@ -188,8 +167,7 @@ async fn handle_config_provider(
         _ => return Err(anyhow!("Unsupported provider: {provider}")),
     }
 
-    // Reuse the same manager instance
-    manager.save_config(&config).await?;
+    store.save_config(&config).await?;
 
     Ok(())
 }
@@ -245,10 +223,10 @@ fn configure_standard_provider(
 }
 
 /// Test provider connectivity
-async fn handle_test_provider(_cli: &Cli, provider: &str) -> Result<()> {
+async fn handle_test_provider(_cli: &Cli, provider: &str, store: &DotManager) -> Result<()> {
     println!("{} Testing {}...", cyan("・"), bold(provider));
 
-    let config = load_user_config().await?;
+    let config = store.load_config().await?;
     let (api_key, base_url, model) = get_provider_credentials(&config, provider)?;
 
     let provider_instance = create_provider_with_config(

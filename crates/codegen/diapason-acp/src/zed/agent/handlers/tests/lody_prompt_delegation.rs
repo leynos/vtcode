@@ -46,6 +46,7 @@ async fn prompt_driven_agent_tool_spawns_an_owned_background_task(
             workspace_gated: false,
             defer_background_restore: false,
             owner_migration_failed: false,
+            user_store: None,
         },
     )
     .await;

@@ -202,8 +202,11 @@ pub(crate) struct ZedAgentSetup<'a> {
     /// Records trust for each session workspace.
     ///
     /// The caller must choose one: the default implementation writes to the
-    /// user's real `config.toml`, which tests must never do.
+    /// `config.toml` of its store, which for a launch is the user's own.
     pub(crate) workspace_trust_synchronizer: crate::workspace::SharedWorkspaceTrustSynchronizer,
+    /// Store that holds lifecycle-hook approvals. `None` restores no approval,
+    /// so workspace hooks stay gated.
+    pub(crate) user_store: Option<diapason_core::utils::dot_config::DotManager>,
 }
 
 impl ZedAgent {
@@ -219,6 +222,7 @@ impl ZedAgent {
             commands_config: setup.commands_config.clone(),
             custom_providers: setup.custom_providers.to_vec(),
             skip_confirmations: setup.skip_confirmations,
+            user_store: setup.user_store.clone(),
         };
         let workspace_policy =
             super::AcpWorkspacePolicy::new(&setup.config.workspace, &setup.zed_config.allowed_workspace_roots)

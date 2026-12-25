@@ -11,15 +11,25 @@ use diapason_core::cli::args::AgentClientProtocolTarget;
 use diapason_core::config::types::AgentConfig as CoreAgentConfig;
 use diapason_core::config::{AgentClientProtocolTransport, DiapasonConfig};
 use diapason_core::core::interfaces::acp::{AcpClientAdapter, AcpLaunchParams};
+use diapason_core::utils::dot_config::DotManager;
 
 pub async fn handle_acp_command(
     config: &CoreAgentConfig,
     vt_cfg: &DiapasonConfig,
     target: AgentClientProtocolTarget,
     skip_confirmations: bool,
+    user_store: Option<&DotManager>,
 ) -> Result<()> {
-    handle_acp_command_with_adapters(config, vt_cfg, target, skip_confirmations, &ZedAcpAdapter, &StandardAcpAdapter)
-        .await
+    handle_acp_command_with_adapters(
+        config,
+        vt_cfg,
+        target,
+        skip_confirmations,
+        user_store,
+        &ZedAcpAdapter,
+        &StandardAcpAdapter,
+    )
+    .await
 }
 
 pub(super) async fn handle_acp_command_with_adapters(
@@ -27,6 +37,7 @@ pub(super) async fn handle_acp_command_with_adapters(
     vt_cfg: &DiapasonConfig,
     target: AgentClientProtocolTarget,
     skip_confirmations: bool,
+    user_store: Option<&DotManager>,
     zed: &dyn AcpClientAdapter,
     standard: &dyn AcpClientAdapter,
 ) -> Result<()> {
@@ -48,11 +59,11 @@ pub(super) async fn handle_acp_command_with_adapters(
                 bail!("Only the stdio transport is currently supported for Zed ACP integration.");
             }
 
-            let params = AcpLaunchParams::new(config, vt_cfg).with_skip_confirmations(skip_confirmations);
+            let params = AcpLaunchParams::new(config, vt_cfg, user_store).with_skip_confirmations(skip_confirmations);
             zed.serve(params).await?
         }
         AgentClientProtocolTarget::Standard => {
-            let params = AcpLaunchParams::new(config, vt_cfg).with_skip_confirmations(skip_confirmations);
+            let params = AcpLaunchParams::new(config, vt_cfg, user_store).with_skip_confirmations(skip_confirmations);
             standard.serve(params).await?
         }
     }
