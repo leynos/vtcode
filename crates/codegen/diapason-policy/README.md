@@ -88,3 +88,58 @@ expanded node contributions before deduplication. These conservative limits are
 separate from parser limits. Only validated contributions reach the existing
 reduction algebra. Eligibility has no dispatch authority. The full request
 graph, provenance for explanations, activation and binding remain separate work.
+
+## Compare legacy rules offline
+
+The Linux probe can compare a frozen decision with an embedded Rego module.
+Supply a single JSON object on stdin. This command runs no proposed command. It
+does not install policy or change execution permissions.
+
+```sh
+cargo build --locked -p diapason-policy
+head -n 1 crates/codegen/diapason-policy/tests/fixtures/migration.jsonl |
+    target/debug/diapason-policy --compare-legacy
+```
+
+Exit code 2 means a comparison is available. Read `agrees` to identify a
+difference. Exit code 1 indicates a fault. Do not treat any exit code or
+reported `allow` as permission. A finding applies to a single legacy family.
+Other approval, sandbox and tool controls still apply.
+
+The [shared corpus](tests/fixtures/migration.jsonl) uses schema version 1. Set
+`expected` to `allow`, `prompt` or `forbidden`. Set `command.family` to one of
+the following values.
+
+- `inventory` takes raw `text`, a `config` object containing the six optional
+  allow and deny lists, and an explicit `environment` object. Supply the
+  effective lists after default resolution. An empty object selects no
+  configured patterns. Environment values use the original comma separator. A
+  raw prefix can match part of a word. A regex searches within the text. An
+  anchored glob treats only `*` and `?` as wildcards. A malformed regex never
+  matches but a malformed allow regex still disables default allowance.
+- `agent` takes `text`, `deny_regex` and `deny_glob`. The legacy agent
+  checker splits on double ampersand, double pipe and semicolon, including
+  inside quotes. Its report includes the first matching segment index.
+- `argv` takes `words` and ordered `rules`. Each rule has a token array
+  `pattern` and a `decision`. The first matching prefix wins. No match gives
+  the legacy prompt fallback.
+
+The worker imports the supplied snapshot independently of the launcher
+environment. Rego sees only match facts and source metadata. The report
+identifies the selected rule and malformed rules by origin, dialect, decision
+and zero-based position in the source list. Blank entries retain their
+positions. The probe limits input to 64 KiB and 256 non-empty inventory
+patterns or token rules. The combined import and evaluation deadline is 100 ms.
+The supervisor reads a sealed report and admits only the typed response shape.
+
+Use the following tests to replay the same inventory and token cases against
+the existing matchers and the probe. The core suite also covers compound
+splitting and the distinction between strict and fallback shell parsing.
+
+```sh
+cargo nextest run --locked -p diapason-core --test legacy_policy_compatibility
+cargo nextest run --locked -p diapason-policy
+```
+
+The command compares individual decisions only. Live shadow comparison,
+obligation parity and approval migration remain open.
