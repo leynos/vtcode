@@ -170,16 +170,7 @@ fn connect_usage_connection(
             custom_providers: vec![wire_provider()],
             ..DiapasonConfig::default()
         };
-        let startup = crate::zed::session::prepare_acp_agent_startup(
-            &wire_core_config(workspace.path()),
-            &vt_config,
-            wire_launch_options(),
-        )
-        .await
-        .expect("prepare ACP launch with the wire custom provider");
-        let mut agent = crate::zed::session::create_acp_agent(startup)
-            .await
-            .expect("create ACP wire usage agent");
+        let mut agent = launch_wire_agent(&wire_core_config(workspace.path()), &vt_config).await;
         configure_usage_agent(&mut agent, clock_step, usage_version);
         let accumulated = crate::zed::agent::lody_usage::LodyPromptUsage::new(agent.usage_scope_source.scope_id());
         let agent = Arc::new(agent);

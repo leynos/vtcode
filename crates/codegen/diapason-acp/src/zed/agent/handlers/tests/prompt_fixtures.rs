@@ -302,6 +302,16 @@ pub(super) fn wire_launch_options() -> crate::zed::session::AcpLaunchOptions {
     }
 }
 
+/// Launch an agent through the production startup path without recording trust.
+pub(super) async fn launch_wire_agent(core_config: &CoreAgentConfig, vt_config: &DiapasonConfig) -> ZedAgent {
+    let startup = crate::zed::session::prepare_acp_agent_startup(core_config, vt_config, wire_launch_options())
+        .await
+        .expect("prepare ACP launch with a custom provider");
+    crate::zed::session::create_acp_agent(startup)
+        .await
+        .expect("create ACP test agent")
+}
+
 /// Create a session whose history exceeds the compaction threshold.
 pub(super) async fn large_compaction_session(agent: &ZedAgent, workspace: &std::path::Path) -> SessionHandle {
     let response = agent
