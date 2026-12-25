@@ -172,6 +172,19 @@ fn try_load_codex_chatgpt_session_once() -> Result<Option<OpenAIChatGptSession>>
 }
 
 fn load_codex_chatgpt_session_at(path: &Path) -> Result<Option<OpenAIChatGptSession>> {
+    let Some(auth) = read_codex_auth_if_present(path)? else {
+        return Ok(None);
+    };
+    if !selects_chatgpt_mode(&auth) {
+        return Ok(None);
+    }
+    // Require a nonblank access_token — it is the primary bearer credential.
+    let tokens = auth.tokens.as_ref().filter(|tokens| !tokens.access_token.trim().is_empty());
+    Ok(tokens.map(|tokens| codex_tokens_to_session(&auth, tokens)))
+}
+
+/// Reads and parses the `auth.json` at `path`, or `None` when there is none.
+fn read_codex_auth_if_present(path: &Path) -> Result<Option<CodexAuthDotJson>> {
     // Read directly — no exists() precheck — to avoid a TOCTOU race where the
     // file appears, then is truncated by a concurrent Codex refresh between the
     // stat and the read. Map NotFound to Ok(None); all other errors propagate.
@@ -180,35 +193,23 @@ fn load_codex_chatgpt_session_at(path: &Path) -> Result<Option<OpenAIChatGptSess
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(anyhow!("failed to read codex auth.json")),
     };
-    let auth = serde_json::from_slice::<CodexAuthDotJson>(&data).with_context(|| "failed to parse codex auth.json")?;
-    // Reject explicitly non-ChatGPT auth modes (e.g. "apikey").
-    if let Some(mode) = auth.auth_mode.as_deref()
-        && !mode.eq_ignore_ascii_case("chatgpt")
-    {
-        return Ok(None);
+    serde_json::from_slice::<CodexAuthDotJson>(&data)
+        .map(Some)
+        .with_context(|| "failed to parse codex auth.json")
+}
+
+/// Whether Codex would use ChatGPT sign-in with this `auth.json`.
+fn selects_chatgpt_mode(auth: &CodexAuthDotJson) -> bool {
+    // An explicit mode decides; anything but "chatgpt" (e.g. "apikey") is rejected.
+    if let Some(mode) = auth.auth_mode.as_deref() {
+        return mode.eq_ignore_ascii_case("chatgpt");
     }
     // When auth_mode is absent, check Codex's resolved_mode precedence:
     // PAT → Bedrock → OPENAI_API_KEY → ChatGPT. Presence of any of the
     // non-ChatGPT credentials (even empty values) selects that mode.
-    if auth.auth_mode.is_none() {
-        if auth.personal_access_token.as_ref().is_some_and(|p| p.is_present()) {
-            return Ok(None);
-        }
-        if auth.bedrock_api_key.as_ref().is_some_and(|p| p.is_present()) {
-            return Ok(None);
-        }
-        if auth.openai_api_key.is_some() {
-            return Ok(None);
-        }
-    }
-    let Some(tokens) = &auth.tokens else {
-        return Ok(None);
-    };
-    // Require a nonblank access_token — it is the primary bearer credential.
-    if tokens.access_token.trim().is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(codex_tokens_to_session(&auth, tokens)))
+    let has_access_token = auth.personal_access_token.as_ref().is_some_and(|p| p.is_present());
+    let has_bedrock_key = auth.bedrock_api_key.as_ref().is_some_and(|p| p.is_present());
+    !(has_access_token || has_bedrock_key || auth.openai_api_key.is_some())
 }
 
 /// Try to load a ChatGPT session from Codex's `auth.json`.

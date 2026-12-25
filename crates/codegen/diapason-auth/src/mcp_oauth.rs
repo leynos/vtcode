@@ -271,7 +271,7 @@ impl McpOAuthService {
         let normalized_provider = provider_name
             .chars()
             .map(|ch| {
-                if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                if matches!(ch, 'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_') {
                     ch
                 } else {
                     '_'

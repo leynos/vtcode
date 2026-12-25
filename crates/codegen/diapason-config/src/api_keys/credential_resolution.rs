@@ -118,7 +118,9 @@ pub fn get_api_key_from_store(
         _ => {}
     }
 
-    if let Some(resolved) = resolve_credential_in(auth, &normalized_provider, &inferred_env, None, storage_mode)? {
+    if let Some(resolved) =
+        resolve_credential_in(SecureSource { auth, mode: storage_mode }, &normalized_provider, &inferred_env, None)?
+    {
         if let Some(secret) = resolved.secret {
             return Ok(secret);
         }
@@ -220,106 +222,161 @@ pub fn resolve_credential_with_mode(
     workspace: Option<&Path>,
     storage_mode: crate::auth::AuthCredentialsStoreMode,
 ) -> Result<Option<ResolvedCredential>> {
-    resolve_credential_in(&AuthStore::system(), provider, key_name, workspace, storage_mode)
+    let auth = AuthStore::system();
+    resolve_credential_in(SecureSource { auth: &auth, mode: storage_mode }, provider, key_name, workspace)
 }
 
+/// The secure storage one lookup reads: which store, and which of its backends.
+#[derive(Clone, Copy)]
+struct SecureSource<'a> {
+    auth: &'a AuthStore,
+    mode: crate::auth::AuthCredentialsStoreMode,
+}
+
+/// Looks up `provider`'s `key_name`.
+///
+/// The order of the sources below is the credential precedence. The first one
+/// that holds the credential reports it, and no later source is read.
 fn resolve_credential_in(
-    auth: &AuthStore,
+    secure: SecureSource<'_>,
     provider: &str,
     key_name: &str,
     workspace: Option<&Path>,
-    storage_mode: crate::auth::AuthCredentialsStoreMode,
 ) -> Result<Option<ResolvedCredential>> {
-    let normalized_provider = provider.trim().to_ascii_lowercase();
-    let default_key_name = api_key_env_var(&normalized_provider);
-    let requested_key_name = if key_name.trim().is_empty() {
-        default_key_name.clone()
-    } else {
-        key_name.trim().to_owned()
+    let Some(request) = CredentialRequest::new(provider, key_name)? else {
+        return Ok(None);
     };
-    if requested_key_name.is_empty() {
-        return Ok(None);
+    if let Some(found) = request.from_environment() {
+        return Ok(Some(found));
     }
-
-    let requested_identity = CredentialIdentity::new(&normalized_provider, &requested_key_name)?;
-    let mut candidates = vec![requested_identity.clone()];
-    if requested_identity.uses_default_key_name(&default_key_name)
-        && let Ok(provider_enum) = Provider::from_str(&normalized_provider)
-        && let Some(alternate) = alternate_env_var(provider_enum)
-        && !alternate.eq_ignore_ascii_case(requested_identity.key_name())
-    {
-        candidates.push(CredentialIdentity::new(&normalized_provider, alternate)?);
+    if let Some(found) = request.from_workspace(workspace)? {
+        return Ok(Some(found));
     }
+    if let Some(found) = request.from_oauth(secure)? {
+        return Ok(Some(found));
+    }
+    request.from_secure_storage(secure)
+}
 
-    for identity in &candidates {
-        if let Some(secret) = read_env_var(identity.key_name()).filter(|value| !value.trim().is_empty()) {
-            return Ok(Some(ResolvedCredential {
-                identity: identity.clone(),
-                source: CredentialSource::Env,
-                secret: Some(secret.trim().to_owned()),
-                env_var: Some(identity.key_name().to_owned()),
-            }));
+/// The key identities one lookup accepts.
+struct CredentialRequest {
+    /// The provider name, trimmed and in lower case.
+    provider: String,
+    identity: CredentialIdentity,
+    /// The provider's alternate environment variable, accepted only when
+    /// `identity` names the default one.
+    alternate: Option<CredentialIdentity>,
+    uses_default_key: bool,
+}
+
+impl CredentialRequest {
+    /// Returns `None` when no key is named and the provider has no default.
+    fn new(provider: &str, key_name: &str) -> Result<Option<Self>> {
+        let provider = provider.trim().to_ascii_lowercase();
+        let default_key_name = api_key_env_var(&provider);
+        let key_name = match key_name.trim() {
+            "" => default_key_name.as_str(),
+            named => named,
+        };
+        if key_name.is_empty() {
+            return Ok(None);
         }
+
+        let identity = CredentialIdentity::new(&provider, key_name)?;
+        let uses_default_key = identity.uses_default_key_name(&default_key_name);
+        let alternate = if uses_default_key {
+            alternate_identity(&provider, &identity)?
+        } else {
+            None
+        };
+        Ok(Some(Self { provider, identity, alternate, uses_default_key }))
     }
 
-    for identity in &candidates {
-        if let Some(workspace) = workspace
-            && let Some(secret) = crate::workspace_env::read_workspace_env_value(workspace, identity.key_name())?
-            && !secret.trim().is_empty()
+    /// The requested identity, then the alternate.
+    fn candidates(&self) -> impl Iterator<Item = &CredentialIdentity> {
+        std::iter::once(&self.identity).chain(&self.alternate)
+    }
+
+    fn from_environment(&self) -> Option<ResolvedCredential> {
+        self.candidates().find_map(|identity| {
+            let secret = read_env_var(identity.key_name()).filter(|value| !value.trim().is_empty())?;
+            Some(named_variable(identity, CredentialSource::Env, &secret))
+        })
+    }
+
+    fn from_workspace(&self, workspace: Option<&Path>) -> Result<Option<ResolvedCredential>> {
+        let Some(workspace) = workspace else {
+            return Ok(None);
+        };
+        for identity in self.candidates() {
+            let value = crate::workspace_env::read_workspace_env_value(workspace, identity.key_name())?;
+            if let Some(secret) = value.filter(|value| !value.trim().is_empty()) {
+                return Ok(Some(named_variable(identity, CredentialSource::Workspace, &secret)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// A provider's own sign-in stands in only for its default key.
+    fn from_oauth(&self, secure: SecureSource<'_>) -> Result<Option<ResolvedCredential>> {
+        if !self.uses_default_key {
+            return Ok(None);
+        }
+        // A ChatGPT session is reported without a secret.
+        let secret = match self.provider.as_str() {
+            "openrouter" => secure.auth.load_openrouter_token(secure.mode)?.map(|token| Some(token.api_key)),
+            "openai" => secure.auth.load_openai_chatgpt_session(secure.mode)?.map(|_session| None),
+            _ => None,
+        };
+        Ok(secret.map(|secret| self.stored(CredentialSource::OAuth, secret)))
+    }
+
+    fn from_secure_storage(&self, secure: SecureSource<'_>) -> Result<Option<ResolvedCredential>> {
+        // Tests explicitly override an environment variable to model an unset
+        // variable. Do not let host credentials make those tests depend on the
+        // developer's keyring or home directory.
+        #[cfg(test)]
+        if self
+            .candidates()
+            .any(|identity| super::test_storage_lookup_is_overridden(identity.key_name()))
         {
-            return Ok(Some(ResolvedCredential {
-                identity: identity.clone(),
-                source: CredentialSource::Workspace,
-                secret: Some(secret.trim().to_owned()),
-                env_var: Some(identity.key_name().to_owned()),
-            }));
+            return Ok(None);
         }
+
+        let storage = secure.auth.custom_api_key_for_identity(self.identity.clone())?;
+        let secret = storage.load_with_legacy_fallback(secure.mode, self.uses_default_key)?;
+        Ok(secret.map(|secret| self.stored(CredentialSource::SecureStorage, Some(secret))))
     }
 
-    let uses_default_key = requested_identity.uses_default_key_name(&default_key_name);
-    if uses_default_key {
-        if normalized_provider == "openrouter"
-            && let Some(token) = auth.load_openrouter_token(storage_mode)?
-        {
-            return Ok(Some(ResolvedCredential {
-                identity: requested_identity.clone(),
-                source: CredentialSource::OAuth,
-                secret: Some(token.api_key),
-                env_var: None,
-            }));
-        }
-        if normalized_provider == "openai" && auth.load_openai_chatgpt_session(storage_mode)?.is_some() {
-            return Ok(Some(ResolvedCredential {
-                identity: requested_identity.clone(),
-                source: CredentialSource::OAuth,
-                secret: None,
-                env_var: None,
-            }));
-        }
-    }
-
-    // Tests explicitly override an environment variable to model an unset
-    // variable. Do not let host credentials make those tests depend on the
-    // developer's keyring or home directory.
-    #[cfg(test)]
-    if candidates
-        .iter()
-        .any(|identity| super::test_storage_lookup_is_overridden(identity.key_name()))
-    {
-        return Ok(None);
-    }
-
-    let storage = auth.custom_api_key_for_identity(requested_identity.clone())?;
-    if let Some(secret) = storage.load_with_legacy_fallback(storage_mode, uses_default_key)? {
-        return Ok(Some(ResolvedCredential {
-            identity: requested_identity,
-            source: CredentialSource::SecureStorage,
-            secret: Some(secret),
+    /// A credential held for the requested identity, not in a variable.
+    fn stored(&self, source: CredentialSource, secret: Option<String>) -> ResolvedCredential {
+        ResolvedCredential {
+            identity: self.identity.clone(),
+            source,
+            secret,
             env_var: None,
-        }));
+        }
     }
+}
 
-    Ok(None)
+/// The identity of `provider`'s alternate environment variable, if it has one
+/// that differs from `identity`.
+fn alternate_identity(provider: &str, identity: &CredentialIdentity) -> Result<Option<CredentialIdentity>> {
+    let alternate = Provider::from_str(provider)
+        .ok()
+        .and_then(alternate_env_var)
+        .filter(|alternate| !alternate.eq_ignore_ascii_case(identity.key_name()));
+    alternate.map(|name| CredentialIdentity::new(provider, name)).transpose()
+}
+
+/// A credential read from the environment variable that `identity` names.
+fn named_variable(identity: &CredentialIdentity, source: CredentialSource, secret: &str) -> ResolvedCredential {
+    ResolvedCredential {
+        identity: identity.clone(),
+        source,
+        secret: Some(secret.trim().to_owned()),
+        env_var: Some(identity.key_name().to_owned()),
+    }
 }
 
 /// Resolve the API-key input for OpenAI account authentication.

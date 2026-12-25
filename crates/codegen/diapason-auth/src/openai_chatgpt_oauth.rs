@@ -1988,95 +1988,35 @@ mod tests {
 
     #[test]
     fn classify_refresh_status_error_invalid_grant_clears_session() {
-        let (_root, store) = temp_store();
-        // Store a session so we can verify it gets cleared.
-        let session = sample_session();
-        store
-            .save_openai_chatgpt_session(&session, AuthCredentialsStoreMode::File)
-            .expect("save");
-        assert!(
-            store
-                .load_openai_chatgpt_session(AuthCredentialsStoreMode::File)
-                .expect("load")
-                .is_some()
-        );
-
-        let err =
-            classify_refresh_status_error(&store, reqwest::StatusCode::BAD_REQUEST, r#"{"error": "invalid_grant"}"#);
-        assert!(err.to_string().contains("session expired"));
-
-        // Session should have been cleared.
-        assert!(
-            store
-                .load_openai_chatgpt_session(AuthCredentialsStoreMode::File)
-                .expect("load")
-                .is_none()
+        run_classify_matrix(
+            reqwest::StatusCode::BAD_REQUEST,
+            r#"{"error": "invalid_grant"}"#,
+            ClassifyOutcome::Terminal,
         );
     }
 
     #[test]
     fn classify_refresh_status_error_nested_refresh_token_expired_clears_session() {
-        let (_root, store) = temp_store();
-        let session = sample_session();
-        store
-            .save_openai_chatgpt_session(&session, AuthCredentialsStoreMode::File)
-            .expect("save");
-
-        let err = classify_refresh_status_error(
-            &store,
+        run_classify_matrix(
             reqwest::StatusCode::BAD_REQUEST,
             r#"{"error": {"code": "refresh_token_expired", "message": "The refresh token has expired"}}"#,
-        );
-        assert!(err.to_string().contains("session expired"));
-
-        assert!(
-            store
-                .load_openai_chatgpt_session(AuthCredentialsStoreMode::File)
-                .expect("load")
-                .is_none()
+            ClassifyOutcome::Terminal,
         );
     }
 
+    // A 401 without a confirmed terminal code preserves the session.
     #[test]
     fn classify_refresh_status_error_unauthorized_preserves_session() {
-        let (_root, store) = temp_store();
-        let session = sample_session();
-        store
-            .save_openai_chatgpt_session(&session, AuthCredentialsStoreMode::File)
-            .expect("save");
-
-        let err = classify_refresh_status_error(&store, reqwest::StatusCode::UNAUTHORIZED, "");
-        assert!(err.to_string().contains("HTTP 401"), "should report HTTP 401: {err}");
-        // 401 without a confirmed terminal code preserves the session.
-        assert!(
-            store
-                .load_openai_chatgpt_session(AuthCredentialsStoreMode::File)
-                .expect("load")
-                .is_some(),
-            "session should be preserved on ambiguous 401"
-        );
+        run_classify_matrix(reqwest::StatusCode::UNAUTHORIZED, r#""#, ClassifyOutcome::Preserved("HTTP 401"));
     }
 
+    // A transient server error preserves the session for retry.
     #[test]
     fn classify_refresh_status_error_server_error_does_not_clear_session() {
-        let (_root, store) = temp_store();
-        let session = sample_session();
-        store
-            .save_openai_chatgpt_session(&session, AuthCredentialsStoreMode::File)
-            .expect("save");
-
-        let err = classify_refresh_status_error(
-            &store,
+        run_classify_matrix(
             reqwest::StatusCode::INTERNAL_SERVER_ERROR,
             r#"{"error": "internal_error"}"#,
-        );
-        assert!(err.to_string().contains("HTTP 500"));
-        // Transient error → session preserved for retry.
-        assert!(
-            store
-                .load_openai_chatgpt_session(AuthCredentialsStoreMode::File)
-                .expect("load")
-                .is_some()
+            ClassifyOutcome::Preserved("HTTP 500"),
         );
     }
 
