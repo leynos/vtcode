@@ -663,7 +663,11 @@ compile. Launch passes the same synchronizer on to the agent.
 - `run_acp_agent` builds its options with
   `AcpLaunchOptions::recording_user_trust`. That constructor is the only place
   that selects `DefaultWorkspaceTrustSynchronizer`, which saves trust in the
-  user's real `config.toml`.
+  `config.toml` of the store it is given.
+- The binary creates that `DotManager` store at startup and passes it in
+  `AcpLaunchParams::user_store`. Launch fails without one. The agent and its
+  sub-agent controllers also restore lifecycle-hook approvals from it; without
+  a store, workspace hooks stay gated.
 - Tests supply `NoOpWorkspaceTrustSynchronizer`, or an implementation that
   counts or records calls.
 

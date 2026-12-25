@@ -218,7 +218,7 @@ early startup work is observable without adding work to normal launches.
 
 ### Patterns that pay off on the startup path
 
-- **Join independent disk I/O.** `initialize_dot_folder`,
+- **Join independent disk I/O.** `DotManager::initialize`,
   `init_global_guardian` and `resolve_runtime_provider_auth` only depend on
   config that is already resolved; run them through `tokio::join!` so their
   disk reads overlap instead of running serially.
