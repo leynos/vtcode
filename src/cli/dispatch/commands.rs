@@ -151,6 +151,7 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
             };
             review::handle_review_command(core_cfg, cfg, options).await?;
         }
+        Commands::Telemetry { .. } => anyhow::bail!("telemetry diagnostics require pre-runtime dispatch"),
         Commands::Schema { command } => {
             print!("{}", dispatch_schema_command(command, cfg).await?);
         }
