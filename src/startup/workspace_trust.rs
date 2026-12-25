@@ -1,3 +1,10 @@
+//! Establishes and enforces workspace trust while Diapason starts.
+//!
+//! Startup uses this module to prompt for trust, to honour the environment
+//! override for non-interactive callers, and to stop commands that need
+//! full-auto trust the user has not granted. Decisions are saved through the
+//! dot-config manager in `diapason-core`.
+
 use std::env;
 use std::io::{self, Write};
 use std::path::Path;

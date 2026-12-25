@@ -1,3 +1,11 @@
+//! Records workspace trust on behalf of ACP launch and ACP sessions.
+//!
+//! [`WorkspaceTrustSynchronizer`] separates the decision to trust a workspace
+//! from where that decision is stored. ACP launch and every session share one
+//! synchronizer, supplied when the agent is created.
+//! [`DefaultWorkspaceTrustSynchronizer`] stores trust in the user's real
+//! configuration, so tests supply their own implementation.
+
 use std::path::Path;
 use std::sync::Arc;
 

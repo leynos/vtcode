@@ -84,3 +84,31 @@ impl Drop for IsolatedUserDirs<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use diapason_commons::env_lock;
+
+    #[test]
+    fn redirect_rejects_a_manager_bound_to_other_directories() -> Result<()> {
+        let environment = env_lock::lock();
+        let original = env::var_os("XDG_CONFIG_HOME");
+        let other_root = TempDir::new().context("create the earlier user directory")?;
+        environment.set_var("XDG_CONFIG_HOME", other_root.path());
+        // The process-wide manager keeps the paths it resolves on first use.
+        let _manager = get_dot_manager().context("bind the dot-config manager early")?;
+
+        let outcome = IsolatedUserDirs::redirect(&environment).map(|_| ());
+        let after_failure = env::var_os("XDG_CONFIG_HOME");
+        environment.restore_var("XDG_CONFIG_HOME", original);
+
+        let message = outcome.err().context("a manager bound elsewhere must be rejected")?.to_string();
+        ensure!(message.contains("escaped the test directory"), "unexpected error: {message}");
+        ensure!(
+            after_failure.as_deref() == Some(other_root.path().as_os_str()),
+            "a failed redirect must restore the previous directory"
+        );
+        Ok(())
+    }
+}

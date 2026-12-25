@@ -1,3 +1,7 @@
+//! Checks that the `diapason` binary dispatches the `pods` subcommands.
+//!
+//! The binary runs with temporary user directories, so it cannot read or change
+//! the developer's own configuration.
 #![allow(
     missing_docs,
     reason = "Intentional compatibility, platform, test, or API-shape suppression."
