@@ -19,20 +19,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-struct NoOpWorkspaceTrustSynchronizer;
-
-#[async_trait::async_trait]
-impl WorkspaceTrustSynchronizer for NoOpWorkspaceTrustSynchronizer {
-    async fn synchronize(
-        &self,
-        _workspace: &Path,
-        desired_level: diapason_core::config::WorkspaceTrustLevel,
-    ) -> anyhow::Result<WorkspaceTrustSyncOutcome> {
-        Ok(WorkspaceTrustSyncOutcome::AlreadyMatches(desired_level))
-    }
-}
-
 use crate::zed::agent::test_support::HistorySettingsGuard;
+use crate::zed::agent::test_support::NoOpWorkspaceTrustSynchronizer;
 use crate::zed::agent::test_support::SESSION_HISTORY_TEST_LOCK as HISTORY_TEST_LOCK;
 #[derive(Debug, PartialEq)]
 struct SessionConfigProjection {
@@ -59,12 +47,9 @@ async fn build_agent_with_default_primary_agent(workspace: &Path, default_primar
     build_agent_with_vt_config(workspace, default_primary_agent, None).await
 }
 
-async fn build_agent_with_vt_config(
-    workspace: &Path,
-    default_primary_agent: &str,
-    vt_config: Option<&diapason_core::config::DiapasonConfig>,
-) -> ZedAgent {
-    let core_config = CoreAgentConfig {
+/// Core configuration shared by every session-state fixture.
+fn test_core_config(workspace: &Path) -> CoreAgentConfig {
+    CoreAgentConfig {
         model: "gpt-5.6-sol".to_string(),
         api_key: String::new(),
         provider: "openai".to_string(),
@@ -85,8 +70,14 @@ async fn build_agent_with_vt_config(
         max_conversation_turns: 1000,
         model_behaviour: None,
         openai_chatgpt_auth: None,
-    };
+    }
+}
 
+async fn build_agent_with_vt_config(
+    workspace: &Path,
+    default_primary_agent: &str,
+    vt_config: Option<&diapason_core::config::DiapasonConfig>,
+) -> ZedAgent {
     let mut discovery_input = SubagentDiscoveryInput::new(workspace.to_path_buf());
     discovery_input.include_user_agents = false;
     let discovered = discover_subagents(&discovery_input).expect("discover primary agents");
@@ -95,8 +86,8 @@ async fn build_agent_with_vt_config(
     let mut zed_config = AgentClientProtocolZedConfig::default();
     zed_config.allowed_workspace_roots.push(std::env::temp_dir());
 
-    let mut agent = Box::pin(ZedAgent::new(ZedAgentSetup {
-        config: core_config,
+    Box::pin(ZedAgent::new(ZedAgentSetup {
+        config: test_core_config(workspace),
         credential_storage_mode: AuthCredentialsStoreMode::default(),
         zed_config,
         tools_config: ToolsConfig::default(),
@@ -109,11 +100,10 @@ async fn build_agent_with_vt_config(
         skip_confirmations: false,
         vt_config,
         audit_logger: None,
+        workspace_trust_synchronizer: Arc::new(NoOpWorkspaceTrustSynchronizer),
     }))
     .await
-    .expect("build test ACP agent");
-    agent.workspace_trust_synchronizer = Arc::new(NoOpWorkspaceTrustSynchronizer);
-    agent
+    .expect("build test ACP agent")
 }
 
 fn primary_agent(session: &SessionHandle) -> String {

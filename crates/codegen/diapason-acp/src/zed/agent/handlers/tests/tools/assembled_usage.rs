@@ -246,7 +246,7 @@ async fn run_assembled_prompt(
     core_config: &CoreAgentConfig,
     vt_config: &DiapasonConfig,
 ) -> Vec<acp::AgentNotification> {
-    let startup = crate::zed::session::prepare_acp_agent_startup(core_config, vt_config, None, true)
+    let startup = crate::zed::session::prepare_acp_agent_startup(core_config, vt_config, wire_launch_options())
         .await
         .expect("prepare ACP launch with a custom provider");
     let agent = Arc::new(

@@ -295,6 +295,7 @@ mod tests {
     #[tokio::test]
     async fn schema_dispatch_receives_generic_profile_override_from_startup() {
         let env_guard = env_lock::lock();
+        let _user_dirs = crate::startup::test_support::IsolatedUserDirs::redirect(&env_guard);
         let temp = TempDir::new().expect("temp dir");
         fs::write(temp.path().join("config.toml"), "[workspace]\nuse_root_config = true\n")
             .expect("write isolated workspace config");
@@ -333,6 +334,7 @@ mod tests {
     #[test]
     fn parsed_acp_commands_dispatch_selected_adapter_with_startup_permission_setting() {
         let env_guard = env_lock::lock();
+        let _user_dirs = crate::startup::test_support::IsolatedUserDirs::redirect(&env_guard);
         let temp = TempDir::new().expect("isolated ACP CLI workspace");
         fs::write(temp.path().join("config.toml"), "[workspace]\nuse_root_config = true\n")
             .expect("write isolated workspace config");

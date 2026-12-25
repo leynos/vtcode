@@ -1,0 +1,83 @@
+//! Shared isolation for tests that start Diapason or save user preferences.
+use diapason_commons::env_lock::EnvGuard;
+use diapason_core::utils::dot_config::get_dot_manager;
+use std::env;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use tempfile::TempDir;
+
+/// Environment variables that locate user data, with the directory each uses.
+const USER_DIRECTORIES: [(&str, &str); 4] = [
+    ("XDG_CONFIG_HOME", "config"),
+    ("XDG_DATA_HOME", "data"),
+    ("XDG_STATE_HOME", "state"),
+    ("XDG_CACHE_HOME", "cache"),
+];
+
+/// Points the user directories at a temporary root for the guard's lifetime.
+///
+/// Startup saves model, theme and trust preferences through the process-wide
+/// dot-config manager. Without this guard, a test that starts Diapason
+/// overwrites the developer's own `config.toml`.
+pub(crate) struct IsolatedUserDirs<'env> {
+    environment: &'env EnvGuard,
+    previous: Vec<(&'static str, Option<OsString>)>,
+    config_path: PathBuf,
+    root: TempDir,
+}
+
+impl<'env> IsolatedUserDirs<'env> {
+    /// Redirects the user directories while the caller holds the environment lock.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the dot-config manager was already created with other paths,
+    /// because the test would then write outside the temporary root.
+    pub(crate) fn redirect(environment: &'env EnvGuard) -> Self {
+        let root = TempDir::new().expect("create temporary user directories");
+        let previous = USER_DIRECTORIES
+            .iter()
+            .map(|(variable, directory)| {
+                let value = env::var_os(variable);
+                environment.set_var(variable, root.path().join(directory));
+                (*variable, value)
+            })
+            .collect();
+        let mut isolated = Self {
+            environment,
+            previous,
+            config_path: PathBuf::new(),
+            root,
+        };
+        isolated.config_path = get_dot_manager()
+            .expect("look up the dot-config manager")
+            .lock()
+            .expect("lock the dot-config manager")
+            .config_path()
+            .to_path_buf();
+        assert!(
+            isolated.config_path.starts_with(isolated.root.path()),
+            "user configuration escaped the test directory"
+        );
+        let config_dir = isolated
+            .config_path
+            .parent()
+            .expect("the configuration file has a parent directory");
+        std::fs::create_dir_all(config_dir).expect("create the temporary user configuration directory");
+        isolated
+    }
+
+    /// Path of the temporary user configuration file.
+    pub(crate) fn config_path(&self) -> &Path {
+        &self.config_path
+    }
+}
+
+impl Drop for IsolatedUserDirs<'_> {
+    /// Restores the previous user directories.
+    fn drop(&mut self) {
+        for (variable, previous) in &self.previous {
+            self.environment.restore_var(variable, previous.as_ref());
+        }
+    }
+}

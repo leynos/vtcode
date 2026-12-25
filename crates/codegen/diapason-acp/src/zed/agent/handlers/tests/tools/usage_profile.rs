@@ -170,10 +170,13 @@ fn connect_usage_connection(
             custom_providers: vec![wire_provider()],
             ..DiapasonConfig::default()
         };
-        let startup =
-            crate::zed::session::prepare_acp_agent_startup(&wire_core_config(workspace.path()), &vt_config, None, true)
-                .await
-                .expect("prepare ACP launch with the wire custom provider");
+        let startup = crate::zed::session::prepare_acp_agent_startup(
+            &wire_core_config(workspace.path()),
+            &vt_config,
+            wire_launch_options(),
+        )
+        .await
+        .expect("prepare ACP launch with the wire custom provider");
         let mut agent = crate::zed::session::create_acp_agent(startup)
             .await
             .expect("create ACP wire usage agent");

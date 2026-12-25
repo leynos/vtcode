@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
@@ -24,6 +25,10 @@ pub trait WorkspaceTrustSynchronizer {
     ) -> Result<WorkspaceTrustSyncOutcome>;
 }
 
+/// A synchronizer shared by ACP launch and every session the agent opens.
+pub(crate) type SharedWorkspaceTrustSynchronizer = Arc<dyn WorkspaceTrustSynchronizer + Send + Sync>;
+
+/// Records trust in the user's real `config.toml`.
 #[derive(Default, Clone, Copy)]
 pub struct DefaultWorkspaceTrustSynchronizer;
 

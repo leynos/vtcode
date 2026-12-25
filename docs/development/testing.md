@@ -173,6 +173,25 @@ needs deterministic file modification times; process-isolated cases can use the
 workspace's `rusty-fork` test dependency. These dependencies are for test
 fixtures and do not change the runtime dependency surface.
 
+### User configuration in tests
+
+A test must never write the user's real `config.toml`. Startup saves model,
+theme and trust preferences through a process-wide dot-config manager, which
+resolves its paths on first use. In the root crate, a test that builds a
+`StartupContext` or saves a preference must hold the shared environment lock
+and create `IsolatedUserDirs` from `src/startup/test_support.rs` first. The
+guard points the XDG user directories at a temporary root, and fails if the
+manager already uses another path. A test that runs the `diapason` binary must
+set `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME`
+as well as `HOME`.
+
+Opening an ACP session records trust for its workspace through the same manager.
+`ZedAgentSetup` and `AcpLaunchOptions` therefore require the caller to supply
+the synchronizer. ACP test fixtures pass `NoOpWorkspaceTrustSynchronizer` from
+`crates/codegen/diapason-acp/src/zed/agent/test_support.rs`, which accepts each
+request without storing it. Never pass `DefaultWorkspaceTrustSynchronizer` in a
+test.
+
 ### Test-only feature seams
 
 `diapason-core` carries a `test-support` Cargo feature that exposes the

@@ -1,12 +1,30 @@
-//! Shared serialization for ACP tests that touch process-global history state.
+//! Shared support for ACP tests that would otherwise touch process-global
+//! history state or the user's real configuration.
 //!
 //! Session history persistence is configured through a process-global
 //! `OnceLock`, so every test that reads or writes it must hold the same lock.
 //! Handler tests and session-state tests run in one test binary; a second lock
 //! would let them race.
+use crate::workspace::{WorkspaceTrustSyncOutcome, WorkspaceTrustSynchronizer};
 use diapason_config::codex::HistoryPersistence;
+use std::path::Path;
 use std::sync::LazyLock;
 use tokio::sync::MutexGuard;
+
+/// Accepts every trust request without recording it, so tests leave the user's
+/// real `config.toml` unchanged.
+pub(crate) struct NoOpWorkspaceTrustSynchronizer;
+
+#[async_trait::async_trait]
+impl WorkspaceTrustSynchronizer for NoOpWorkspaceTrustSynchronizer {
+    async fn synchronize(
+        &self,
+        _workspace: &Path,
+        desired_level: diapason_core::config::WorkspaceTrustLevel,
+    ) -> anyhow::Result<WorkspaceTrustSyncOutcome> {
+        Ok(WorkspaceTrustSyncOutcome::AlreadyMatches(desired_level))
+    }
+}
 
 pub(crate) static SESSION_HISTORY_TEST_LOCK: LazyLock<tokio::sync::Mutex<()>> =
     LazyLock::new(|| tokio::sync::Mutex::new(()));
