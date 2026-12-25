@@ -93,7 +93,8 @@ lint-policies:
 	./scripts/check-workflow-scripts.sh
 	python3 scripts/check_compiler_cache_wiring.py
 	./scripts/lint_structured_logging.sh
-	PYTHONPATH=scripts $(PYTHON) -m unittest discover -s scripts/tests -p "test_nested_build*.py"
+	PYTHONPATH=scripts $(PYTHON) -m unittest discover -s scripts/tests -p "test_*nested_build*.py"
+	$(PYTHON) scripts/check_nested_build_tests.py
 
 # Keep the existing warn-mode reports available without making them part of
 # the hard lint baseline.
