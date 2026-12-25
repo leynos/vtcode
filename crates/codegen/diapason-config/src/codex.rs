@@ -66,18 +66,6 @@ pub enum TerminalNotificationMethod {
     Unknown,
 }
 
-/// Alternate-screen preference for the TUI.
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum TuiAlternateScreen {
-    Always,
-    Never,
-    /// Catch-all for unknown modes added by future versions.
-    #[serde(other)]
-    Unknown,
-}
-
 /// TUI notification filters compatible with Codex config.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -127,10 +115,4 @@ pub struct TuiConfig {
     /// Set to `always` to deliver notifications even when the terminal is focused.
     #[serde(default)]
     pub notification_condition: Option<NotificationCondition>,
-    #[serde(default)]
-    pub animations: Option<bool>,
-    #[serde(default)]
-    pub alternate_screen: Option<TuiAlternateScreen>,
-    #[serde(default)]
-    pub show_tooltips: Option<bool>,
 }

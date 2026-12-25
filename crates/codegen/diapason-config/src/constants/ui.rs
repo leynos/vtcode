@@ -4,8 +4,6 @@ pub const TOOL_OUTPUT_MODE_COMPACT: &str = "compact";
 pub const TOOL_OUTPUT_MODE_FULL: &str = "full";
 pub const DEFAULT_INLINE_VIEWPORT_ROWS: u16 = 16;
 pub const DEFAULT_REASONING_VISIBLE: bool = true;
-pub(crate) const STATUS_LINE_REFRESH_INTERVAL_MS: u64 = 1000;
-pub(crate) const STATUS_LINE_COMMAND_TIMEOUT_MS: u64 = 200;
 
 pub const THEME_MIN_CONTRAST_RATIO: f32 = 4.5;
 

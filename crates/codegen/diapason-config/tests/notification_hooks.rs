@@ -2,20 +2,7 @@
     missing_docs,
     reason = "Intentional compatibility, platform, or test-only suppression."
 )]
-use diapason_config::{DiapasonConfig, HooksConfig};
-
-#[test]
-fn parses_ui_vim_mode_from_toml() {
-    let config: DiapasonConfig = toml::from_str(
-        r#"
-[ui]
-vim_mode = true
-"#,
-    )
-    .expect("config should parse");
-
-    assert!(config.ui.vim_mode);
-}
+use diapason_config::HooksConfig;
 
 #[test]
 fn validates_notification_hook_groups() {

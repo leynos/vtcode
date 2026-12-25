@@ -32,11 +32,11 @@ pub use api::{
 pub use api_keys::ApiKeySources;
 pub use context::{ContextFeaturesConfig, LedgerConfig};
 pub use core::{
-    AgentConfig, AgentOnboardingConfig, AgentPromptSuggestionsConfig, AutoPermissionConfig,
-    AutoPermissionEnvironmentConfig, AutomationConfig, CommandsConfig, EditorToolConfig, FullAutoConfig,
-    GatekeeperConfig, ModelConfig, OpenAIPromptCacheKeyMode, PermissionsConfig, PersistentMemoryConfig,
-    PromptCachingConfig, ProviderPromptCachingConfig, ScheduledTasksConfig, SecurityConfig, ToolPolicy, ToolProfile,
-    ToolsConfig, build_openai_prompt_cache_key, tool_call_delay_for_rate, tool_loop_limit_reached,
+    AgentConfig, AgentOnboardingConfig, AutoPermissionConfig, AutoPermissionEnvironmentConfig, AutomationConfig,
+    CommandsConfig, EditorToolConfig, FullAutoConfig, GatekeeperConfig, ModelConfig, OpenAIPromptCacheKeyMode,
+    PermissionsConfig, PersistentMemoryConfig, PromptCachingConfig, ProviderPromptCachingConfig, ScheduledTasksConfig,
+    SecurityConfig, ToolPolicy, ToolProfile, ToolsConfig, build_openai_prompt_cache_key, tool_call_delay_for_rate,
+    tool_loop_limit_reached,
 };
 pub use core::{PluginRuntimeConfig, PluginTrustLevel};
 pub use defaults::{
@@ -47,13 +47,12 @@ pub use defaults::{
 pub use diapason_config::WebmcpConfig;
 pub use diapason_config::root::{
     KeyboardProtocolConfig, KeyboardProtocolMode, LayoutModeOverride, PtyConfig, ReasoningDisplayMode, ToolDisplayMode,
-    ToolOutputMode, UiConfig, UiDisplayMode, UiTranscriptReviewConfig,
+    ToolOutputMode, UiConfig, UiDisplayMode,
 };
-pub use diapason_config::status_line::{StatusLineConfig, StatusLineMode};
 pub use diapason_config::terminal_title::{DEFAULT_TERMINAL_TITLE_ITEMS, TerminalTitleConfig};
 pub use diapason_config::{
-    FileOpener, HistoryConfig, HistoryPersistence, NotificationCondition, TerminalNotificationMethod,
-    TuiAlternateScreen, TuiConfig, TuiNotificationEvent, TuiNotificationsConfig,
+    FileOpener, HistoryConfig, HistoryPersistence, NotificationCondition, TerminalNotificationMethod, TuiConfig,
+    TuiNotificationEvent, TuiNotificationsConfig,
 };
 pub use diapason_config::{TimeoutsConfig, resolve_timeout};
 pub use hooks::{

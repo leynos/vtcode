@@ -641,15 +641,6 @@ persistence = "file"
 # Notification transport: "auto", "osc9", or "bel"
 # notification_method = "auto"
 
-# Set to false to reduce shimmer/animation effects
-# animations = true
-
-# Alternate-screen override: "always" or "never"
-# alternate_screen = "never"
-
-# Show onboarding hints on the welcome screen
-# show_tooltips = true
-
 # Core agent behaviour; see docs/config/CONFIGURATION_PRECEDENCE.md.
 [agent]
 # Primary LLM provider to use (e.g., "openai", "gemini", "anthropic", "openrouter")
@@ -728,20 +719,6 @@ use_for_large_reads = true
 use_for_web_summary = true
 use_for_git_history = true
 use_for_memory = true
-
-# Inline prompt suggestions for the chat composer
-[agent.prompt_suggestions]
-# Enable Alt+P ghost-text suggestions in the composer
-enabled = true
-
-# Lightweight model for prompt suggestions (leave empty to auto-pick)
-model = ""
-
-# Lower values keep suggestions stable and completion-like
-temperature = 0.3
-
-# Show a one-time note that LLM-backed suggestions can consume tokens
-show_cost_notice = true
 
 # Onboarding configuration - Customize the startup experience
 [agent.onboarding]
@@ -960,27 +937,10 @@ tool_success = false
 repeat_window_seconds = 30
 max_identical_in_window = 1
 
-# Status line configuration
-[ui.status_line]
-# Status line mode ("auto", "command", "hidden")
-mode = "auto"
-
-# Show current system time (HH:MM:SS) on the status line
-show_clock = true
-
-# How often to refresh status line (milliseconds)
-refresh_interval_ms = 2000
-
-# Timeout for command execution in status line (milliseconds)
-command_timeout_ms = 200
-
 # Terminal title configuration
 [ui.terminal_title]
 # Ordered terminal title items (empty list disables Diapason-managed titles)
 items = ["spinner", "project"]
-
-# Enable Vim-style prompt editing in interactive mode
-vim_mode = false
 
 # PTY (Pseudo Terminal) configuration - For interactive command execution
 [pty]

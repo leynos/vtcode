@@ -20,8 +20,8 @@ pub mod tools;
 
 pub use advisor::{AdvisorCacheTtl, AdvisorCachingConfig, AdvisorConfig};
 pub use agent::{
-    AgentCodexAppServerConfig, AgentConfig, AgentOnboardingConfig, AgentPromptSuggestionsConfig, MemoriesConfig,
-    OpenResponsesConfig, PersistentMemoryConfig,
+    AgentCodexAppServerConfig, AgentConfig, AgentOnboardingConfig, MemoriesConfig, OpenResponsesConfig,
+    PersistentMemoryConfig,
 };
 pub use auth::{AuthConfig, CopilotAuthConfig, OpenAIAuthConfig, OpenAIPreferredMethod, OpenRouterAuthConfig};
 pub use automation::{AutomationConfig, FullAutoConfig, ScheduledTasksConfig};
