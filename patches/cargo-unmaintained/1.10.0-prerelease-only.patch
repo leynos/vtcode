@@ -1,0 +1,60 @@
+Report a crate that has only prerelease versions instead of aborting the scan.
+
+cargo-unmaintained looks up the newest normal version of a crate that it has
+already judged unmaintained, and stops the whole scan when there is none. The
+Verus crates behind Regorus publish only prereleases. Such a crate has no newer
+normal version, so keep its finding and continue.
+
+cargo-unmaintained is licensed under AGPL-3.0. This patch to its source is
+provided under the same licence and is used only to build the CI tool.
+
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -522,11 +522,28 @@
+         return Ok(false);
+     }
+ 
+-    let latest_version = latest_version(&pkg.name)?;
++    let latest_version = match latest_version(&pkg.name) {
++        Ok(version) => version,
++        // A crate that has only prereleases has no newer normal version to offer.
++        Err(error) if error.is::<NoNormalVersion>() => return Ok(false),
++        Err(error) => return Err(error),
++    };
+ 
+     Ok(pkg.version != latest_version)
+ }
+ 
++/// The crates.io index lists only prerelease or yanked versions of a crate.
++#[derive(Debug)]
++struct NoNormalVersion(String);
++
++impl std::fmt::Display for NoNormalVersion {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        write!(f, "`{}` has no normal version", self.0)
++    }
++}
++
++impl std::error::Error for NoNormalVersion {}
++
+ fn latest_version_is_unmaintained(name: &str) -> Result<bool> {
+     let tempdir = packaging::temp_package(name)?;
+ 
+@@ -734,7 +751,7 @@
+                     })?;
+                     let latest_version_index = krate
+                         .highest_normal_version()
+-                        .ok_or_else(|| anyhow!("`{name}` has no normal version"))?;
++                        .ok_or_else(|| NoNormalVersion(name.to_owned()))?;
+                     Version::from_str(latest_version_index.version())?
+                 };
+                 #[cfg(feature = "tame-index")]
+@@ -755,7 +772,7 @@
+                     })?;
+                     let latest_version_index = krate
+                         .highest_normal_version()
+-                        .ok_or_else(|| anyhow!("`{name}` has no normal version"))?;
++                        .ok_or_else(|| NoNormalVersion(name.to_owned()))?;
+                     Version::from_str(&latest_version_index.version)?
+                 };
+                 latest_version_cache.insert(name.to_owned(), latest_version.clone());
