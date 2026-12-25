@@ -4,9 +4,7 @@
 use crate::acp;
 use crate::audit::{AcpAuditLogger, initialize_acp_audit_logger};
 use crate::register_acp_connection;
-use crate::workspace::{
-    DefaultWorkspaceTrustSynchronizer, SharedWorkspaceTrustSynchronizer, WorkspaceTrustSyncOutcome,
-};
+use crate::workspace::SharedWorkspaceTrustSynchronizer;
 use crate::zed::agent::handlers::install_handlers;
 use crate::zed::agent::{ZedAgent, ZedAgentSetup};
 use crate::zed::connection::ConnectionHandle;
@@ -25,11 +23,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tracing::{error, info, warn};
 
-use super::AcpWorkspacePolicy;
-use super::constants::{
-    WORKSPACE_TRUST_ALREADY_SATISFIED_LOG, WORKSPACE_TRUST_DOWNGRADE_SKIPPED_LOG, WORKSPACE_TRUST_UPGRADE_LOG,
-};
 use super::helpers::PrimaryAgentCatalogue;
+
+mod launch;
+
+pub(super) use launch::AcpLaunchOptions;
+use launch::synchronize_acp_workspace_trust;
 
 /// Canonical, existing workspace selected by an ACP session client.
 ///
@@ -150,25 +149,6 @@ impl AcpSessionWorkspace {
     }
 }
 
-/// Launch choices that come from the caller rather than from configuration.
-pub(super) struct AcpLaunchOptions {
-    pub(super) title: Option<String>,
-    pub(super) skip_confirmations: bool,
-    /// Records trust for the launch workspace and for each session workspace.
-    pub(super) workspace_trust_synchronizer: SharedWorkspaceTrustSynchronizer,
-}
-
-impl AcpLaunchOptions {
-    /// Options for a real launch, which saves trust in the user's `config.toml`.
-    pub(super) fn recording_user_trust(title: Option<String>, skip_confirmations: bool) -> Self {
-        Self {
-            title,
-            skip_confirmations,
-            workspace_trust_synchronizer: Arc::new(DefaultWorkspaceTrustSynchronizer::new()),
-        }
-    }
-}
-
 pub(super) struct AcpAgentStartup {
     config: CoreAgentConfig,
     vt_config: DiapasonConfig,
@@ -246,38 +226,6 @@ pub(super) async fn prepare_acp_agent_startup(
         primary_agents,
         workspace_trust_synchronizer,
     })
-}
-
-async fn synchronize_acp_workspace_trust(
-    config: &CoreAgentConfig,
-    vt_cfg: &DiapasonConfig,
-    trust_synchronizer: &SharedWorkspaceTrustSynchronizer,
-) -> Result<()> {
-    let zed_config = &vt_cfg.acp.zed;
-    let workspace_policy = AcpWorkspacePolicy::new(&config.workspace, &zed_config.allowed_workspace_roots).await?;
-    let desired_trust_level = zed_config.workspace_trust.to_workspace_trust_level();
-    match trust_synchronizer
-        .synchronize(workspace_policy.launch_context(), desired_trust_level)
-        .await
-        .context("Failed to synchronize workspace trust for ACP bridge")?
-    {
-        WorkspaceTrustSyncOutcome::Upgraded { previous, new } => {
-            info!(previous = ?previous, new = ?new, "{}", WORKSPACE_TRUST_UPGRADE_LOG);
-        }
-        WorkspaceTrustSyncOutcome::AlreadyMatches(level) => {
-            info!(level = ?level, "{}", WORKSPACE_TRUST_ALREADY_SATISFIED_LOG);
-        }
-        WorkspaceTrustSyncOutcome::SkippedDowngrade(current) => {
-            info!(
-                current = ?current,
-                requested = ?zed_config.workspace_trust,
-                "{}",
-                WORKSPACE_TRUST_DOWNGRADE_SKIPPED_LOG
-            );
-        }
-    }
-
-    Ok(())
 }
 
 async fn run_acp_agent_runtime(startup: AcpAgentStartup) -> Result<()> {
