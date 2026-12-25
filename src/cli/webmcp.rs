@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail};
 use diapason_core::cli::args::{WebmcpCommand, WebmcpPairArgs, WebmcpServeArgs};
 use diapason_webmcp::{FilesystemWorkspace, RemoteMcpServerConfig, WebmcpServer, WebmcpServerConfig};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::startup::{StartupContext, require_full_auto_workspace_trust};
@@ -86,19 +86,7 @@ async fn run_server(startup: &StartupContext, args: &WebmcpServeArgs, pairing_or
     } else {
         allowed_roots
     };
-    let full_auto_enabled = startup.full_auto_requested && startup.config.automation.full_auto.enabled;
-    if full_auto_enabled
-        && (full_auto_allows_tool(startup, diapason_core::config::constants::tools::APPLY_PATCH)
-            || full_auto_allows_tool(startup, diapason_core::config::constants::tools::EXEC_COMMAND))
-    {
-        require_full_auto_workspace_trust(
-            startup.user_store()?,
-            &workspace_root,
-            "headless WebMCP mutations and checks",
-            "webmcp serve",
-        )
-        .await?;
-    }
+    require_trust_for_full_auto_tools(startup, &workspace_root).await?;
     let mutations_allowed = full_auto_allows_tool(startup, diapason_core::config::constants::tools::APPLY_PATCH);
     let checks_allowed = full_auto_allows_tool(startup, diapason_core::config::constants::tools::EXEC_COMMAND);
     let adapter = FilesystemWorkspace::new(&workspace_root, roots, mutations_allowed)
@@ -156,6 +144,23 @@ async fn run_server(startup: &StartupContext, args: &WebmcpServeArgs, pairing_or
         result = server.serve_listener(listener) => result.map_err(anyhow::Error::from),
         signal = tokio::signal::ctrl_c() => signal.context("failed to listen for WebMCP shutdown")
     }
+}
+
+/// When full-auto permits patching or commands, fails unless the user has
+/// granted the served workspace full-auto trust.
+async fn require_trust_for_full_auto_tools(startup: &StartupContext, workspace_root: &Path) -> Result<()> {
+    if !full_auto_allows_tool(startup, diapason_core::config::constants::tools::APPLY_PATCH)
+        && !full_auto_allows_tool(startup, diapason_core::config::constants::tools::EXEC_COMMAND)
+    {
+        return Ok(());
+    }
+    require_full_auto_workspace_trust(
+        startup.stores.config()?,
+        workspace_root,
+        "headless WebMCP mutations and checks",
+        "webmcp serve",
+    )
+    .await
 }
 
 fn full_auto_allows_tool(startup: &StartupContext, tool: &str) -> bool {

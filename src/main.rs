@@ -249,12 +249,10 @@ fn run_command(
     #[cfg(feature = "profiling")]
     hotpath::tokio_runtime!(runtime.handle());
 
-    // Resolve the user configuration store once, after dotenv, and pass it on.
-    // A resolution failure is not fatal here: commands that need the store
-    // report it when they ask for it.
-    let user_store = diapason_core::DotManager::new().ok();
+    // Resolve the user-level stores once, after dotenv, and pass them on.
+    let stores = startup::UserStores::resolve();
 
-    let startup = runtime.block_on(resolve_startup_context(&args, user_store))?;
+    let startup = runtime.block_on(resolve_startup_context(&args, stores))?;
     let _workspace_data_dir = diapason_commons::workspace_data_dir(&startup.workspace)?;
     diapason_commons::startup_trace::record_milestone("dispatch_ready");
     diapason_commons::startup_trace::record_phase("bootstrap", bootstrap_phase);

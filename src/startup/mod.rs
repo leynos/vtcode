@@ -17,6 +17,7 @@ use diapason_core::utils::validation::validate_path_exists;
 
 mod config_loading;
 
+mod user_stores;
 mod validation;
 
 mod workspace_trust;
@@ -36,8 +37,7 @@ use diapason_core::core::agent::config::{
     RuntimeModelSelection, build_runtime_agent_config, provider_label, resolve_runtime_model_selection,
 };
 
-use diapason_core::utils::dot_config::{DotError, DotManager};
-
+pub(crate) use user_stores::UserStores;
 use validation::{
     apply_cli_permission_overrides, validate_full_auto_configuration, validate_runtime_provider,
     validate_startup_configuration,
@@ -55,8 +55,7 @@ pub(crate) struct StartupContext {
     pub(crate) automation_prompt: Option<String>,
     pub(crate) primary_agent_explicitly_configured: bool,
     pub(crate) latest_exec_id: Option<String>,
-    /// `None` when the user directories could not be resolved.
-    pub(crate) user_store: Option<DotManager>,
+    pub(crate) stores: UserStores,
 }
 
 /// Startup work selected by the command being launched.
@@ -228,12 +227,7 @@ pub(crate) fn is_config_reset_command(args: &Cli) -> bool {
 }
 
 impl StartupContext {
-    /// The user configuration store, for a command that cannot run without it.
-    pub(crate) fn user_store(&self) -> Result<&DotManager, DotError> {
-        self.user_store.as_ref().ok_or(DotError::HomeDirNotFound)
-    }
-
-    pub(crate) async fn from_cli_args(args: &Cli, user_store: Option<DotManager>) -> Result<Self> {
+    pub(crate) async fn from_cli_args(args: &Cli, stores: UserStores) -> Result<Self> {
         let startup_start = std::time::Instant::now();
         let startup_policy = command_startup_policy(args);
         let config_phase = diapason_commons::startup_trace::phase_started();
@@ -280,8 +274,7 @@ impl StartupContext {
         let codex_fallback_notice = if !startup_policy.resolve_provider_auth() {
             None
         } else {
-            maybe_apply_codex_sidecar_fallback(&mut config, &loaded.workspace, &mut selection, user_store.as_ref())
-                .await?
+            maybe_apply_codex_sidecar_fallback(&mut config, &loaded.workspace, &mut selection, &stores).await?
         };
 
         // Fail fast on an unknown provider before the runtime
@@ -304,13 +297,7 @@ impl StartupContext {
         let skip_auth = !startup_policy.resolve_provider_auth();
         let skip_runtime_init = !startup_policy.initialize_runtime();
 
-        let dot_folder_fut = async {
-            if startup_policy.initialize_dot_folder()
-                && let Some(store) = &user_store
-            {
-                store.initialize().await.ok();
-            }
-        };
+        let dot_folder_fut = stores.initialize_config(startup_policy.initialize_dot_folder());
         let guardian_fut = async {
             if skip_runtime_init {
                 return;
@@ -402,7 +389,7 @@ impl StartupContext {
             full_auto_requested: loaded.full_auto_requested,
             automation_prompt: loaded.automation_prompt,
             primary_agent_explicitly_configured: loaded.primary_agent_explicitly_configured,
-            user_store,
+            stores,
         })
     }
 }
@@ -417,7 +404,7 @@ async fn maybe_apply_codex_sidecar_fallback(
     config: &mut DiapasonConfig,
     workspace: &Path,
     selection: &mut RuntimeModelSelection,
-    user_store: Option<&DotManager>,
+    stores: &UserStores,
 ) -> Result<Option<String>> {
     if !selection.provider.eq_ignore_ascii_case(crate::codex_app_server::CODEX_PROVIDER) {
         return Ok(None);
@@ -432,7 +419,7 @@ async fn maybe_apply_codex_sidecar_fallback(
         Ok(fallback) => fallback,
         Err(err) => return Err(anyhow!("{unavailable} {err}")),
     };
-    persist_runtime_selection(config, workspace, &fallback, user_store).await?;
+    persist_runtime_selection(config, workspace, &fallback, stores).await?;
 
     let notice = format!(
         "{} Falling back to {} ({}) and updating the saved Diapason selection.",
@@ -493,7 +480,7 @@ async fn persist_runtime_selection(
     config: &mut DiapasonConfig,
     workspace: &Path,
     selection: &RuntimeModelSelection,
-    user_store: Option<&DotManager>,
+    stores: &UserStores,
 ) -> Result<()> {
     config.agent.provider = selection.provider.clone();
     config.agent.default_model = selection.model.clone();
@@ -504,7 +491,7 @@ async fn persist_runtime_selection(
 
     let mut manager = crate::main_helpers::load_workspace_config(workspace)?;
     manager.save_config(config)?;
-    if let Some(store) = user_store
+    if let Some(store) = stores.optional_config()
         && let Err(error) = store.update_model_preference(&selection.provider, &selection.model).await
     {
         tracing::warn!(%error, "failed to save the fallback model as the user preference");
@@ -933,122 +920,81 @@ mod validation_tests {
         assert!(msg.is_some());
     }
 
-    #[test]
-    fn cli_model_override_updates_merged_startup_config() {
+    /// Starts Diapason with `extra_args`, an OpenAI key and a fresh workspace
+    /// that uses its root configuration, then runs `check` on the result.
+    fn check_openai_startup(extra_args: &[&str], check: impl FnOnce(&StartupContext)) {
         let env_guard = env_lock::lock();
         block_on_with_env_user_dirs_redirected(async {
             let (_user_dirs, store) = temp_user_store();
             let temp = TempDir::new().expect("temp dir");
-            let workspace = temp.path().to_path_buf();
-            fs::write(workspace.join("config.toml"), "[workspace]\nuse_root_config = true\n")
+            fs::write(temp.path().join("config.toml"), "[workspace]\nuse_root_config = true\n")
                 .expect("write isolated workspace config");
 
             env_guard.set_var("OPENAI_API_KEY", "test");
-            let args = Cli::parse_from([
-                "diapason",
-                "--workspace",
-                workspace.to_str().expect("workspace path"),
-                "--model",
-                diapason_core::config::constants::models::openai::GPT_5,
-            ]);
+            let workspace = temp.path().to_str().expect("workspace path");
+            let args = Cli::parse_from(["diapason", "--workspace", workspace].iter().chain(extra_args));
 
-            let ctx = StartupContext::from_cli_args(&args, Some(store))
+            let ctx = StartupContext::from_cli_args(&args, UserStores::with_config(store))
                 .await
                 .expect("startup success");
+            check(&ctx);
+        });
+    }
 
-            assert_eq!(ctx.config.agent.default_model, diapason_core::config::constants::models::openai::GPT_5);
-            assert_eq!(ctx.agent_config.model, diapason_core::config::constants::models::openai::GPT_5);
+    #[test]
+    fn cli_model_override_updates_merged_startup_config() {
+        let model = diapason_core::config::constants::models::openai::GPT_5;
+
+        check_openai_startup(&["--model", model], |ctx| {
+            assert_eq!(ctx.config.agent.default_model, model);
+            assert_eq!(ctx.agent_config.model, model);
         });
     }
 
     #[test]
     fn cli_override_with_non_responses_model_warns() {
-        let env_guard = env_lock::lock();
-        block_on_with_env_user_dirs_redirected(async {
-            let (_user_dirs, store) = temp_user_store();
-            let temp = TempDir::new().expect("temp dir");
-            let workspace = temp.path().to_path_buf();
-            fs::write(workspace.join("config.toml"), "[workspace]\nuse_root_config = true\n")
-                .expect("write isolated workspace config");
+        let args = [
+            "--model",
+            "gpt-oss-20b",
+            "--config",
+            "prompt_cache.providers.openai.prompt_cache_retention=24h",
+        ];
 
-            env_guard.set_var("OPENAI_API_KEY", "test");
-            let args = Cli::parse_from([
-                "diapason",
-                "--workspace",
-                workspace.to_str().expect("workspace path"),
-                "--model",
-                "gpt-oss-20b",
-                "--config",
-                "prompt_cache.providers.openai.prompt_cache_retention=24h",
-            ]);
-
-            let ctx = StartupContext::from_cli_args(&args, Some(store))
-                .await
-                .expect("startup success");
+        check_openai_startup(&args, |ctx| {
             let maybe_warning =
                 check_prompt_cache_retention_compat(&ctx.config, &ctx.agent_config.model, &ctx.agent_config.provider);
-
             assert!(maybe_warning.is_some());
         });
     }
 
     #[test]
     fn cli_override_with_hosted_shell_on_non_responses_model_warns() {
-        let env_guard = env_lock::lock();
-        block_on_with_env_user_dirs_redirected(async {
-            let (_user_dirs, store) = temp_user_store();
-            let temp = TempDir::new().expect("temp dir");
-            let workspace = temp.path().to_path_buf();
-            fs::write(workspace.join("config.toml"), "[workspace]\nuse_root_config = true\n")
-                .expect("write isolated workspace config");
+        let args = [
+            "--model",
+            "gpt-oss-20b",
+            "--config",
+            "provider.openai.hosted_shell.enabled=true",
+        ];
 
-            env_guard.set_var("OPENAI_API_KEY", "test");
-            let args = Cli::parse_from([
-                "diapason",
-                "--workspace",
-                workspace.to_str().expect("workspace path"),
-                "--model",
-                "gpt-oss-20b",
-                "--config",
-                "provider.openai.hosted_shell.enabled=true",
-            ]);
-
-            let ctx = StartupContext::from_cli_args(&args, Some(store))
-                .await
-                .expect("startup success");
+        check_openai_startup(&args, |ctx| {
             let maybe_warning = check_openai_hosted_shell_compat(&ctx.config, &ctx.agent_config.model, "openai");
-
             assert!(maybe_warning.is_some());
         });
     }
 
     #[test]
     fn cli_override_with_responses_model_no_warn() {
-        let env_guard = env_lock::lock();
-        block_on_with_env_user_dirs_redirected(async {
-            let (_user_dirs, store) = temp_user_store();
-            let temp = TempDir::new().expect("temp dir");
-            let workspace = temp.path().to_path_buf();
-            fs::write(workspace.join("config.toml"), "[workspace]\nuse_root_config = true\n")
-                .expect("write isolated workspace config");
+        let model = diapason_core::config::constants::models::openai::GPT_5;
+        let args = [
+            "--model",
+            model,
+            "--config",
+            "prompt_cache.providers.openai.prompt_cache_retention=24h",
+        ];
 
-            env_guard.set_var("OPENAI_API_KEY", "test");
-            let args = Cli::parse_from([
-                "diapason",
-                "--workspace",
-                workspace.to_str().expect("workspace path"),
-                "--model",
-                diapason_core::config::constants::models::openai::GPT_5,
-                "--config",
-                "prompt_cache.providers.openai.prompt_cache_retention=24h",
-            ]);
-
-            let ctx = StartupContext::from_cli_args(&args, Some(store))
-                .await
-                .expect("startup success");
+        check_openai_startup(&args, |ctx| {
             let maybe_warning =
                 check_prompt_cache_retention_compat(&ctx.config, &ctx.agent_config.model, &ctx.agent_config.provider);
-
             assert!(maybe_warning.is_none());
         });
     }
@@ -1075,7 +1021,7 @@ mod validation_tests {
                 "--full-auto",
             ]);
 
-            let ctx = StartupContext::from_cli_args(&args, Some(store))
+            let ctx = StartupContext::from_cli_args(&args, UserStores::with_config(store))
                 .await
                 .expect("startup success");
 
@@ -1146,7 +1092,7 @@ mod validation_tests {
                     .block_on(async {
                         let args = Cli::try_parse_from(["diapason", "--workspace", workspace_str, "ask", "hello"])
                             .context("parse isolated fallback startup arguments")?;
-                        let ctx = StartupContext::from_cli_args(&args, Some(store))
+                        let ctx = StartupContext::from_cli_args(&args, UserStores::with_config(store))
                             .await
                             .context("start with the unavailable Codex sidecar")?;
                         let persisted = ConfigManager::load_from_workspace(workspace)
@@ -1271,7 +1217,7 @@ mod validation_tests {
                 "hello",
             ]);
 
-            let ctx = StartupContext::from_cli_args(&args, Some(store.clone()))
+            let ctx = StartupContext::from_cli_args(&args, UserStores::with_config(store.clone()))
                 .await
                 .expect("startup should fall back to copilot");
 
@@ -1315,7 +1261,7 @@ mod validation_tests {
                 "hello",
             ]);
 
-            let err = StartupContext::from_cli_args(&args, Some(store.clone()))
+            let err = StartupContext::from_cli_args(&args, UserStores::with_config(store.clone()))
                 .await
                 .expect_err("startup should fail without any fallback provider");
             let message = err.to_string();

@@ -31,7 +31,6 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
     let cfg = &startup.config;
     let core_cfg = &startup.agent_config;
     let skip_confirmations = startup.skip_confirmations;
-    let full_auto_requested = startup.full_auto_requested;
 
     // Register OpenAI-compatible custom providers for non-interactive CLI flows
     // such as `ask`, `review`, and `benchmark` before any provider is resolved.
@@ -39,16 +38,7 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
 
     match command {
         Commands::AgentClientProtocol { target } => {
-            handle_acp_command_with_adapters(
-                core_cfg,
-                cfg,
-                target,
-                skip_confirmations,
-                startup.user_store.as_ref(),
-                zed_adapter,
-                standard_adapter,
-            )
-            .await?;
+            handle_acp_command_with_adapters(startup, target, zed_adapter, standard_adapter).await?;
         }
         Commands::ToolPolicy { command } => {
             diapason_core::cli::tool_policy_commands::handle_tool_policy_command(command).await?;
@@ -71,7 +61,8 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
             handle_app_server_command(core_cfg, cfg, &listen).await?;
         }
         Commands::Models { command } => {
-            diapason_core::cli::models_commands::handle_models_command(args, &command, startup.user_store()?).await?;
+            diapason_core::cli::models_commands::handle_models_command(args, &command, startup.stores.config()?)
+                .await?;
         }
         Commands::Pods { command } => {
             diapason_core::cli::pods_commands::handle_pods_command(command).await?;
@@ -114,7 +105,7 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
                 command,
                 primary_agent_explicitly_configured: startup.primary_agent_explicitly_configured,
             };
-            exec::handle_exec_command(core_cfg, cfg, startup.user_store()?, options).await?;
+            exec::handle_exec_command(startup, options).await?;
         }
         Commands::Schedule { command } => {
             schedule::handle_schedule_command(startup, command).await?;
@@ -137,7 +128,7 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
                 spec,
                 primary_agent_explicitly_configured: startup.primary_agent_explicitly_configured,
             };
-            review::handle_review_command(core_cfg, cfg, startup.user_store()?, options).await?;
+            review::handle_review_command(startup, options).await?;
         }
         Commands::Schema { command } => {
             print!("{}", dispatch_schema_command(command, cfg).await?);
@@ -191,8 +182,7 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
         }
         Commands::Benchmark { task_file, task, output, max_tasks } => {
             let options = benchmark::BenchmarkCommandOptions { task_file, inline_task: task, output, max_tasks };
-            benchmark::handle_benchmark_command(core_cfg, cfg, startup.user_store()?, options, full_auto_requested)
-                .await?;
+            benchmark::handle_benchmark_command(startup, options).await?;
         }
         Commands::Man { command, output } => {
             man::handle_man_command(command, output).await?;
@@ -313,7 +303,7 @@ mod tests {
                 "--name",
                 diapason_core::config::constants::tools::CODE_SEARCH,
             ]);
-            let startup = StartupContext::from_cli_args(&args, Some(store))
+            let startup = StartupContext::from_cli_args(&args, crate::startup::UserStores::with_config(store))
                 .await
                 .expect("startup context");
             let command = args.command.clone().expect("schema command");
@@ -366,9 +356,12 @@ mod tests {
                             arguments.push("acp".to_owned());
                             arguments.push(target_name.to_owned());
                             let args = Cli::try_parse_from(arguments).expect("parse ACP CLI boundary");
-                            let startup = StartupContext::from_cli_args(&args, Some(store.clone()))
-                                .await
-                                .expect("build startup context");
+                            let startup = StartupContext::from_cli_args(
+                                &args,
+                                crate::startup::UserStores::with_config(store.clone()),
+                            )
+                            .await
+                            .expect("build startup context");
                             assert_eq!(startup.skip_confirmations, skip_confirmations);
                             let zed = RecordingAdapter::default();
                             let standard = RecordingAdapter::default();

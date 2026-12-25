@@ -38,17 +38,7 @@ async fn prompt_driven_agent_tool_fails_closed_when_only_the_workspace_has_a_con
     // the management tests do.
     let mut agent = build_wire_test_agent_with_options(workspace.path(), Some(&vt_config), None).await;
     let setup_outcome = crate::zed::agent::optional_setup::attach_acp_subagent_controller(
-        crate::zed::agent::AcpSubagentControllerSetup {
-            registry: &agent.local_tool_registry,
-            agent_config: &agent.config,
-            custom_providers: &[],
-            vt_config: Some(&vt_config),
-            owner_session_id: None,
-            workspace_gated: false,
-            defer_background_restore: false,
-            owner_migration_failed: false,
-            user_store: None,
-        },
+        crate::zed::agent::test_support::launch_controller_setup(&agent, &vt_config),
     )
     .await;
     assert_eq!(setup_outcome, crate::zed::agent::OptionalSetupOutcome::Attached);

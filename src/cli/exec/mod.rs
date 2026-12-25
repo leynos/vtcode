@@ -4,10 +4,9 @@ mod prep;
 mod run;
 
 use anyhow::{Result, bail};
-use diapason_core::config::DiapasonConfig;
-use diapason_core::config::types::AgentConfig as CoreAgentConfig;
-use diapason_core::utils::dot_config::DotManager;
 use std::path::PathBuf;
+
+use crate::startup::StartupContext;
 
 pub use prep::ExecCommandKind;
 pub(crate) use prep::resolve_exec_command;
@@ -22,14 +21,9 @@ pub struct ExecCommandOptions {
     pub primary_agent_explicitly_configured: bool,
 }
 
-pub async fn handle_exec_command(
-    config: &CoreAgentConfig,
-    vt_cfg: &DiapasonConfig,
-    user_store: &DotManager,
-    options: ExecCommandOptions,
-) -> Result<()> {
+pub async fn handle_exec_command(startup: &StartupContext, options: ExecCommandOptions) -> Result<()> {
     tokio::select! {
-        res = run::handle_exec_command_impl(config, vt_cfg, user_store, options) => res,
+        res = run::handle_exec_command_impl(startup, options) => res,
         _ = diapason_core::shutdown::shutdown_signal() => {
             eprintln!("{}", crate::cli::messages::warn("Cancelled by user."));
             bail!("Operation cancelled");

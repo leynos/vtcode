@@ -128,7 +128,7 @@ mod tests {
             automation_prompt: None,
             primary_agent_explicitly_configured: false,
             latest_exec_id: None,
-            user_store: None,
+            stores: Default::default(),
         };
 
         configure_runtime_debug_context("seed".to_string(), Some("seed".to_string()));

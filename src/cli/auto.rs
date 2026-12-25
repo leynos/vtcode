@@ -1,35 +1,34 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail};
-use diapason_core::config::DiapasonConfig;
 use diapason_core::config::models::ModelId;
-use diapason_core::config::types::AgentConfig as CoreAgentConfig;
 use diapason_core::core::agent::runner::{AgentRunner, RunnerSettings};
 use diapason_core::core::agent::task::{ContextItem, Task};
 use diapason_core::core::agent::types::AgentType;
 use diapason_core::core::threads::ThreadBootstrap;
 use diapason_core::utils::colours::style;
-use diapason_core::utils::dot_config::DotManager;
 
-use crate::startup::require_full_auto_workspace_trust;
+use crate::startup::{StartupContext, require_full_auto_workspace_trust};
 
 const AUTO_SESSION_PREFIX: &str = "auto-task";
 const AUTO_TASK_ID: &str = "auto-task";
 const AUTO_TASK_TITLE: &str = "Autonomous Task";
 
-pub async fn handle_auto_task_command(
-    config: &CoreAgentConfig,
-    vt_cfg: &DiapasonConfig,
-    user_store: &DotManager,
-    prompt: &str,
-    primary_agent_explicitly_configured: bool,
-) -> Result<()> {
+pub async fn handle_auto_task_command(startup: &StartupContext, prompt: &str) -> Result<()> {
+    let config = &startup.agent_config;
+    let vt_cfg = &startup.config;
     let trimmed = prompt.trim();
     if trimmed.is_empty() {
         bail!("Automation prompt is empty. Provide instructions after --auto/--full-auto.");
     }
 
-    require_full_auto_workspace_trust(user_store, &config.workspace, "autonomous runs", "--auto/--full-auto").await?;
+    require_full_auto_workspace_trust(
+        startup.stores.config()?,
+        &config.workspace,
+        "autonomous runs",
+        "--auto/--full-auto",
+    )
+    .await?;
 
     let automation_cfg = &vt_cfg.automation.full_auto;
     if !automation_cfg.enabled {

@@ -14,8 +14,12 @@ pub async fn handle_models_command(cli: &Cli, command: &ModelCommands, store: &D
         ModelCommands::SetProvider { provider } => handle_set_provider(cli, provider, store).await,
         ModelCommands::SetModel { model } => handle_set_model(cli, model, store).await,
         ModelCommands::Config { provider, api_key, base_url, model } => {
-            handle_config_provider(cli, provider, api_key.as_deref(), base_url.as_deref(), model.as_deref(), store)
-                .await
+            let overrides = ProviderOverrides {
+                api_key: api_key.as_deref(),
+                base_url: base_url.as_deref(),
+                model: model.as_deref(),
+            };
+            handle_config_provider(provider, overrides, store).await
         }
         ModelCommands::Test { provider } => handle_test_provider(cli, provider, store).await,
         ModelCommands::Compare => handle_compare_models(cli).await,
@@ -148,20 +152,21 @@ async fn handle_set_model(_cli: &Cli, model: &str, store: &DotManager) -> Result
     Ok(())
 }
 
+/// The provider settings that `models config` was asked to change.
+struct ProviderOverrides<'a> {
+    api_key: Option<&'a str>,
+    base_url: Option<&'a str>,
+    model: Option<&'a str>,
+}
+
 /// Configure provider settings
-async fn handle_config_provider(
-    _cli: &Cli,
-    provider: &str,
-    api_key: Option<&str>,
-    base_url: Option<&str>,
-    model: Option<&str>,
-    store: &DotManager,
-) -> Result<()> {
+async fn handle_config_provider(provider: &str, overrides: ProviderOverrides<'_>, store: &DotManager) -> Result<()> {
     let mut config = store.load_config().await?;
 
     match provider {
         "openai" | "anthropic" | "gemini" | "deepseek" | "meta" | "openrouter" | "ollama" | "lmstudio" | "llamacpp"
         | "stepfun" | "evolink" | "merge-gateway" => {
+            let ProviderOverrides { api_key, base_url, model } = overrides;
             configure_standard_provider(&mut config, provider, api_key, base_url, model)?;
         }
         _ => return Err(anyhow!("Unsupported provider: {provider}")),

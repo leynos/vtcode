@@ -1,14 +1,11 @@
 use anyhow::{Context, Result, anyhow, bail};
-use diapason_core::config::DiapasonConfig;
 use diapason_core::config::models::ModelId;
-use diapason_core::config::types::AgentConfig as CoreAgentConfig;
 use diapason_core::core::agent::runner::{AgentRunner, RunnerSettings};
 use diapason_core::core::agent::types::AgentType;
 use diapason_core::core::threads::ThreadBootstrap;
-use diapason_core::utils::dot_config::DotManager;
 use diapason_core::utils::file_utils::write_file_with_context_sync;
 
-use crate::startup::ensure_full_auto_workspace_trust;
+use crate::startup::{StartupContext, ensure_full_auto_workspace_trust};
 
 use super::BenchmarkCommandOptions;
 use super::report::{BenchmarkReport, BenchmarkTaskReport};
@@ -17,14 +14,10 @@ use super::spec::load_prepared_tasks;
 const ERROR_FULL_AUTO_REQUIRED: &str = "Benchmark runs require --full-auto/--auto with [automation.full_auto] enabled.";
 const ERROR_SPEC_EMPTY: &str = "Benchmark specification is empty.";
 
-pub async fn handle_benchmark_command(
-    config: &CoreAgentConfig,
-    vt_cfg: &DiapasonConfig,
-    user_store: &DotManager,
-    options: BenchmarkCommandOptions,
-    full_auto_requested: bool,
-) -> Result<()> {
-    if !full_auto_requested {
+pub async fn handle_benchmark_command(startup: &StartupContext, options: BenchmarkCommandOptions) -> Result<()> {
+    let config = &startup.agent_config;
+    let vt_cfg = &startup.config;
+    if !startup.full_auto_requested {
         bail!(ERROR_FULL_AUTO_REQUIRED);
     }
 
@@ -33,7 +26,7 @@ pub async fn handle_benchmark_command(
         bail!(ERROR_FULL_AUTO_REQUIRED);
     }
 
-    if !ensure_full_auto_workspace_trust(user_store, &config.workspace).await? {
+    if !ensure_full_auto_workspace_trust(startup.stores.config()?, &config.workspace).await? {
         return Ok(());
     }
 

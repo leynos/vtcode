@@ -78,8 +78,7 @@ async fn dispatch_with_acp_adapters(
         && args.command.is_none()
         && let Some(ide_target) = crate::main_helpers::detect_available_ide()?
     {
-        acp::handle_acp_command(core_cfg, cfg, ide_target, startup.skip_confirmations, startup.user_store.as_ref())
-            .await?;
+        acp::handle_acp_command(startup, ide_target).await?;
         return Ok(());
     }
 
@@ -88,14 +87,7 @@ async fn dispatch_with_acp_adapters(
             handle_ask_single_command(core_cfg.clone(), Some(startup.config.clone()), prompt, options).await?;
         }
         ResolvedCliAction::FullAuto { prompt } => {
-            auto::handle_auto_task_command(
-                core_cfg,
-                cfg,
-                startup.user_store()?,
-                &prompt,
-                startup.primary_agent_explicitly_configured,
-            )
-            .await?;
+            auto::handle_auto_task_command(startup, &prompt).await?;
         }
         ResolvedCliAction::Command(command) => {
             dispatch::dispatch_command_with_acp_adapters(args, startup, command, zed_adapter, standard_adapter).await?;
@@ -161,7 +153,7 @@ mod tests {
             automation_prompt: None,
             primary_agent_explicitly_configured: false,
             latest_exec_id: None,
-            user_store: None,
+            stores: Default::default(),
         }
     }
 
