@@ -33,24 +33,28 @@ impl Visit for CapturedArchiveFields {
     }
 }
 
-#[test]
-fn session_archive_retention_prunes_oldest_by_count() -> Result<()> {
+/// Writes `session-0.json` onwards, then applies retention to the directory
+/// and returns the names of the archives left, sorted.
+///
+/// Each archive is dated by its index, oldest first. Writes made a few
+/// milliseconds apart can share a timestamp, so the order must not depend on
+/// when they happened.
+fn retained_after_retention(contents: &[String], limits: SessionRetentionLimits) -> Result<Vec<String>> {
     let temp_dir = tempfile::tempdir().context("failed to create temp dir")?;
-    for idx in 0..3 {
+    let an_hour_ago = std::time::SystemTime::now() - Duration::from_secs(3_600);
+    let mut age = Duration::ZERO;
+    for (idx, content) in contents.iter().enumerate() {
         let path = temp_dir.path().join(format!("session-{idx}.json"));
-        fs::write(&path, format!("{{\"idx\":{idx}}}"))
-            .with_context(|| format!("failed to write {}", path.display()))?;
-        std::thread::sleep(Duration::from_millis(5));
+        fs::write(&path, content).with_context(|| format!("failed to write {}", path.display()))?;
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|file| file.set_modified(an_hour_ago + age))
+            .with_context(|| format!("failed to date {}", path.display()))?;
+        age += Duration::from_secs(1);
     }
 
-    apply_session_retention_with_limits(
-        temp_dir.path(),
-        SessionRetentionLimits {
-            max_files: 2,
-            max_age_days: 365,
-            max_total_size_bytes: 10 * BYTES_PER_MB,
-        },
-    )?;
+    apply_session_retention_with_limits(temp_dir.path(), limits)?;
 
     let mut remaining = fs::read_dir(temp_dir.path())
         .context("failed to list retained session files")?
@@ -60,40 +64,21 @@ fn session_archive_retention_prunes_oldest_by_count() -> Result<()> {
         .filter_map(|path| path.file_name().and_then(|name| name.to_str()).map(|name| name.to_string()))
         .collect::<Vec<_>>();
     remaining.sort();
-
-    assert_eq!(remaining.len(), 2);
-    assert!(!remaining.iter().any(|name| name == "session-0.json"));
-    Ok(())
+    Ok(remaining)
 }
 
-#[test]
-fn session_archive_retention_prunes_by_total_size() -> Result<()> {
-    let temp_dir = tempfile::tempdir().context("failed to create temp dir")?;
-    for idx in 0..2 {
-        let path = temp_dir.path().join(format!("session-{idx}.json"));
-        fs::write(&path, "x".repeat(800_000)).with_context(|| format!("failed to write {}", path.display()))?;
-        std::thread::sleep(Duration::from_millis(5));
-    }
+#[rstest::rstest]
+#[case::by_count(vec!["{}".to_owned(); 3], 2, 10 * BYTES_PER_MB, &["session-1.json", "session-2.json"])]
+#[case::by_total_size(vec!["x".repeat(800_000); 2], 10, BYTES_PER_MB, &["session-1.json"])]
+fn session_archive_retention_prunes_the_oldest(
+    #[case] contents: Vec<String>,
+    #[case] max_files: usize,
+    #[case] max_total_size_bytes: u64,
+    #[case] retained: &[&str],
+) -> Result<()> {
+    let limits = SessionRetentionLimits { max_files, max_age_days: 365, max_total_size_bytes };
 
-    apply_session_retention_with_limits(
-        temp_dir.path(),
-        SessionRetentionLimits {
-            max_files: 10,
-            max_age_days: 365,
-            max_total_size_bytes: BYTES_PER_MB,
-        },
-    )?;
-
-    let remaining = fs::read_dir(temp_dir.path())
-        .context("failed to list retained session files")?
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
-        .collect::<Vec<_>>();
-
-    assert_eq!(remaining.len(), 1);
-    let remaining_name = remaining[0].file_name().and_then(|name| name.to_str()).unwrap_or_default();
-    assert_eq!(remaining_name, "session-1.json");
+    assert_eq!(retained_after_retention(&contents, limits)?, retained);
     Ok(())
 }
 
