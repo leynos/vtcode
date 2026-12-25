@@ -1,30 +1,24 @@
 #!/usr/bin/env python3
 """Behavioural test for the installed, patched cargo-unmaintained.
 
-This runs the scanner that scripts/install_cargo_unmaintained.py installs, so
-it needs that scanner and network access.
+Install the scanner with scripts/install_cargo_unmaintained.py, then fetch the
+fixture's crates with `cargo fetch --locked` before running this. Cargo runs
+offline here. The scanner itself still looks up versions and repositories.
 """
 
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
 
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "prerelease-only"
 VERUS_VERSION = "0.0.0-2026-09-06-0133"
-MANIFEST = f"""\
-[package]
-name = "prerelease-only-fixture"
-version = "0.1.0"
-edition = "2024"
-publish = false
-
-[dependencies]
-verus_prettyplease = "={VERUS_VERSION}"
-"""
 
 
 class PatchedScannerTests(unittest.TestCase):
@@ -33,10 +27,8 @@ class PatchedScannerTests(unittest.TestCase):
     def test_scan_reports_prerelease_only_crates_and_continues(self) -> None:
         """Both Verus crates are reported, so the first did not stop the scan."""
         with TemporaryDirectory() as name:
-            package = Path(name)
-            (package / "src").mkdir()
-            (package / "src" / "lib.rs").touch()
-            (package / "Cargo.toml").write_text(MANIFEST, encoding="utf-8")
+            package = Path(name) / "package"
+            shutil.copytree(FIXTURE, package)
 
             result = subprocess.run(
                 ["cargo", "unmaintained", "--json", "--no-warnings"],
@@ -44,6 +36,7 @@ class PatchedScannerTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 check=False,
+                env={**os.environ, "CARGO_NET_OFFLINE": "true"},
             )
 
         self.assertEqual(result.returncode, 1, result.stderr)

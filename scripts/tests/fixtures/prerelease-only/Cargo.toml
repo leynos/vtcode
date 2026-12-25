@@ -1,0 +1,13 @@
+# Scanned by scripts/tests/test_patched_cargo_unmaintained.py. Its dependencies
+# have only prerelease versions.
+[package]
+name = "prerelease-only-fixture"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+verus_prettyplease = "=0.0.0-2026-09-06-0133"
+
+# Keeps the fixture out of the repository's workspace.
+[workspace]

@@ -22,6 +22,7 @@ on:
       - "**.md"  # Still run on markdown changes since we have markdown linting
       - "Makefile"
       - "scripts/**"
+      - "patches/**"
       - "!.github/dependabot.yml"  # Exclude dependabot changes
       - "!.gitignore"
       - "!.diapasongitignore"
@@ -41,6 +42,7 @@ on:
       - "**.md"  # Still run on markdown changes since we have markdown linting
       - "Makefile"
       - "scripts/**"
+      - "patches/**"
       - "!.github/dependabot.yml"  # Exclude dependabot changes
       - "!.gitignore"
       - "!.diapasongitignore"
@@ -290,6 +292,8 @@ jobs:
           python3 scripts/tests/test_install_cargo_unmaintained.py
       - name: Install cargo-unmaintained
         run: python3 scripts/install_cargo_unmaintained.py
+      - name: Fetch the scanner fixture's crates
+        run: cargo fetch --locked --manifest-path scripts/tests/fixtures/prerelease-only/Cargo.toml
       - name: Test the patched scanner
         run: python3 scripts/tests/test_patched_cargo_unmaintained.py
       - name: Check for unmaintained dependencies
