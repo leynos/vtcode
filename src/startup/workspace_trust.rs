@@ -419,7 +419,8 @@ mod tests {
     async fn tui_auto_grant_persists_full_auto_workspace_trust() {
         let temp = tempfile::TempDir::new().expect("tempdir");
         let env_guard = diapason_commons::env_lock::lock();
-        let user_dirs = crate::startup::test_support::IsolatedUserDirs::redirect(&env_guard);
+        let user_dirs =
+            crate::startup::test_support::IsolatedUserDirs::redirect(&env_guard).expect("isolate the user directories");
         let previous_env = env::var_os(TRUST_OVERRIDE_ENV);
         env_guard.remove_var(TRUST_OVERRIDE_ENV);
         let was_tui = diapason_core::ui::is_tui_mode();

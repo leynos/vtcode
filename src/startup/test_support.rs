@@ -1,4 +1,5 @@
 //! Shared isolation for tests that start Diapason or save user preferences.
+use anyhow::{Context, Result, anyhow, ensure};
 use diapason_commons::env_lock::EnvGuard;
 use diapason_core::utils::dot_config::get_dot_manager;
 use std::env;
@@ -29,12 +30,13 @@ pub(crate) struct IsolatedUserDirs<'env> {
 impl<'env> IsolatedUserDirs<'env> {
     /// Redirects the user directories while the caller holds the environment lock.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if the dot-config manager was already created with other paths,
-    /// because the test would then write outside the temporary root.
-    pub(crate) fn redirect(environment: &'env EnvGuard) -> Self {
-        let root = TempDir::new().expect("create temporary user directories");
+    /// Returns an error if the temporary directories cannot be created, or if
+    /// the dot-config manager was already created with other paths, because the
+    /// test would then write outside the temporary root.
+    pub(crate) fn redirect(environment: &'env EnvGuard) -> Result<Self> {
+        let root = TempDir::new().context("create temporary user directories")?;
         let previous = USER_DIRECTORIES
             .iter()
             .map(|(variable, directory)| {
@@ -50,21 +52,22 @@ impl<'env> IsolatedUserDirs<'env> {
             root,
         };
         isolated.config_path = get_dot_manager()
-            .expect("look up the dot-config manager")
+            .context("look up the dot-config manager")?
             .lock()
-            .expect("lock the dot-config manager")
+            .map_err(|error| anyhow!("lock the dot-config manager: {error}"))?
             .config_path()
             .to_path_buf();
-        assert!(
+        ensure!(
             isolated.config_path.starts_with(isolated.root.path()),
-            "user configuration escaped the test directory"
+            "user configuration escaped the test directory: {}",
+            isolated.config_path.display()
         );
         let config_dir = isolated
             .config_path
             .parent()
-            .expect("the configuration file has a parent directory");
-        std::fs::create_dir_all(config_dir).expect("create the temporary user configuration directory");
-        isolated
+            .context("find the directory of the user configuration file")?;
+        std::fs::create_dir_all(config_dir).context("create the temporary user configuration directory")?;
+        Ok(isolated)
     }
 
     /// Path of the temporary user configuration file.
