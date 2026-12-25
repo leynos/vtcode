@@ -46,12 +46,13 @@
     {
       "name": "bs58",
       "version": "0.5.1",
-      "repo_status": { "Age": 902 },
+      "repo_status": { "Age": 1010 },
       "outdated_deps": [
-        { "name": "sha2", "req": "^0.10", "version_used": "0.10.9", "version_latest": "0.11.3" }
+        { "name": "sha2", "req": "^0.10", "version_used": "0.10.9", "version_latest": "0.11.3" },
+        { "name": "smallvec", "req": "^1", "version_used": "1.15.2", "version_latest": "2.0.0" }
       ],
       "classification": "transitive-stale-dependency-requirement",
-      "rationale": "Transitive dependency with a stale sha2 requirement; tracked for dependency-owner review in #108.",
+      "rationale": "Transitive dependency with stale sha2 and smallvec requirements; tracked for dependency-owner review in #108.",
       "issue": 108
     },
     {
