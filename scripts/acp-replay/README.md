@@ -27,6 +27,15 @@ second per prompt and `--idle` to sample the first turn immediately and after
 process. They exclude tool children, shared provider overhead and cgroup
 totals. Missing memory counters remain unavailable.
 
+Use `--restart` to close the first process after its successful listing and
+answer. The replacement starts with the same isolated home and workspace and
+loads the saved session ID with `session/load`. It must answer the second
+prompt without repeating the listing. The mock produces that answer when it
+sees the earlier tool result. A failed restore ends the trial. The `restart`
+record marks clean exit from process one. Only process two can produce the final
+`complete` record. Run this separately from denial and cancellation. Crash
+repair needs a separate fixture.
+
 Use `--deny` to select the one-time refusal for the fixture listing. This
 scenario requires one matching permission request, a failed tool result with
 the user denial and no progress or file locations, then a second turn without a
