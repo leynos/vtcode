@@ -300,6 +300,8 @@ local dependencies.
 | ACP and allocator comparisons          | ACP 2.1.1 worker decision and 4.1.1 controls before allocator 1.2.1/2.1.x                                                                  | Allocator comparisons hold worker budget, build, runtime, and workload constant.                                                          |
 | Cross-cutting closeout                 | Policy 5.3.x, observability 7.1.x, headless 3.2.x, ACP 4.1.x, and allocator 3.1.x                                                          | Each RFC needs its own completion evidence; a result in one does not imply another is complete.                                           |
 
+_Table 1: Critical ordering dependencies between the five RFC roadmaps._
+
 No RFC status or acceptance is inferred from this roadmap. Proposed RFCs and
 their source roadmaps remain proposals until their referenced implementation
 tasks and acceptance evidence are completed.

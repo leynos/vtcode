@@ -11,7 +11,7 @@ requires review, follow its trace across a delegated turn and measure the cost
 of forwarding that turn. Today the presentation layer owns session behaviour,
 policy decisions are distributed and a memory reading cannot distinguish
 allocator retention from live session data. Replaying one fixed conversation
-through each change lets us detect lost work before interpreting faster times.
+through each change exposes lost work before faster times are interpreted.
 
 ## Conformance basis
 
@@ -32,14 +32,16 @@ allocator defaults pending the paired experiment.
 
 ## Tolerances
 
-Review each layer against its parent with
-`git diff --numstat HEAD^ HEAD -- . ':(exclude)docs/execplans/**'`. Count
-additions plus deletions. Classify Markdown as documentation, manifests,
-lockfiles, YAML and TOML as configuration, and all other files as code.
-Re-slice at 5,000 code, 2,000 configuration or 1,500 documentation lines per
-layer. Review renderer deletion separately by inventory because the UI crate
-alone has 211 tracked files. These are review thresholds for independently
-testable changes. No previous local plan covers this five-RFC migration.
+Record each layer's base: the parent-layer commit on which its first commit
+sits. Review the whole layer against that base with
+`git diff --numstat BASE HEAD -- . ':(exclude)docs/execplans/**'`, so that
+every commit in the layer counts. Count additions plus deletions. Classify
+Markdown as documentation, manifests, lockfiles, YAML and TOML as
+configuration, and all other files as code. Re-slice at 5,000 code, 2,000
+configuration or 1,500 documentation lines per layer. Review renderer deletion
+separately by inventory because the UI crate alone has 211 tracked files. These
+are review thresholds for independently testable changes. No previous local
+plan covers this five-RFC migration.
 
 ## Risks
 
@@ -123,9 +125,9 @@ published layer using `gh stack view` and GitHub PR head and base data.
 
 Use fresh temporary fixtures per replay. Retry a failed worker only as a fresh
 request. Keep failed comparisons and raw measurements with the revision and
-toolchain. Revert a failed layer against its recorded parent, preserving user
-data and the last validated generation. Never replay a real tool action for
-shadow comparison.
+toolchain. Revert a failed layer to its recorded base, preserving user data and
+the last validated generation. Never replay a real tool action for shadow
+comparison.
 
 ## Outcomes & retrospective
 
