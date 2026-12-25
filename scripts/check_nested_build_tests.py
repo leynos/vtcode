@@ -194,17 +194,38 @@ def _integration_id(package: str, tests: Path, parts: list[str]) -> str | None:
             return None
 
 
-def violations(root: Path, listed: list[str]) -> list[str]:
-    """Return a message for each nested build whose binary is not listed."""
+def is_test_file(relative: Path) -> bool:
+    """Say whether the path alone marks a file as test code."""
+    in_test_directory = bool(TEST_DIRECTORIES.intersection(relative.parts[:-1]))
+    return in_test_directory or bool(TEST_FILE.search(relative.name))
+
+
+def candidate_sources(root: Path) -> dict[Path, Source]:
+    """Parse the files that could hold a nested build or declare a test module."""
     texts = {
         path: path.read_text(encoding="utf-8", errors="replace")
         for path in rust_files(root)
     }
-    sources = {
+    return {
         path: Source.parse(text)
         for path, text in texts.items()
         if CANDIDATE.search(text)
     }
+
+
+def message(where: str, reason: str, owner: str | None) -> str:
+    """Describe one unlisted nested build and how to list it."""
+    remedy = (
+        f"add binary_id({owner}) to the nested-build list in .config/nextest.toml"
+        if owner
+        else "move it into one test binary and list that binary in .config/nextest.toml"
+    )
+    return f"{where}: {reason}; {remedy}"
+
+
+def violations(root: Path, listed: list[str]) -> list[str]:
+    """Return a message for each nested build whose binary is not listed."""
+    sources = candidate_sources(root)
     test_modules = {
         module
         for path, source in sources.items()
@@ -213,24 +234,13 @@ def violations(root: Path, listed: list[str]) -> list[str]:
     found: dict[str, str] = {}  # One message for each offending line.
     for path, source in sources.items():
         relative = path.relative_to(root)
-        is_test = (
-            path in test_modules
-            or bool(TEST_DIRECTORIES.intersection(relative.parts[:-1]))
-            or bool(TEST_FILE.search(path.name))
-        )
+        is_test = path in test_modules or is_test_file(relative)
         for offset, reason in source.builds(whole_file_is_test=is_test):
             owner = binary_id(path, root)
             if owner in listed:
                 continue
             where = f"{relative}:{source.code.count(chr(10), 0, offset) + 1}"
-            remedy = (
-                f"add binary_id({owner}) to the nested-build list in "
-                ".config/nextest.toml"
-                if owner
-                else "move it into one test binary and list that binary in "
-                ".config/nextest.toml"
-            )
-            found.setdefault(where, f"{where}: {reason}; {remedy}")
+            found.setdefault(where, message(where, reason, owner))
     return list(found.values())
 
 

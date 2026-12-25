@@ -29,6 +29,7 @@ import subprocess
 import sys
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +42,19 @@ EMPTY_LIST = "none()"
 _ENTRY = re.compile(r"binary_id\(([\w:/-]+)\)")
 
 Runner = Callable[..., "subprocess.CompletedProcess[bytes]"]
+
+
+@dataclass(frozen=True)
+class Repository:
+    """Where the list is read and how commands are run."""
+
+    root: Path = ROOT
+    run: Runner = subprocess.run
+
+    def fetch(self, cargo: str) -> int:
+        """Fetch the locked dependencies, the one step that may use the network."""
+        command = [cargo, "fetch", "--locked"]
+        return self.run(command, cwd=self.root, check=False).returncode
 
 
 def _list_expression(config: Path) -> str:
@@ -112,8 +126,7 @@ def record(
 def setup(
     environ: Mapping[str, str],
     directory: Path,
-    root: Path = ROOT,
-    run: Runner = subprocess.run,
+    repository: Repository,
 ) -> int:
     """Run each recorded binary once so that its nested build is in place."""
     records = [
@@ -136,12 +149,11 @@ def setup(
         )
         return 1
     cargo = environ.get("CARGO", "cargo")
-    fetched = run([cargo, "fetch", "--locked"], cwd=root, check=False)
-    if fetched.returncode != 0:
-        return fetched.returncode
+    if status := repository.fetch(cargo):
+        return status
     for entry in records:
         print(f"Warming the nested builds of {entry['binary']}", flush=True)
-        warmed = run(
+        warmed = repository.run(
             [entry["binary"], "--nocapture", "--test-threads=1"],
             cwd=entry["cwd"],
             env={**environ, **entry["env"], "CARGO_NET_OFFLINE": "true"},
@@ -159,23 +171,20 @@ def setup(
 def warm(
     nextest_args: Sequence[str],
     environ: Mapping[str, str],
-    config: Path = CONFIG,
-    root: Path = ROOT,
-    run: Runner = subprocess.run,
+    repository: Repository,
 ) -> int:
     """Fetch, then run the listed tests once with the given nextest flags."""
     cargo = environ.get("CARGO", "cargo")
-    fetched = run([cargo, "fetch", "--locked"], cwd=root, check=False)
-    if fetched.returncode != 0:
-        return fetched.returncode
-    listed = listed_binaries(config)
+    if status := repository.fetch(cargo):
+        return status
+    listed = listed_binaries(repository.root / ".config" / "nextest.toml")
     if not listed:
         print("No test starts a nested Rust build; nothing to warm.")
         return 0
     expression = " | ".join(f"binary_id({binary})" for binary in listed)
-    return run(
+    return repository.run(
         [cargo, "nextest", "run", *nextest_args, "-E", expression],
-        cwd=root,
+        cwd=repository.root,
         env={**environ, GUARD: "1", "CARGO_NET_OFFLINE": "true"},
         check=False,
     ).returncode
@@ -190,9 +199,10 @@ def main(argv: Sequence[str]) -> int:
             sys.stdout.flush()
             os.execv(command[0], command)
         case ["setup"]:
-            return setup(os.environ, RECORDS / _run_key(os.getppid()))
+            records = RECORDS / _run_key(os.getppid())
+            return setup(os.environ, records, Repository())
         case ["warm", "--", *nextest_args]:
-            return warm(nextest_args, os.environ)
+            return warm(nextest_args, os.environ, Repository())
         case _:
             print(
                 "usage: nested_build_warmup.py record BINARY ARGS... | setup | "

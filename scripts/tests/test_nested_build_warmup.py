@@ -56,7 +56,12 @@ class Workspace(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.records = self.root / "records"
-        self.config = self.root / "nextest.toml"
+        self.config = self.root / ".config" / "nextest.toml"
+        self.config.parent.mkdir()
+
+    def repository(self, runs: Runs) -> warmup.Repository:
+        """Return the temporary repository, running commands through ``runs``."""
+        return warmup.Repository(root=self.root, run=runs)
 
     def record(self) -> None:
         """Record one listed binary."""
@@ -125,7 +130,7 @@ class SetupTests(Workspace):
             "RUSTFLAGS": "-Dwarnings",
             "NEXTEST_ENV": str(nextest_env),
         }
-        self.assertEqual(warmup.setup(environ, self.records, self.root, runs), 0)
+        self.assertEqual(warmup.setup(environ, self.records, self.repository(runs)), 0)
         fetch, binary = runs.calls
         self.assertEqual(fetch[0], ["cargo", "fetch", "--locked"])
         self.assertEqual(binary[0][0], "/target/compile-1")
@@ -141,7 +146,7 @@ class SetupTests(Workspace):
         self.record()
         runs = Runs()
         self.assertEqual(
-            warmup.setup({warmup.GUARD: "1"}, self.records, self.root, runs), 0
+            warmup.setup({warmup.GUARD: "1"}, self.records, self.repository(runs)), 0
         )
         self.assertEqual(runs.calls, [])
 
@@ -150,12 +155,12 @@ class SetupTests(Workspace):
         for name, codes in {"fetch": (101,), "binary": (0, 101)}.items():
             with self.subTest(name):
                 self.record()
-                status = warmup.setup({}, self.records, self.root, Runs(*codes))
+                status = warmup.setup({}, self.records, self.repository(Runs(*codes)))
                 self.assertNotEqual(status, 0)
 
     def test_fails_when_nothing_was_recorded(self) -> None:
         """A selected listed test without a record is an error, not a skip."""
-        self.assertEqual(warmup.setup({}, self.records, self.root, Runs()), 1)
+        self.assertEqual(warmup.setup({}, self.records, self.repository(Runs())), 1)
 
 
 class WarmTests(Workspace):
@@ -165,7 +170,7 @@ class WarmTests(Workspace):
         """No nextest run is started for an empty list."""
         self.config.write_text(config_text("none()"), encoding="utf-8")
         runs = Runs()
-        self.assertEqual(warmup.warm([], {}, self.config, self.root, runs), 0)
+        self.assertEqual(warmup.warm([], {}, self.repository(runs)), 0)
         self.assertEqual(
             [call[0] for call in runs.calls], [["cargo", "fetch", "--locked"]]
         )
@@ -174,7 +179,7 @@ class WarmTests(Workspace):
         """Flags pass through, the guard is set and failure is reported."""
         self.config.write_text(config_text(LISTED), encoding="utf-8")
         runs = Runs(0, 100)
-        status = warmup.warm(["--all-features"], {}, self.config, self.root, runs)
+        status = warmup.warm(["--all-features"], {}, self.repository(runs))
         self.assertEqual(status, 100)
         command, options = runs.calls[1]
         self.assertEqual(
