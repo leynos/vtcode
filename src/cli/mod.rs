@@ -71,7 +71,6 @@ async fn dispatch_with_acp_adapters(
     zed_adapter: &dyn AcpClientAdapter,
     standard_adapter: &dyn AcpClientAdapter,
 ) -> Result<()> {
-    let cfg = &startup.config;
     let core_cfg = &startup.agent_config;
 
     if args.ide

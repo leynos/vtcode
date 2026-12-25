@@ -3,7 +3,7 @@
 //! Startup uses this module to prompt for trust, to honour the environment
 //! override for non-interactive callers, and to stop commands that need
 //! full-auto trust the user has not granted. Decisions are saved in the user
-//! configuration store that the caller supplies.
+//! configuration store of the stores that the caller supplies.
 
 use std::env;
 use std::io::{self, Write};
@@ -16,6 +16,8 @@ use diapason_core::utils::dot_config::{DotManager, WorkspaceTrustLevel};
 use diapason_core::utils::style_helpers::{ColourPalette, render_styled};
 use diapason_core::utils::tty::TtyExt;
 use diapason_core::utils::{ansi_capabilities, ansi_capabilities::ColourScheme};
+
+use super::UserStores;
 
 const WARNING_RGB: (u8, u8, u8) = (166, 51, 51);
 const INFO_RGB: (u8, u8, u8) = (217, 154, 78);
@@ -55,8 +57,8 @@ enum TrustOutcome {
 /// Best-effort path used by `diapason benchmark`: prompt the user interactively,
 /// fall back to env-var overrides, otherwise return `Ok(false)` so the caller
 /// can exit gracefully without a hard error.
-pub(crate) async fn ensure_full_auto_workspace_trust(store: &DotManager, workspace: &Path) -> Result<bool> {
-    let outcome = resolve_full_auto_workspace_trust(store, workspace, "benchmark").await?;
+pub(crate) async fn ensure_full_auto_workspace_trust(stores: &UserStores, workspace: &Path) -> Result<bool> {
+    let outcome = resolve_full_auto_workspace_trust(stores.config()?, workspace, "benchmark").await?;
     let palette = ColourPalette::default();
     match outcome {
         TrustOutcome::Granted => Ok(true),
@@ -85,12 +87,12 @@ pub(crate) async fn ensure_full_auto_workspace_trust(store: &DotManager, workspa
 /// freshly accepted at an interactive prompt). Any other outcome surfaces an
 /// actionable error.
 pub(crate) async fn require_full_auto_workspace_trust(
-    store: &DotManager,
+    stores: &UserStores,
     workspace: &Path,
     denied_action: &str,
     command_name: &str,
 ) -> Result<()> {
-    let outcome = resolve_full_auto_workspace_trust(store, workspace, command_name).await?;
+    let outcome = resolve_full_auto_workspace_trust(stores.config()?, workspace, command_name).await?;
     match outcome {
         TrustOutcome::Granted => Ok(()),
         TrustOutcome::UserDeclined => {
@@ -356,9 +358,14 @@ mod tests {
         let previous = env::var_os(TRUST_OVERRIDE_ENV);
         env_guard.set_var(TRUST_OVERRIDE_ENV, "deny");
 
-        let err = require_full_auto_workspace_trust(&store, temp.path(), "interactive full-auto", "test")
-            .await
-            .expect_err("denied trust should error");
+        let err = require_full_auto_workspace_trust(
+            &UserStores::with_config(store),
+            temp.path(),
+            "interactive full-auto",
+            "test",
+        )
+        .await
+        .expect_err("denied trust should error");
 
         env_guard.restore_var(TRUST_OVERRIDE_ENV, previous);
 
@@ -377,9 +384,14 @@ mod tests {
         let previous = env::var_os(TRUST_OVERRIDE_ENV);
         env_guard.remove_var(TRUST_OVERRIDE_ENV);
 
-        let err = require_full_auto_workspace_trust(&store, temp.path(), "interactive full-auto", "test")
-            .await
-            .expect_err("untrusted non-interactive should error");
+        let err = require_full_auto_workspace_trust(
+            &UserStores::with_config(store),
+            temp.path(),
+            "interactive full-auto",
+            "test",
+        )
+        .await
+        .expect_err("untrusted non-interactive should error");
 
         env_guard.restore_var(TRUST_OVERRIDE_ENV, previous);
 

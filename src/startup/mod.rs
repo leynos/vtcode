@@ -491,11 +491,7 @@ async fn persist_runtime_selection(
 
     let mut manager = crate::main_helpers::load_workspace_config(workspace)?;
     manager.save_config(config)?;
-    if let Some(store) = stores.optional_config()
-        && let Err(error) = store.update_model_preference(&selection.provider, &selection.model).await
-    {
-        tracing::warn!(%error, "failed to save the fallback model as the user preference");
-    }
+    stores.save_model_preference(&selection.provider, &selection.model).await;
     Ok(())
 }
 

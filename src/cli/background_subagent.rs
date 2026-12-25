@@ -97,7 +97,7 @@ pub(crate) async fn handle_background_subagent_command(
     let status = controller
         .wait(TaskOwner::Workspace, std::slice::from_ref(&spawned.id), Some(300_000))
         .await?;
-    report_background_status(status, &args)?;
+    report_background_status(status, &args.agent_name, &args.session_id)?;
 
     loop {
         tokio::time::sleep(Duration::from_secs(3600)).await;
@@ -107,9 +107,9 @@ pub(crate) async fn handle_background_subagent_command(
 /// Prints the summary, error and readiness markers for the awaited subagent.
 /// `status` is `None` when the wait timed out. Fails when the subagent ended
 /// in a terminal state other than `Completed`.
-fn report_background_status(status: Option<SubagentStatusEntry>, args: &BackgroundSubagentArgs) -> Result<()> {
+fn report_background_status(status: Option<SubagentStatusEntry>, agent_name: &str, session_id: &str) -> Result<()> {
     let Some(status) = status else {
-        println!("background-subagent-ready: {} {}", args.agent_name, args.session_id);
+        println!("background-subagent-ready: {agent_name} {session_id}");
         return Ok(());
     };
     if let Some(summary) = status.summary.as_deref() {

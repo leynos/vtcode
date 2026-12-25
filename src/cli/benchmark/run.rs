@@ -26,7 +26,7 @@ pub async fn handle_benchmark_command(startup: &StartupContext, options: Benchma
         bail!(ERROR_FULL_AUTO_REQUIRED);
     }
 
-    if !ensure_full_auto_workspace_trust(startup.stores.config()?, &config.workspace).await? {
+    if !ensure_full_auto_workspace_trust(&startup.stores, &config.workspace).await? {
         return Ok(());
     }
 

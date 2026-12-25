@@ -47,8 +47,7 @@ pub(crate) async fn handle_eval_command(
     eprintln!("Running eval suite: {} ({} tasks, {} attempts each)", suite.name, suite.tasks.len(), suite.attempts);
 
     // H1: require full-auto workspace trust
-    require_full_auto_workspace_trust(startup.stores.config()?, config.workspace.as_path(), "eval runs", "eval")
-        .await?;
+    require_full_auto_workspace_trust(&startup.stores, config.workspace.as_path(), "eval runs", "eval").await?;
 
     // H2: require full-auto enabled
     if !vt_cfg.automation.full_auto.enabled {

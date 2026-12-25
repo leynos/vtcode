@@ -166,7 +166,6 @@ async fn checkpoint_exec_archive(
 
 pub(super) async fn handle_exec_command_impl(startup: &StartupContext, options: ExecCommandOptions) -> Result<()> {
     let config = &startup.agent_config;
-    let vt_cfg = &startup.config;
     // Handle eval command separately — it runs multiple tasks, not a single one.
     if let ExecCommandKind::Eval { suite_path, output_path } = &options.command {
         return super::eval::handle_eval_command(startup, suite_path, output_path.as_deref()).await;
@@ -311,8 +310,6 @@ pub(super) async fn handle_exec_command_impl(startup: &StartupContext, options: 
 }
 
 async fn handle_codex_exec_command_impl(startup: &StartupContext, options: ExecCommandOptions) -> Result<()> {
-    let config = &startup.agent_config;
-    let vt_cfg = &startup.config;
     let prepared = prep::prepare_exec_run(startup, &options).await?;
     let prep::ExecPreparedRun {
         #[cfg(feature = "webmcp")]

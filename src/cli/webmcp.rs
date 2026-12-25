@@ -155,7 +155,7 @@ async fn require_trust_for_full_auto_tools(startup: &StartupContext, workspace_r
         return Ok(());
     }
     require_full_auto_workspace_trust(
-        startup.stores.config()?,
+        &startup.stores,
         workspace_root,
         "headless WebMCP mutations and checks",
         "webmcp serve",

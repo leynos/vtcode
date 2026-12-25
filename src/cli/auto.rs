@@ -22,13 +22,8 @@ pub async fn handle_auto_task_command(startup: &StartupContext, prompt: &str) ->
         bail!("Automation prompt is empty. Provide instructions after --auto/--full-auto.");
     }
 
-    require_full_auto_workspace_trust(
-        startup.stores.config()?,
-        &config.workspace,
-        "autonomous runs",
-        "--auto/--full-auto",
-    )
-    .await?;
+    require_full_auto_workspace_trust(&startup.stores, &config.workspace, "autonomous runs", "--auto/--full-auto")
+        .await?;
 
     let automation_cfg = &vt_cfg.automation.full_auto;
     if !automation_cfg.enabled {
@@ -38,7 +33,7 @@ pub async fn handle_auto_task_command(startup: &StartupContext, prompt: &str) ->
     let primary_agent_runtime = crate::cli::full_auto_primary_agent::resolve_full_auto_primary_agent_runtime(
         &config.workspace,
         vt_cfg,
-        primary_agent_explicitly_configured,
+        startup.primary_agent_explicitly_configured,
     )?;
     let run_vt_cfg = primary_agent_runtime.vt_cfg;
     let mut run_config = config.clone();

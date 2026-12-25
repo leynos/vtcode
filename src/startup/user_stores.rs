@@ -36,6 +36,15 @@ impl UserStores {
         self.config.as_ref()
     }
 
+    /// Saves the preferred model on a best-effort basis, logging a failure.
+    pub(crate) async fn save_model_preference(&self, provider: &str, model: &str) {
+        if let Some(store) = &self.config
+            && let Err(error) = store.update_model_preference(provider, model).await
+        {
+            tracing::warn!(%error, "failed to save the fallback model as the user preference");
+        }
+    }
+
     /// Creates the user configuration folder when `enabled`, on a best-effort
     /// basis.
     pub(crate) async fn initialize_config(&self, enabled: bool) {

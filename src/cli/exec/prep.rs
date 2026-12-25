@@ -184,7 +184,7 @@ pub(super) async fn prepare_exec_run(
         }
     }
 
-    require_full_auto_workspace_trust(user_store, &run_config.workspace, "exec runs", "exec").await?;
+    require_full_auto_workspace_trust(&startup.stores, &run_config.workspace, "exec runs", "exec").await?;
 
     if !automation_cfg.enabled {
         bail!("Automation is disabled in configuration. Enable [automation.full_auto] to continue.");
