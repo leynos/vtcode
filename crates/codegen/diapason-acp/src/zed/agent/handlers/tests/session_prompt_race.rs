@@ -1,5 +1,6 @@
 //! Concurrent-prompt rejection over the official ACP duplex.
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use agent_client_protocol::schema::v1::{InitializeRequest, NewSessionRequest};
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -122,7 +123,7 @@ async fn concurrent_prompt_is_rejected_over_official_acp_transport() {
             reject_concurrent_prompt(cx, workspace_path, wait_for_provider, unblock_provider).await
         });
 
-    tokio::time::timeout(Duration::from_secs(5), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("client connection should finish")
         .expect("prompt race protocol flow should succeed");

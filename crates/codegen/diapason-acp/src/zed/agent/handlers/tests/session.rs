@@ -1,5 +1,6 @@
 //! Checks ACP session capabilities, turn exclusion, recovery, and lifecycle-hook effects.
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use agent_client_protocol::schema::v1::{CloseSessionRequest, InitializeRequest, NewSessionRequest};
 use std::time::Duration;
 
@@ -36,7 +37,7 @@ async fn close_session_cancels_and_waits_for_admitted_prompt_work() {
     let closing_session_id = session_id.clone();
     let close_task = tokio::spawn(async move { closing_agent.close_session(&closing_session_id).await });
 
-    tokio::time::timeout(Duration::from_secs(1), async {
+    hang_guard(async {
         while !session.cancellation.is_closed() {
             tokio::task::yield_now().await;
         }
@@ -48,7 +49,7 @@ async fn close_session_cancels_and_waits_for_admitted_prompt_work() {
     assert!(agent.begin_session_prompt(&session_id).is_err(), "close must reject new prompt admission");
 
     drop(prompt_guard);
-    let response = tokio::time::timeout(Duration::from_secs(1), close_task)
+    let response = hang_guard(close_task)
         .await
         .expect("close should finish after prompt work is released")
         .expect("close task should complete")
@@ -87,7 +88,7 @@ async fn close_wait_is_bounded_and_keeps_the_runtime_until_prompt_work_quiesces(
     let closing_agent = Arc::clone(&agent);
     let closing_session_id = session_id.clone();
     let close_task = tokio::spawn(async move { closing_agent.close_session(&closing_session_id).await });
-    tokio::time::timeout(Duration::from_secs(1), async {
+    hang_guard(async {
         while !session.cancellation.is_closed() {
             tokio::task::yield_now().await;
         }
@@ -95,7 +96,7 @@ async fn close_wait_is_bounded_and_keeps_the_runtime_until_prompt_work_quiesces(
     .await
     .expect("session close should publish cancellation");
 
-    let close_result = tokio::time::timeout(Duration::from_secs(5), close_task)
+    let close_result = hang_guard(close_task)
         .await
         .expect("close request should remain bounded")
         .expect("close task should complete");
@@ -103,7 +104,7 @@ async fn close_wait_is_bounded_and_keeps_the_runtime_until_prompt_work_quiesces(
     assert!(!runtime.is_shutdown(), "the workspace lease must remain while the prompt is still active");
 
     drop(prompt_guard);
-    tokio::time::timeout(Duration::from_secs(2), async {
+    hang_guard(async {
         while !runtime.is_shutdown() {
             tokio::task::yield_now().await;
         }
@@ -144,7 +145,7 @@ async fn session_close_is_registered_on_the_wire() {
             Ok(())
         });
 
-    tokio::time::timeout(Duration::from_secs(5), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("client connection should finish")
         .expect("session close protocol flow should succeed");

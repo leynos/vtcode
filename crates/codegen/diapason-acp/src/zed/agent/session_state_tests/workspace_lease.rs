@@ -1,5 +1,6 @@
 //! Workspace-lease accounting and runtime lifecycle tests.
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use assert_fs::TempDir;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -228,7 +229,7 @@ async fn acquisition_from_a_pending_shutdown_closes_the_runtime_and_refuses() {
         "the drop must leave shutdown requested but not initiated"
     );
 
-    let refused = tokio::time::timeout(LEASE_DEADLINE, SessionWorkspaceLease::acquire(Arc::clone(&runtime)))
+    let refused = hang_guard(SessionWorkspaceLease::acquire(Arc::clone(&runtime)))
         .await
         .expect("acquisition must not stall waiting for the shutdown it initiated")
         .expect("acquiring from a pending runtime must not error");
@@ -240,7 +241,7 @@ async fn acquisition_from_a_pending_shutdown_closes_the_runtime_and_refuses() {
     );
     assert_eq!(active_sessions(&runtime), 0, "a refused acquisition must not be counted");
 
-    let refused_again = tokio::time::timeout(LEASE_DEADLINE, SessionWorkspaceLease::acquire(Arc::clone(&runtime)))
+    let refused_again = hang_guard(SessionWorkspaceLease::acquire(Arc::clone(&runtime)))
         .await
         .expect("acquiring from a terminal runtime must answer without waiting")
         .expect("acquiring from a terminal runtime must not error");

@@ -1,5 +1,6 @@
 //! Verifies ACP prompt streaming, partial-turn recovery, compaction, and reasoning projection.
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use agent_client_protocol::schema::v1::{InitializeRequest, LoadSessionRequest, NewSessionRequest};
 
 mod archive_recovery;
@@ -140,7 +141,7 @@ async fn streamed_reasoning_is_emitted_as_an_acp_thought_chunk_over_wire() {
             Ok(())
         });
 
-    tokio::time::timeout(Duration::from_secs(5), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("client connection should finish")
         .expect("stream reasoning protocol flow should succeed");
@@ -286,7 +287,7 @@ async fn provider_failure_is_normal_end_turn_and_same_session_accepts_a_second_p
             Ok(())
         });
 
-    tokio::time::timeout(Duration::from_secs(5), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("client connection should finish")
         .expect("client protocol flow should succeed");

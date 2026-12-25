@@ -6,6 +6,7 @@
 //! and authentication methods that clients rely on. They deliberately do not
 //! exercise OAuth providers or SDK serialization internals.
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use agent_client_protocol::schema::v1::{AuthMethod, AuthenticateRequest, InitializeRequest};
 use std::time::Duration;
 
@@ -35,7 +36,7 @@ where
             Ok(())
         });
 
-    tokio::time::timeout(Duration::from_secs(5), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("initialization and authentication request should be served")
         .expect("client connection should complete");

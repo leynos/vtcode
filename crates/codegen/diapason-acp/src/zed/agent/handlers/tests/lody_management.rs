@@ -21,6 +21,7 @@ use super::lody_support::{
     write_lody_background_script,
 };
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use agent_client_protocol::schema::v1::{CloseSessionRequest, InitializeRequest, NewSessionRequest};
 use diapason_core::subagents::{SpawnBackgroundSubprocessRequest, TaskOwner, background_record_id};
 use std::time::Duration;
@@ -226,7 +227,7 @@ async fn lody_subagent_management_extensions_round_trip_over_official_acp_duplex
 
             // The cancelled task records its end asynchronously; wait for the
             // controller to observe it before asserting the terminal projection.
-            let ended_entry = tokio::time::timeout(Duration::from_secs(10), async {
+            let ended_entry = hang_guard(async {
                 loop {
                     let entry = controller
                         .refresh_then_background_snapshot(TaskOwner::Workspace, &background.id)
@@ -352,7 +353,7 @@ async fn lody_subagent_management_extensions_round_trip_over_official_acp_duplex
             Ok(())
         });
 
-    tokio::time::timeout(Duration::from_secs(30), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("Lody management client should finish")
         .expect("Lody management protocol flow should succeed");

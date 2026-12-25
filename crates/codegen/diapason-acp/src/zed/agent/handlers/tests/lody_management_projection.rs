@@ -2,6 +2,7 @@
 //! extensions.
 use super::lody_support::{expected_epoch_seconds, lifecycle_announces_task, lifecycle_task_meta, lody_list};
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use diapason_core::subagents::{BackgroundSubprocessStatus, SubagentController, TaskOwner};
 use std::time::Duration;
 
@@ -18,7 +19,7 @@ pub(super) async fn publish_forwarder_snapshot_on_attach(
     agent
         .ensure_task_lifecycle_forwarder(session)
         .expect("start lifecycle forwarder for the attached session");
-    let initial_task = tokio::time::timeout(Duration::from_secs(2), async {
+    let initial_task = hang_guard(async {
         loop {
             let notification = notifications.recv().await.expect("lifecycle notification stream");
             let Some(task) = lifecycle_task_meta(&notification) else {
@@ -117,7 +118,7 @@ pub(super) async fn assert_active_task_projection(
 ) -> serde_json::Value {
     // The background process records its start asynchronously, so wait until
     // the controller observes it before asserting the projection.
-    let active_entry = tokio::time::timeout(Duration::from_secs(10), async {
+    let active_entry = hang_guard(async {
         loop {
             let entry = controller
                 .refresh_then_background_snapshot(TaskOwner::Workspace, task_id)

@@ -1,5 +1,6 @@
 //! Covers approved patch execution and native ACP diff output.
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use agent_client_protocol::schema::v1::{InitializeRequest, NewSessionRequest};
 
 /// Drive one approved `apply_patch` prompt over the ACP wire and collect the
@@ -68,7 +69,7 @@ async fn run_approved_patch_flow(
             Ok(())
         });
 
-    tokio::time::timeout(Duration::from_secs(5), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("client connection should finish")
         .expect("apply_patch protocol flow should succeed");
@@ -241,7 +242,7 @@ async fn approved_delete_and_rename_patches_deliver_hashed_diffs_over_acp() {
             Ok(())
         });
 
-    tokio::time::timeout(Duration::from_secs(5), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("client connection should finish")
         .expect("delete and rename protocol flow should succeed");

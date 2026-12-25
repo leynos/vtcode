@@ -2,6 +2,7 @@
 use super::*;
 use crate::zed::agent::handlers::prompt::{ToolRoundOutcome, ToolRoundRequest, ToolRoundTimer, execute_tool_round};
 use crate::zed::agent::test_support::HistorySettingsGuard;
+use crate::zed::agent::test_support::hang_guard;
 use agent_client_protocol::schema::v1::{InitializeRequest, NewSessionRequest};
 use diapason_config::codex::HistoryPersistence;
 use diapason_core::metrics::ToolRecoveryEvent;
@@ -92,7 +93,7 @@ fn successful_tool_round_emits_acp_tool_execution_span_and_replaced_counter() {
                 Ok(())
             });
 
-        tokio::time::timeout(Duration::from_secs(5), client_connection)
+        hang_guard(client_connection)
             .await
             .expect("client connection should finish")
             .expect("successful tool round should complete");

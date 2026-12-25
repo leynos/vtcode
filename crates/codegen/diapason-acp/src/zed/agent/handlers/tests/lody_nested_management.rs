@@ -9,6 +9,7 @@ use super::lody_support::{
     ParkedProvider,
 };
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use agent_client_protocol::schema::v1::{CloseSessionRequest, InitializeRequest, NewSessionRequest};
 use diapason_core::subagents::SpawnAgentRequest;
 use std::time::Duration;
@@ -105,7 +106,7 @@ async fn nested_subagent_management_is_owned_by_the_root_session() {
             // turn, so poll briefly for it, then spawn the grandchild through
             // it: the tree shape must not depend on which tool profile the
             // child runner happens to expose to its model.
-            let polled = tokio::time::timeout(Duration::from_secs(15), async {
+            let polled = hang_guard(async {
                 loop {
                     if let Some(controller) = root.descendant_controllers().await.into_iter().next() {
                         return controller;
@@ -207,7 +208,7 @@ async fn nested_subagent_management_is_owned_by_the_root_session() {
             Ok(())
         });
 
-    tokio::time::timeout(Duration::from_secs(60), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("nested delegation client should finish")
         .expect("nested delegation protocol flow should succeed");

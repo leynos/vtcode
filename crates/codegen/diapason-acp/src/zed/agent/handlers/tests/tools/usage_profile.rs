@@ -8,6 +8,7 @@
 //! is a function of explicit inputs rather than of the wall clock.
 
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use diapason_core::llm::Usage;
 use rstest::rstest;
 use serde_json::Value;
@@ -99,7 +100,7 @@ async fn wait_for_agent_attachment(
     agent_ready: &Notify,
     agent_task: &mut tokio::task::JoinHandle<agent_client_protocol::Result<()>>,
 ) {
-    tokio::time::timeout(Duration::from_secs(3), async {
+    hang_guard(async {
         tokio::select! {
             () = agent_ready.notified() => (),
             result = &mut *agent_task => {
@@ -245,14 +246,14 @@ impl UsageConnection {
     async fn finish(&mut self, expect_update: bool) -> Vec<acp::AgentNotification> {
         let mut notifications = Vec::new();
         if expect_update {
-            let first = tokio::time::timeout(Duration::from_secs(3), self.notifications_rx.recv())
+            let first = hang_guard(self.notifications_rx.recv())
                 .await
                 .expect("usage notification deadline")
                 .expect("usage notification channel");
             notifications.push(first);
         }
         self.release_client.notify_one();
-        tokio::time::timeout(Duration::from_secs(3), &mut self.client_task)
+        hang_guard(&mut self.client_task)
             .await
             .expect("usage client connection deadline")
             .expect("usage client task")
@@ -292,7 +293,7 @@ async fn negotiated_v2_publishes_disjoint_per_response_usage() {
     let mut notifications = Vec::new();
     for _ in 0..2 {
         notifications.push(
-            tokio::time::timeout(Duration::from_secs(3), connection.notifications_rx.recv())
+            hang_guard(connection.notifications_rx.recv())
                 .await
                 .expect("v2 usage notification deadline")
                 .expect("v2 usage notification"),

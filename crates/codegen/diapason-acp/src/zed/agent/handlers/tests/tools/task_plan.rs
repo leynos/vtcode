@@ -1,5 +1,6 @@
 //! Covers model-managed task-plan projection and replay.
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use agent_client_protocol::schema::v1::{InitializeRequest, NewSessionRequest};
 
 #[tokio::test]
@@ -96,7 +97,7 @@ async fn task_tracker_tool_result_emits_standard_acp_plan() {
             Ok(())
         });
 
-    tokio::time::timeout(Duration::from_secs(5), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("client connection should finish")
         .expect("task tracker protocol flow should succeed");

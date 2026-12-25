@@ -7,6 +7,7 @@ use super::rate_limit_test_support::{
 use super::tests::{PROMPT_PROVIDER_TEST_LOCK, build_wire_test_agent_with_providers};
 use super::*;
 use crate::acp::{InitializeRequest, NewSessionRequest};
+use crate::zed::agent::test_support::{TEST_HANG_LIMIT, hang_guard};
 use agent_client_protocol::{Channel, on_receive_notification};
 use assert_fs::TempDir;
 use axum::Router;
@@ -84,7 +85,7 @@ async fn run_cancellation_client(client_channel: Channel, workspace_path: PathBu
             Ok(())
         });
 
-    tokio::time::timeout(Duration::from_secs(2), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("cancelled prompt should finish")
         .expect("cancelled protocol flow should succeed");
@@ -129,7 +130,8 @@ impl RunningVidaiMock {
             .stderr(Stdio::null())
             .spawn()?;
         let address = ("127.0.0.1", port);
-        for _ in 0..100 {
+        let started = std::time::Instant::now();
+        while started.elapsed() < TEST_HANG_LIMIT {
             if TcpStream::connect(address).is_ok() {
                 return Ok(Self {
                     child,
@@ -143,7 +145,7 @@ impl RunningVidaiMock {
         }
         drop(child.kill());
         drop(child.wait());
-        anyhow::bail!("VidaiMock did not accept connections within 2.5 seconds")
+        anyhow::bail!("VidaiMock did not accept connections within {TEST_HANG_LIMIT:?}")
     }
 }
 
@@ -284,7 +286,7 @@ async fn run_vidaimock_client(client_channel: Channel, client: VidaiClient) {
             Ok(())
         });
 
-    tokio::time::timeout(Duration::from_secs(6), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("VidaiMock ACP flow should finish")
         .expect("VidaiMock ACP flow should succeed");

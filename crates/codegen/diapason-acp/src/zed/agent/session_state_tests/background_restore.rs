@@ -19,6 +19,7 @@ use super::archive::archived_listing;
 use super::*;
 use crate::zed::agent::optional_setup::OptionalSetupOutcome;
 use crate::zed::agent::session_workspace::WorkspaceFileOpsToolConstruction;
+use crate::zed::agent::test_support::wait_until;
 use crate::zed::session::AcpSessionWorkspace;
 use assert_fs::TempDir;
 use diapason_core::config::AgentClientProtocolZedConfig;
@@ -546,12 +547,7 @@ async fn a_failed_attach_releases_its_workspace_restore_blocker() {
         "a successful pass must discharge the debt"
     );
     drop(retry);
-    for _ in 0..20 {
-        if marker.exists() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
+    wait_until(|| marker.exists()).await;
     assert!(marker.exists(), "the released debt must be restored by the next acquisition");
     drop(holder);
 }
@@ -645,31 +641,21 @@ async fn a_failed_workspace_restore_stays_owed_and_a_later_attempt_restores() {
     drop(retry);
 
     // A restored launch replaces the exec session the ledger names.
-    for _ in 0..20 {
-        let restored = fs::read_to_string(&ledger_path)
+    wait_until(|| {
+        fs::read_to_string(&ledger_path)
             .ok()
             .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-            .and_then(|ledger| ledger["records"][0]["exec_session_id"].as_str().map(str::to_owned));
-        if restored
-            .as_deref()
+            .and_then(|ledger| ledger["records"][0]["exec_session_id"].as_str().map(str::to_owned))
             .is_some_and(|exec_session_id| exec_session_id != "exec-missing")
-        {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
+    })
+    .await;
     let ledger = fs::read_to_string(&ledger_path).expect("read the ledger after the retry");
     let persisted: serde_json::Value = serde_json::from_str(&ledger).expect("parse the ledger after the retry");
     assert_ne!(
         persisted["records"][0]["exec_session_id"], "exec-missing",
         "the retried pass must record the launch it restored: {persisted}"
     );
-    for _ in 0..20 {
-        if marker.exists() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
+    wait_until(|| marker.exists()).await;
     assert!(marker.exists(), "the retried pass must actually execute the restored worker");
 }
 

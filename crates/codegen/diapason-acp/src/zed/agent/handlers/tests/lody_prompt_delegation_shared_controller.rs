@@ -14,11 +14,10 @@ use super::lody_support::{
     background_ledger_path, close_session, open_build_session, spawn_agent_connection, write_lody_background_fixture,
 };
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use diapason_core::subagents::TaskOwner;
 use rstest::rstest;
 use std::time::Duration;
-
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[rstest]
 #[tokio::test]
@@ -135,7 +134,7 @@ async fn prompt_driven_agent_tool_fails_closed_when_only_the_workspace_has_a_con
             close_session(&cx, session.session_id).await?;
             Ok(())
         });
-    tokio::time::timeout(REQUEST_TIMEOUT, client_connection)
+    hang_guard(client_connection)
         .await
         .expect("Lody shared-controller client should finish")
         .expect("Lody shared-controller protocol flow should succeed");

@@ -1,5 +1,6 @@
 //! Tests provider request admission, queue telemetry, timeouts, and cancellation.
 use super::*;
+use crate::zed::agent::test_support::TEST_HANG_LIMIT;
 
 fn runtime(limit: usize, queue_timeout: Duration) -> ProviderRequestRuntime {
     ProviderRequestRuntime {
@@ -17,7 +18,7 @@ fn runtime(limit: usize, queue_timeout: Duration) -> ProviderRequestRuntime {
 
 #[tokio::test]
 async fn local_limit_blocks_until_the_active_request_finishes() {
-    let runtime = runtime(1, Duration::from_secs(1));
+    let runtime = runtime(1, TEST_HANG_LIMIT);
     let cancellation = SessionCancellation::default();
     let first = runtime.acquire(&cancellation).await.expect("first permit");
     assert_eq!(runtime.telemetry_snapshot().active_acp_requests, 1);
@@ -32,7 +33,7 @@ async fn local_limit_blocks_until_the_active_request_finishes() {
 
 #[tokio::test]
 async fn telemetry_counts_a_waiting_request() {
-    let runtime = runtime(1, Duration::from_secs(1));
+    let runtime = runtime(1, TEST_HANG_LIMIT);
     let cancellation = SessionCancellation::default();
     let _first = runtime.acquire(&cancellation).await.expect("first permit");
     let queued_runtime = runtime.clone();
@@ -64,7 +65,7 @@ async fn queued_request_times_out() {
 
 #[tokio::test]
 async fn cancellation_interrupts_a_queued_request() {
-    let runtime = runtime(1, Duration::from_secs(1));
+    let runtime = runtime(1, TEST_HANG_LIMIT);
     let cancellation = SessionCancellation::default();
     let _first = runtime.acquire(&cancellation).await.expect("first permit");
 

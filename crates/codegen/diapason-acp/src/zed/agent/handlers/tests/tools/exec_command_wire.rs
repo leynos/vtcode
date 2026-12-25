@@ -1,5 +1,6 @@
 //! Exercises model-issued `exec_command` calls through the ACP protocol harness.
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use agent_client_protocol::schema::v1::{InitializeRequest, NewSessionRequest};
 
 const MULTILINE_HEREDOC_COMMAND: &str = "pwd\ncat <<'EOF'\nACP heredoc output\nEOF";
@@ -98,7 +99,7 @@ async fn run_exec_command_wire_case(arguments: serde_json::Value) -> ExecCommand
             }
         });
 
-    tokio::time::timeout(Duration::from_secs(30), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("client connection should finish")
         .expect("exec_command protocol flow should succeed");
