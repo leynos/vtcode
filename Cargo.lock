@@ -2466,6 +2466,9 @@ dependencies = [
  "rstest-bdd",
  "rstest-bdd-macros",
  "rustix",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
  "the-newtype",
  "wait-timeout",
 ]
