@@ -85,6 +85,10 @@ inconclusive allocator results.
   With VidaiMock, the explicit doctor probe sent three synthetic records.
   Workspace-only selection and the command veto sent none. The trusted ask sent
   metrics and a trace. No prompt or credential canary appeared.
+- [x] (2026-12-12 03:17Z) M2 one-shot outcomes. A live exec replay
+  returned zero after reporting loop detection. Consult thread completion as
+  well as the command result, keep cancellation separate and bound the trace to
+  32 child turns plus its root. All 75 telemetry tests passed.
 - [ ] M2. Export privacy-safe signals and verify collector parity.
 - [x] (2026-12-12 01:03Z) M3 dependency selection. The four normal
   dependency trees matched the requested feature states. Both default and
@@ -100,6 +104,9 @@ inconclusive allocator results.
   matching events to the paired client and exec stdout. The single-agent
   greeting fixture disables continuation because the harness otherwise asks the
   fixed-response provider for an additional verification step.
+- [x] (2026-12-12 03:17Z) M3 compatibility checks. The default build
+  passed 32 selected tests. All 89 selected MCP and provider WebSocket tests
+  passed separately.
 - [ ] M3. Deliver headless sessions and the WebMCP feature matrix.
 - [x] (2026-12-12 01:05Z) M4 worker selection. Capture the launcher value
   before dotenv and report the scheduler's own count. Binary Clippy passed. The
