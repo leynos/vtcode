@@ -1,8 +1,15 @@
+//! Tests for the OpenRouter provider.
+//!
+//! Cover the tool fallback, rate-limit metadata retention, and stream decoding
+//! exercised against WireMock servers.
+
 use super::super::stream_decoder::parse_usage_value;
 use super::*;
 use crate::provider::{LLMProvider, NormalizedStreamEvent};
 use crate::providers::openrouter::stream_decoder::parse_stream_payload;
+use diapason_commons::llm::RetryHint;
 use diapason_config::TimeoutsConfig;
+use rstest::rstest;
 
 use crate::provider::FinishReason;
 use crate::provider::ToolDefinition;
@@ -69,6 +76,22 @@ fn test_provider(base_url: &str, model: &str) -> OpenRouterProvider {
         base_url.to_string(),
         TimeoutsConfig::default(),
     )
+}
+
+/// Assert a retryable rate limit that keeps its status, retry hint, and quota.
+fn assert_openrouter_rate_limit_metadata(error: &LLMError, status: u16, request_id: &str) {
+    let LLMError::RateLimit { metadata: Some(metadata) } = error else {
+        panic!("expected an OpenRouter rate-limit error with metadata: {error:?}");
+    };
+    let retry = (metadata.status, metadata.code.as_deref(), metadata.retry_after.as_deref(), metadata.retry_hint);
+    let expected_hint = RetryHint::Delay(std::time::Duration::from_secs(15));
+    assert_eq!(retry, (Some(status), Some("rate_limit_error"), Some("15"), Some(expected_hint)));
+    let quota = metadata.rate_limit.as_ref().expect("quota metadata should be mapped");
+    assert_eq!(quota.requests_limit_per_minute, Some(60));
+
+    let serialized = serde_json::to_value(metadata).expect("metadata should serialize");
+    let identity = ["provider", "request_id"].map(|field| serialized.get(field).and_then(Value::as_str));
+    assert_eq!(identity, [Some("OpenRouter"), Some(request_id)]);
 }
 
 #[test]
@@ -270,6 +293,86 @@ async fn generate_retries_without_tools_when_openrouter_rejects_tool_endpoints()
         .expect("fallback request should succeed");
 
     assert_eq!(response.content.as_deref(), Some("fallback answer"));
+}
+
+/// Quota failures keep the retryable rate-limit category and mapped headers.
+///
+/// OpenRouter reports exhausted quota with 401 and 403 as well as 429. The
+/// status-based classifier would surface those as authentication failures,
+/// which the retry policy treats as terminal, so the recognized quota signal
+/// must decide the category while the mapped headers still supply the floor.
+#[rstest]
+#[case::too_many_requests(429, "rate limit reached")]
+#[case::forbidden_quota(403, "{\"error\":{\"message\":\"You exceeded your current quota\"}}")]
+#[tokio::test]
+async fn generate_preserves_openrouter_rate_limit_metadata(#[case] status: u16, #[case] body: &str) {
+    let model_id = models::openrouter::OPENAI_GPT_5;
+    let Some(server) = start_mock_server_or_skip().await else {
+        return;
+    };
+    let provider = test_provider(&server.uri(), model_id);
+
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(status)
+                .insert_header("x-request-id", "router_req_123")
+                .insert_header("retry-after", "15")
+                .insert_header("x-ratelimit-limit-requests", "60")
+                .set_body_string(body),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let error = LLMProvider::generate(
+        &provider,
+        LLMRequest {
+            model: model_id.to_string(),
+            messages: vec![Message::user("hello".to_string())].into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("a quota failure should surface as a retryable rate-limit error");
+
+    assert_openrouter_rate_limit_metadata(&error, status, "router_req_123");
+}
+
+#[tokio::test]
+async fn tool_fallback_preserves_terminal_openrouter_rate_limit_metadata() {
+    let model_id = "moonshotai/kimi-latest";
+    let Some(server) = start_mock_server_or_skip().await else {
+        return;
+    };
+    let provider = test_provider(&server.uri(), model_id);
+
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .and(body_partial_json(json!({"model": model_id, "tool_choice": "required"})))
+        .respond_with(ResponseTemplate::new(404).set_body_string("No endpoints found that support tool use"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .and(body_partial_json(json!({"model": model_id, "tool_choice": "none"})))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .insert_header("x-request-id", "router_fallback_req_123")
+                .insert_header("retry-after", "15")
+                .insert_header("x-ratelimit-limit-requests", "60")
+                .set_body_string("rate limit reached"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let error = LLMProvider::generate(&provider, request_with_tools(model_id))
+        .await
+        .expect_err("terminal fallback 429 should surface as a rate-limit error");
+
+    assert_openrouter_rate_limit_metadata(&error, 429, "router_fallback_req_123");
 }
 
 #[tokio::test]

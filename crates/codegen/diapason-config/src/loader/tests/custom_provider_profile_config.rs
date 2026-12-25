@@ -2,6 +2,14 @@
 
 use super::*;
 
+fn round_trip_rate_limit_headers() -> RateLimitHeaderConfig {
+    RateLimitHeaderConfig {
+        requests_limit_per_minute: Some("x-corp-request-limit".to_string()),
+        reset_after_seconds: Some("x-corp-reset-seconds".to_string()),
+        ..Default::default()
+    }
+}
+
 fn custom_provider_round_trip_config() -> CustomProviderConfig {
     CustomProviderConfig {
         name: "mycorp".to_string(),
@@ -40,7 +48,6 @@ fn custom_provider_round_trip_config() -> CustomProviderConfig {
             "gpt-5-mini".to_string(),
             CustomProviderProfileConfig {
                 api_format: CustomProviderApiFormat::OpenAIResponses,
-                context_window: None,
                 pricing: CustomProviderPricingConfig {
                     output_per_million_usd: Some(0.50),
                     ..Default::default()
@@ -53,17 +60,11 @@ fn custom_provider_round_trip_config() -> CustomProviderConfig {
                 max_tokens: Some(4_096),
                 reasoning_effort: Some(ReasoningEffortLevel::Low),
                 supports_tools: Some(false),
-                supports_reasoning: None,
-                supports_reasoning_effort: None,
-                supports_vision: None,
-                supports_structured_output: None,
-                supports_parallel_tool_calls: None,
-                supports_context_caching: None,
-                supports_responses_compaction: None,
                 supports_stream_usage: Some(false),
-                supports_context_edits: None,
+                ..Default::default()
             },
         )]),
+        rate_limit_headers: Some(round_trip_rate_limit_headers()),
         request_policy: Default::default(),
     }
 }
@@ -93,6 +94,7 @@ fn assert_custom_provider_round_trip(provider: &CustomProviderConfig) {
     assert_eq!(provider.supports_responses_compaction, Some(false));
     assert_eq!(provider.supports_stream_usage, Some(true));
     assert_eq!(provider.supports_context_edits, Some(true));
+    assert_eq!(provider.rate_limit_headers, Some(round_trip_rate_limit_headers()));
     assert_eq!(provider.api_key_env, "MYCORP_API_KEY");
     assert_eq!(provider.model, "gpt-5-mini");
     assert_eq!(provider.models, vec!["gpt-5-mini".to_string(), "gpt-5-large".to_string()]);

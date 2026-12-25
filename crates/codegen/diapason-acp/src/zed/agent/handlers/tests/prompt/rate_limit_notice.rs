@@ -2,8 +2,40 @@
 //! terminal streamed 429, a streamed 429 the retry budget can resume from, and
 //! a buffered 429 that is retried before the turn answers.
 use super::*;
+use crate::zed::agent::lody_notice::RateLimitNotice;
+use crate::zed::agent::provider_telemetry::ProviderMetricSink;
+use crate::zed::provider_runtime::ProviderClass;
 use agent_client_protocol::schema::v1::{InitializeRequest, NewSessionRequest};
+use diapason_core::telemetry::perf::TestPerfRecorder;
 use rstest::rstest;
+
+/// Build the wire-test provider policy with a short retry floor.
+///
+/// The configured initial backoff is a floor alongside the provider's
+/// `Retry-After`, so the default ten-second backoff would dominate the
+/// fixture's half-second hint. Aligning the configured floor with the hint
+/// keeps the scheduled retry observable within the test's timeout.
+fn wire_test_provider() -> CustomProviderConfig {
+    CustomProviderConfig {
+        name: "wire-test".to_string(),
+        request_policy: CustomProviderRequestPolicyConfig {
+            max_retries: 2,
+            retry_initial_backoff_ms: 500,
+            retry_max_backoff_ms: 500,
+            retry_jitter: false,
+            ..CustomProviderRequestPolicyConfig::default()
+        },
+        ..CustomProviderConfig::default()
+    }
+}
+
+/// A classified 429 whose response carried no retry or quota headers.
+fn headerless_rate_limit_error() -> LLMError {
+    let code = Some("rate_limit_error".to_string());
+    LLMError::RateLimit {
+        metadata: Some(LLMErrorMetadata::new("baseten", Some(429), code, None, None, None, None)),
+    }
+}
 
 /// Drive one prompt through a duplex ACP connection and return every session
 /// update the client received.
@@ -14,7 +46,7 @@ async fn prompt_updates(factory: Arc<PromptProviderFactory>) -> Vec<serde_json::
     let _test_lock = PROMPT_PROVIDER_TEST_LOCK.lock().await;
     let _factory_guard = PromptProviderFactoryGuard::install("wire-test", factory);
     let workspace = TempDir::new().expect("wire test workspace");
-    let agent = Arc::new(build_wire_test_agent(workspace.path()).await);
+    let agent = Arc::new(build_wire_test_agent_with_providers(workspace.path(), &[wire_test_provider()]).await);
     let (agent_channel, client_channel) = Channel::duplex();
     let (updates_tx, mut updates_rx) = mpsc::unbounded_channel();
 
@@ -173,23 +205,24 @@ fn disconnected_client_counts_a_failed_notice_publication() {
         // duration exactly one step instead of a wall-clock measurement.
         agent.set_publication_clock(Arc::new(SteppedPublicationClock::new(Duration::from_millis(NOTICE_STEP_MS))));
         let session_id = acp::SessionId::new(Arc::from("notice-span-session"));
-        let error = LLMError::RateLimit {
-            metadata: Some(LLMErrorMetadata::new(
-                "baseten",
-                Some(429),
-                Some("rate_limit_error".to_string()),
-                None,
-                None,
-                None,
-                None,
-            )),
-        };
+        let error = headerless_rate_limit_error();
         let trace = TraceCapture::default();
         let before = notice_counts.metrics();
 
         {
             let _guard = tracing::subscriber::set_default(Registry::default().with(trace.clone()));
-            agent.publish_rate_limit_notice(&session_id, "baseten", &error, None).await;
+            agent
+                .publish_rate_limit_notice_with_context(RateLimitNotice {
+                    session_id: &session_id,
+                    provider: "baseten",
+                    model: "test-model",
+                    error: &error,
+                    retry_delay: None,
+                    observed_at: UNIX_EPOCH,
+                    metric_sink: &ProviderMetricSink::test(Arc::new(TestPerfRecorder::new())),
+                    provider_class: ProviderClass::Custom,
+                })
+                .await;
         }
 
         let after = notice_counts.metrics();

@@ -6,7 +6,7 @@
 //! the compaction pipeline itself a linear sequence of explicit steps.
 
 use super::super::ZedAgent;
-use super::super::redaction::{elapsed_millis, identifier_correlation, log_compaction_update_failure};
+use super::super::redaction::{FailedPublication, elapsed_millis, identifier_correlation, log_publication_failure};
 use super::failure::{CompactionFailureKind, FailureDetail, classify, detail_of};
 use crate::metrics::CompactionOutcome;
 use anyhow::Result;
@@ -209,7 +209,11 @@ impl ZedAgent {
             // Serialization never reaches the transport, so it is not a send
             // and moves neither the span's outcome nor the counters.
             Err(error) => {
-                log_compaction_update_failure(&error, session_key, serialize_stage);
+                log_publication_failure(
+                    &error,
+                    session_key,
+                    FailedPublication::CompactionUpdate { stage: serialize_stage },
+                );
                 return;
             }
         };
@@ -234,7 +238,11 @@ impl ZedAgent {
             let _elapsed_ms_recorded = publish_span.record("elapsed_ms", elapsed_millis(started_at, finished_at));
             self.compaction_update_recorder.record(sent);
             if let Err(error) = &result {
-                log_compaction_update_failure(error, session_key, publish_stage);
+                log_publication_failure(
+                    error,
+                    session_key,
+                    FailedPublication::CompactionUpdate { stage: publish_stage },
+                );
             }
         }
         .instrument(span)

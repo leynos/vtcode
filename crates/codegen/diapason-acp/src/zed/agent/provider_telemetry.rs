@@ -1,0 +1,323 @@
+//! Projects provider failures into bounded, client-safe ACP telemetry fields
+//! without forwarding raw provider diagnostics.
+
+use std::time::Duration;
+
+use diapason_commons::ErrorCategory;
+use diapason_core::llm::provider::{LLMError, LLMErrorMetadata};
+#[cfg(test)]
+use diapason_core::telemetry::perf::TestPerfRecorder;
+use hashbrown::HashMap;
+
+use crate::zed::provider_runtime::ProviderClass;
+
+const PROVIDER_ATTEMPT_TOTAL: &str = "diapason.acp.provider_attempt_total";
+const PROVIDER_RETRY_TOTAL: &str = "diapason.acp.provider_retry_total";
+const PROVIDER_RETRY_DELAY_MS: &str = "diapason.acp.provider_retry_delay_ms";
+const PROVIDER_GENERATION_MS: &str = "diapason.acp.provider_generation_ms";
+const PROVIDER_RATE_LIMITED_TOTAL: &str = "diapason.acp.provider_rate_limited_total";
+const RATE_LIMIT_NOTIFICATION_FAILURE_TOTAL: &str = "diapason.acp.rate_limit_notification_failure_total";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ProviderMode {
+    Buffered,
+    Stream,
+}
+
+impl ProviderMode {
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Buffered => "buffered",
+            Self::Stream => "stream",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum RetryDisposition {
+    RetryScheduled,
+    RetryExhausted,
+    /// A retryable failure with attempts left whose deadline cannot be
+    /// represented, so no retry is scheduled.
+    RetryUnschedulable,
+    NonRetryable,
+    PartialOutputVisible,
+}
+
+impl RetryDisposition {
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::RetryScheduled => "retry_scheduled",
+            Self::RetryExhausted => "retry_exhausted",
+            Self::RetryUnschedulable => "retry_unschedulable",
+            Self::NonRetryable => "non_retryable",
+            Self::PartialOutputVisible => "partial_output_visible",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ProviderMetric {
+    ProviderAttemptTotal,
+    ProviderRetryTotal,
+    ProviderRetryDelayMs,
+    ProviderGenerationMs,
+    ProviderRateLimitedTotal,
+    RateLimitNotificationFailureTotal,
+}
+
+impl ProviderMetric {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::ProviderAttemptTotal => PROVIDER_ATTEMPT_TOTAL,
+            Self::ProviderRetryTotal => PROVIDER_RETRY_TOTAL,
+            Self::ProviderRetryDelayMs => PROVIDER_RETRY_DELAY_MS,
+            Self::ProviderGenerationMs => PROVIDER_GENERATION_MS,
+            Self::ProviderRateLimitedTotal => PROVIDER_RATE_LIMITED_TOTAL,
+            Self::RateLimitNotificationFailureTotal => RATE_LIMIT_NOTIFICATION_FAILURE_TOTAL,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct ProviderMetricContext {
+    mode: Option<ProviderMode>,
+    provider_class: ProviderClass,
+    error_category: Option<ErrorCategory>,
+    retry_disposition: Option<RetryDisposition>,
+    operation: Option<&'static str>,
+}
+
+impl ProviderMetricContext {
+    pub(super) const fn request(mode: ProviderMode, provider_class: ProviderClass) -> Self {
+        Self {
+            mode: Some(mode),
+            provider_class,
+            error_category: None,
+            retry_disposition: None,
+            operation: None,
+        }
+    }
+
+    pub(super) const fn failure(
+        mode: ProviderMode,
+        provider_class: ProviderClass,
+        error_category: ErrorCategory,
+        retry_disposition: RetryDisposition,
+    ) -> Self {
+        Self {
+            mode: Some(mode),
+            provider_class,
+            error_category: Some(error_category),
+            retry_disposition: Some(retry_disposition),
+            operation: None,
+        }
+    }
+
+    pub(super) const fn rate_limit_notification_failure(
+        provider_class: ProviderClass,
+        operation: &'static str,
+    ) -> Self {
+        Self {
+            mode: None,
+            provider_class,
+            error_category: Some(ErrorCategory::ExecutionError),
+            retry_disposition: None,
+            operation: Some(operation),
+        }
+    }
+
+    fn into_map(self) -> HashMap<String, String> {
+        let mut tags = HashMap::new();
+        if let Some(mode) = self.mode {
+            let _previous_mode = tags.insert("mode".to_owned(), mode.as_str().to_owned());
+        }
+        let _previous_provider_class =
+            tags.insert("provider_class".to_owned(), self.provider_class.as_str().to_owned());
+        if let Some(error_category) = self.error_category {
+            let _previous_error_category = tags.insert("error_category".to_owned(), error_category.as_str().to_owned());
+        }
+        if let Some(retry_disposition) = self.retry_disposition {
+            let _previous_retry_disposition =
+                tags.insert("retry_disposition".to_owned(), retry_disposition.as_str().to_owned());
+        }
+        if let Some(operation) = self.operation {
+            let _previous_operation = tags.insert("operation".to_owned(), operation.to_owned());
+        }
+        tags
+    }
+}
+
+/// Closed observations emitted by the ACP provider retry paths.
+///
+/// Each variant owns the metric name, value semantics, and bounded context,
+/// which keeps callers from constructing arbitrary provider metric labels.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ProviderMetricObservation {
+    Attempt(ProviderMetricContext),
+    Retry(ProviderMetricContext),
+    RetryDelay {
+        context: ProviderMetricContext,
+        delay: Duration,
+    },
+    Generation {
+        context: ProviderMetricContext,
+        duration: Duration,
+    },
+    RateLimited(ProviderMetricContext),
+    RateLimitNotificationFailure(ProviderMetricContext),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ProviderMetricRecord {
+    metric: ProviderMetric,
+    value: f64,
+    context: ProviderMetricContext,
+}
+
+impl ProviderMetricObservation {
+    fn into_record(self) -> ProviderMetricRecord {
+        match self {
+            Self::Attempt(context) => ProviderMetricRecord {
+                metric: ProviderMetric::ProviderAttemptTotal,
+                value: 1.0,
+                context,
+            },
+            Self::Retry(context) => ProviderMetricRecord {
+                metric: ProviderMetric::ProviderRetryTotal,
+                value: 1.0,
+                context,
+            },
+            Self::RetryDelay { context, delay } => ProviderMetricRecord {
+                metric: ProviderMetric::ProviderRetryDelayMs,
+                value: delay.as_secs_f64() * 1000.0,
+                context,
+            },
+            Self::Generation { context, duration } => ProviderMetricRecord {
+                metric: ProviderMetric::ProviderGenerationMs,
+                value: duration.as_secs_f64() * 1000.0,
+                context,
+            },
+            Self::RateLimited(context) => ProviderMetricRecord {
+                metric: ProviderMetric::ProviderRateLimitedTotal,
+                value: 1.0,
+                context,
+            },
+            Self::RateLimitNotificationFailure(context) => ProviderMetricRecord {
+                metric: ProviderMetric::RateLimitNotificationFailureTotal,
+                value: 1.0,
+                context,
+            },
+        }
+    }
+}
+
+/// Request-owned sink for the finite ACP provider metric vocabulary.
+///
+/// Production records use the process-wide perf pipeline. Tests provide their
+/// own recorder, so recording remains awaited and no global test hook is
+/// needed.
+#[derive(Clone, Debug)]
+pub(super) enum ProviderMetricSink {
+    Process,
+    #[cfg(test)]
+    Test(std::sync::Arc<TestPerfRecorder>),
+}
+
+impl ProviderMetricSink {
+    pub(super) const fn production() -> Self {
+        Self::Process
+    }
+
+    #[cfg(test)]
+    pub(super) fn test(recorder: std::sync::Arc<TestPerfRecorder>) -> Self {
+        Self::Test(recorder)
+    }
+
+    pub(super) async fn record(&self, observation: ProviderMetricObservation) {
+        let ProviderMetricRecord { metric, value, context } = observation.into_record();
+        let name = metric.name();
+        let tags = context.into_map();
+        match self {
+            Self::Process => diapason_core::telemetry::perf::record_value(name, value, tags),
+            #[cfg(test)]
+            Self::Test(recorder) => {
+                let outcome = recorder.record_value(name, value, tags).await;
+                assert!(outcome.is_ok(), "record test provider metric: {outcome:?}");
+            }
+        }
+    }
+}
+
+/// The bounded provider failure detail that ACP may expose to a client or
+/// structured tracing. Provider diagnostics remain inside the provider layer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct SafeProviderProjection {
+    category: &'static str,
+    status: Option<u16>,
+    /// Closed message used instead of the category text, for failures that
+    /// never reached the provider.
+    local_message: Option<&'static str>,
+}
+
+impl SafeProviderProjection {
+    pub(super) fn from_llm_error(error: &LLMError) -> Self {
+        Self {
+            category: ErrorCategory::from(error).as_str(),
+            status: error_metadata(error).and_then(|metadata| metadata.status),
+            local_message: None,
+        }
+    }
+
+    pub(super) const fn execution_error() -> Self {
+        Self {
+            category: ErrorCategory::ExecutionError.as_str(),
+            status: None,
+            local_message: None,
+        }
+    }
+
+    /// A request that timed out waiting for local admission.
+    ///
+    /// No provider call ran, so this must not read as a provider execution
+    /// failure. The message is fixed: the provider name, configured limit, and
+    /// wait are operator detail and stay out of the client payload.
+    pub(super) const fn admission_timeout() -> Self {
+        Self {
+            category: ErrorCategory::Timeout.as_str(),
+            status: None,
+            local_message: Some("Local provider admission timed out before the request was sent."),
+        }
+    }
+
+    pub(super) const fn category(self) -> &'static str {
+        self.category
+    }
+
+    pub(super) const fn status(self) -> Option<u16> {
+        self.status
+    }
+
+    pub(super) fn client_message(self) -> String {
+        if let Some(message) = self.local_message {
+            return message.to_string();
+        }
+        match self.status {
+            Some(status) => format!("Provider failure category: {} (HTTP status {status}).", self.category),
+            None => format!("Provider failure category: {}.", self.category),
+        }
+    }
+}
+
+fn error_metadata(error: &LLMError) -> Option<&LLMErrorMetadata> {
+    match error {
+        LLMError::Authentication { metadata, .. }
+        | LLMError::RateLimit { metadata }
+        | LLMError::InvalidRequest { metadata, .. }
+        | LLMError::Network { metadata, .. }
+        | LLMError::Provider { metadata, .. } => metadata.as_deref(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

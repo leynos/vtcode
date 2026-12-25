@@ -1,5 +1,6 @@
 //! Collects provider stream events and records their user-visible outcomes.
 use super::*;
+use diapason_core::retry::RetryPolicy;
 
 /// Collect events from one stream attempt until it finishes or fails.
 ///
@@ -13,24 +14,24 @@ pub(super) async fn collect_stream_events(
     loop {
         match poll_next_stream_event(stream, &request).await {
             StreamPollOutcome::Cancelled => {
-                record_stream_attempt(request.span, request.started_at, "cancelled");
+                record_stream_attempt(request.span, request.started_at, "cancelled", None);
                 return StreamAttemptOutcome::Cancelled;
             }
             StreamPollOutcome::Deadline(phase) => {
                 let policy = request.turn.provider_runtime.deadline_policy();
                 let error =
                     provider_timeout_error(request.turn.provider_runtime.provider_name(), phase, phase.timeout(policy));
-                return classify_stream_poll_failure(&mut request, error);
+                return resolve_stream_poll_failure(&mut request, error).await;
             }
             StreamPollOutcome::Item(None) => {
                 let error = LLMError::Network {
                     message: "provider stream ended before a completion event".to_string(),
                     metadata: None,
                 };
-                return classify_stream_poll_failure(&mut request, error);
+                return resolve_stream_poll_failure(&mut request, error).await;
             }
             StreamPollOutcome::Item(Some(Err(error))) => {
-                return classify_stream_poll_failure(&mut request, error);
+                return resolve_stream_poll_failure(&mut request, error).await;
             }
             StreamPollOutcome::Item(Some(Ok(event))) => {
                 if let Some(outcome) = process_stream_event(event, &mut request).await {
@@ -57,16 +58,22 @@ async fn poll_next_stream_event(stream: &mut LLMStream, request: &StreamCollecti
     }
 }
 
-/// Record the failed attempt and classify it for retry or terminal failure.
-fn classify_stream_poll_failure(request: &mut StreamCollectionRequest<'_>, error: LLMError) -> StreamAttemptOutcome {
-    record_stream_attempt(request.span, request.started_at, "failure");
-    classify_stream_failure(StreamFailureRequest {
+/// Record the failed attempt and resolve it to a retry or terminal failure.
+async fn resolve_stream_poll_failure(
+    request: &mut StreamCollectionRequest<'_>,
+    error: LLMError,
+) -> StreamAttemptOutcome {
+    record_stream_failure(request.span, request.started_at, &error);
+    resolve_stream_failure(StreamFailureRequest {
         turn: request.turn,
         telemetry: &mut *request.telemetry,
         output: request.output,
         attempt_index: request.attempt_index,
         error,
+        backoff: &mut *request.backoff,
+        retry_observed_at: request.retry_observed_at,
     })
+    .await
 }
 
 /// Apply one stream event, returning an outcome when the attempt finishes.
@@ -111,13 +118,14 @@ async fn complete_stream_response(
     request: &mut StreamCollectionRequest<'_>,
     response: LLMResponse,
 ) -> StreamAttemptOutcome {
-    record_stream_attempt(request.span, request.started_at, "completion");
+    record_stream_attempt(request.span, request.started_at, "completion", None);
     if request.telemetry.first_output_at.is_none() {
         observe_response_output(request, &response);
     }
     request
         .telemetry
-        .complete(&request.turn.provider_runtime, &response, request.attempt_index, false);
+        .complete(&request.turn.provider_runtime, &response, request.attempt_index, false)
+        .await;
     request.turn.agent.publish_lody_usage(
         &request.turn.args.session_id,
         &request.turn.provider_key,
@@ -143,25 +151,81 @@ fn observe_response_output(request: &mut StreamCollectionRequest<'_>, response: 
     }
 }
 
+/// Observe a failed stream attempt, record its telemetry and resolve its outcome.
+pub(super) async fn resolve_stream_failure(request: StreamFailureRequest<'_>) -> StreamAttemptOutcome {
+    let StreamFailureRequest {
+        turn,
+        telemetry,
+        output,
+        attempt_index,
+        error,
+        backoff,
+        retry_observed_at,
+    } = request;
+    let observed_at = retry_observed_at();
+    let classification = classify_stream_failure(
+        &turn.provider_runtime.retry_policy(),
+        StreamFailure {
+            error: &error,
+            attempt: LlmRetryAttempt::new(attempt_index, observed_at),
+            output_visible: output.emitted_output,
+        },
+        backoff,
+    );
+    telemetry
+        .failed(GenerationFailure {
+            runtime: &turn.provider_runtime,
+            retry_count: attempt_index,
+            retry_disposition: classification.disposition,
+            retry_delay: classification.retry_delay,
+            error: &error,
+        })
+        .await;
+    match classification.retry_delay {
+        Some(delay) => StreamAttemptOutcome::Retry { delay, error, observed_at },
+        None => StreamAttemptOutcome::Failed { error, observed_at },
+    }
+}
+
+/// One failed stream attempt, as the retry classification sees it.
+struct StreamFailure<'a> {
+    error: &'a LLMError,
+    attempt: LlmRetryAttempt,
+    output_visible: bool,
+}
+
+/// How a failed stream attempt was classified; `retry_delay` is set only when
+/// the attempt will be retried.
+struct StreamFailureClassification {
+    disposition: RetryDisposition,
+    retry_delay: Option<Duration>,
+}
+
 /// Decide whether a failed stream attempt may be retried.
 ///
 /// Visible partial output makes the failure terminal regardless of the retry
 /// policy, because the user has already seen text that a retry would replace.
-pub(super) fn classify_stream_failure(request: StreamFailureRequest<'_>) -> StreamAttemptOutcome {
-    let StreamFailureRequest { turn, telemetry, output, attempt_index, error } = request;
-    let policy = turn.provider_runtime.retry_policy();
-    let decision = policy.decision_for_llm_error(&error, attempt_index);
-    let disposition = if output.emitted_output {
-        "partial_output_visible"
-    } else {
-        retry_disposition(&decision)
-    };
-    telemetry.failed(&turn.provider_runtime, attempt_index, disposition, &error);
-    if output.emitted_output || !decision.retryable {
-        StreamAttemptOutcome::Failed(error)
-    } else {
-        let delay = decision.delay.unwrap_or_else(|| policy.delay_for_attempt(attempt_index));
-        StreamAttemptOutcome::Retry { delay, error }
+/// The only state touched is the caller's `backoff`, which retains any provider
+/// floor.
+fn classify_stream_failure(
+    policy: &RetryPolicy,
+    failure: StreamFailure<'_>,
+    backoff: &mut RetryBackoff,
+) -> StreamFailureClassification {
+    let StreamFailure { error, attempt, output_visible } = failure;
+    let decision = policy.decision_for_llm_error_with_backoff_at(error, attempt, backoff);
+    if output_visible {
+        return StreamFailureClassification {
+            disposition: RetryDisposition::PartialOutputVisible,
+            retry_delay: None,
+        };
+    }
+    let retry_delay = decision
+        .retryable
+        .then(|| decision.delay.unwrap_or_else(|| policy.delay_for_attempt(attempt.index())));
+    StreamFailureClassification {
+        disposition: retry_disposition(policy, attempt.index().get(), &decision),
+        retry_delay,
     }
 }
 
@@ -221,3 +285,6 @@ async fn emit_response_fallback(turn: &PromptExecution, output: &mut ProviderOut
         output.assistant_reasoning.push_str(reasoning);
     }
 }
+
+#[cfg(test)]
+mod tests;

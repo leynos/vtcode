@@ -5,10 +5,12 @@
 //! router gate in `diapason-llm` so child and ACP requests use one permit pool.
 
 use std::collections::HashMap;
+use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use diapason_commons::provider::Provider;
 use diapason_config::TimeoutsConfig;
 use diapason_config::core::{CustomProviderConfig, CustomProviderRequestPolicyConfig};
 use diapason_core::metrics::MetricsCollector;
@@ -18,9 +20,27 @@ use tracing::debug;
 
 use super::types::SessionCancellation;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ProviderClass {
+    Builtin,
+    Custom,
+    Unknown,
+}
+
+impl ProviderClass {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Builtin => "builtin",
+            Self::Custom => "custom",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct ProviderRequestRuntime {
     provider_name: Arc<str>,
+    provider_class: ProviderClass,
     limit: Option<usize>,
     semaphore: Option<Arc<Semaphore>>,
     queue_timeout: Duration,
@@ -76,13 +96,20 @@ fn optional_seconds(seconds: u64) -> Option<Duration> {
     (seconds > 0).then(|| Duration::from_secs(seconds))
 }
 
+/// Per-provider policy inputs shared by every runtime construction path.
+struct ProviderRuntimeSettings<'a> {
+    provider_class: ProviderClass,
+    config: &'a CustomProviderRequestPolicyConfig,
+    deadline_policy: ProviderDeadlinePolicy,
+}
+
 impl ProviderRequestRuntime {
     fn new(
         provider_name: impl Into<Arc<str>>,
-        config: &CustomProviderRequestPolicyConfig,
-        deadline_policy: ProviderDeadlinePolicy,
+        settings: ProviderRuntimeSettings<'_>,
         metrics: Arc<MetricsCollector>,
     ) -> Self {
+        let ProviderRuntimeSettings { provider_class, config, deadline_policy } = settings;
         let provider_name = provider_name.into();
         // Request concurrency is enforced once, at the custom-provider router,
         // so child/core and ACP requests consume the same process-wide permits.
@@ -101,6 +128,7 @@ impl ProviderRequestRuntime {
 
         Self {
             provider_name,
+            provider_class,
             limit: config.max_in_flight_requests,
             semaphore,
             queue_timeout: Duration::from_secs(config.queue_timeout_seconds),
@@ -117,6 +145,10 @@ impl ProviderRequestRuntime {
 
     pub(crate) fn provider_name(&self) -> &str {
         &self.provider_name
+    }
+
+    pub(crate) fn provider_class(&self) -> ProviderClass {
+        self.provider_class
     }
 
     pub(crate) fn deadline_policy(&self) -> ProviderDeadlinePolicy {
@@ -313,8 +345,11 @@ impl ProviderRuntimeRegistry {
                     provider.name.to_ascii_lowercase(),
                     ProviderRequestRuntime::new(
                         provider.name.clone(),
-                        &provider.request_policy,
-                        ProviderDeadlinePolicy::from_config(&provider.request_policy),
+                        ProviderRuntimeSettings {
+                            provider_class: ProviderClass::Custom,
+                            config: &provider.request_policy,
+                            deadline_policy: ProviderDeadlinePolicy::from_config(&provider.request_policy),
+                        },
                         Arc::clone(&metrics),
                     ),
                 )
@@ -324,8 +359,11 @@ impl ProviderRuntimeRegistry {
         Self {
             default_runtime: ProviderRequestRuntime::new(
                 "default",
-                &default_config,
-                ProviderDeadlinePolicy::from_timeouts(timeouts),
+                ProviderRuntimeSettings {
+                    provider_class: ProviderClass::Unknown,
+                    config: &default_config,
+                    deadline_policy: ProviderDeadlinePolicy::from_timeouts(timeouts),
+                },
                 metrics,
             ),
             custom_runtimes,
@@ -333,10 +371,15 @@ impl ProviderRuntimeRegistry {
     }
 
     pub(crate) fn for_provider(&self, provider_name: &str) -> ProviderRequestRuntime {
-        self.custom_runtimes
-            .get(&provider_name.to_ascii_lowercase())
-            .cloned()
-            .unwrap_or_else(|| self.default_runtime.clone())
+        if let Some(runtime) = self.custom_runtimes.get(&provider_name.to_ascii_lowercase()) {
+            return runtime.clone();
+        }
+        if Provider::from_str(provider_name).is_ok() {
+            let mut runtime = self.default_runtime.clone();
+            runtime.provider_class = ProviderClass::Builtin;
+            return runtime;
+        }
+        self.default_runtime.clone()
     }
 }
 

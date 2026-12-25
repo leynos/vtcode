@@ -324,7 +324,11 @@ Notes:
   legacy behaviour and will try to autodetect; an explicit value is honoured
   and Diapason will not silently fallback to a different format.
 - `request_policy` controls admission and transient retries for this provider.
-  The defaults are `queue_timeout_seconds = 600`, `max_retries = 2`,
+  Optional `rate_limit_headers` maps quota response headers into ACP 429
+  notices. The provider name selects the default mapping. See
+  [provider rate-limit headers](../development/provider-rate-limit-headers.md)
+  for Fireworks/Together mappings and the exponential `Retry-After` floor. The
+  defaults are `queue_timeout_seconds = 600`, `max_retries = 2`,
   `retry_initial_backoff_ms = 10000`, `retry_max_backoff_ms = 160000`, and
   `retry_jitter = true`. Provider deadlines default to 30 seconds to connect,
   180 seconds to the first streamed token, 120 seconds between streamed tokens,
@@ -449,7 +453,8 @@ Additional rules:
   `prompt_cache.providers.openai.enabled`) and
   `prompt_cache.providers.openai.surface_metrics` is `true`. When either is
   disabled, cache hits are not reported and their tokens are priced at the
-  input rate.
+  input rate. Set both cache rates explicitly when the provider charges
+  different prices.
 - Profiles do not make a model available in the picker — use `model` or
   `models` to control availability.
 - Wire delivery depends on the backend's API format. The OpenAI Chat shape sends

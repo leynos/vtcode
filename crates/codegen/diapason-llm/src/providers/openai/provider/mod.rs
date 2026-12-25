@@ -11,6 +11,9 @@
 use crate::error_display;
 use crate::provider;
 use crate::provider::LLMProvider;
+use crate::providers::error_handling::{
+    ProviderFailure, ProviderHttpError, error_metadata_from_headers, is_rate_limit_error, parse_api_error,
+};
 use diapason_commons::file_input::{MAX_INPUT_FILE_BYTES, decoded_base64_size};
 use diapason_commons::model_family::find_family_for_model;
 use diapason_config::TimeoutsConfig;
@@ -18,7 +21,7 @@ use diapason_config::auth::{OpenAIChatGptAuthHandle, OpenAIChatGptSession};
 use diapason_config::constants::models;
 use diapason_config::core::{
     AnthropicConfig, CustomProviderConfig, ModelConfig, OpenAIConfig, OpenAIHostedShellConfig,
-    OpenAIPromptCacheSettings, OpenAIServiceTier, PromptCachingConfig,
+    OpenAIPromptCacheSettings, OpenAIServiceTier, PromptCachingConfig, RateLimitHeaderConfig,
 };
 use hashbrown::{HashMap, HashSet};
 use reqwest::Client as HttpClient;
@@ -182,6 +185,84 @@ impl OpenAIProviderSettings {
 }
 
 impl OpenAIProvider {
+    fn error_provider_name(&self) -> &str {
+        self.provider_display_override.as_deref().unwrap_or("OpenAI")
+    }
+
+    /// Header mappings for this provider's quota metadata.
+    ///
+    /// Defaults follow the provider key, as they do for configured custom
+    /// providers. The display name is free text and only labels diagnostics.
+    fn rate_limit_headers(&self) -> RateLimitHeaderConfig {
+        self.custom_provider_config.as_ref().map_or_else(
+            || RateLimitHeaderConfig::for_provider_name(self.provider_key_override.as_deref().unwrap_or("openai")),
+            |config| config.effective_rate_limit_headers(),
+        )
+    }
+
+    /// Build a provider error that retains header-derived retry metadata.
+    fn provider_error(&self, message: String, failure: ProviderFailure<'_>) -> provider::LLMError {
+        let rate_limit_headers = self.rate_limit_headers();
+        provider::LLMError::Provider {
+            message,
+            metadata: Some(error_metadata_from_headers(ProviderHttpError::new(
+                failure,
+                self.error_provider_name(),
+                &rate_limit_headers,
+            ))),
+        }
+    }
+
+    /// Build a provider error whose message names the failed `operation`.
+    fn labelled_provider_error(
+        &self,
+        failure: ProviderFailure<'_>,
+        operation: &str,
+        client_request_id: &str,
+    ) -> provider::LLMError {
+        let message = super::errors::format_openai_error(
+            failure.status,
+            failure.body,
+            failure.headers,
+            operation,
+            Some(client_request_id),
+        );
+        self.provider_error(error_display::format_llm_error("OpenAI", &message), failure)
+    }
+
+    /// Classify a terminal response as a rate limit or a labelled provider error.
+    fn terminal_response_error(
+        &self,
+        failure: ProviderFailure<'_>,
+        operation: &str,
+        client_request_id: &str,
+    ) -> provider::LLMError {
+        if is_rate_limit_error(failure.status.as_u16(), failure.body) {
+            return self.rate_limit_error(failure);
+        }
+        self.labelled_provider_error(failure, operation, client_request_id)
+    }
+
+    /// Build a rate-limit error that retains mapped quota headers.
+    fn rate_limit_error(&self, failure: ProviderFailure<'_>) -> provider::LLMError {
+        let rate_limit_headers = self.rate_limit_headers();
+        let mut error =
+            parse_api_error(ProviderHttpError::new(failure, self.error_provider_name(), &rate_limit_headers));
+        // Retain the classifier and retry headers without exporting the provider body.
+        // A quota marker can reach this path with a non-429 status.
+        let metadata = match &mut error {
+            provider::LLMError::Authentication { metadata, .. }
+            | provider::LLMError::RateLimit { metadata }
+            | provider::LLMError::InvalidRequest { metadata, .. }
+            | provider::LLMError::Network { metadata, .. }
+            | provider::LLMError::Provider { metadata, .. } => metadata,
+        };
+        if let Some(metadata) = metadata {
+            metadata.message = None;
+        }
+        error
+    }
+
     fn requires_streaming_responses(model: &str) -> bool {
         matches!(model, models::openai::GPT | models::openai::GPT_5_6_SOL)
     }
@@ -830,6 +911,9 @@ impl OpenAIProvider {
 #[cfg(test)]
 #[path = "provider_tests/mod.rs"]
 mod tests;
+
+#[cfg(test)]
+mod error_metadata_tests;
 
 mod harmony_client;
 mod provider_impl;
