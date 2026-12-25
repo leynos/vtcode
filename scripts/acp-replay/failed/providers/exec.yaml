@@ -1,0 +1,22 @@
+---
+name: "failed-exec"
+matcher: "^/v1/responses$"
+priority: 100
+status_code: "200"
+response_body: |
+  {"id":"resp_failure","object":"response","status":"failed","error":{"code":"invalid_request_error","message":"PROVIDER_ERROR_CANARY"}}
+stream:
+  enabled: true
+  frame_format: raw
+  lifecycle:
+    on_start:
+      template_body: |
+        event: response.created
+        data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_failure","object":"response","created_at":1,"tools":[],"model":"gpt-5.6-sol","status":"in_progress","output":[]}}
+
+    on_chunk:
+      template_body: ""
+    on_stop:
+      template_body: |
+        event: response.failed
+        data: {"type":"response.failed","sequence_number":1,"response":{"id":"resp_failure","object":"response","created_at":1,"tools":[],"model":"gpt-5.6-sol","status":"failed","output":[],"error":{"code":"invalid_request_error","message":"PROVIDER_ERROR_CANARY"},"usage":{"input_tokens":100}}}

@@ -215,7 +215,8 @@ inconclusive allocator results.
       failure
   previously left only two start events. Scope early returns to the attempt so
   the runner emits terminal events, recovers steering and drains the session
-  writer before returning the error.
+  writer before returning the error. Verified the same event sequence on
+  stdout, in the explicit file and in the saved session.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries
