@@ -44,7 +44,8 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
             diapason_core::cli::tool_policy_commands::handle_tool_policy_command(command).await?;
         }
         Commands::Mcp { command } => {
-            handle_mcp_command(command).await?;
+            let defaults_provider = diapason_config::defaults::current_config_defaults();
+            handle_mcp_command(command, defaults_provider.as_ref()).await?;
         }
         Commands::A2a { command } => {
             diapason_core::cli::a2a::execute_a2a_command(command).await?;

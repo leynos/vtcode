@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, Result, bail};
 
 use crate::api_keys::{api_key_env_var, credential_metadata_key, store_credential_with_mode};
-use crate::defaults::{self};
+use crate::defaults::{self, ConfigDefaultsProvider};
 use crate::hooks::{HooksConfig, LifecycleHooksConfig, WorkspaceHookCommand, WorkspaceLifecycleHooks};
 use crate::loader::config::DiapasonConfig;
 use crate::loader::layers::{
@@ -195,9 +195,22 @@ impl ConfigManager {
     ///
     /// This is used by global configuration commands that must honour legacy
     /// and XDG search precedence without accidentally importing the current
-    /// workspace's `config.toml`.
+    /// workspace's `config.toml`. The layers come from the installed
+    /// [`ConfigDefaultsProvider`]; see [`Self::load_global_with_defaults`].
     pub fn load_global() -> Result<Self> {
-        let defaults_provider = defaults::current_config_defaults();
+        Self::load_global_with_defaults(defaults::current_config_defaults().as_ref())
+    }
+
+    /// Load only the system and user configuration layers named by `defaults_provider`.
+    ///
+    /// Behaves like [`Self::load_global`], but takes every path from the supplied
+    /// provider instead of the installed one. Callers that must read and write the
+    /// same user configuration file pass one provider to both operations.
+    ///
+    /// # Errors
+    /// Returns an error when the provider cannot resolve its layer paths, or when
+    /// an enabled layer fails to load or validate.
+    pub fn load_global_with_defaults(defaults_provider: &dyn ConfigDefaultsProvider) -> Result<Self> {
         let config_file_name = defaults_provider.config_file_name().to_string();
         let canonical_user_config_path = defaults_provider.canonical_user_config_path(&config_file_name)?;
         let mut tracked_user_config_paths = defaults_provider.home_config_paths(&config_file_name);

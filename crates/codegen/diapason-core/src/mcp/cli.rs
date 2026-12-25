@@ -10,13 +10,11 @@ use diapason_commons::DiapasonPaths;
 use diapason_config::auth::{
     AuthCallbackOutcome, McpOAuthConfig, McpOAuthService, OAuthCallbackPage, start_auth_code_callback_server,
 };
+use diapason_config::defaults::ConfigDefaultsProvider;
 use diapason_config::retired::keep_retired_settings_as_written;
 use hashbrown::HashMap;
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
-
-static GLOBAL_CONFIG_PATH_OVERRIDE: LazyLock<Mutex<Option<PathBuf>>> = LazyLock::new(|| Mutex::new(None));
 
 /// Subcommands exposed by the `diapason mcp` entrypoint.
 #[derive(Debug, Clone, Subcommand)]
@@ -153,21 +151,21 @@ pub struct LogoutArgs {
 }
 
 /// Entry point for the `diapason mcp` command group.
-pub async fn handle_mcp_command(command: McpCommands) -> Result<()> {
+pub async fn handle_mcp_command(command: McpCommands, defaults_provider: &dyn ConfigDefaultsProvider) -> Result<()> {
     match command {
-        McpCommands::List(args) => run_list(args).await,
-        McpCommands::Get(args) => run_get(args).await,
-        McpCommands::Add(args) => run_add(args).await,
-        McpCommands::Remove(args) => run_remove(args).await,
-        McpCommands::Login(args) => run_login(args).await,
-        McpCommands::Logout(args) => run_logout(args).await,
+        McpCommands::List(args) => run_list(args, defaults_provider).await,
+        McpCommands::Get(args) => run_get(args, defaults_provider).await,
+        McpCommands::Add(args) => run_add(args, defaults_provider).await,
+        McpCommands::Remove(args) => run_remove(args, defaults_provider).await,
+        McpCommands::Login(args) => run_login(args, defaults_provider).await,
+        McpCommands::Logout(args) => run_logout(args, defaults_provider).await,
     }
 }
 
-async fn run_add(add_args: AddArgs) -> Result<()> {
+async fn run_add(add_args: AddArgs, defaults_provider: &dyn ConfigDefaultsProvider) -> Result<()> {
     validate_provider_name(&add_args.name)?;
 
-    let (mut config, path) = load_global_config()?;
+    let (mut config, path) = load_global_config(defaults_provider)?;
 
     let AddArgs {
         name,
@@ -204,10 +202,10 @@ async fn run_add(add_args: AddArgs) -> Result<()> {
     Ok(())
 }
 
-async fn run_remove(remove_args: RemoveArgs) -> Result<()> {
+async fn run_remove(remove_args: RemoveArgs, defaults_provider: &dyn ConfigDefaultsProvider) -> Result<()> {
     validate_provider_name(&remove_args.name)?;
 
-    let (mut config, path) = load_global_config()?;
+    let (mut config, path) = load_global_config(defaults_provider)?;
     let original_len = config.mcp.providers.len();
     config.mcp.providers.retain(|provider| provider.name != remove_args.name);
 
@@ -221,8 +219,8 @@ async fn run_remove(remove_args: RemoveArgs) -> Result<()> {
     Ok(())
 }
 
-async fn run_list(list_args: ListArgs) -> Result<()> {
-    let (config, _) = load_global_config()?;
+async fn run_list(list_args: ListArgs, defaults_provider: &dyn ConfigDefaultsProvider) -> Result<()> {
+    let (config, _) = load_global_config(defaults_provider)?;
     let mut providers = config.mcp.providers.clone();
     providers.sort_by(|a, b| a.name.cmp(&b.name));
 
@@ -295,8 +293,8 @@ async fn run_list(list_args: ListArgs) -> Result<()> {
     Ok(())
 }
 
-async fn run_get(get_args: GetArgs) -> Result<()> {
-    let (config, _) = load_global_config()?;
+async fn run_get(get_args: GetArgs, defaults_provider: &dyn ConfigDefaultsProvider) -> Result<()> {
+    let (config, _) = load_global_config(defaults_provider)?;
     let provider = config
         .mcp
         .providers
@@ -360,10 +358,10 @@ async fn run_get(get_args: GetArgs) -> Result<()> {
     Ok(())
 }
 
-async fn run_login(login_args: LoginArgs) -> Result<()> {
+async fn run_login(login_args: LoginArgs, defaults_provider: &dyn ConfigDefaultsProvider) -> Result<()> {
     validate_provider_name(&login_args.name)?;
 
-    let (config, _) = load_global_config()?;
+    let (config, _) = load_global_config(defaults_provider)?;
     let provider = config
         .mcp
         .providers
@@ -404,10 +402,10 @@ async fn run_login(login_args: LoginArgs) -> Result<()> {
     Ok(())
 }
 
-async fn run_logout(logout_args: LogoutArgs) -> Result<()> {
+async fn run_logout(logout_args: LogoutArgs, defaults_provider: &dyn ConfigDefaultsProvider) -> Result<()> {
     validate_provider_name(&logout_args.name)?;
 
-    let (config, _) = load_global_config()?;
+    let (config, _) = load_global_config(defaults_provider)?;
     let provider = config
         .mcp
         .providers
@@ -556,9 +554,9 @@ fn format_env_map(map: &HashMap<String, String>) -> String {
         .join(", ")
 }
 
-fn load_global_config() -> Result<(DiapasonConfig, PathBuf)> {
-    let path = global_config_path()?;
-    let manager = ConfigManager::load_global()
+fn load_global_config(defaults_provider: &dyn ConfigDefaultsProvider) -> Result<(DiapasonConfig, PathBuf)> {
+    let path = global_config_path(defaults_provider)?;
+    let manager = ConfigManager::load_global_with_defaults(defaults_provider)
         .with_context(|| format!("failed to load global configuration before writing {}", path.display()))?;
     Ok((manager.config().clone(), path))
 }
@@ -584,27 +582,11 @@ async fn write_global_config(path: &Path, config: &DiapasonConfig) -> Result<()>
     Ok(())
 }
 
-fn global_config_path() -> Result<PathBuf> {
-    if let Some(path) = GLOBAL_CONFIG_PATH_OVERRIDE
-        .lock()
-        .map_err(|_e| anyhow!("global config path override mutex poisoned"))?
-        .clone()
-    {
-        return Ok(path);
-    }
-
-    DiapasonPaths::resolve()
-        .map(|paths| paths.config_file())
-        .context("failed to resolve canonical Diapason configuration path")
-}
-
-#[doc(hidden)]
-pub fn set_global_config_path_override_for_tests(path: Option<PathBuf>) -> Result<()> {
-    let mut guard = GLOBAL_CONFIG_PATH_OVERRIDE
-        .lock()
-        .map_err(|_e| anyhow!("global config path override mutex poisoned"))?;
-    *guard = path;
-    Ok(())
+fn global_config_path(defaults_provider: &dyn ConfigDefaultsProvider) -> Result<PathBuf> {
+    defaults_provider
+        .canonical_user_config_path(defaults_provider.config_file_name())
+        .context("failed to resolve canonical Diapason configuration path")?
+        .ok_or_else(|| anyhow!("no canonical Diapason configuration path is available"))
 }
 
 fn parse_env_pair(raw: &str) -> Result<(String, String), String> {
@@ -718,10 +700,9 @@ fn print_http_table(rows: &[[String; 6]]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{GLOBAL_CONFIG_PATH_OVERRIDE, parse_env_pair, validate_provider_name, write_global_config};
+    use super::{parse_env_pair, validate_provider_name, write_global_config};
     use crate::config::DiapasonConfig;
     use diapason_config::retired::retired_settings_in;
-    use std::path::PathBuf;
 
     #[test]
     fn parse_env_pair_accepts_valid_input() {
@@ -740,15 +721,6 @@ mod tests {
     fn validate_provider_name_rejects_control_chars() {
         let err = validate_provider_name("bad\u{0007}name").expect_err("control chars rejected");
         assert!(err.to_string().contains("U+0007"));
-    }
-
-    #[test]
-    fn global_config_path_uses_test_override() {
-        let override_path = PathBuf::from("/tmp/diapason-mcp-test.toml");
-        *GLOBAL_CONFIG_PATH_OVERRIDE.lock().expect("override mutex should be available") = Some(override_path.clone());
-        let resolved = super::global_config_path().expect("global config path");
-        assert_eq!(resolved, override_path);
-        *GLOBAL_CONFIG_PATH_OVERRIDE.lock().expect("override mutex should be available") = None;
     }
 
     #[tokio::test]
