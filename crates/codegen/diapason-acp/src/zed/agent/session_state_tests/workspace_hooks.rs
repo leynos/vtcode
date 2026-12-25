@@ -4,7 +4,6 @@ use assert_fs::TempDir;
 use diapason_config::{HookCommandConfig, HookGroupConfig, WorkspaceHookCommand, WorkspaceLifecycleHooks};
 use diapason_core::config::DiapasonConfig;
 use diapason_core::utils::dot_config::DotManager;
-use std::ffi::OsString;
 
 /// Environment variables that locate user data, with the directory each uses.
 const USER_DIRECTORIES: [(&str, &str); 4] = [
@@ -30,39 +29,6 @@ async fn initialized_user_store(root: &Path) -> DotManager {
     let store = DotManager::from_paths(&paths).expect("create a temporary user store");
     store.initialize().await.expect("initialize the temporary user store");
     store
-}
-
-/// Redirects the user directories for a test that opens a real ACP session.
-///
-/// Building a session's tool registry creates the approval cache under the user
-/// directories resolved from the environment, which cannot take an injected
-/// path. The user configuration store does not need this. See issue #421.
-struct SessionCacheRedirect {
-    previous: Vec<(&'static str, Option<OsString>)>,
-    environment_lock: diapason_commons::env_lock::EnvGuard,
-}
-
-impl SessionCacheRedirect {
-    fn set(root: &Path) -> Self {
-        let environment_lock = diapason_commons::env_lock::lock();
-        let previous = USER_DIRECTORIES
-            .iter()
-            .map(|(variable, directory)| {
-                let value = std::env::var_os(variable);
-                environment_lock.set_var(variable, root.join(directory));
-                (*variable, value)
-            })
-            .collect();
-        Self { previous, environment_lock }
-    }
-}
-
-impl Drop for SessionCacheRedirect {
-    fn drop(&mut self) {
-        for (variable, previous) in &self.previous {
-            self.environment_lock.restore_var(variable, previous.as_ref());
-        }
-    }
 }
 
 #[tokio::test]
@@ -144,12 +110,38 @@ async fn synchronizing_trust_writes_only_to_the_supplied_store() {
 
 #[tokio::test]
 async fn new_session_restores_matching_workspace_hook_approval_before_session_start() {
+    /// Restores the redirected variables when the test ends.
+    struct RestoreVariables<'a> {
+        environment: &'a diapason_commons::env_lock::EnvGuard,
+        previous: [(&'static str, Option<std::ffi::OsString>); 4],
+    }
+    impl Drop for RestoreVariables<'_> {
+        fn drop(&mut self) {
+            for (variable, previous) in &self.previous {
+                self.environment.restore_var(variable, previous.as_ref());
+            }
+        }
+    }
+
+    let environment = diapason_commons::env_lock::lock();
     let workspace = TempDir::new().expect("temporary ACP hook workspace");
     let user_data = TempDir::new().expect("temporary user data directory");
     let marker = workspace.path().join("approved-session-start");
     let command = format!("touch {}", marker.display());
     let store = initialized_user_store(user_data.path()).await;
-    let _session_cache = SessionCacheRedirect::set(user_data.path());
+    // Not for the configuration store, which is injected. A real session
+    // resolves other user directories from the environment. This keeps the
+    // approval cache among them (`ApprovalRecorder::default()`, issue #421)
+    // out of the developer's own, although no session path is known to create
+    // it today.
+    let _restore = RestoreVariables {
+        environment: &environment,
+        previous: USER_DIRECTORIES.map(|(variable, directory)| {
+            let previous = std::env::var_os(variable);
+            environment.set_var(variable, user_data.path().join(directory));
+            (variable, previous)
+        }),
+    };
 
     let mut vt_config = DiapasonConfig::default();
     vt_config.hooks.lifecycle.session_start.push(HookGroupConfig {

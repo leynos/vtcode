@@ -9,7 +9,7 @@ use diapason_core::utils::dot_config::DotManager;
 use tempfile::TempDir;
 
 /// Environment variables that locate user data, with the directory each uses.
-const USER_DIRECTORIES: [(&str, &str); 4] = [
+pub(crate) const USER_DIRECTORIES: [(&str, &str); 4] = [
     ("XDG_CONFIG_HOME", "config"),
     ("XDG_DATA_HOME", "data"),
     ("XDG_STATE_HOME", "state"),
@@ -37,16 +37,4 @@ fn user_store_at(root: &Path) -> DotManager {
     ])
     .expect("resolve temporary user directories");
     DotManager::from_paths(&paths).expect("create a temporary user store")
-}
-
-/// Runs `body` with the user directories under a temporary root.
-///
-/// Only for tests that resolve provider credentials: auth storage reads the
-/// user directories from the environment and cannot take an injected path, so
-/// without this it would create and read the developer's real auth directory.
-/// The user configuration store does not need it. See issue #421.
-pub(crate) fn with_isolated_auth_dirs<R>(body: impl FnOnce() -> R) -> R {
-    let root = TempDir::new().expect("create temporary auth directories");
-    let variables = USER_DIRECTORIES.map(|(variable, name)| (variable, Some(root.path().join(name))));
-    temp_env::with_vars(variables, body)
 }

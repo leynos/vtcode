@@ -682,7 +682,7 @@ pub(crate) mod test_support;
 
 #[cfg(test)]
 mod validation_tests {
-    use super::test_support::{temp_user_store, with_isolated_auth_dirs};
+    use super::test_support::{USER_DIRECTORIES, temp_user_store};
     use super::*;
     use anyhow::{Context, Result, anyhow};
     use assert_fs::TempDir;
@@ -719,6 +719,19 @@ mod validation_tests {
         writeln!(file, "\n[workspace]\nuse_root_config = true")
             .with_context(|| format!("write workspace isolation marker to {}", path.display()))?;
         Ok(())
+    }
+
+    /// Runs `body` with the user directories under a temporary root, restoring
+    /// them when it returns or panics. The caller holds the environment lock.
+    ///
+    /// This isolates credential resolution, not the configuration store, which
+    /// is injected. Auth storage creates and reads its directory under the
+    /// paths named by the environment and takes no injected path. See
+    /// issue #414.
+    fn with_isolated_auth_dirs<R>(body: impl FnOnce() -> R) -> R {
+        let root = tempfile::tempdir().expect("create temporary auth directories");
+        let variables = USER_DIRECTORIES.map(|(variable, name)| (variable, Some(root.path().join(name))));
+        temp_env::with_vars(variables, body)
     }
 
     #[test]

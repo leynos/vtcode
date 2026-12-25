@@ -262,10 +262,11 @@ crate tests use `temp_user_store` from `src/startup/test_support.rs`.
 
 Some code reached by these tests still resolves the user directories from the
 environment. Provider credential resolution creates and reads the auth
-directory, and building an ACP session's tool registry creates the approval
-cache. Tests that reach either redirect the XDG directories for that reason
-only; [issue #421](https://github.com/leynos/vtcode/issues/421) tracks the
-removal.
+directory ([issue #414](https://github.com/leynos/vtcode/issues/414)), and a
+real ACP session may reach the approval cache of `ApprovalRecorder::default()`
+([issue #421](https://github.com/leynos/vtcode/issues/421)). A test that
+reaches either redirects the XDG directories for that reason only, holding the
+shared environment lock.
 
 A test that runs the `diapason` binary must set `XDG_CONFIG_HOME`,
 `XDG_STATE_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `HOME` on the child
