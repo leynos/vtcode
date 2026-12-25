@@ -1,3 +1,11 @@
+//! Installs the skills that ship inside the Diapason binary.
+//!
+//! The skills are embedded at build time and copied into the `.system` directory
+//! of the user's skills folder, where skill discovery finds them alongside the
+//! user's own. A marker file records a fingerprint of the embedded copy, so
+//! [`install_system_skills`] replaces the installed skills only when they are out
+//! of date. [`uninstall_system_skills`] removes them.
+
 use diapason_commons::fs::{ensure_dir_exists_sync, read_file_with_context_sync, write_file_with_context_sync};
 use diapason_commons::utils::calculate_sha256;
 use include_dir::Dir;
