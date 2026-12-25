@@ -90,3 +90,22 @@ fn webmcp_exposes_supported_commands() {
     let _configured = cmd.args(["webmcp", "--help"]);
     let _assertion = cmd.assert().success().stdout(contains("serve")).stdout(contains("pair"));
 }
+
+#[rstest::rstest]
+#[case("standard")]
+#[case("zed")]
+fn acp_exits_on_clean_input_eof(#[case] adapter: &str) {
+    let (_home, mut cmd) = isolated_diapason_command();
+    let _configured = cmd
+        .env("OPENAI_API_KEY", "offline-fixture")
+        .env("OPENAI_BASE_URL", "http://127.0.0.1:1/v1")
+        .env("TOKIO_WORKER_THREADS", "1")
+        .args([
+            "--provider", "openai", "--model", "gpt-4",
+            "-c", "acp.enabled=true", "-c", "acp.zed.enabled=true",
+            "acp", adapter,
+        ])
+        .write_stdin(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{}}}\n".as_slice())
+        .timeout(std::time::Duration::from_secs(10));
+    let _assertion = cmd.assert().success();
+}
