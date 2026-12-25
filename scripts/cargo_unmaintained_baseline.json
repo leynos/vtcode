@@ -453,6 +453,15 @@
       "classification": "repository-clone-unverified",
       "rationale": "The declared repository, https://pyrossh.dev/repos/rust-embed, cannot be cloned. rstest-bdd reaches the crate through its Fluent localization support; tracked in #108.",
       "issue": 108
+    },
+    {
+      "name": "toml_write",
+      "version": "0.1.2",
+      "repo_status": "Unassociated",
+      "outdated_deps": [],
+      "classification": "repository-membership-unverified",
+      "rationale": "Reached through toml_edit 0.22. The scanner does not find the package in the toml-rs repository; tracked in #108.",
+      "issue": 108
     }
   ]
 }
