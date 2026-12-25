@@ -665,7 +665,9 @@ mod tests {
         let checkpoint_manager = None;
         let lifecycle_hooks = None;
         let harness_emitter = None;
+        #[cfg(feature = "webmcp")]
         let (webmcp_prompt_sender, _webmcp_prompt_receiver) = crate::agent::runloop::unified::webmcp::prompt_channel();
+        #[cfg(feature = "webmcp")]
         let webmcp_bridge = Box::leak(Box::new(None));
         let active_primary_agent =
             Box::leak(Box::new(diapason_core::primary_agent::ActivePrimaryAgentState::default()));
@@ -708,7 +710,9 @@ mod tests {
             ctrl_c_state: turn.ctrl_c_state,
             ctrl_c_notify: turn.ctrl_c_notify,
             full_auto: turn.full_auto,
+            #[cfg(feature = "webmcp")]
             webmcp_prompt_sender: &webmcp_prompt_sender,
+            #[cfg(feature = "webmcp")]
             webmcp_bridge,
             loaded_skills,
             checkpoint_manager,
