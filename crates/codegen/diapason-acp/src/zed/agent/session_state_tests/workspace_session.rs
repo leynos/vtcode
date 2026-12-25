@@ -129,6 +129,25 @@ async fn disallowed_workspace_is_rejected_before_trust_is_synchronized() {
     drop(error);
 }
 
+/// Fails to compile if a type that must name its synchronizer gains `Default`.
+///
+/// A `Default` implementation would let `..Default::default()` choose the
+/// synchronizer, so a caller could save trust without asking to. Both blanket
+/// implementations below then apply, and the marker type cannot be inferred.
+const _: () = {
+    enum HasDefault {}
+    trait MustNotImplementDefault<Marker> {
+        const CHECKED: () = ();
+    }
+    impl<T: ?Sized> MustNotImplementDefault<()> for T {}
+    impl<T: Default> MustNotImplementDefault<HasDefault> for T {}
+
+    let _checked = [
+        <ZedAgentSetup<'static> as MustNotImplementDefault<_>>::CHECKED,
+        <crate::zed::session::AcpLaunchOptions as MustNotImplementDefault<_>>::CHECKED,
+    ];
+};
+
 #[tokio::test]
 async fn launch_and_sessions_record_trust_through_the_supplied_synchronizer() {
     let _history_test_guard = HISTORY_TEST_LOCK.lock().await;

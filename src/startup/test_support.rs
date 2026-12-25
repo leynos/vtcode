@@ -9,6 +9,9 @@
 //! The startup, workspace-trust and command-dispatch tests in this crate use it.
 //! Tests that run the `diapason` binary set the same variables on the child
 //! process instead.
+//!
+//! This is a stopgap, because redirecting the environment is itself a change to
+//! global state. Issue #411 replaces it with an injected configuration store.
 use anyhow::{Context, Result, anyhow, ensure};
 use diapason_commons::env_lock::EnvGuard;
 use diapason_core::utils::dot_config::get_dot_manager;

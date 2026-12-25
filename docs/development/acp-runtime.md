@@ -667,7 +667,9 @@ compile. Launch passes the same synchronizer on to the agent.
 - Tests supply `NoOpWorkspaceTrustSynchronizer`, or an implementation that
   counts or records calls.
 
-Do not add a default for this field. Tests previously inherited the persisting
-implementation and filled the developer's configuration with temporary
-workspaces. The [testing guide](testing.md#user-configuration-in-tests) covers
-the wider rule for user configuration.
+Do not add a default for this field. A compile-time check in the session tests
+rejects a `Default` implementation for either type. Tests previously inherited
+the persisting implementation and filled the developer's configuration with
+temporary workspaces. The
+[testing guide](testing.md#user-configuration-in-tests) covers the wider rule
+for user configuration.
