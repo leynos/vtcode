@@ -1,5 +1,6 @@
 //! Shared mock providers and session setup for ACP prompt-handler tests.
 use super::*;
+use crate::zed::agent::test_support::NoOpWorkspaceTrustSynchronizer;
 use agent_client_protocol::schema::v1::NewSessionRequest;
 
 mod failure_providers;
@@ -286,9 +287,29 @@ pub(super) async fn build_wire_test_agent_with_providers_and_options(
         skip_confirmations: true,
         vt_config,
         audit_logger,
+        workspace_trust_synchronizer: Arc::new(NoOpWorkspaceTrustSynchronizer),
     }))
     .await
     .expect("build test ACP agent")
+}
+
+/// Launch options that skip confirmations and never record workspace trust.
+pub(super) fn wire_launch_options() -> crate::zed::session::AcpLaunchOptions {
+    crate::zed::session::AcpLaunchOptions {
+        title: None,
+        skip_confirmations: true,
+        workspace_trust_synchronizer: Arc::new(NoOpWorkspaceTrustSynchronizer),
+    }
+}
+
+/// Launch an agent through the production startup path without recording trust.
+pub(super) async fn launch_wire_agent(core_config: &CoreAgentConfig, vt_config: &DiapasonConfig) -> ZedAgent {
+    let startup = crate::zed::session::prepare_acp_agent_startup(core_config, vt_config, wire_launch_options())
+        .await
+        .expect("prepare ACP launch with a custom provider");
+    crate::zed::session::create_acp_agent(startup)
+        .await
+        .expect("create ACP test agent")
 }
 
 /// Create a session whose history exceeds the compaction threshold.

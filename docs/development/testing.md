@@ -173,6 +173,41 @@ needs deterministic file modification times; process-isolated cases can use the
 workspace's `rusty-fork` test dependency. These dependencies are for test
 fixtures and do not change the runtime dependency surface.
 
+### Hermetic tests
+
+Tests must be hermetic. A test must not change the process environment, the
+working directory, user-level configuration or global state. Inject the
+dependency instead: pass a path, a store, a clock or a reader to the code under
+test. A lock or a guard that restores global state afterwards is not a
+substitute.
+
+Some existing code still depends on global state.
+[Issue #421](https://github.com/leynos/vtcode/issues/421) tracks its removal.
+Do not add new cases.
+
+### User configuration in tests
+
+A test must never write the user's real `config.toml`. Opening an ACP session
+records trust for its workspace, so `ZedAgentSetup` and `AcpLaunchOptions`
+require the caller to supply the synchronizer. ACP test fixtures pass
+`NoOpWorkspaceTrustSynchronizer` from
+`crates/codegen/diapason-acp/src/zed/agent/test_support.rs`, which accepts each
+request without storing it. Pass `DefaultWorkspaceTrustSynchronizer` only in a
+test of that implementation, with the user directories isolated.
+
+Startup is an exception to the injection rule for now. It saves model, theme
+and trust preferences through a process-wide dot-config manager that tests
+cannot replace. Until [issue #411](https://github.com/leynos/vtcode/issues/411)
+makes the store injectable, a root-crate test that builds a `StartupContext` or
+saves a preference must hold the shared environment lock and create
+`IsolatedUserDirs` from `src/startup/test_support.rs`. The guard points the XDG
+user directories at a temporary root, and fails if the manager already uses
+another path.
+
+A test that runs the `diapason` binary must set `XDG_CONFIG_HOME`,
+`XDG_STATE_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `HOME` on the child
+process.
+
 ### Test-only feature seams
 
 `diapason-core` carries a `test-support` Cargo feature that exposes the

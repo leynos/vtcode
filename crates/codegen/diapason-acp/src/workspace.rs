@@ -1,4 +1,13 @@
+//! Records workspace trust on behalf of ACP launch and ACP sessions.
+//!
+//! [`WorkspaceTrustSynchronizer`] separates the decision to trust a workspace
+//! from where that decision is stored. ACP launch and every session share one
+//! synchronizer, supplied when the agent is created.
+//! [`DefaultWorkspaceTrustSynchronizer`] stores trust in the user's real
+//! configuration, so tests supply their own implementation.
+
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
@@ -24,6 +33,10 @@ pub trait WorkspaceTrustSynchronizer {
     ) -> Result<WorkspaceTrustSyncOutcome>;
 }
 
+/// A synchronizer shared by ACP launch and every session the agent opens.
+pub(crate) type SharedWorkspaceTrustSynchronizer = Arc<dyn WorkspaceTrustSynchronizer + Send + Sync>;
+
+/// Records trust in the user's real `config.toml`.
 #[derive(Default, Clone, Copy)]
 pub struct DefaultWorkspaceTrustSynchronizer;
 

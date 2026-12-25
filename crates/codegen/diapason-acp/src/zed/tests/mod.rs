@@ -3,6 +3,7 @@
 use super::agent::{ZedAgent, ZedAgentSetup};
 use super::*;
 use crate::tooling::{TOOL_LIST_FILES_ITEMS_KEY, TOOL_LIST_FILES_RESULT_KEY, TOOL_LIST_FILES_URI_ARG};
+use crate::zed::agent::test_support::NoOpWorkspaceTrustSynchronizer;
 use crate::zed::helpers::{
     PrimaryAgentCatalogue, SESSION_CONFIG_MODEL_ID, SESSION_CONFIG_PRIMARY_AGENT_ID, SESSION_CONFIG_PROVIDER_ID,
     SESSION_CONFIG_THOUGHT_LEVEL_ID,
@@ -25,6 +26,7 @@ use diapason_core::core::agent::snapshots::{DEFAULT_CHECKPOINTS_ENABLED, DEFAULT
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 use tokio::fs;
 
 /// Builds a Zed agent for tests that only need the local registry, such as the
@@ -82,6 +84,7 @@ async fn build_agent_with_vt_config(workspace: &Path, vt_cfg: Option<&DiapasonCo
         skip_confirmations: false,
         vt_config: vt_cfg,
         audit_logger: None,
+        workspace_trust_synchronizer: Arc::new(NoOpWorkspaceTrustSynchronizer),
     }))
     .await
     .expect("build test ACP agent")

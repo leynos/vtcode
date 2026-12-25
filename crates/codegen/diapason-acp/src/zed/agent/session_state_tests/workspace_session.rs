@@ -129,6 +129,55 @@ async fn disallowed_workspace_is_rejected_before_trust_is_synchronized() {
     drop(error);
 }
 
+/// Fails to compile if a type that must name its synchronizer gains `Default`.
+///
+/// A `Default` implementation would let `..Default::default()` choose the
+/// synchronizer, so a caller could save trust without asking to. Both blanket
+/// implementations below then apply, and the marker type cannot be inferred.
+const _: () = {
+    enum HasDefault {}
+    trait MustNotImplementDefault<Marker> {
+        const CHECKED: () = ();
+    }
+    impl<T: ?Sized> MustNotImplementDefault<()> for T {}
+    impl<T: Default> MustNotImplementDefault<HasDefault> for T {}
+
+    let _checked = [
+        <ZedAgentSetup<'static> as MustNotImplementDefault<_>>::CHECKED,
+        <crate::zed::session::AcpLaunchOptions as MustNotImplementDefault<_>>::CHECKED,
+    ];
+};
+
+#[tokio::test]
+async fn launch_and_sessions_record_trust_through_the_supplied_synchronizer() {
+    let _history_test_guard = HISTORY_TEST_LOCK.lock().await;
+    let workspace = TempDir::new().expect("temporary launch workspace");
+    let synchronizer = Arc::new(CountingWorkspaceTrustSynchronizer::default());
+    let options = crate::zed::session::AcpLaunchOptions {
+        title: None,
+        skip_confirmations: true,
+        workspace_trust_synchronizer: synchronizer.clone(),
+    };
+
+    let startup = crate::zed::session::prepare_acp_agent_startup(
+        &test_core_config(workspace.path()),
+        &diapason_core::config::DiapasonConfig::default(),
+        options,
+    )
+    .await
+    .expect("prepare ACP launch");
+    let calls_after_launch = synchronizer.calls.load(Ordering::Relaxed);
+    let agent = crate::zed::session::create_acp_agent(startup).await.expect("create ACP agent");
+    let _session = agent
+        .new_session(acp::NewSessionRequest::new(workspace.path()))
+        .await
+        .expect("create an ACP session");
+    let calls_after_session = synchronizer.calls.load(Ordering::Relaxed);
+
+    assert_eq!(calls_after_launch, 1, "launch should record trust through the supplied synchronizer");
+    assert_eq!(calls_after_session, 2, "a new session should record trust through the supplied synchronizer");
+}
+
 #[tokio::test]
 async fn sessions_in_the_same_workspace_share_the_workspace_runtime() {
     let workspace = TempDir::new().expect("temporary shared workspace");

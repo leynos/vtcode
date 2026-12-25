@@ -268,6 +268,10 @@ and failures. The prompt handler injects the per-prompt `UsageScopeSource` used
 to identify cumulative usage snapshots. These seams let tests supply fixed
 identifiers and times or isolated recorders.
 
+[Workspace trust recording](./development/acp-runtime.md#workspace-trust-recording)
+goes through an injected `WorkspaceTrustSynchronizer`. Only `run_acp_agent`
+selects the implementation that saves to the user's configuration.
+
 `InputTokenSemantics` and the cache-rate helpers are documented in the
 [`diapason-commons` module guidance](./development/module-guidance/diapason-commons.md).
 `Usage::cache_hit_rate` uses inclusive counts; use `Usage::cache_hit_rate_for`

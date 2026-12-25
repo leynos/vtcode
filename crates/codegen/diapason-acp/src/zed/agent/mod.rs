@@ -170,7 +170,7 @@ pub(crate) struct ZedAgent {
     workspace_policy: super::AcpWorkspacePolicy,
     launch_workspace_runtime: Arc<SessionWorkspaceRuntime>,
     workspace_runtimes: tokio::sync::Mutex<WorkspaceRuntimeCache<SessionWorkspaceRuntime>>,
-    workspace_trust_synchronizer: Arc<dyn crate::workspace::WorkspaceTrustSynchronizer + Send + Sync>,
+    workspace_trust_synchronizer: crate::workspace::SharedWorkspaceTrustSynchronizer,
     /// Recorder for provider rate-limit notice publication outcomes.
     notice_recorder: Arc<dyn crate::metrics::PublicationRecorder>,
     /// Recorder for compaction activity-update publication outcomes.
@@ -199,6 +199,11 @@ pub(crate) struct ZedAgentSetup<'a> {
     pub(crate) skip_confirmations: bool,
     pub(crate) vt_config: Option<&'a DiapasonConfig>,
     pub(crate) audit_logger: Option<Arc<AcpAuditLogger>>,
+    /// Records trust for each session workspace.
+    ///
+    /// The caller must choose one: the default implementation writes to the
+    /// user's real `config.toml`, which tests must never do.
+    pub(crate) workspace_trust_synchronizer: crate::workspace::SharedWorkspaceTrustSynchronizer,
 }
 
 impl ZedAgent {
@@ -260,7 +265,7 @@ impl ZedAgent {
             workspace_policy,
             launch_workspace_runtime: Arc::clone(&launch_runtime),
             workspace_runtimes: tokio::sync::Mutex::new(workspace_runtimes),
-            workspace_trust_synchronizer: Arc::new(crate::workspace::DefaultWorkspaceTrustSynchronizer::new()),
+            workspace_trust_synchronizer: setup.workspace_trust_synchronizer,
             notice_recorder: crate::metrics::notice_recorder(),
             compaction_update_recorder: crate::metrics::compaction_update_recorder(),
             compaction_recorder: crate::metrics::compaction_recorder(),

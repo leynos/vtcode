@@ -4,7 +4,7 @@
 use crate::acp;
 use crate::audit::{AcpAuditLogger, initialize_acp_audit_logger};
 use crate::register_acp_connection;
-use crate::workspace::{DefaultWorkspaceTrustSynchronizer, WorkspaceTrustSyncOutcome, WorkspaceTrustSynchronizer};
+use crate::workspace::SharedWorkspaceTrustSynchronizer;
 use crate::zed::agent::handlers::install_handlers;
 use crate::zed::agent::{ZedAgent, ZedAgentSetup};
 use crate::zed::connection::ConnectionHandle;
@@ -23,11 +23,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tracing::{error, info, warn};
 
-use super::AcpWorkspacePolicy;
-use super::constants::{
-    WORKSPACE_TRUST_ALREADY_SATISFIED_LOG, WORKSPACE_TRUST_DOWNGRADE_SKIPPED_LOG, WORKSPACE_TRUST_UPGRADE_LOG,
-};
 use super::helpers::PrimaryAgentCatalogue;
+
+mod launch;
+
+pub(super) use launch::AcpLaunchOptions;
+use launch::synchronize_acp_workspace_trust;
 
 /// Canonical, existing workspace selected by an ACP session client.
 ///
@@ -156,6 +157,7 @@ pub(super) struct AcpAgentStartup {
     pub(super) audit_logger: Option<Arc<AcpAuditLogger>>,
     system_prompt: String,
     primary_agents: PrimaryAgentCatalogue,
+    workspace_trust_synchronizer: SharedWorkspaceTrustSynchronizer,
 }
 
 /// Runs the ACP agent over stdio using the supplied core and Diapason config.
@@ -179,7 +181,8 @@ pub async fn run_acp_agent(
     title: Option<String>,
     skip_confirmations: bool,
 ) -> Result<()> {
-    let startup = prepare_acp_agent_startup(config, vt_cfg, title, skip_confirmations).await?;
+    let options = AcpLaunchOptions::recording_user_trust(title, skip_confirmations);
+    let startup = prepare_acp_agent_startup(config, vt_cfg, options).await?;
     run_acp_agent_runtime(startup).await
 }
 
@@ -189,14 +192,18 @@ pub async fn run_acp_agent(
 pub(super) async fn prepare_acp_agent_startup(
     config: &CoreAgentConfig,
     vt_cfg: &DiapasonConfig,
-    title: Option<String>,
-    skip_confirmations: bool,
+    options: AcpLaunchOptions,
 ) -> Result<AcpAgentStartup> {
+    let AcpLaunchOptions {
+        title,
+        skip_confirmations,
+        workspace_trust_synchronizer,
+    } = options;
     register_acp_custom_providers(vt_cfg);
     let audit_logger = initialize_acp_audit_logger(vt_cfg).await?;
     diapason_core::utils::session_archive::apply_session_history_config_from_diapason(vt_cfg);
 
-    synchronize_acp_workspace_trust(config, vt_cfg).await?;
+    synchronize_acp_workspace_trust(config, vt_cfg, &workspace_trust_synchronizer).await?;
 
     let content = generate_system_instruction_with_config(&Default::default(), &config.workspace, Some(vt_cfg)).await;
     let system_prompt = content
@@ -217,36 +224,8 @@ pub(super) async fn prepare_acp_agent_startup(
         audit_logger,
         system_prompt,
         primary_agents,
+        workspace_trust_synchronizer,
     })
-}
-
-async fn synchronize_acp_workspace_trust(config: &CoreAgentConfig, vt_cfg: &DiapasonConfig) -> Result<()> {
-    let zed_config = &vt_cfg.acp.zed;
-    let workspace_policy = AcpWorkspacePolicy::new(&config.workspace, &zed_config.allowed_workspace_roots).await?;
-    let desired_trust_level = zed_config.workspace_trust.to_workspace_trust_level();
-    let trust_synchronizer = DefaultWorkspaceTrustSynchronizer::new();
-    match trust_synchronizer
-        .synchronize(workspace_policy.launch_context(), desired_trust_level)
-        .await
-        .context("Failed to synchronize workspace trust for ACP bridge")?
-    {
-        WorkspaceTrustSyncOutcome::Upgraded { previous, new } => {
-            info!(previous = ?previous, new = ?new, "{}", WORKSPACE_TRUST_UPGRADE_LOG);
-        }
-        WorkspaceTrustSyncOutcome::AlreadyMatches(level) => {
-            info!(level = ?level, "{}", WORKSPACE_TRUST_ALREADY_SATISFIED_LOG);
-        }
-        WorkspaceTrustSyncOutcome::SkippedDowngrade(current) => {
-            info!(
-                current = ?current,
-                requested = ?zed_config.workspace_trust,
-                "{}",
-                WORKSPACE_TRUST_DOWNGRADE_SKIPPED_LOG
-            );
-        }
-    }
-
-    Ok(())
 }
 
 async fn run_acp_agent_runtime(startup: AcpAgentStartup) -> Result<()> {
@@ -276,6 +255,7 @@ pub(super) async fn create_acp_agent(startup: AcpAgentStartup) -> Result<ZedAgen
         audit_logger,
         system_prompt,
         primary_agents,
+        workspace_trust_synchronizer,
     } = startup;
     Box::pin(ZedAgent::new(ZedAgentSetup {
         config,
@@ -291,6 +271,7 @@ pub(super) async fn create_acp_agent(startup: AcpAgentStartup) -> Result<ZedAgen
         skip_confirmations,
         vt_config: Some(&vt_config),
         audit_logger,
+        workspace_trust_synchronizer,
     }))
     .await
 }

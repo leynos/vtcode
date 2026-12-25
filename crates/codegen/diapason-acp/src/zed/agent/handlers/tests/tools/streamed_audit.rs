@@ -62,7 +62,7 @@ async fn streamed_tool_calls_audit_success_and_failure_before_streamed_final_ans
         model_behaviour: None,
         openai_chatgpt_auth: None,
     };
-    let startup = crate::zed::session::prepare_acp_agent_startup(&launch_config, &vt_config, None, true)
+    let startup = crate::zed::session::prepare_acp_agent_startup(&launch_config, &vt_config, wire_launch_options())
         .await
         .expect("prepare ACP launch with configured audit logger");
     assert!(startup.audit_logger.is_some(), "enabled ACP audit config must create the launch logger");
@@ -259,7 +259,7 @@ async fn streamed_tool_calls_audit_success_and_failure_before_streamed_final_ans
     disabled_vt_config.acp.audit = toml::from_str(&format!("enabled = false\npath = {:?}", disabled_audit_path))
         .expect("disabled ACP tool audit configuration");
     let disabled_startup =
-        crate::zed::session::prepare_acp_agent_startup(&launch_config, &disabled_vt_config, None, true)
+        crate::zed::session::prepare_acp_agent_startup(&launch_config, &disabled_vt_config, wire_launch_options())
             .await
             .expect("prepare ACP launch with disabled audit logging");
     assert!(

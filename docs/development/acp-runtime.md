@@ -652,3 +652,24 @@ models, and the custom-provider admission regressions. The relevant provider
 retry/deadline unit tests are in the ACP `zed/provider_runtime.rs` module; run
 them with `cargo nextest run -p diapason-acp <test-name>` after selecting a
 test name from that module.
+
+## Workspace trust recording
+
+ACP launch and each new session record trust for their workspace through a
+`WorkspaceTrustSynchronizer`. The caller must supply it: it is a required field
+of both `AcpLaunchOptions` and `ZedAgentSetup`, so code that omits it does not
+compile. Launch passes the same synchronizer on to the agent.
+
+- `run_acp_agent` builds its options with
+  `AcpLaunchOptions::recording_user_trust`. That constructor is the only place
+  that selects `DefaultWorkspaceTrustSynchronizer`, which saves trust in the
+  user's real `config.toml`.
+- Tests supply `NoOpWorkspaceTrustSynchronizer`, or an implementation that
+  counts or records calls.
+
+Do not add a default for this field. A compile-time check in the session tests
+rejects a `Default` implementation for either type. Tests previously inherited
+the persisting implementation and filled the developer's configuration with
+temporary workspaces. The
+[testing guide](testing.md#user-configuration-in-tests) covers the wider rule
+for user configuration.

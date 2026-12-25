@@ -1,5 +1,6 @@
 //! Shared setup helpers for Zed ACP tool configuration tests.
 use super::super::{ZedAgent, ZedAgentSetup};
+use crate::zed::agent::test_support::NoOpWorkspaceTrustSynchronizer;
 use crate::zed::helpers::PrimaryAgentCatalogue;
 use diapason_config::auth::AuthCredentialsStoreMode;
 use diapason_config::{SubagentDiscoveryInput, discover_subagents};
@@ -12,6 +13,7 @@ use diapason_core::core::agent::snapshots::{DEFAULT_CHECKPOINTS_ENABLED, DEFAULT
 use diapason_core::llm::provider::ToolDefinition;
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
 pub(super) async fn build_agent(workspace: &Path) -> ZedAgent {
     build_agent_with_tools_config(workspace, ToolsConfig::default()).await
@@ -51,6 +53,7 @@ pub(super) async fn build_agent_with_config(
         skip_confirmations: false,
         vt_config: vt_cfg,
         audit_logger: None,
+        workspace_trust_synchronizer: Arc::new(NoOpWorkspaceTrustSynchronizer),
     }))
     .await
     .expect("build test ACP agent")

@@ -246,14 +246,7 @@ async fn run_assembled_prompt(
     core_config: &CoreAgentConfig,
     vt_config: &DiapasonConfig,
 ) -> Vec<acp::AgentNotification> {
-    let startup = crate::zed::session::prepare_acp_agent_startup(core_config, vt_config, None, true)
-        .await
-        .expect("prepare ACP launch with a custom provider");
-    let agent = Arc::new(
-        crate::zed::session::create_acp_agent(startup)
-            .await
-            .expect("create ACP test agent"),
-    );
+    let agent = Arc::new(launch_wire_agent(core_config, vt_config).await);
     let (agent_channel, client_channel) = Channel::duplex();
     let (notifications_tx, mut notifications_rx) = mpsc::unbounded_channel();
 

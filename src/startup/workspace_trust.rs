@@ -1,3 +1,10 @@
+//! Establishes and enforces workspace trust while Diapason starts.
+//!
+//! Startup uses this module to prompt for trust, to honour the environment
+//! override for non-interactive callers, and to stop commands that need
+//! full-auto trust the user has not granted. Decisions are saved through the
+//! dot-config manager in `diapason-core`.
+
 use std::env;
 use std::io::{self, Write};
 use std::path::Path;
@@ -419,6 +426,8 @@ mod tests {
     async fn tui_auto_grant_persists_full_auto_workspace_trust() {
         let temp = tempfile::TempDir::new().expect("tempdir");
         let env_guard = diapason_commons::env_lock::lock();
+        let user_dirs =
+            crate::startup::test_support::IsolatedUserDirs::redirect(&env_guard).expect("isolate the user directories");
         let previous_env = env::var_os(TRUST_OVERRIDE_ENV);
         env_guard.remove_var(TRUST_OVERRIDE_ENV);
         let was_tui = diapason_core::ui::is_tui_mode();
@@ -432,6 +441,7 @@ mod tests {
         env_guard.restore_var(TRUST_OVERRIDE_ENV, previous_env);
 
         assert_eq!(load_workspace_trust_level(temp.path()).await.unwrap(), Some(WorkspaceTrustLevel::FullAuto));
+        assert!(user_dirs.config_path().is_file(), "the grant should be saved in the temporary user configuration");
     }
 
     #[tokio::test]

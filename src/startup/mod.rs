@@ -836,7 +836,11 @@ fn command_launches_tui(command: Option<&Commands>) -> bool {
 }
 
 #[cfg(test)]
+pub(crate) mod test_support;
+
+#[cfg(test)]
 mod validation_tests {
+    use super::test_support::IsolatedUserDirs;
     use super::*;
     use anyhow::{Context, Result, anyhow};
     use assert_fs::TempDir;
@@ -1224,6 +1228,7 @@ mod validation_tests {
     #[tokio::test]
     async fn cli_model_override_updates_merged_startup_config() {
         let env_guard = env_lock::lock();
+        let _user_dirs = IsolatedUserDirs::redirect(&env_guard).expect("isolate the user directories");
         let temp = TempDir::new().expect("temp dir");
         let workspace = temp.path().to_path_buf();
         fs::write(workspace.join("config.toml"), "[workspace]\nuse_root_config = true\n")
@@ -1247,6 +1252,7 @@ mod validation_tests {
     #[tokio::test]
     async fn cli_override_with_non_responses_model_warns() {
         let env_guard = env_lock::lock();
+        let _user_dirs = IsolatedUserDirs::redirect(&env_guard).expect("isolate the user directories");
         let temp = TempDir::new().expect("temp dir");
         let workspace = temp.path().to_path_buf();
         fs::write(workspace.join("config.toml"), "[workspace]\nuse_root_config = true\n")
@@ -1273,6 +1279,7 @@ mod validation_tests {
     #[tokio::test]
     async fn cli_override_with_hosted_shell_on_non_responses_model_warns() {
         let env_guard = env_lock::lock();
+        let _user_dirs = IsolatedUserDirs::redirect(&env_guard).expect("isolate the user directories");
         let temp = TempDir::new().expect("temp dir");
         let workspace = temp.path().to_path_buf();
         fs::write(workspace.join("config.toml"), "[workspace]\nuse_root_config = true\n")
@@ -1298,6 +1305,7 @@ mod validation_tests {
     #[tokio::test]
     async fn cli_override_with_responses_model_no_warn() {
         let env_guard = env_lock::lock();
+        let _user_dirs = IsolatedUserDirs::redirect(&env_guard).expect("isolate the user directories");
         let temp = TempDir::new().expect("temp dir");
         let workspace = temp.path().to_path_buf();
         fs::write(workspace.join("config.toml"), "[workspace]\nuse_root_config = true\n")
@@ -1324,6 +1332,7 @@ mod validation_tests {
     #[tokio::test]
     async fn full_auto_preserves_separate_state_without_skip_confirmations() {
         let env_guard = env_lock::lock();
+        let _user_dirs = IsolatedUserDirs::redirect(&env_guard).expect("isolate the user directories");
         let temp = TempDir::new().expect("temp dir");
         let workspace = temp.path().to_path_buf();
         let mut config = DiapasonConfig::default();
@@ -1502,6 +1511,7 @@ mod validation_tests {
     #[tokio::test]
     async fn missing_codex_sidecar_falls_back_to_copilot_when_openai_is_unavailable() {
         let env_guard = env_lock::lock();
+        let user_dirs = IsolatedUserDirs::redirect(&env_guard).expect("isolate the user directories");
         let temp = TempDir::new().expect("temp dir");
         let workspace = temp.path().to_path_buf();
         let fake_copilot = workspace.join("copilot");
@@ -1532,11 +1542,14 @@ mod validation_tests {
         assert_eq!(ctx.agent_config.provider, "copilot");
         assert_eq!(ctx.agent_config.model, diapason_core::config::constants::models::copilot::DEFAULT_MODEL);
         assert_eq!(ctx.config.agent.provider, "copilot");
+        let saved = fs::read_to_string(user_dirs.config_path()).expect("read the saved user preferences");
+        assert!(saved.contains("default_provider = \"copilot\""), "fallback preference was not saved: {saved}");
     }
 
     #[tokio::test]
     async fn missing_codex_sidecar_without_fallback_reports_actionable_error() {
         let env_guard = env_lock::lock();
+        let _user_dirs = IsolatedUserDirs::redirect(&env_guard).expect("isolate the user directories");
         let temp = TempDir::new().expect("temp dir");
         let workspace = temp.path().to_path_buf();
 
