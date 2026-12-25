@@ -270,6 +270,24 @@ environment lock for the whole test. Root crate tests use
 `block_on_with_env_user_dirs_redirected` from `src/startup/test_support.rs`.
 These redirects are temporary: #413 and #414 remove the need for them.
 
+### Sign-in storage in tests
+
+A test must never read or clear the user's saved logins. `diapason-auth` keeps
+them behind an `AuthStore`, which holds the user directories, a keyring backend
+and the Codex home. The binary creates one from the real paths with
+`AuthStore::system()` and passes it to `diapason login`, `logout` and `auth`.
+It resolves the user directories only when an operation touches a file. A test
+builds its own with `AuthStore::in_directory`, on a temporary directory: the
+keyring is held in memory and no environment variable is read. Other crates
+enable the `test-support` feature of `diapason-auth`, on their
+`[dev-dependencies]` entry only.
+
+The free functions, such as `save_oauth_token_with_mode`, use the real storage.
+Do not call them from a test. `diapason-config`, `diapason-core`,
+`diapason-llm`, `diapason-mcp`, `diapason-acp` and binary startup still reach
+them, directly or through API key resolution;
+[issue #414](https://github.com/leynos/vtcode/issues/414) tracks the remainder.
+
 A test that runs the `diapason` binary must set `XDG_CONFIG_HOME`,
 `XDG_STATE_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `HOME` on the child
 process.

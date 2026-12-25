@@ -99,6 +99,7 @@ async fn dispatch_with_acp_adapters(
 mod tests {
     use super::{ResolvedCliAction, resolve_action};
     use crate::startup::StartupContext;
+    use crate::startup::test_support::temp_user_stores;
     use clap::Parser;
     use diapason_core::cli::args::{Cli, Commands};
     use diapason_core::config::core::PromptCachingConfig;
@@ -112,6 +113,7 @@ mod tests {
     };
     use std::collections::BTreeMap;
     use std::path::PathBuf;
+    use tempfile::TempDir;
 
     fn runtime_config() -> CoreAgentConfig {
         CoreAgentConfig {
@@ -142,8 +144,10 @@ mod tests {
         Cli::parse_from(args)
     }
 
-    fn startup_context() -> StartupContext {
-        StartupContext {
+    /// The guard keeps the context's user directories until the test ends.
+    fn startup_context() -> (TempDir, StartupContext) {
+        let (user_dirs, stores) = temp_user_stores();
+        let startup = StartupContext {
             workspace: PathBuf::from("."),
             config: DiapasonConfig::default(),
             agent_config: runtime_config(),
@@ -152,14 +156,15 @@ mod tests {
             automation_prompt: None,
             primary_agent_explicitly_configured: false,
             latest_exec_id: None,
-            stores: Default::default(),
-        }
+            stores,
+        };
+        (user_dirs, startup)
     }
 
     #[test]
     fn resolve_action_prefers_print_mode() {
         let args = parse_cli(&["diapason", "models", "list"]);
-        let mut startup = startup_context();
+        let (_user_dirs, mut startup) = startup_context();
         startup.automation_prompt = Some("auto prompt".to_string());
 
         let action =
@@ -179,7 +184,7 @@ mod tests {
     #[test]
     fn resolve_action_prefers_auto_over_command() {
         let args = parse_cli(&["diapason", "models", "list"]);
-        let mut startup = startup_context();
+        let (_user_dirs, mut startup) = startup_context();
         startup.automation_prompt = Some("auto prompt".to_string());
 
         let action = resolve_action(&args, &startup, None).expect("auto should resolve");
@@ -193,7 +198,7 @@ mod tests {
     #[test]
     fn resolve_action_returns_command_when_explicit_subcommand_exists() {
         let args = parse_cli(&["diapason", "models", "list"]);
-        let startup = startup_context();
+        let (_user_dirs, startup) = startup_context();
 
         let action = resolve_action(&args, &startup, None).expect("command should resolve");
 
@@ -205,6 +210,7 @@ mod tests {
 
     #[rstest::rstest]
     fn missing_command_cannot_launch_chat() {
-        assert!(resolve_action(&parse_cli(&["diapason"]), &startup_context(), None).is_err());
+        let (_user_dirs, startup) = startup_context();
+        assert!(resolve_action(&parse_cli(&["diapason"]), &startup, None).is_err());
     }
 }

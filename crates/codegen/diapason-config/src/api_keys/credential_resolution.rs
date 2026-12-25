@@ -5,6 +5,7 @@
 //! callers must not depend on this implementation module directly.
 
 use anyhow::{Context, Result};
+use diapason_auth::AuthStore;
 use std::path::Path;
 use std::str::FromStr;
 
@@ -83,6 +84,15 @@ pub fn get_api_key_with_mode(
     _sources: &ApiKeySources,
     storage_mode: crate::auth::AuthCredentialsStoreMode,
 ) -> Result<String> {
+    get_api_key_from_store(&AuthStore::system(), provider, storage_mode)
+}
+
+/// [`get_api_key_with_mode`] reading secure storage through `auth`.
+pub fn get_api_key_from_store(
+    auth: &AuthStore,
+    provider: &str,
+    storage_mode: crate::auth::AuthCredentialsStoreMode,
+) -> Result<String> {
     let normalized_provider = provider.trim().to_lowercase();
     let inferred_env = api_key_env_var(&normalized_provider);
 
@@ -108,7 +118,7 @@ pub fn get_api_key_with_mode(
         _ => {}
     }
 
-    if let Some(resolved) = resolve_credential_with_mode(&normalized_provider, &inferred_env, None, storage_mode)? {
+    if let Some(resolved) = resolve_credential_in(auth, &normalized_provider, &inferred_env, None, storage_mode)? {
         if let Some(secret) = resolved.secret {
             return Ok(secret);
         }
@@ -118,7 +128,12 @@ pub fn get_api_key_with_mode(
         // authentication. Continue to the independent key-scoped API-key
         // entry instead of treating the OAuth marker as missing.
         if resolved.source == CredentialSource::OAuth
-            && let Some(secret) = load_stored_api_key_with_mode(&normalized_provider, storage_mode)?
+            && let Some(secret) = load_stored_credential_in(
+                auth,
+                &normalized_provider,
+                &api_key_env_var(&normalized_provider),
+                storage_mode,
+            )?
         {
             return Ok(secret);
         }
@@ -205,6 +220,16 @@ pub fn resolve_credential_with_mode(
     workspace: Option<&Path>,
     storage_mode: crate::auth::AuthCredentialsStoreMode,
 ) -> Result<Option<ResolvedCredential>> {
+    resolve_credential_in(&AuthStore::system(), provider, key_name, workspace, storage_mode)
+}
+
+fn resolve_credential_in(
+    auth: &AuthStore,
+    provider: &str,
+    key_name: &str,
+    workspace: Option<&Path>,
+    storage_mode: crate::auth::AuthCredentialsStoreMode,
+) -> Result<Option<ResolvedCredential>> {
     let normalized_provider = provider.trim().to_ascii_lowercase();
     let default_key_name = api_key_env_var(&normalized_provider);
     let requested_key_name = if key_name.trim().is_empty() {
@@ -254,7 +279,7 @@ pub fn resolve_credential_with_mode(
     let uses_default_key = requested_identity.uses_default_key_name(&default_key_name);
     if uses_default_key {
         if normalized_provider == "openrouter"
-            && let Some(token) = crate::auth::load_oauth_token_with_mode(storage_mode)?
+            && let Some(token) = auth.load_openrouter_token(storage_mode)?
         {
             return Ok(Some(ResolvedCredential {
                 identity: requested_identity.clone(),
@@ -263,9 +288,7 @@ pub fn resolve_credential_with_mode(
                 env_var: None,
             }));
         }
-        if normalized_provider == "openai"
-            && crate::auth::load_openai_chatgpt_session_with_mode(storage_mode)?.is_some()
-        {
+        if normalized_provider == "openai" && auth.load_openai_chatgpt_session(storage_mode)?.is_some() {
             return Ok(Some(ResolvedCredential {
                 identity: requested_identity.clone(),
                 source: CredentialSource::OAuth,
@@ -286,7 +309,7 @@ pub fn resolve_credential_with_mode(
         return Ok(None);
     }
 
-    let storage = CustomApiKeyStorage::for_identity(requested_identity.clone())?;
+    let storage = auth.custom_api_key_for_identity(requested_identity.clone())?;
     if let Some(secret) = storage.load_with_legacy_fallback(storage_mode, uses_default_key)? {
         return Ok(Some(ResolvedCredential {
             identity: requested_identity,
@@ -331,12 +354,21 @@ pub fn load_stored_credential_with_mode(
     key_name: &str,
     storage_mode: crate::auth::AuthCredentialsStoreMode,
 ) -> Result<Option<String>> {
+    load_stored_credential_in(&AuthStore::system(), provider, key_name, storage_mode)
+}
+
+fn load_stored_credential_in(
+    auth: &AuthStore,
+    provider: &str,
+    key_name: &str,
+    storage_mode: crate::auth::AuthCredentialsStoreMode,
+) -> Result<Option<String>> {
     let Some(identity) = credential_identity(provider, key_name)? else {
         return Ok(None);
     };
     let default_key_name = api_key_env_var(provider);
     let allow_legacy = identity.uses_default_key_name(&default_key_name);
-    let storage = CustomApiKeyStorage::for_identity(identity)?;
+    let storage = auth.custom_api_key_for_identity(identity)?;
     // The auth layer handles keyring-to-file fallback internally when the
     // configured mode permits it. Provider-only storage is a legacy fallback
     // only for the provider's default key identity.

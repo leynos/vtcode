@@ -504,6 +504,7 @@ name = "diapason"
 path = "src/main.rs"
 
 [dev-dependencies]
+diapason-auth = { workspace = true, features = ["test-support"] }
 temp-env = { workspace = true }
 criterion = { workspace = true }
 rstest = { workspace = true }

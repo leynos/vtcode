@@ -667,7 +667,7 @@ pub(crate) mod test_support;
 
 #[cfg(test)]
 mod validation_tests {
-    use super::test_support::{block_on_with_env_user_dirs_redirected, temp_user_store};
+    use super::test_support::{block_on_with_env_user_dirs_redirected, temp_user_stores};
     use super::*;
     use anyhow::{Context, Result, anyhow};
     use assert_fs::TempDir;
@@ -921,7 +921,7 @@ mod validation_tests {
     fn check_openai_startup(extra_args: &[&str], check: impl FnOnce(&StartupContext)) {
         let env_guard = env_lock::lock();
         block_on_with_env_user_dirs_redirected(async {
-            let (_user_dirs, store) = temp_user_store();
+            let (_user_dirs, stores) = temp_user_stores();
             let temp = TempDir::new().expect("temp dir");
             fs::write(temp.path().join("config.toml"), "[workspace]\nuse_root_config = true\n")
                 .expect("write isolated workspace config");
@@ -930,9 +930,7 @@ mod validation_tests {
             let workspace = temp.path().to_str().expect("workspace path");
             let args = Cli::parse_from(["diapason", "--workspace", workspace].iter().chain(extra_args));
 
-            let ctx = StartupContext::from_cli_args(&args, UserStores::with_config(store))
-                .await
-                .expect("startup success");
+            let ctx = StartupContext::from_cli_args(&args, stores).await.expect("startup success");
             check(&ctx);
         });
     }
@@ -999,7 +997,7 @@ mod validation_tests {
     fn full_auto_preserves_separate_state_without_skip_confirmations() {
         let env_guard = env_lock::lock();
         block_on_with_env_user_dirs_redirected(async {
-            let (_user_dirs, store) = temp_user_store();
+            let (_user_dirs, stores) = temp_user_stores();
             let temp = TempDir::new().expect("temp dir");
             let workspace = temp.path().to_path_buf();
             let mut config = DiapasonConfig::default();
@@ -1017,9 +1015,7 @@ mod validation_tests {
                 "--full-auto",
             ]);
 
-            let ctx = StartupContext::from_cli_args(&args, UserStores::with_config(store))
-                .await
-                .expect("startup success");
+            let ctx = StartupContext::from_cli_args(&args, stores).await.expect("startup success");
 
             assert!(ctx.full_auto_requested);
             assert!(!ctx.skip_confirmations);
@@ -1063,7 +1059,7 @@ mod validation_tests {
             .to_str()
             .ok_or_else(|| anyhow!("fallback workspace path is not valid UTF-8: {}", workspace.display()))?;
         let root = workspace.as_os_str();
-        let (_user_dirs, store) = temp_user_store();
+        let (_user_dirs, stores) = temp_user_stores();
         let _environment_guard = env_lock::lock();
         temp_env::with_vars(
             [
@@ -1088,7 +1084,7 @@ mod validation_tests {
                     .block_on(async {
                         let args = Cli::try_parse_from(["diapason", "--workspace", workspace_str, "ask", "hello"])
                             .context("parse isolated fallback startup arguments")?;
-                        let ctx = StartupContext::from_cli_args(&args, UserStores::with_config(store))
+                        let ctx = StartupContext::from_cli_args(&args, stores)
                             .await
                             .context("start with the unavailable Codex sidecar")?;
                         let persisted = ConfigManager::load_from_workspace(workspace)
@@ -1183,7 +1179,7 @@ mod validation_tests {
     fn missing_codex_sidecar_falls_back_to_copilot_when_openai_is_unavailable() {
         let env_guard = env_lock::lock();
         block_on_with_env_user_dirs_redirected(async {
-            let (_user_dirs, store) = temp_user_store();
+            let (_user_dirs, stores) = temp_user_stores();
             let temp = TempDir::new().expect("temp dir");
             let workspace = temp.path().to_path_buf();
             let fake_copilot = workspace.join("copilot");
@@ -1213,14 +1209,15 @@ mod validation_tests {
                 "hello",
             ]);
 
-            let ctx = StartupContext::from_cli_args(&args, UserStores::with_config(store.clone()))
+            let ctx = StartupContext::from_cli_args(&args, stores.clone())
                 .await
                 .expect("startup should fall back to copilot");
 
             assert_eq!(ctx.agent_config.provider, "copilot");
             assert_eq!(ctx.agent_config.model, diapason_core::config::constants::models::copilot::DEFAULT_MODEL);
             assert_eq!(ctx.config.agent.provider, "copilot");
-            let saved = fs::read_to_string(store.config_path()).expect("read the saved user preferences");
+            let saved = fs::read_to_string(stores.config().expect("user store").config_path())
+                .expect("read the saved user preferences");
             assert!(saved.contains("default_provider = \"copilot\""), "fallback preference was not saved: {saved}");
         });
     }
@@ -1229,7 +1226,7 @@ mod validation_tests {
     fn missing_codex_sidecar_without_fallback_reports_actionable_error() {
         let env_guard = env_lock::lock();
         block_on_with_env_user_dirs_redirected(async {
-            let (_user_dirs, store) = temp_user_store();
+            let (_user_dirs, stores) = temp_user_stores();
             let temp = TempDir::new().expect("temp dir");
             let workspace = temp.path().to_path_buf();
 
@@ -1257,7 +1254,7 @@ mod validation_tests {
                 "hello",
             ]);
 
-            let err = StartupContext::from_cli_args(&args, UserStores::with_config(store.clone()))
+            let err = StartupContext::from_cli_args(&args, stores.clone())
                 .await
                 .expect_err("startup should fail without any fallback provider");
             let message = err.to_string();
