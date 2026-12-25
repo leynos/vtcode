@@ -165,7 +165,11 @@ impl SystemSkillsError {
 
 #[cfg(test)]
 mod tests {
-    use super::{SYSTEM_SKILLS_MARKER_SALT, embedded_system_skills_fingerprint, stable_manifest_fingerprint};
+    use super::{
+        SYSTEM_SKILLS_MARKER_FILENAME, SYSTEM_SKILLS_MARKER_SALT, embedded_system_skills_fingerprint,
+        install_system_skills, stable_manifest_fingerprint, system_cache_root_dir,
+    };
+    use std::fs;
 
     #[test]
     fn stable_manifest_fingerprint_matches_known_digest() {
@@ -184,5 +188,21 @@ mod tests {
     #[test]
     fn embedded_system_skills_fingerprint_uses_full_sha256_digest() {
         assert_eq!(embedded_system_skills_fingerprint().len(), 64);
+    }
+
+    #[test]
+    fn install_replaces_system_skills_only_when_the_marker_is_stale() {
+        let home = tempfile::tempdir().expect("temporary skills home");
+        install_system_skills(home.path()).expect("first install");
+        let installed = system_cache_root_dir(home.path());
+        let extra_file = installed.join("left-by-an-earlier-version");
+        fs::write(&extra_file, "").expect("write an extra file");
+
+        install_system_skills(home.path()).expect("install with a current marker");
+        assert!(extra_file.exists(), "a current marker should skip the install");
+
+        fs::write(installed.join(SYSTEM_SKILLS_MARKER_FILENAME), "stale").expect("write a stale marker");
+        install_system_skills(home.path()).expect("install with a stale marker");
+        assert!(!extra_file.exists(), "a stale marker should replace the installed skills");
     }
 }

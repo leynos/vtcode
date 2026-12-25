@@ -53,6 +53,17 @@ fn manager_is_isolated(manager: &DotManager, root: &Path) -> bool {
         && manager.logs_dir().starts_with(root)
 }
 
+/// Creates the redirected user configuration, after checking where it will go.
+async fn initialize_isolated_manager(root: &Path) {
+    let manager = get_dot_manager()
+        .expect("look up the process-wide dot-config manager")
+        .lock()
+        .expect("lock the process-wide dot-config manager")
+        .clone();
+    assert!(manager_is_isolated(&manager, root), "cached user data roots escaped the test directory");
+    manager.initialize().await.expect("initialize the isolated dot-config folder");
+}
+
 #[test]
 fn already_initialized_manager_outside_the_temporary_root_is_rejected() {
     let previous = TempDir::new().expect("previous user data directory");
@@ -72,13 +83,7 @@ async fn real_launch_options_save_workspace_trust_in_the_user_configuration() {
     let workspace = TempDir::new().expect("temporary launch workspace");
     let user_data = TempDir::new().expect("temporary user data directory");
     let _user_data_guard = IsolatedUserDataDirs::set(user_data.path());
-    let manager = get_dot_manager()
-        .expect("look up the process-wide dot-config manager")
-        .lock()
-        .expect("lock the process-wide dot-config manager")
-        .clone();
-    assert!(manager_is_isolated(&manager, user_data.path()), "cached user data roots escaped the test directory");
-    manager.initialize().await.expect("initialize the isolated dot-config folder");
+    initialize_isolated_manager(user_data.path()).await;
     let vt_config = DiapasonConfig::default();
     let options = crate::zed::session::AcpLaunchOptions::recording_user_trust(None, true);
 
@@ -91,6 +96,35 @@ async fn real_launch_options_save_workspace_trust_in_the_user_configuration() {
         .await
         .expect("read the saved workspace trust");
     assert_eq!(saved, Some(vt_config.acp.zed.workspace_trust.to_workspace_trust_level()));
+}
+
+#[tokio::test]
+async fn synchronizing_trust_never_downgrades_a_fully_trusted_workspace() {
+    use crate::workspace::{DefaultWorkspaceTrustSynchronizer, WorkspaceTrustSyncOutcome, WorkspaceTrustSynchronizer};
+    use diapason_core::config::WorkspaceTrustLevel::{FullAuto, ToolsPolicy};
+    let workspace = TempDir::new().expect("temporary trusted workspace");
+    let user_data = TempDir::new().expect("temporary user data directory");
+    let _user_data_guard = IsolatedUserDataDirs::set(user_data.path());
+    initialize_isolated_manager(user_data.path()).await;
+    let synchronizer = DefaultWorkspaceTrustSynchronizer::new();
+
+    for (requested, expected) in [
+        (ToolsPolicy, WorkspaceTrustSyncOutcome::Upgraded { previous: None, new: ToolsPolicy }),
+        (ToolsPolicy, WorkspaceTrustSyncOutcome::AlreadyMatches(ToolsPolicy)),
+        (FullAuto, WorkspaceTrustSyncOutcome::Upgraded { previous: Some(ToolsPolicy), new: FullAuto }),
+        (ToolsPolicy, WorkspaceTrustSyncOutcome::SkippedDowngrade(FullAuto)),
+    ] {
+        let outcome = synchronizer
+            .synchronize(workspace.path(), requested)
+            .await
+            .expect("synchronize workspace trust");
+        assert_eq!(outcome, expected);
+    }
+
+    let saved = diapason_core::utils::dot_config::load_workspace_trust_level(workspace.path())
+        .await
+        .expect("read the saved workspace trust");
+    assert_eq!(saved, Some(FullAuto));
 }
 
 #[tokio::test]

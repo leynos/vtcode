@@ -214,3 +214,26 @@ fn test_config_builder_overrides() {
         assert!(matches!(layers[1].source, ConfigLayerSource::Runtime));
     });
 }
+
+#[test]
+#[serial]
+fn load_global_reads_user_config_and_ignores_the_workspace() {
+    let workspace = assert_fs::TempDir::new().expect("workspace");
+    let home = assert_fs::TempDir::new().expect("home");
+    let user_config = home.path().join("config.toml");
+    fs::write(&user_config, "[agent]\ndefault_model = \"user-model\"\n").expect("write user config");
+    fs::write(workspace.path().join("config.toml"), "[agent]\ndefault_model = \"workspace-model\"\n")
+        .expect("write workspace config");
+    let paths =
+        StaticWorkspacePaths::new(workspace.path(), workspace.path().join(diapason_commons::workspace_dir_name()));
+    let provider = WorkspacePathsDefaults::new(Arc::new(paths))
+        .with_home_paths(vec![user_config.clone()])
+        .with_system_config_paths(Vec::new());
+
+    defaults::provider::with_config_defaults_provider_for_test(Arc::new(provider), || {
+        let manager = ConfigManager::load_global().expect("load global config");
+
+        assert_eq!(manager.config().agent.default_model, "user-model");
+        assert_eq!(manager.config_path(), Some(user_config.as_path()));
+    });
+}
