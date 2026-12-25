@@ -1,5 +1,24 @@
+# Setup scripts and list wrappers warm the builds that some tests start.
+experimental = ["setup-scripts", "wrapper-scripts"]
+
+[scripts.wrapper.record-nested-build-binary]
+command = { command-line = "scripts/nested_build_warmup.py record", relative-to = "workspace-root" }
+
+[scripts.setup.warm-nested-builds]
+command = { command-line = "scripts/nested_build_warmup.py setup", relative-to = "workspace-root" }
+
 [profile.ci]
 retries = 2
 fail-fast = false
 status-level = "fail"
 final-status-level = "flaky"
+
+# THE NESTED-BUILD LIST: every test binary that starts its own Cargo or rustc
+# build (trybuild included). Its nested build is warmed before the timed tests.
+# Write `none()`, or `binary_id(...)` terms joined with `|`, for example
+# `binary_id(diapason-llm::compile_time_api)`. `make lint-policies` fails when
+# such a test is missing here. See docs/development/testing.md.
+[[profile.default.scripts]]
+filter = 'none()'
+list-wrapper = "record-nested-build-binary"
+setup = "warm-nested-builds"
