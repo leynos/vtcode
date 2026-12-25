@@ -143,6 +143,9 @@ the GitHub Actions-specific checks. The full configuration details are in
   [docs/development/ci-cd.md](./development/ci-cd.md).
 - CI pins yamllint 1.38.0 and actionlint 1.7.12, and verifies the actionlint
   archive checksum before running the reviewed installer.
+- `python3 scripts/install_cargo_unmaintained.py` installs the pinned and
+  patched dependency scanner that the `Check Unmaintained Dependencies` job
+  uses; see [the scanner guide](./guides/cargo-unmaintained.md).
 
 ## Tool result reduction
 

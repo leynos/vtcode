@@ -29,9 +29,10 @@ The published 1.10.0 release aborts the whole scan when a crate that it would
 report has only prerelease versions, as the Verus crates behind Regorus do.
 `patches/cargo-unmaintained/1.10.0-prerelease-only.patch` treats such a crate
 as having no newer normal version, so the scan finishes and still reports it.
-The script verifies the crate's checksum and requires the patch to apply
-exactly. Before changing the pinned version, check whether the upstream
-`latest_version` function still fails with "has no normal version"
+The script verifies the crate's checksum, requires the patch to apply exactly
+and runs the tests that the patch adds, which need `cargo-nextest`. Before
+changing the pinned version, check whether the upstream `latest_version`
+function still fails with "has no normal version"
 ([issue #316](https://github.com/leynos/vtcode/issues/316)). Remove the patch
 once it does not.
 

@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
+from typing import Mapping
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -77,15 +78,36 @@ def prepare_source(archive: Path, directory: Path) -> Path:
     return source
 
 
-def install(source: Path) -> None:
-    """Build and install the patched scanner with its own lockfile.
+def build_environment(environment: Mapping[str, str]) -> dict[str, str]:
+    """Return the environment without the workspace's compiler flags.
 
     Cargo caps lints for a registry install but not for a path install, so the
     workspace's `-D warnings` must not reach this third-party source.
     """
-    environment = {
-        key: value for key, value in os.environ.items() if key != "RUSTFLAGS"
-    }
+    return {key: value for key, value in environment.items() if key != "RUSTFLAGS"}
+
+
+def run_patch_tests(source: Path, environment: Mapping[str, str]) -> None:
+    """Run the Rust tests that the patch adds to the scanner."""
+    subprocess.run(
+        [
+            "cargo",
+            "nextest",
+            "run",
+            "--release",
+            "--locked",
+            "--lib",
+            "-E",
+            "test(differs_from_latest)",
+        ],
+        check=True,
+        cwd=source,
+        env=environment,
+    )
+
+
+def install(source: Path, environment: Mapping[str, str]) -> None:
+    """Build and install the patched scanner with its own lockfile."""
     subprocess.run(
         ["cargo", "install", "--locked", "--force", "--path", str(source)],
         check=True,
@@ -101,7 +123,10 @@ def main() -> int:
             archive = directory / "cargo-unmaintained.crate"
             download(archive)
             verify_checksum(archive)
-            install(prepare_source(archive, directory))
+            source = prepare_source(archive, directory)
+            environment = build_environment(os.environ)
+            run_patch_tests(source, environment)
+            install(source, environment)
     except (
         InstallError,
         OSError,

@@ -39,6 +39,12 @@ class InstallerTests(unittest.TestCase):
         targets = [line for line in patch.splitlines() if line.startswith("+++ ")]
         self.assertEqual(targets, ["+++ b/src/lib.rs"])
 
+    def test_workspace_compiler_flags_do_not_reach_the_scanner(self) -> None:
+        """Only RUSTFLAGS is removed from the build environment."""
+        environment = {"RUSTFLAGS": "-D warnings", "PATH": "/bin"}
+
+        self.assertEqual(installer.build_environment(environment), {"PATH": "/bin"})
+
     def test_patch_must_apply_exactly(self) -> None:
         """A source tree that the patch does not match stops the install."""
         with TemporaryDirectory() as name:
