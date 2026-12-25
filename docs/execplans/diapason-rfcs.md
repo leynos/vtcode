@@ -62,6 +62,10 @@ inconclusive allocator results.
   The worker remains isolated from production authority. The
   [ledger](../design/diapason-policy-ledger.md) records known live routes and
   gaps in the inventory.
+- [x] (2026-12-12 02:12Z) M1 syntax evidence. All 37 policy tests
+  passed. The parser forwards a sealed graph of top-level Brush commands and
+  source spans. The evaluator requires review for every ID. Nested commands,
+  shell state, values and enforcement binding remain unresolved.
 - [ ] M1. Qualify policy dependencies, migrate decisions and audit routes.
 - [x] (2026-12-12 01:29Z) M2 event admission. All 64 event and queue
   tests passed with all features. The compatibility emitters now share a
