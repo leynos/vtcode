@@ -70,36 +70,7 @@ process responses with a non-zero exit status. Non-zero results retain their
 stdout, stderr, exit status, partial output, and spool evidence, but count as
 failures for metrics, batch summaries, and recovery diagnosis; they do not
 create a successful read-only signature. Low-signal grep/no-match behaviour
-remains unchanged. The existing model-facing tool response may include a bounded
-`diagnosis` object:
-
-```json
-{"diagnosis":{"observed":"...","likely_cause":"...","next_action":"..."}}
-```
-
-Diagnosis uses only the already bounded tool preview and never reopens a spool.
-When routing permits, a tool-free lightweight model request returns the same
-three bounded fields as strict JSON. Provider failure, timeout, or malformed
-output falls back to deterministic evidence-only guidance. Policy,
-authentication, permission, circuit-breaker, sandbox, resource, and preflight
-failures always use deterministic guidance, so diagnosis cannot recommend
-bypassing safeguards. The UI renders an `Info` block and emits an existing
-`ReasoningItem` with stage `"diagnosis"` after the failed `ToolOutput`; this
-remains visible when native reasoning is hidden. Provider-native reasoning
-continues to follow its existing capability and display settings, and raw
-chain-of-thought is never exposed.
-
-When the product collapses or bounds a tool result, every provider/model
-receives the fixed disclosure after the tool-result user message:
-`Only you
-see that command's output — the user's terminal shows at most a few lines of
-it. If the user needs to read any of it, put it in your reply.`
-Anthropic wire routes whose selected provider/model capability supports it use
-`clear_at: "next_user_message"` and the required beta; unsupported Anthropic
-models and gateways promote the same text to their top-level system prompt.
-Other providers map it to their native system, history, instructions, or
-transcript representation without the Anthropic-only `clear_at` field. One
-typed marker remains in canonical history for provider switching and replay.
+remains unchanged.
 
 ### User-facing progress updates
 
@@ -291,16 +262,8 @@ commands preserve the tail. The complete spool, byte counts, reference
 metadata, and failure or recovery diagnostics remain available without
 reopening the spool while the response is constructed.
 
-Across a turn, provider-visible tool previews are capped at 32 KiB. Once that
-aggregate budget is exhausted, Diapason retains bounded outcome and control
-metadata while omitting payload bodies. A successful verifier therefore stays
-authoritative without encouraging duplicate reads or checks. Blocker live
-pointers are cleared only by the session that created them; archived blocker
-files remain self-contained, append a durable resolution marker before pointer
-cleanup, and do not claim ownership of the workspace-global task tracker. An
-ordinary user exit after a completed non-fallback turn is reported as
-successful thread completion; an exit that terminates active work remains
-cancellation.
+Blocker files archived at the time of a handoff are self-contained and do not
+claim ownership of the workspace-global task tracker.
 
 Workspace-aware tool responses and execution summaries render paths inside the
 active workspace relative to that workspace (for example,
