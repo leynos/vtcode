@@ -71,8 +71,8 @@ Define what must be true. Let agents decide how to make it true.
 - **Parse at boundaries**: validate inputs where they enter the system (API
   boundaries, config loading, tool argument parsing), not deep inside business
   logic.
-- **Strict layer dependencies**: `types → config → core → tools → agent → TUI`.
-  No reverse imports.
+- **Strict layer dependencies**:
+  `types → config → core → tools → agent → CLI/ACP`. No reverse imports.
 - **No `unwrap()`**: use `anyhow::Result` with `.with_context()`. This is a
   mechanical rule, not a suggestion.
 - **No hardcoded model IDs**: use `docs/models.json`. Models change frequently.
@@ -86,7 +86,7 @@ Prefer composable, stable, well-documented tools and libraries that are
 well-represented in LLM training data.
 
 - `anyhow` for errors, `serde` for serialization, `tokio` for async, `clap` for
-  CLI, `ratatui` for TUI.
+  CLI.
 - New dependencies require justification: what problem does this solve that
   existing deps cannot?
 - Avoid clever abstractions. A straightforward `match` statement is better than

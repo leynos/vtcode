@@ -146,8 +146,8 @@ New to Diapason? Start with installation and basic usage:
   switch between delegated child agents with Diapason-native tool metadata
 - **[Agent Plugins](./user-guide/agent-plugins.md)** - Install portable plugins
   that bundle Agent Skills and MCP servers under a `plugin.json` manifest
-- **[Interactive Mode Reference](./user-guide/interactive-mode.md)** - Keyboard
-  shortcuts and terminal workflows
+- **[Interactive Mode Reference](./user-guide/interactive-mode.md)** - The
+  retired terminal interface and its headless replacements
 - **[WebMCP Browser Bridge User Guide](./user-guide/webmcp.md)** - Connect a
   browser editor to an active Diapason session or a bounded standalone
   workspace bridge
@@ -161,8 +161,6 @@ New to Diapason? Start with installation and basic usage:
   storage paths, migration, permissions, and troubleshooting
 - **[Zed ACP Guide](./guides/zed-acp.md)** - Set up Zed's Agent Client Protocol
   integration and understand ACP session behaviour
-- **[Status Line Configuration](./guides/status-line.md)** - Customize the
-  inline prompt footer
 - **[Responses API & Reasoning Models](./guides/responses-api-reasoning.md)** -
   Align reasoning-centric prompts with the OpenAI Responses API
 - **[External Editor Configuration](./tools/EDITOR_CONFIG.md)** - Setup and

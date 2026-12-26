@@ -6,20 +6,18 @@ the workflows in the extension, the participant system, and the tool approval
 mechanisms available in the application.
 
 Diapason uses a configuration file named `config.toml` that can be placed at
-the root of the project workspace to customize behaviour. Interactive sessions
-poll the active workspace, project, user, and explicit config layers and apply
-safe changes without restarting.
+the root of the project workspace to customize behaviour. Diapason reads the
+active workspace, project, user, and explicit config layers when a process
+starts.
 
 ## Quick navigation
 
 - [Feature flags](#feature-flags)
 - [SessionConfig compatibility](#sessionconfig-compatibility)
-- [Settings palette and reset](#settings-palette-and-reset)
-- [Live reload](#live-reload)
+- [Resetting a layer](#resetting-a-layer)
 - [Model selection](#model-selection)
 - [Instruction guidance and memory](#instruction-guidance-and-persistent-memory)
 - [External editor](#external-editor)
-- [Fullscreen interaction](#fullscreen-interaction)
 - [Execution environment](#execution-environment)
 - [Long-running command waits](#long-running-command-waits)
 - [Context compaction and session history](#context-compaction-and-session-history)
@@ -54,25 +52,12 @@ Existing persisted `SessionConfig` TOML continues to use the `[behavior]`
 table. No TOML migration is required: the spelling change applies only to the
 native Rust identifier and public API (`BehaviourConfig`).
 
-## Settings palette and reset
+## Resetting a layer
 
-In an interactive session, `/config` opens the settings palette. Settings are
-grouped into sections with human-readable labels, descriptions, effective
-values, and source/target information. Use `/config <path>` to open a section
-directly; nested selections are restored when returning to a parent view.
-
-The palette's **Reset configuration** action shows the exact target file and
-requires confirmation. `/config reset` opens the same confirmation view. A
-reset clears only that target layer by replacing its contents with an empty
+A reset clears only the target layer by replacing its contents with an empty
 TOML document. Lower-precedence layers and credentials are preserved.
 
-Saving a setting updates only the selected field in the target layer; it does
-not flatten the effective configuration into that file. Custom-provider and
-provider endpoint/credential fields are saved to the canonical user config
-unless an explicit `--config` file was selected, so trusted provider settings
-cannot be copied into repository-controlled configuration.
-
-The CLI exposes the same service for non-interactive repair and cleanup:
+Use the CLI for repair and cleanup:
 
 ```bash
 # Clear the active workspace layer (or the explicit --config file)
@@ -88,25 +73,6 @@ diapason --config ./nightly.toml config reset
 
 `--global` and `--project` are mutually exclusive. The CLI prints the resolved
 file and does not remove secure credentials or any other layer.
-
-## Live reload
-
-While a session is running, changes to watched configuration files are
-debounced and reloaded through the normal layered configuration service. Safe
-runtime settings such as UI appearance and theme, status-line behaviour,
-permissions, sandbox and timeout policy, MCP approval policy, and custom
-provider definitions are applied without restarting. A provider/model identity
-selected for the current session remains stable until a later turn or session
-when changing it would invalidate the active client.
-
-If a watched edit is malformed, inaccessible, or fails validation, Diapason
-keeps the last valid configuration and displays a warning. Fixing the file
-causes the next debounced reload to apply it. File creation and deletion are
-also observed, including user/project layers and an explicit `--config` file.
-
-The settings palette is refreshed from a successful reload while retaining its
-current section and selected entry; if an entry disappeared, selection falls
-back to the first available item.
 
 ## Feature flags
 
@@ -251,8 +217,6 @@ experimental_features = false
   and native `review/start` routing disabled unless you explicitly opt in.
 - If the sidecar command is missing, Diapason disables the Codex runtime path
   early and falls back to another authenticated provider when available.
-- In the interactive UI you can open this section directly with `/config codex`
-  or `/config agent.codex_app_server`.
 
 The experimental Codex behaviour can also be enabled for a single run:
 
@@ -484,10 +448,6 @@ environment variables and workspace `.env` entries take precedence over secure
 storage. Legacy provider-only entries are migrated only for a provider's
 default key; use `--key-name` for every non-default profile.
 
-These entries are editable from `/config`, and they show up in the model picker
-using `display_name` so you can toggle between multiple custom endpoints
-without losing track of the active one.
-
 ### providers (model list overrides)
 
 Use `[providers.<name>]` to extend a built-in provider's model list with
@@ -519,8 +479,8 @@ available there.
 | `api_key_env` | `string`   | No       | Override the provider's default API key environment variable.    |
 
 The provider key must match a built-in provider (e.g., `opencode-zen`,
-`opencode-go`, `openai`, `anthropic`). Custom models appear in the `/model`
-picker alongside the provider's built-in entries.
+`opencode-go`, `openai`, `anthropic`). Custom models are accepted alongside the
+provider's built-in entries.
 
 **Example: Adding fine-tuned models to OpenAI**
 
@@ -552,10 +512,8 @@ providers_whitelist = ["opencode-zen", "opencode-go", "gemini"]
 
 When `providers_whitelist` is non-empty:
 
-- The `/model` picker shows only the listed providers.
-- The first-run wizard offers only the listed providers.
 - The startup validator rejects `agent.provider` values not in the list.
-- Saving a model selection that falls outside the list is blocked.
+- Diapason refuses to create a client for a provider outside the list.
 
 When `providers_whitelist` is empty (the default), all built-in providers and
 `[[custom_providers]]` entries are available — this is the backward-compatible
@@ -662,11 +620,8 @@ use_for_memory = true
 - `agent.small_model.use_for_memory` enables lightweight-model routing for
   memory planning, classification, cleanup, and summary refresh.
 
-> Note: `[agent.small_model]` is not exposed through the `/model` picker or the
-> `/settings` model-config view — those surfaces only edit the main model
-> (`agent.provider` + `agent.default_model`). The lightweight route is
-> auto-selected from the main model's provider, or you can set
-> `[agent.small_model]` directly in `config.toml`.
+> Note: the lightweight route is auto-selected from the main model's provider,
+> or you can set `[agent.small_model]` directly in `config.toml`.
 
 Memory mutation is LLM-assisted only:
 
@@ -680,18 +635,6 @@ Memory mutation is LLM-assisted only:
 `agent.persistent_memory.directory_override` is supported, but it may only be
 set from system, user, or project-profile config layers. A workspace-root
 `config.toml` cannot redirect memory storage.
-
-### Interactive controls
-
-You can manage this feature without editing TOML directly:
-
-- `/memory` shows loaded `AGENTS.md` sources, matched rules, memory files,
-  pending rollout summaries, and quick actions.
-- `/memory` also reports whether one-time legacy cleanup is required and can
-  run that cleanup explicitly.
-- `/config memory` jumps directly to the `agent.persistent_memory` settings
-  section.
-- `/config agent.persistent_memory` reaches the same section with the full path.
 
 ### OpenAI hosted shell skills
 
@@ -761,110 +704,8 @@ Notes:
 
 ## External editor
 
-Use `tools.editor` to control the external editor flow used by `/edit`,
-empty-prompt `Ctrl+E`, and single-click file links in the TUI.
-
-```toml
-[tools.editor]
-enabled = true
-preferred_editor = ""
-suspend_tui = true
-```
-
-For real file opens, Diapason launches GUI editors immediately and returns to
-the session without waiting, including when an agent turn is active. Transcript
-and modal file links use an out-of-band bounded request queue; they do not
-submit `/edit` input. VS Code reuses the current window when supported and
-preserves line/column targets. Duplicate pending requests for the same target
-are coalesced.
-
-If the selected editor is terminal-based (for example `vim`/`nvim`) and
-`suspend_tui = true`, Diapason suspends the TUI and waits for the editor to
-close through the serialized terminal-editor path. Temporary-file `/edit` flows
-still wait so Diapason can read edited content back into the composer.
-
-### Interactive controls
-
-You can manage this feature without editing TOML directly:
-
-- `/config` shows an `External Editor` quick-access entry at the root.
-- `/config tools.editor` opens the dedicated editor setup wizard directly.
-- The guided flow can also take you to `/config file_opener` when you want to
-  tune ANSI hyperlink URI handling separately.
-
-For full editor detection, launcher behaviour, and examples, see
-[External Editor Configuration](../tools/EDITOR_CONFIG.md).
-
-## Fullscreen interaction
-
-When Diapason is using alternate-screen rendering, you can tune
-fullscreen-specific mouse and transcript behaviour with the `ui.fullscreen`
-table.
-
-```toml
-[ui.fullscreen]
-mouse_capture = true
-copy_on_select = true
-scroll_speed = 3
-```
-
-- `mouse_capture` keeps mouse events inside Diapason for click-to-expand,
-  click-to-position, link activation, and wheel scrolling. Set it to `false`
-  when you want the terminal's native text selection while keeping fullscreen
-  rendering.
-- `copy_on_select` controls whether text selected inside Diapason is copied
-  automatically on mouse release.
-- `scroll_speed` multiplies mouse-wheel scrolling from `1` to `20`. It only
-  affects wheel accumulation; page-based keyboard navigation is unchanged.
-
-Diapason also honours these environment variables for default fullscreen
-behaviour:
-
-- `DIAPASON_FULLSCREEN_MOUSE_CAPTURE=0|1`
-- `DIAPASON_FULLSCREEN_COPY_ON_SELECT=0|1`
-- `DIAPASON_FULLSCREEN_SCROLL_SPEED=<1-20>`
-
-Transcript Review uses the same fullscreen rendering surface:
-
-- The configured `open_transcript_review` binding (default `Ctrl+T`) opens or
-  closes a session-local whole-conversation review with search, paging,
-  complete copy, and export controls, including from inline mode.
-- The configured `toggle_transcript_render_mode` binding (default `R`) toggles
-  rich rendering and ANSI-free raw rendering.
-- Compact successful command rows are contiguous-only; their styled shortcut and
-  `click to expand` suffix is clickable when mouse capture is enabled and
-  focuses the first capture in a group.
-- `[` hands the complete conversation to native terminal scrollback until you
-  return.
-- `v` opens the complete conversation in your configured editor.
-- The title's `[close]` control and the footer shortcut guide are
-  mouse/keyboard affordances for the review panel.
-- `open_transcript_review` and `toggle_transcript_render_mode` can be rebound
-  through the existing keybinding configuration.
-- `Alt+O` remains a compatibility alias. If the review action is unbound,
-  `Ctrl+T` remains readline transpose.
-- The review hint uses the primary `open_transcript_review` binding and is
-  omitted when that action is unbound.
-
-The compact review UX can be configured independently:
-
-```toml
-[ui.transcript_review]
-show_hints = true
-show_shortcut_guide = true
-show_close_button = true
-
-[ui.keybindings]
-open_transcript_review = ["ctrl+t"]
-toggle_transcript_render_mode = ["r"]
-```
-
-All three review controls default to enabled, while `ui.tool_display_mode`
-defaults to `"compact"`. These settings affect only presentation; complete
-captures and raw exports remain unchanged.
-
-For the full shortcut list and tmux notes, see
-[Interactive Mode Reference](../user-guide/interactive-mode.md).
+The `tools.editor` table configured how the retired terminal interface opened
+files. No headless command opens an editor. Existing values still load.
 
 ## Execution environment
 
@@ -1458,7 +1299,8 @@ enabled = true
 
 - `inject_into_prompt` injects a compact `Active Editor Context` block into
   request-time model input, outside the static system prompt.
-- `show_in_tui` mirrors the same active editor summary in the inline header.
+- `show_in_tui` applied to the retired terminal interface's header and has no
+  headless effect.
 - `include_selection_text` only sends text when there is an explicit selection.
 - `provider_mode` can force one family: `auto`, `vscode_compatible`, `zed`, or
   `generic`.

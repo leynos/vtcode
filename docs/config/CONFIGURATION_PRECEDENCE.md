@@ -34,10 +34,9 @@ higher-precedence layer.
 When an explicit config file is present (`--config path` or
 `DIAPASON_CONFIG_PATH`), the resolved path is captured once at startup as the
 **session config override**. Every later configuration reload during that
-session — slash-command persistence, the settings palette, live-reload
-watchers, and `ConfigService` reads/writes — reads from and writes to the same
-explicit file instead of drifting back to the default workspace `config.toml`.
-Relative paths and `~` are resolved identically for both the CLI flag and the
+session, including `ConfigService` reads and writes, uses the same explicit
+file instead of drifting back to the default workspace `config.toml`. Relative
+paths and `~` are resolved identically for both the CLI flag and the
 environment variable. `--config key=value` overrides and `--model`/`--provider`
 remain runtime layers above all files.
 
@@ -73,7 +72,6 @@ change lower-precedence layers:
 | `diapason config reset`           | Active workspace file, or the explicit `--config path`              |
 | `diapason config reset --global`  | Canonical user configuration                                        |
 | `diapason config reset --project` | Current project's `.diapason/projects/<project>/config/config.toml` |
-| `/config reset`                   | The target file shown by the settings palette, after confirmation   |
 
 `--global` and `--project` cannot be combined. The reset service validates
 targets against known configuration paths and rejects symlinked or non-regular
@@ -81,19 +79,11 @@ files before writing. The effective stack is reloaded and its cache is
 invalidated after a successful reset. If the layer is already absent, reset is
 a no-op followed by the same effective-config reload.
 
-## Live reload and invalid edits
+## Invalid configuration
 
-Interactive sessions poll all active configuration sources, including user,
-project, workspace fallback/root, explicit session, and theme paths. A valid
-change is debounced and applied to safe runtime settings. Provider/model
-identity selected for the current session stays stable until a later turn or
-session when switching the active client would be unsafe.
-
-Malformed, inaccessible, or otherwise invalid edits fail closed: the last valid
-runtime snapshot remains active and Diapason displays a warning. Once the file
-is repaired, the next reload applies it. The open settings palette refreshes
-its values from the effective stack while retaining its section and selected
-entry when that entry still exists.
+Diapason reads configuration when a process starts. Malformed, inaccessible, or
+otherwise invalid layers fail closed: startup stops with an error that names
+the layer.
 
 ## Default Values
 

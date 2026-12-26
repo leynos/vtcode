@@ -24,16 +24,16 @@ relevant sections from the files listed below based on the topic area.
 
 - **File**: `docs/config/CONFIGURATION_PRECEDENCE.md`
   - **Content**: Configuration Precedence in Diapason
-  - **Topics**: Resolution Order, Resetting a configuration layer, Live reload
-    and invalid edits, Default Values, Validation
+  - **Topics**: Resolution Order, Resetting a configuration layer, Invalid
+    configuration, Default Values, Validation
   - **User Questions**: "What can you tell me about Configuration Precedence in
     Diapason?", "How does Resolution Order work?", "How does Resetting a
     configuration layer work?"
 
 - **File**: `docs/config/config.md`
   - **Content**: Diapason Configuration
-  - **Topics**: Quick navigation, SessionConfig compatibility, Settings palette
-    and reset, Live reload, Feature flags
+  - **Topics**: Quick navigation, SessionConfig compatibility, Resetting a
+    layer, Feature flags, Model selection
   - **User Questions**: "What can you tell me about Diapason Configuration?",
     "How does Quick navigation work?", "How does SessionConfig compatibility
     work?"
@@ -64,7 +64,7 @@ relevant sections from the files listed below based on the topic area.
 - **File**: `docs/development/acp-runtime.md`
   - **Content**: ACP Runtime
   - **Topics**: Boundaries and request flow, Session workspace and durability,
-    Providers, MCP, tools and audit, Diagnostics privacy
+    Interrupted tool recovery, Providers, MCP, tools and audit
   - **User Questions**: "What can you tell me about ACP Runtime?", "How does
     Boundaries and request flow work?", "How does Session workspace and
     durability work?"
@@ -104,6 +104,16 @@ relevant sections from the files listed below based on the topic area.
   - **User Questions**: "What can you tell me about Anthropic Thinking in
     Diapason?", "How does Compact Runtime Matrix work?", "How does
     Configuration work?"
+
+- **File**: `docs/development/patch-safety-contract.md`
+  - **Content**: Apply-patch safety contract
+  - **Topics**: The problem being solved, Layer boundaries, Invariant 1: the
+    version describes what the model saw, Invariant 2: preconditions are
+    checked before any mutation, Invariant 3: planning follows the applicator's
+    order
+  - **User Questions**: "What can you tell me about Apply-patch safety
+    contract?", "How does The problem being solved work?", "How does Layer
+    boundaries work?"
 
 - **File**: `docs/development/CPP_CORE_GUIDELINES_ADOPTION.md`
   - **Content**: C++ Core Guidelines Adoption
@@ -208,6 +218,22 @@ relevant sections from the files listed below based on the topic area.
   - **User Questions**: "What can you tell me about Fuzzing Guide?", "How does
     Scope work?", "How does Basic Commands work?"
 
+- **File**: `docs/development/diapason-headless-migration.md`
+  - **Content**: Headless command migration
+  - **Topics**: Entry points, Resume a headless task, Authentication and
+    interruption, Administrative commands, Diagnostics
+  - **User Questions**: "What can you tell me about Headless command
+    migration?", "How does Entry points work?", "How does Resume a headless
+    task work?"
+
+- **File**: `docs/development/instruction-discovery.md`
+  - **Content**: Instruction discovery boundary
+  - **Topics**: Home-directory injection, `None` does not isolate a caller,
+    Include and exclude error contract, Renamed APIs
+  - **User Questions**: "What can you tell me about Instruction discovery
+    boundary?", "How does Home-directory injection work?", "How does `None`
+    does not isolate a caller work?"
+
 - **File**: `docs/development/MODEL_ADDITION_CHECKLIST.md`
   - **Content**: Model Addition Checklist
   - **Topics**: Pre-Flight, Phase 1: Constants & Metadata (Database Layer),
@@ -228,7 +254,7 @@ relevant sections from the files listed below based on the topic area.
 - **File**: `docs/development/model-profiles.md`
   - **Content**: Model profiles and provider API format
   - **Topics**: Provider-level fields (in `[[custom_providers]]`), Per-model
-    profiles (sparse overrides)
+    profiles (sparse overrides), Notes and semantics
   - **User Questions**: "What can you tell me about Model profiles and provider
     API format?", "How does Provider-level fields (in `[[custom_providers]]`)
     work?", "How does Per-model profiles (sparse overrides) work?"
@@ -254,6 +280,13 @@ relevant sections from the files listed below based on the topic area.
     Testing, Security Philosophy
   - **User Questions**: "What can you tell me about Process Hardening?", "How
     does Architecture work?", "How does Security Measures work?"
+
+- **File**: `docs/development/provider-rate-limit-headers.md`
+  - **Content**: Provider rate-limit headers in ACP
+  - **Topics**: Retry timing, ACP and Lody rendering, Validation
+  - **User Questions**: "What can you tell me about Provider rate-limit headers
+    in ACP?", "How does Retry timing work?", "How does ACP and Lody rendering
+    work?"
 
 - **File**: `docs/development/runtime-guidance.md`
   - **Content**: Runtime Guidance and Project Instructions
@@ -360,6 +393,15 @@ relevant sections from the files listed below based on the topic area.
   - **User Questions**: "What can you tell me about Agent Plugins?", "How does
     What a plugin gives you work?", "How does Install a plugin work?"
 
+- **File**: `docs/user-guide/provider-rate-limits.md`
+  - **Content**: Configure provider rate-limit headers
+  - **Topics**: Add a mapping to a custom provider, Defaults and
+    provider-specific mappings, Retry timing and quota resets, ACP and Lody
+    updates, Incomplete or inconsistent headers
+  - **User Questions**: "What can you tell me about Configure provider
+    rate-limit headers?", "How does Add a mapping to a custom provider work?",
+    "How does Defaults and provider-specific mappings work?"
+
 - **File**: `docs/ARCHITECTURE.md`
   - **Content**: Diapason Architecture Guide
   - **Topics**: Overview, Internal crate boundaries, Model + Harness, Core
@@ -370,7 +412,10 @@ relevant sections from the files listed below based on the topic area.
 
 - **File**: `docs/developers-guide.md`
   - **Content**: Diapason Developer Guide
-  - **User Questions**: "What can you tell me about Diapason Developer Guide?"
+  - **Topics**: Catalogue naming, Zed extension API, Analyse command skill
+    compatibility, Workflow validation tooling, Tool result reduction
+  - **User Questions**: "What can you tell me about Diapason Developer Guide?",
+    "How does Catalogue naming work?", "How does Zed extension API work?"
 
 - **File**: `docs/COMPATIBILITY.md`
   - **Content**: Diapason Platform Compatibility Matrix
@@ -382,7 +427,18 @@ relevant sections from the files listed below based on the topic area.
 
 - **File**: `docs/users-guide.md`
   - **Content**: Diapason User Guide
-  - **User Questions**: "What can you tell me about Diapason User Guide?"
+  - **Topics**: ACP usage, compaction, and subagents, Patch safety in brief,
+    ACP recovery in brief, Lody ACP extensions in brief
+  - **User Questions**: "What can you tell me about Diapason User Guide?", "How
+    does ACP usage, compaction, and subagents work?", "How does Patch safety in
+    brief work?"
+
+- **File**: `docs/documentation-style-guide.md`
+  - **Content**: Documentation style guide
+  - **Topics**: Spelling, Punctuation and grammar, Headings, Markdown rules,
+    Expanding acronyms
+  - **User Questions**: "What can you tell me about Documentation style
+    guide?", "How does Spelling work?", "How does Punctuation and grammar work?"
 
 - **File**: `docs/user-guide/exec-mode.md`
   - **Content**: Exec Mode Automation
@@ -424,11 +480,9 @@ relevant sections from the files listed below based on the topic area.
 
 - **File**: `docs/signal_handling.md`
   - **Content**: Signal Handling Architecture
-  - **Topics**: Priority Guarantees, Signal Handling Components, Interaction
-    Loop Exit Check, Process Group Management, Emergency Terminal Cleanup
+  - **Topics**: Process Group Management
   - **User Questions**: "What can you tell me about Signal Handling
-    Architecture?", "How does Priority Guarantees work?", "How does Signal
-    Handling Components work?"
+    Architecture?", "How does Process Group Management work?"
 
 - **File**: `docs/user-guide/subagents.md`
   - **Content**: Subagents
@@ -505,18 +559,11 @@ relevant sections from the files listed below based on the topic area.
   - **User Questions**: "What can you tell me about Cargo-Unmaintained?", "How
     does Overview work?", "How does Usage work?"
 
-- **File**: `docs/guides/status-line.md`
-  - **Content**: Configuring the inline status line
-  - **Topics**: Available modes, Command payload structure, Example script
-  - **User Questions**: "What can you tell me about Configuring the inline
-    status line?", "How does Available modes work?", "How does Command payload
-    structure work?"
-
 - **File**: `docs/guides/async-architecture.md`
   - **Content**: Diapason Async Architecture Guide
   - **Topics**: When Should Diapason Use Async?, Architecture: Async vs.
     Synchronous Paths, Key Async Patterns in Diapason, Anti-Patterns to Avoid,
-    Integration with Event Loop
+    Integration with Headless Commands
   - **User Questions**: "What can you tell me about Diapason Async Architecture
     Guide?", "How does When Should Diapason Use Async? work?", "How does
     Architecture: Async vs. Synchronous Paths work?"
@@ -543,21 +590,10 @@ relevant sections from the files listed below based on the topic area.
   - **User Questions**: "What can you tell me about Diapason Output Styles
     Feature?", "How does Overview work?", "How does How It Works work?"
 
-- **File**: `docs/guides/tui-event-handling.md`
-  - **Content**: Diapason TUI Event Handling Guide
-  - **Topics**: Overview, Key Implementation Details, Event Types,
-    Configuration, Integration with Diapason
-  - **User Questions**: "What can you tell me about Diapason TUI Event Handling
-    Guide?", "How does Overview work?", "How does Key Implementation Details
-    work?"
-
 - **File**: `docs/guides/terminal-optimization.md`
   - **Content**: Diapason Terminal Optimization Guide
-  - **Topics**: Table of Contents, Theme and Appearance, Line Break Options,
-    Paste Handling, Notification Setup
   - **User Questions**: "What can you tell me about Diapason Terminal
-    Optimization Guide?", "How does Table of Contents work?", "How does Theme
-    and Appearance work?"
+    Optimization Guide?"
 
 - **File**: `docs/guides/UPDATE_SYSTEM.md`
   - **Content**: Diapason Update System Guide
@@ -594,13 +630,6 @@ relevant sections from the files listed below based on the topic area.
   - **User Questions**: "What can you tell me about Guidance and Persistent
     Memory for Diapason?", "How does Authored Guidance work?", "How does
     Persistent Memory work?"
-
-- **File**: `docs/guides/inline-ui.md`
-  - **Content**: Inline UI session architecture
-  - **Topics**: Core components, Rendering pipeline, Status line customization
-  - **User Questions**: "What can you tell me about Inline UI session
-    architecture?", "How does Core components work?", "How does Rendering
-    pipeline work?"
 
 - **File**: `docs/guides/lifecycle-hooks.md`
   - **Content**: Lifecycle Hooks
@@ -647,10 +676,20 @@ relevant sections from the files listed below based on the topic area.
 
 - **File**: `docs/guides/pty-integration-testing.md`
   - **Content**: PTY Integration Testing Guide
-  - **Topics**: Automated Verification, Manual TUI Walkthrough, Troubleshooting
+  - **Topics**: Automated Verification, Manual Headless Walkthrough,
+    Troubleshooting
   - **User Questions**: "What can you tell me about PTY Integration Testing
-    Guide?", "How does Automated Verification work?", "How does Manual TUI
+    Guide?", "How does Automated Verification work?", "How does Manual Headless
     Walkthrough work?"
+
+- **File**: `docs/guides/patch-safety.md`
+  - **Content**: Patch safety: file versions and repeated no-op guards
+  - **Topics**: Why a file version is attached to every read, Versioned
+    patches, Repeated no-op patches, Repeated failing patches, Reading the
+    responses
+  - **User Questions**: "What can you tell me about Patch safety: file versions
+    and repeated no-op guards?", "How does Why a file version is attached to
+    every read work?", "How does Versioned patches work?"
 
 - **File**: `docs/guides/planning-workflow.md`
   - **Content**: Planning Workflow
@@ -674,12 +713,6 @@ relevant sections from the files listed below based on the topic area.
   - **User Questions**: "What can you tell me about Security Guide?", "How does
     Overview work?", "How does Security Architecture work?"
 
-- **File**: `docs/guides/tui-library.md`
-  - **Content**: TUI Library Guide
-  - **Topics**: What It Provides, Current Architecture, Usage, Host Traits
-  - **User Questions**: "What can you tell me about TUI Library Guide?", "How
-    does What It Provides work?", "How does Current Architecture work?"
-
 - **File**: `docs/guides/COLOUR_GUIDELINES.md`
   - **Content**: Terminal Colour Guidelines
   - **Topics**: Standards Implemented, Configuration Reference, Light/Dark Mode
@@ -690,11 +723,8 @@ relevant sections from the files listed below based on the topic area.
 
 - **File**: `docs/guides/terminal-rendering-best-practices.md`
   - **Content**: Terminal Rendering Best Practices for Diapason
-  - **Topics**: Core Principle: Single Draw Per Frame, Viewport Management,
-    Layout Computation, Rendering Widgets, Reflow and Text Wrapping
   - **User Questions**: "What can you tell me about Terminal Rendering Best
-    Practices for Diapason?", "How does Core Principle: Single Draw Per Frame
-    work?", "How does Viewport Management work?"
+    Practices for Diapason?"
 
 - **File**: `docs/guides/tool_registry.md`
   - **Content**: Tool Registry Guide
@@ -712,12 +742,9 @@ relevant sections from the files listed below based on the topic area.
     work?"
 
 - **File**: `docs/guides/macos-alt-shortcut-troubleshooting.md`
-  - **Content**: macOS Alt Shortcut Troubleshooting Guide
-  - **Topics**: Overview, Common Symptoms, Root Causes, Solutions,
-    Platform-Specific Guidance
+  - **Content**: macOS Alt Shortcut Troubleshooting
   - **User Questions**: "What can you tell me about macOS Alt Shortcut
-    Troubleshooting Guide?", "How does Overview work?", "How does Common
-    Symptoms work?"
+    Troubleshooting?"
 
 ### LLM Providers & Models
 
@@ -865,14 +892,6 @@ relevant sections from the files listed below based on the topic area.
 
 ### Modules & Implementation
 
-- **File**: `docs/modules/println_tui_audit.md`
-  - **Content**: Audit: Raw println!/print! calls that could leak into the TUI
-  - **Topics**: Summary, Current Status: All Known Issues Fixed, Remaining
-    Low-Risk Items, Safe I/O Patterns (Verified), Recommendations
-  - **User Questions**: "What can you tell me about Audit: Raw println!/print!
-    calls that could leak into the TUI?", "How does Summary work?", "How does
-    Current Status: All Known Issues Fixed work?"
-
 - **File**: `docs/modules/diapason_config_migration.md`
   - **Content**: Migrating to the `diapason-config` Crate
   - **Topics**: Migration Checklist, Rolling Adoption Strategy, Additional
@@ -979,32 +998,48 @@ relevant sections from the files listed below based on the topic area.
     Diapason?", "How does Overview work?", "How does Architecture work?"
 
 - **File**: `docs/acp/ACP_INTEGRATION.md`
-  - **Content**: ACP (Agent Communication Protocol) Integration Guide
-  - **Topics**: Overview, Architecture, Module Structure, Usage Examples,
-    Initialization
-  - **User Questions**: "What can you tell me about ACP (Agent Communication
-    Protocol) Integration Guide?", "How does Overview work?", "How does
-    Architecture work?"
+  - **Content**: ACP (Agent Client Protocol) Integration Guide
+  - **Topics**: Overview, Current ACP server, Legacy REST/client reference,
+    Legacy REST/client architecture, Legacy REST/client module structure
+  - **User Questions**: "What can you tell me about ACP (Agent Client Protocol)
+    Integration Guide?", "How does Overview work?", "How does Current ACP
+    server work?"
 
 - **File**: `docs/acp/ACP_QUICK_REFERENCE.md`
   - **Content**: ACP Quick Reference
-  - **Topics**: Initialize ACP Client, Register Remote Agent, Discover Agents,
-    Call Remote Agent (Sync), Call Remote Agent (Async)
+  - **Topics**: Current ACP server, Legacy REST ACP client reference,
+    Initialize ACP Client, Register Remote Agent, Discover Agents
   - **User Questions**: "What can you tell me about ACP Quick Reference?", "How
-    does Initialize ACP Client work?", "How does Register Remote Agent work?"
+    does Current ACP server work?", "How does Legacy REST ACP client reference
+    work?"
+
+- **File**: `docs/project/diapason-acp-hot-path-roadmap.md`
+  - **Content**: ACP event-loop hot-path roadmap
+  - **Topics**: 1. Establish representative evidence and budgets, 2. Rightsize
+    scheduling and initialization, 3. Bound and optimize demonstrated
+    forwarding hotspots, 4. Qualify the selected operating envelope
+  - **User Questions**: "What can you tell me about ACP event-loop hot-path
+    roadmap?", "How does 1. Establish representative evidence and budgets
+    work?", "How does 2. Rightsize scheduling and initialization work?"
+
+- **File**: `docs/execplans/acp-pr103-r1-retry-boundary-20260919.md`
+  - **Content**: ACP retry observation boundary
+  - **Topics**: Purpose, Status, Conformance basis, Constraints, Design and
+    invariants
+  - **User Questions**: "What can you tell me about ACP retry observation
+    boundary?", "How does Purpose work?", "How does Status work?"
 
 - **File**: `docs/ansi/ANSI_STRIPPING_GUIDE.md`
   - **Content**: ANSI Code Stripping in Tool Output
-  - **Topics**: Overview, Configuration, What Gets Stripped, Examples, Affected
-    Tools
   - **User Questions**: "What can you tell me about ANSI Code Stripping in Tool
-    Output?", "How does Overview work?", "How does Configuration work?"
+    Output?"
 
 - **File**: `docs/reference/README.md`
   - **Content**: ANSI Escape Sequences Documentation Index
-  - **Topics**: WebMCP, Overview, Documents, Quick Navigation, Code Examples
+  - **Topics**: WebMCP, ANSI references
   - **User Questions**: "What can you tell me about ANSI Escape Sequences
-    Documentation Index?", "How does WebMCP work?", "How does Overview work?"
+    Documentation Index?", "How does WebMCP work?", "How does ANSI references
+    work?"
 
 - **File**: `docs/reference/ansi-escape-sequences.md`
   - **Content**: ANSI Escape Sequences Reference
@@ -1016,10 +1051,11 @@ relevant sections from the files listed below based on the topic area.
 
 - **File**: `docs/reference/ansi-in-diapason.md`
   - **Content**: ANSI Escape Sequences in Diapason
-  - **Topics**: Overview, Key Modules, ANSI Sequences Used in Diapason, PTY
-    Output Processing, TUI Rendering
+  - **Topics**: ANSI Parser, Shared ANSI Sequences, PTY Output Processing,
+    Reference
   - **User Questions**: "What can you tell me about ANSI Escape Sequences in
-    Diapason?", "How does Overview work?", "How does Key Modules work?"
+    Diapason?", "How does ANSI Parser work?", "How does Shared ANSI Sequences
+    work?"
 
 - **File**: `docs/reference/ansi-quick-reference.md`
   - **Content**: ANSI Quick Reference for Diapason Development
@@ -1066,13 +1102,13 @@ relevant sections from the files listed below based on the topic area.
   - **User Questions**: "What can you tell me about Agent2Agent (A2A) Protocol
     Support?", "How does Overview work?", "How does Architecture work?"
 
-- **File**: `docs/styling/anstyle-crates-research.md`
-  - **Content**: Anstyle Git/LS Crates Research & Diapason Styling Improvements
-  - **Topics**: Overview, Crate Analysis, Current Diapason Styling
-    Architecture, Recommended Improvements, Implementation Priority
-  - **User Questions**: "What can you tell me about Anstyle Git/LS Crates
-    Research & Diapason Styling Improvements?", "How does Overview work?", "How
-    does Crate Analysis work?"
+- **File**: `docs/project/diapason-allocator-roadmap.md`
+  - **Content**: Allocator switchover spike roadmap
+  - **Topics**: 1. Restore a trustworthy experiment, 2. Measure realistic ACP
+    work and decide, 3. Apply a winning change or close with retained defaults
+  - **User Questions**: "What can you tell me about Allocator switchover spike
+    roadmap?", "How does 1. Restore a trustworthy experiment work?", "How does
+    2. Measure realistic ACP work and decide work?"
 
 - **File**: `docs/harness/ARCHITECTURAL_INVARIANTS.md`
   - **Content**: Architectural Invariants
@@ -1081,15 +1117,6 @@ relevant sections from the files listed below based on the topic area.
   - **User Questions**: "What can you tell me about Architectural Invariants?",
     "How does 1. Layer Dependency Rules work?", "How does 2. File Size Limits
     work?"
-
-- **File**: `docs/styling/ARCHITECTURE.md`
-  - **Content**: Architecture: Anstyle Integration in Diapason
-  - **Topics**: System Architecture Diagram, Data Flow: Style Parsing and
-    Application, Module Dependencies, Effect Support Matrix, InlineTextStyle
-    Evolution
-  - **User Questions**: "What can you tell me about Architecture: Anstyle
-    Integration in Diapason?", "How does System Architecture Diagram work?",
-    "How does Data Flow: Style Parsing and Application work?"
 
 - **File**: `docs/examples/background-subagent-demo.md`
   - **Content**: Background subagent demo
@@ -1112,6 +1139,30 @@ relevant sections from the files listed below based on the topic area.
     1. Humans Steer, Agents Execute work?", "How does 2. Repository as System
     of Record work?"
 
+- **File**: `docs/execplans/acp-pr103-docs-batch-20260908.md`
+  - **Content**: Correct PR #103 rate-limit documentation
+  - **Topics**: Purpose and scope, Constraints, Milestones, Progress, Decisions
+    and discoveries
+  - **User Questions**: "What can you tell me about Correct PR #103 rate-limit
+    documentation?", "How does Purpose and scope work?", "How does Constraints
+    work?"
+
+- **File**: `docs/execplans/diapason-rfcs.md`
+  - **Content**: Deliver Diapason RFCs 0001–0005
+  - **Topics**: Purpose and context, Conformance basis, Constraints,
+    Tolerances, Risks
+  - **User Questions**: "What can you tell me about Deliver Diapason RFCs
+    0001–0005?", "How does Purpose and context work?", "How does Conformance
+    basis work?"
+
+- **File**: `docs/execplans/hexagonal-architecture-refactor.md`
+  - **Content**: Deliver the hexagonal architecture remediation programme
+  - **Topics**: Purpose / big picture, Conformance basis, Constraints,
+    Tolerances (exception triggers), Risks
+  - **User Questions**: "What can you tell me about Deliver the hexagonal
+    architecture remediation programme?", "How does Purpose / big picture
+    work?", "How does Conformance basis work?"
+
 - **File**: `docs/huggingface/diapason.md`
   - **Content**: Diapason
   - **Topics**: Overview, Configuration, Supported Models, Features with HF
@@ -1121,9 +1172,11 @@ relevant sections from the files listed below based on the topic area.
 
 - **File**: `docs/releases/0.157.0.md`
   - **Content**: Diapason 0.157.0
-  - **Topics**: Configuration and migration, ACP behaviour
+  - **Topics**: Configuration and migration, Breaking API renames, Breaking
+    Rust API changes, New Rust API, Retry policy API changes
   - **User Questions**: "What can you tell me about Diapason 0.157.0?", "How
-    does Configuration and migration work?", "How does ACP behaviour work?"
+    does Configuration and migration work?", "How does Breaking API renames
+    work?"
 
 - **File**: `docs/environment/ALLOWED_COMMANDS_REFERENCE.md`
   - **Content**: Diapason Allowed Commands Reference
@@ -1140,14 +1193,6 @@ relevant sections from the files listed below based on the topic area.
   - **User Questions**: "What can you tell me about Diapason Environment Setup
     and PATH Visibility Guide?", "How does Overview work?", "How does Diapason
     storage environment work?"
-
-- **File**: `docs/styling/RATATUI_FAQ_INTEGRATION.md`
-  - **Content**: Diapason Integration of Ratatui FAQ Best Practices
-  - **Topics**: Overview, FAQ Topics Applied, New Documentation, Code Comments,
-    Testing Improvements
-  - **User Questions**: "What can you tell me about Diapason Integration of
-    Ratatui FAQ Best Practices?", "How does Overview work?", "How does FAQ
-    Topics Applied work?"
 
 - **File**: `docs/project/diapason-project-info.md`
   - **Content**: Diapason Project Info
@@ -1171,20 +1216,59 @@ relevant sections from the files listed below based on the topic area.
     Guide?", "How does The Three-Question Model work?", "How does Boundaries
     work?"
 
-- **File**: `docs/styling/INDEX.md`
-  - **Content**: Diapason Styling System - Complete Documentation Index
-  - **Topics**: Quick Navigation, Implementation Status, Document Guide, Quick
-    Reference, Key Crates
-  - **User Questions**: "What can you tell me about Diapason Styling System -
-    Complete Documentation Index?", "How does Quick Navigation work?", "How
-    does Implementation Status work?"
+- **File**: `docs/development/module-guidance/src.md`
+  - **Content**: Diapason binary
+  - **Topics**: Entry points, Verification
+  - **User Questions**: "What can you tell me about Diapason binary?", "How
+    does Entry points work?", "How does Verification work?"
 
-- **File**: `docs/styling/README.md`
-  - **Content**: Diapason Styling System Documentation
-  - **Topics**: Files, Quick Summary, Architecture Overview, Dependencies,
-    Related Code Locations
-  - **User Questions**: "What can you tell me about Diapason Styling System
-    Documentation?", "How does Files work?", "How does Quick Summary work?"
+- **File**: `docs/project/diapason-roadmap.md`
+  - **Content**: Diapason cross-RFC roadmap
+  - **Topics**: 1. RFC 0001: Establish one explainable authorization boundary,
+    2. RFC 0002: Operate privacy-bounded observability across runtime changes,
+    3. RFC 0003: Make the headless ACP/CLI product boundary real, 4. RFC 0004:
+    Optimize the measured ACP path without losing semantics, 5. RFC 0005: Make
+    the allocator decision from the qualified ACP workload
+  - **User Questions**: "What can you tell me about Diapason cross-RFC
+    roadmap?", "How does 1. RFC 0001: Establish one explainable authorization
+    boundary work?", "How does 2. RFC 0002: Operate privacy-bounded
+    observability across runtime changes work?"
+
+- **File**: `docs/project/diapason-observability-roadmap.md`
+  - **Content**: Diapason observability roadmap
+  - **Topics**: 1. Ratify the telemetry contract, 2. Export one useful
+    interaction safely, 3. Explain model usage, retries and cost, 4. Explain
+    tool work and safety decisions, 5. Join agent work to workflow outcomes
+  - **User Questions**: "What can you tell me about Diapason observability
+    roadmap?", "How does 1. Ratify the telemetry contract work?", "How does 2.
+    Export one useful interaction safely work?"
+
+- **File**: `docs/design/diapason-observability-design.md`
+  - **Content**: Diapason observability technical design
+  - **Topics**: 1. Business outcomes and boundaries, 2. Current implementation
+    and integration seams, 3. Architecture and Rust ownership, 4. Identity,
+    correlation and evidence, 5. Trace topology and operation semantics
+  - **User Questions**: "What can you tell me about Diapason observability
+    technical design?", "How does 1. Business outcomes and boundaries work?",
+    "How does 2. Current implementation and integration seams work?"
+
+- **File**: `docs/design/diapason-shell-policy-design.md`
+  - **Content**: Diapason shell analysis and policy design
+  - **Topics**: Front matter, Contents, 1. Problem, constraints, and
+    vocabulary, 2. Threat model and trust boundaries, 3. Architecture and
+    ownership
+  - **User Questions**: "What can you tell me about Diapason shell analysis and
+    policy design?", "How does Front matter work?", "How does Contents work?"
+
+- **File**: `docs/project/diapason-shell-policy-roadmap.md`
+  - **Content**: Diapason shell policy roadmap
+  - **Topics**: 1. Foundational contracts and feasibility, 2. Explainable
+    policy for existing command requests, 3. Safe policy drop-ins and
+    authorized replacement, 4. Supported Bash requests with semantic evidence,
+    5. One authorization boundary across execution routes
+  - **User Questions**: "What can you tell me about Diapason shell policy
+    roadmap?", "How does 1. Foundational contracts and feasibility work?", "How
+    does 2. Explainable policy for existing command requests work?"
 
 - **File**: `docs/protocols/XDG_DIRECTORY_SPECIFICATION.md`
   - **Content**: Diapason user directories
@@ -1236,6 +1320,15 @@ relevant sections from the files listed below based on the topic area.
   - **User Questions**: "What can you tell me about Harness Engineering
     Knowledge Base?", "How does Purpose work?", "How does File Index work?"
 
+- **File**: `docs/project/diapason-headless-roadmap.md`
+  - **Content**: Headless ACP/CLI roadmap
+  - **Topics**: 1. Establish the headless product contract, 2. Remove
+    presentation dependencies and gate WebMCP, 3. Prove and publish the new
+    product boundary
+  - **User Questions**: "What can you tell me about Headless ACP/CLI roadmap?",
+    "How does 1. Establish the headless product contract work?", "How does 2.
+    Remove presentation dependencies and gate WebMCP work?"
+
 - **File**: `docs/huggingface/index.md`
   - **Content**: Hugging Face Inference Providers Integrations
   - **Topics**: Featured Integrations, About This Directory, Overview,
@@ -1251,6 +1344,14 @@ relevant sections from the files listed below based on the topic area.
   - **User Questions**: "What can you tell me about Installation Guide?", "How
     does Install from source work?", "How does Supported AI Providers work?"
 
+- **File**: `docs/execplans/acp-pr103-provider-integration-20260908.md`
+  - **Content**: Integrate PR #103 provider retry review repairs
+  - **Topics**: Purpose and scope, Approved behaviour, Milestones, Verification
+    plan, Progress
+  - **User Questions**: "What can you tell me about Integrate PR #103 provider
+    retry review repairs?", "How does Purpose and scope work?", "How does
+    Approved behaviour work?"
+
 - **File**: `docs/protocols/LANGUAGE_SUPPORT.md`
   - **Content**: Language Support in Diapason
   - **Topics**: Semantic Understanding, Tree-sitter Security Parsing (Bash),
@@ -1258,6 +1359,14 @@ relevant sections from the files listed below based on the topic area.
   - **User Questions**: "What can you tell me about Language Support in
     Diapason?", "How does Semantic Understanding work?", "How does Tree-sitter
     Security Parsing (Bash) work?"
+
+- **File**: `docs/execplans/review-acp-pr13-convergence-20260908.md`
+  - **Content**: Make ACP interrupted-tool recovery durable and atomic
+  - **Topics**: Purpose / big picture, Constraints, Tolerances (exception
+    triggers), Risks, Progress
+  - **User Questions**: "What can you tell me about Make ACP interrupted-tool
+    recovery durable and atomic?", "How does Purpose / big picture work?", "How
+    does Constraints work?"
 
 - **File**: `docs/build-with-claude/migrating-to-claude-opus-5.md`
   - **Content**: Migrating Claude models in Diapason
@@ -1284,6 +1393,14 @@ relevant sections from the files listed below based on the topic area.
     Diapason?", "How does Overview work?", "How does What are Native Plugins?
     work?"
 
+- **File**: `docs/execplans/acp-lody-task-lifecycle-negotiation.md`
+  - **Content**: Negotiate Lody usage, tasks and subagents over ACP
+  - **Topics**: Purpose / big picture, Constraints, Tolerances (exception
+    triggers), Risks, Progress
+  - **User Questions**: "What can you tell me about Negotiate Lody usage, tasks
+    and subagents over ACP?", "How does Purpose / big picture work?", "How does
+    Constraints work?"
+
 - **File**: `docs/protocols/OPEN_RESPONSES.md`
   - **Content**: Open Responses Specification Conformance
   - **Topics**: Conformance Overview, What is Open Responses?, Implementation
@@ -1298,6 +1415,13 @@ relevant sections from the files listed below based on the topic area.
     Cross-references
   - **User Questions**: "What can you tell me about PLAN Loop Engineering?",
     "How does Principles work?", "How does Lifecycle work?"
+
+- **File**: `docs/execplans/acp-pr103-provider-error-path-20260908.md`
+  - **Content**: PR103 provider error-path metadata
+  - **Topics**: Status, Outcome, Scope and constraints, Conformance basis,
+    Milestones
+  - **User Questions**: "What can you tell me about PR103 provider error-path
+    metadata?", "How does Status work?", "How does Outcome work?"
 
 - **File**: `docs/pty/PTY_ANSI_HANDLING.md`
   - **Content**: PTY Output ANSI Handling
@@ -1334,13 +1458,56 @@ relevant sections from the files listed below based on the topic area.
   - **User Questions**: "What can you tell me about Quick Reference?", "How
     does Install work?", "How does Uninstall work?"
 
-- **File**: `docs/styling/quick-reference.md`
-  - **Content**: Quick Reference: Anstyle Crates
-  - **Topics**: anstyle-git Syntax, anstyle-ls Syntax, Git Config Colour Syntax,
-    Diapason Integration Points, Cheat Sheet: Common Patterns
-  - **User Questions**: "What can you tell me about Quick Reference: Anstyle
-    Crates?", "How does anstyle-git Syntax work?", "How does anstyle-ls Syntax
-    work?"
+- **File**: `docs/rfcs/rfc-0001-diapason-shell-policy.md`
+  - **Content**: RFC 0001: Diapason shell analysis and unified policy
+  - **Topics**: Preamble, 1. Summary, 2. Problem and current state, 3. Goals
+    and non-goals, 4. Proposed design
+  - **User Questions**: "What can you tell me about RFC 0001: Diapason shell
+    analysis and unified policy?", "How does Preamble work?", "How does 1.
+    Summary work?"
+
+- **File**: `docs/rfcs/rfc-0002-diapason-observability.md`
+  - **Content**: RFC 0002: Portable OpenTelemetry for agentic work
+  - **Topics**: Preamble, 1. Summary, 2. Problem, 3. Current state, 4. Goals
+    and non-goals
+  - **User Questions**: "What can you tell me about RFC 0002: Portable
+    OpenTelemetry for agentic work?", "How does Preamble work?", "How does 1.
+    Summary work?"
+
+- **File**: `docs/rfcs/rfc-0003-diapason-headless-runtime.md`
+  - **Content**: RFC 0003: Headless ACP/CLI runtime
+  - **Topics**: 1. Decision and motivation, 2. Inspected baseline, 3. Product
+    and compatibility contract, 4. Implementation boundaries, 5. Verification
+    and performance evidence
+  - **User Questions**: "What can you tell me about RFC 0003: Headless ACP/CLI
+    runtime?", "How does 1. Decision and motivation work?", "How does 2.
+    Inspected baseline work?"
+
+- **File**: `docs/rfcs/rfc-0004-diapason-acp-hot-path.md`
+  - **Content**: RFC 0004: Rightsize the ACP event-loop hot path
+  - **Topics**: 1. Problem and intended outcome, 2. Evidence and hypotheses, 3.
+    Invariants that optimization cannot trade away, 4. Runtime and
+    initialization design, 5. Measurement contract and gates
+  - **User Questions**: "What can you tell me about RFC 0004: Rightsize the ACP
+    event-loop hot path?", "How does 1. Problem and intended outcome work?",
+    "How does 2. Evidence and hypotheses work?"
+
+- **File**: `docs/rfcs/rfc-0005-diapason-allocator-spike.md`
+  - **Content**: RFC 0005: Diapason allocator spike
+  - **Topics**: Preamble, 1. Question, budget, and possible outcomes, 2.
+    Existing evidence needs rehabilitation, 3. Small experimental design, 4.
+    Conditional implementation and rollback
+  - **User Questions**: "What can you tell me about RFC 0005: Diapason
+    allocator spike?", "How does Preamble work?", "How does 1. Question,
+    budget, and possible outcomes work?"
+
+- **File**: `docs/execplans/acp-unresolved-tool-recovery.md`
+  - **Content**: Recover interrupted ACP tool calls safely
+  - **Topics**: Purpose / big picture, Constraints, Tolerances (exception
+    triggers), Risks, Progress
+  - **User Questions**: "What can you tell me about Recover interrupted ACP
+    tool calls safely?", "How does Purpose / big picture work?", "How does
+    Constraints work?"
 
 - **File**: `docs/execplans/ci-prerequisites.md`
   - **Content**: Restore shared CI prerequisites for the remediation stack
@@ -1350,13 +1517,21 @@ relevant sections from the files listed below based on the topic area.
     prerequisites for the remediation stack?", "How does Purpose / big picture
     work?", "How does Conformance basis and constraints work?"
 
+- **File**: `docs/execplans/issue-40-read-result-metadata.md`
+  - **Content**: Retain the read result through runner history
+  - **Topics**: Purpose and scope, Progress, Decisions and discoveries,
+    Validation and recovery, Outcomes and retrospective
+  - **User Questions**: "What can you tell me about Retain the read result
+    through runner history?", "How does Purpose and scope work?", "How does
+    Progress work?"
+
 - **File**: `docs/harness/SESSION_LOG_REVIEW.md`
   - **Content**: Session Log Review
   - **Topics**: 2026-08-16 | Checkpoints 912–917 diagnostics audit, 2026-08-12
-    | Planning wire-catalogue collapse (turns 912–913), 2026-08-12 | Checkpoints
-    862–911 stabilization, 2026-08-11 | Harness token-waste and startup-noise
-    audit, 2026-08-11 | Harness core logic audit (DRY/KISS, brittleness,
-    long-running stability)
+    | Planning wire-catalogue collapse (turns 912–913), 2026-08-12 |
+    Checkpoints 862–911 stabilization, 2026-08-11 | Harness token-waste and
+    startup-noise audit, 2026-08-11 | Harness core logic audit (DRY/KISS,
+    brittleness, long-running stability)
   - **User Questions**: "What can you tell me about Session Log Review?", "How
     does 2026-08-16 | Checkpoints 912–917 diagnostics audit work?", "How does
     2026-08-12 | Planning wire-catalogue collapse (turns 912–913) work?"
@@ -1388,26 +1563,19 @@ relevant sections from the files listed below based on the topic area.
   - **User Questions**: "What can you tell me about Skill Tool Usage?", "How
     does Discovery Queries work?", "How does Prompt Integration work?"
 
-- **File**: `docs/styling/styling_integration.md`
-  - **Content**: Styling Integration: anstyle-crossterm
-  - **Topics**: Overview, Architecture, Components, Usage Examples, Benefits
-  - **User Questions**: "What can you tell me about Styling Integration:
-    anstyle-crossterm?", "How does Overview work?", "How does Architecture
-    work?"
-
-- **File**: `docs/styling/STYLING_QUICK_START.md`
-  - **Content**: Styling Quick Start Guide
-  - **Topics**: For CLI Output, For TUI Widgets, Unified Theme, Colour
-    Reference, Common Patterns
-  - **User Questions**: "What can you tell me about Styling Quick Start
-    Guide?", "How does For CLI Output work?", "How does For TUI Widgets work?"
-
 - **File**: `docs/harness/TECH_DEBT_TRACKER.md`
   - **Content**: Tech Debt Tracker
   - **Topics**: Priority Levels, Status Values, Debt Items, How to Add a New
     Item, How to Resolve an Item
   - **User Questions**: "What can you tell me about Tech Debt Tracker?", "How
     does Priority Levels work?", "How does Status Values work?"
+
+- **File**: `docs/design/tool-catalogue-naming.md`
+  - **Content**: Tool catalogue naming and compatibility
+  - **Topics**: Context, Decision, Consequences, Identifier spelling rule,
+    Analyse command-skill alias
+  - **User Questions**: "What can you tell me about Tool catalogue naming and
+    compatibility?", "How does Context work?", "How does Decision work?"
 
 - **File**: `docs/reference/webmcp.md`
   - **Content**: WebMCP deployment reference
@@ -1431,30 +1599,11 @@ relevant sections from the files listed below based on the topic area.
     Diapason?", "How does Scope work?", "How does Full Principle Mapping (All
     19) work?"
 
-- **File**: `docs/ansi/ANSTYLE_CROSSTERM_IMPROVEMENTS.md`
-  - **Content**: anstyle-crossterm Integration Improvements
-  - **Topics**: Overview, Key Improvements, Colour Mapping Behaviour,
-    Architecture Flow, Usage Patterns
-  - **User Questions**: "What can you tell me about anstyle-crossterm
-    Integration Improvements?", "How does Overview work?", "How does Key
-    Improvements work?"
-
 - **File**: `docs/ansi/ANSTYLE_PARSE_INTEGRATION.md`
   - **Content**: anstyle-parse Integration Guide
-  - **Topics**: Step 1: Add Dependency, Step 2: Create Parser Wrapper Module,
-    Step 3: Update Module Exports, Step 4: Replace Manual Parser in PTY, Step
-    5: Update ANSI Stripping
+  - **Topics**: PTY Output Processing
   - **User Questions**: "What can you tell me about anstyle-parse Integration
-    Guide?", "How does Step 1: Add Dependency work?", "How does Step 2: Create
-    Parser Wrapper Module work?"
-
-- **File**: `docs/development/module-guidance/src.md`
-  - **Content**: diapason (binary)
-  - **Topics**: Modules (active bridge: `agent/runloop/unified/webmcp.rs`),
-    Rules, Gotchas
-  - **User Questions**: "What can you tell me about diapason (binary)?", "How
-    does Modules (active bridge: `agent/runloop/unified/webmcp.rs`) work?",
-    "How does Rules work?"
+    Guide?", "How does PTY Output Processing work?"
 
 - **File**: `docs/project/ROADMAP.md`
   - **Content**: diapason Development Roadmap
@@ -1497,7 +1646,7 @@ relevant sections from the files listed below based on the topic area.
 
 - **File**: `docs/development/module-guidance/diapason-commons.md`
   - **Content**: diapason-commons
-  - **Topics**: Module Groups, Rules, Gotchas
+  - **Topics**: Module Groups, Rules, Gotchas, LLM usage semantics
   - **User Questions**: "What can you tell me about diapason-commons?", "How
     does Module Groups work?", "How does Rules work?"
 
@@ -1750,16 +1899,11 @@ relevant sections from the files listed below based on the topic area.
 
 - **File**: `docs/user-guide/interactive-mode.md`
   - **Content**: Interactive Mode Reference
-  - **Topics**: Keyboard Shortcuts, Fullscreen Rendering, Scheduled Prompts And
-    Reminders, Vim Mode, Prompt Suggestions, Tasks, and Jobs
-  - **User Questions**: "What can you tell me about Interactive Mode
-    Reference?", "How does Keyboard Shortcuts work?", "How does Fullscreen
-    Rendering work?"
+  - **User Questions**: "What can you tell me about Interactive Mode Reference?"
 
 ## Enhanced Trigger Questions
 
 ### Core Capabilities & Features
-
 - "What can Diapason do?"
 - "What are Diapason's main features?"
 - "How does Diapason compare to other AI coding tools?"
@@ -1771,7 +1915,6 @@ relevant sections from the files listed below based on the topic area.
 - "How can I reduce token usage with tool documentation modes?"
 
 ### Workflows & Agent Behaviour
-
 - "How do I use the planning workflow?"
 - "How do I use the @ symbol to reference files in my messages?"
 - "How do I use the /files slash command to browse my workspace?"
@@ -1779,7 +1922,6 @@ relevant sections from the files listed below based on the topic area.
 - "How does the agent handle long-running conversations?"
 
 ### Security & Reliability
-
 - "What security layers does Diapason implement?"
 - "How does Diapason ensure shell command safety?"
 - "What is the 5-layer security model in Diapason?"
@@ -1788,7 +1930,6 @@ relevant sections from the files listed below based on the topic area.
 - "Is my code and data safe with Diapason?"
 
 ### Integrations & Protocols
-
 - "How do I use Diapason inside the Zed editor?"
 - "What is the Agent Client Protocol (ACP) and how is it used?"
 - "What is the Agent2Agent (A2A) protocol?"
@@ -1797,7 +1938,6 @@ relevant sections from the files listed below based on the topic area.
 - "What are lifecycle hooks and how do I configure them?"
 
 ### Local Models & Providers
-
 - "Can I use Diapason with local models via Ollama?"
 - "How do I integrate Diapason with LM Studio?"
 - "Which AI providers are supported (OpenAI, Anthropic, Gemini, etc.)?"
@@ -1805,7 +1945,6 @@ relevant sections from the files listed below based on the topic area.
 - "How can I use Hugging Face Inference Providers?"
 
 ### Getting Started & Setup
-
 - "How do I install Diapason?"
 - "How do I get started with Diapason?"
 - "How do I set up Diapason for the first time?"
@@ -1816,7 +1955,6 @@ relevant sections from the files listed below based on the topic area.
 - "What are the most common keyboard shortcuts?"
 
 ### Development & Maintenance
-
 - "How do I build Diapason from source?"
 - "How do I run the test suite?"
 - "How do I add a new tool to Diapason?"
@@ -1830,7 +1968,6 @@ relevant sections from the files listed below based on the topic area.
 ## Diapason Feature Categories
 
 ### Core Capabilities
-
 - **Multi-LLM Provider Support**: OpenAI, Anthropic, Google, DeepSeek, xAI,
   OpenRouter, Moonshot AI, Ollama, LM Studio
 - **Terminal Interface**: Modern TUI with mouse support, text selection, and
@@ -1847,9 +1984,8 @@ relevant sections from the files listed below based on the topic area.
 ## Additional Resources
 
 ### External Documentation
-
-- **Repository**: <https://github.com/leynos/vtcode>
-- **Crate**: <https://crates.io/crates/diapason>
+- **Repository**: https://github.com/leynos/vtcode
+- **Crate**: https://crates.io/crates/diapason
 - **VS Code Extension**: Open VSX and VS Code Marketplace
 
 ______________________________________________________________________

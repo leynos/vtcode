@@ -15,5 +15,5 @@ and efficient context management.
   streaming
 - `diapason-skills/` for skill types, discovery, loading, and validation
 - `src/` for the CLI executable
-- `diapason-ui/` for the terminal UI, design, and theme
+- `diapason-acp/` for the Agent Client Protocol server
 - `docs/` for architecture guides and developer docs

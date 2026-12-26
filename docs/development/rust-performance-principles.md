@@ -413,8 +413,8 @@ Guidelines for ongoing work:
   optimizer handles it well. Use it where overflow indicates a real bug.
 - **Prefer `wrapping_*` for hash computations** (already done) — this
   communicates intent and avoids test-mode panics.
-- **Use `saturating_*` for UI/cursor/size math** (already done in TUI) —
-  clamping is the correct semantics for layout.
+- **Use `saturating_*` for size and budget math** —
+  clamping is the correct semantics where a floor or ceiling is intended.
 - **Only reach for `unsafe { unchecked_add() }` when profiling proves a
   bottleneck** — this has not been necessary in diapason to date.
 - **Leverage the test profile**: since `overflow-checks = true` in
@@ -470,9 +470,6 @@ for i in ..n {
     rayon chunks**, reusing one matcher + haystack buffer per worker thread
     (`map_init`); this realizes the same "more instructions in parallel" goal at
     thread granularity for large indexes.
-  - `diapason-ui` `coalesce_adjacent_spans` — hoists the carried `Style` into a
-    local, appending to the tail only on a style change (the common path no
-    longer re-reads `merged.last().style` per element).
 
 ### Caveat
 
