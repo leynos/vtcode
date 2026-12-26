@@ -347,11 +347,12 @@ pub(super) fn human_event_line(event: &ThreadEvent) -> Option<String> {
         },
         ThreadEvent::TurnFailed(failed) => Some(format!("{} {}", style("[ERROR]").red().bold(), failed.message)),
         ThreadEvent::TurnBlocked(blocked) => Some(format!(
-            "{} {} (streak {}, total {}) — Type 'continue' with new guidance or run `diapason --resume <session>`; details: .diapason/tasks/current_blocked.md",
+            "{} {} (streak {}, total {}) — run `{}` to continue; details: .diapason/tasks/current_blocked.md",
             style("[BLOCKED]").red().bold(),
             blocked.message,
             blocked.blocked_streak,
-            blocked.blocked_total
+            blocked.blocked_total,
+            diapason_core::core::agent::exec_resume_command("<session>")
         )),
         ThreadEvent::Error(error) => Some(format!("{} {}", style("[ERROR]").red().bold(), error.message)),
         _ => None,

@@ -36,24 +36,15 @@ implementation.
 
 ## Bounded blocked-call recovery
 
-Blocked and denied tool calls are bounded per turn to prevent retry churn. The
-configured `tools.max_consecutive_blocked_tool_calls_per_turn` value remains
-the consecutive-call cap. The total fuse is two times that cap in normal mode,
-four times that cap in Plan Mode, and the consecutive cap in recovery mode. The
-fuse is strict: with a cap of `3`, Plan Mode permits 12 non-consecutive blocked
-calls and stops on call 13. A successful or otherwise allowed call resets the
-consecutive streak, but not the turn's total blocked-call count.
+No headless command enforces these limits. The terminal chat was their only
+reader; existing configuration that sets them still loads.
 
-When a turn stops because of blocked behaviour, Diapason forces a
-session-history checkpoint before writing the blocked handoff. The handoff
-advertises `diapason --resume <archive-id>` only after that archive is
-successfully persisted and its identifier is verified. If history persistence
-is disabled or the checkpoint fails, the handoff explains that resume is
-unavailable and does not advertise a misleading command. Interactive sessions
-return to the next input after the handoff.
-
-Runner paths that do not create session archives also omit the resume command
-and state that limitation in the handoff.
+`diapason exec` writes a blocked handoff to
+`.diapason/tasks/current_blocked.md`, with a copy under
+`.diapason/tasks/blockers/`, when a run ends blocked. The handoff holds no
+resume command. If session history is persisted, continue the run with
+`diapason exec resume <session-id> "<prompt>"`, using the `session_id` that the
+handoff records.
 
 Shell commands in plan mode are validated against a read-only allow-list.
 Allowed patterns include:
