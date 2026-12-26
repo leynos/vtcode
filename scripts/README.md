@@ -109,18 +109,19 @@ Creates multi-crate releases for Diapason using
 
 - Generates release notes, then runs `cargo release` to version, tag, and push
     the workspace
-- Publishes crates to crates.io in dependency order through
-    `publish_extracted_crates.sh`, unless `--skip-crates` is used
+- Does not publish to crates.io unless `--publish-crates` is given, which is
+    refused while a manifest says `publish = false`
 - Creates a GitHub release populated with the generated release notes
 - Uploads release binaries unless `--skip-binaries` is used
-- Triggers docs.rs rebuilds unless `--skip-crates` or `--skip-docs` is set
+- Triggers docs.rs rebuilds only with `--publish-crates` and without
+    `--skip-docs`
 
 **Prerequisites:**
 
 - Must be on `main` branch with a clean working tree
 - Requires GitHub CLI authentication and `cargo-release` installed
     (`cargo install cargo-release`)
-- Crates.io credentials are required when publishing crates
+- Crates.io credentials are required only with `--publish-crates`
 
 **Release Process:**
 
@@ -130,14 +131,13 @@ Creates multi-crate releases for Diapason using
    release notes
 3. **Version and tag**: Runs `cargo release` with workspace configuration from
    `release.toml` to version, tag, and push
-4. **Distribution**: Publishes crates in dependency order, creates a GitHub
-   release, uploads binaries, and triggers docs.rs rebuilds
+4. **Distribution**: Creates a GitHub release and uploads binaries
 
 ### `publish_extracted_crates.sh` - Staged Crate Publishing
 
 Publishes the extracted workspace crates in dependency order so each crate can
 resolve its workspace dependencies from crates.io before the next crate is
-published.
+published. It currently refuses to run: every manifest says `publish = false`.
 
 ```bash
 # Dry run the staged publish flow
