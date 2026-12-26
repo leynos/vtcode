@@ -115,21 +115,15 @@ Show configured paths:
 diapason skills config
 ```
 
-## Slash Command Skills
+## Command Skills
 
-Diapason also exposes the interactive slash-command surface as skills.
+Diapason ships `cmd-command`, `cmd-analyse` and `cmd-review` as bundled system
+skills, installed under the system skill cache at runtime. ACP clients see them
+as the `/command`, `/analyse` and `/review` commands.
 
-- Canonical skill names use the `cmd-<slash-name>` form, for example
-  `cmd-status` or `cmd-review`.
-- The `/status` or `/review` slash command remains the primary interactive
-  alias.
-- Built-in session/UI commands are surfaced as built-in command skills.
-- Prompt-oriented slash commands are shipped as bundled system skills in the
-  release binary and installed under the system skill cache at runtime.
-- Command skills are intentionally excluded from the default prompt-side skill
-  index to avoid spending context on slash-command metadata that is already
-  exposed elsewhere in the harness.
-- Built-in command skills support `info` and `use`, but not `load`.
+Command skills are excluded from the default prompt-side skill index. The other
+`cmd-*` entries belonged to the retired terminal chat and no longer exist. A
+skill of your own may use any of those names.
 
 ## Notes
 
