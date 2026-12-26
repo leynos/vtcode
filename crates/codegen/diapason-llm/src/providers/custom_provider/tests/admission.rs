@@ -23,7 +23,7 @@ fn admission_router(base_url: &str) -> CustomProviderBackendRouter {
             base_url: base_url.to_string(),
             request_policy: CustomProviderRequestPolicyConfig {
                 max_in_flight_requests: Some(1),
-                queue_timeout_seconds: 5,
+                queue_timeout_seconds: TEST_HANG_LIMIT.as_secs(),
                 ..CustomProviderRequestPolicyConfig::default()
             },
             ..CustomProviderConfig::default()
@@ -45,7 +45,7 @@ fn admission_for_capacity(provider_name: &str, capacity: usize) -> CustomProvide
         name: provider_name.to_string(),
         request_policy: CustomProviderRequestPolicyConfig {
             max_in_flight_requests: Some(capacity),
-            queue_timeout_seconds: 30,
+            queue_timeout_seconds: TEST_HANG_LIMIT.as_secs(),
             ..CustomProviderRequestPolicyConfig::default()
         },
         ..CustomProviderConfig::default()

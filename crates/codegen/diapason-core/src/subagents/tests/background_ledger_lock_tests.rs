@@ -60,7 +60,7 @@ async fn background_state_lock_times_out_instead_of_blocking() {
     // hanging it while the guard stays held.
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
     let watchdog = std::thread::spawn(move || {
-        let _ = release_rx.recv_timeout(Duration::from_secs(2));
+        let _ = release_rx.recv_timeout(crate::TEST_HANG_LIMIT);
         drop(guard);
     });
 

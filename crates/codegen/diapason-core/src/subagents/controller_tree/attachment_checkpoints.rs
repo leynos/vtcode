@@ -117,7 +117,7 @@ pub(crate) fn pass_blocking(state: &Arc<tokio::sync::RwLock<ControllerState>>, s
         return;
     };
     checkpoint.entered.notify_one();
-    let _ = checkpoint.release.recv_timeout(std::time::Duration::from_secs(5));
+    let _ = checkpoint.release.recv_timeout(crate::TEST_HANG_LIMIT);
 }
 
 /// Parks here when `state` has an armed checkpoint for `stage`.
