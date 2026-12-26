@@ -265,10 +265,8 @@ fn startup_with_user_config(config: &str) -> anyhow::Result<String> {
     Ok(stderr)
 }
 
-#[rstest::rstest]
-fn a_config_with_retired_settings_loads_and_warns_once() -> anyhow::Result<()> {
-    let stderr = startup_with_user_config(
-        r#"
+/// Every retired setting, with values the removed types would have rejected.
+const EVERY_RETIRED_SETTING: &str = r#"
 [agent]
 theme = "private-marker"
 
@@ -340,8 +338,11 @@ items = "private-marker"
 
 [ui.transcript_review]
 show_hints = false
-"#,
-    )?;
+"#;
+
+#[rstest::rstest]
+fn a_config_with_retired_settings_loads_and_warns_once() -> anyhow::Result<()> {
+    let stderr = startup_with_user_config(EVERY_RETIRED_SETTING)?;
 
     assert_eq!(stderr.matches("Remove deprecated presentation settings").count(), 1, "{stderr}");
     for setting in diapason_config::retired::RETIRED_SETTINGS {
