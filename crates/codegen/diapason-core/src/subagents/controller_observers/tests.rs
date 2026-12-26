@@ -37,7 +37,7 @@ impl ReserveRendezvous {
         let released = self.released.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (released, outcome) = self
             .release
-            .wait_timeout_while(released, std::time::Duration::from_secs(30), |released| !*released)
+            .wait_timeout_while(released, crate::TEST_HANG_LIMIT, |released| !*released)
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if outcome.timed_out() && !*released {
             self.expired.store(true, Ordering::SeqCst);

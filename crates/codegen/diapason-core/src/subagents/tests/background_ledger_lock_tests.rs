@@ -6,6 +6,7 @@
 //! and the in-process mutex it holds, forever.
 use super::*;
 use crate::subagents::background::background_state_path_for_tests;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The ledger lock must exclude a second opener, not only a second task in
 /// this process.
@@ -59,20 +60,23 @@ async fn background_state_lock_times_out_instead_of_blocking() {
     // bounded fallback, so a deadline regression fails the test rather than
     // hanging it while the guard stays held.
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let released = Arc::new(AtomicBool::new(false));
+    let watchdog_released = Arc::clone(&released);
     let watchdog = std::thread::spawn(move || {
         let _ = release_rx.recv_timeout(crate::TEST_HANG_LIMIT);
+        // Recorded before the drop, so no acquisition made possible by the
+        // release can observe the flag still clear.
+        watchdog_released.store(true, Ordering::SeqCst);
         drop(guard);
     });
 
-    let started = std::time::Instant::now();
     let error = match lock_background_state_within(temp.path(), Duration::from_millis(50)).await {
         Ok(_) => panic!("a lock held by another opener must not be acquired before its release"),
         Err(error) => error,
     };
-    let elapsed = started.elapsed();
     assert!(
-        elapsed < Duration::from_secs(1),
-        "the deadline must expire before the holder is released, took {elapsed:?}"
+        !released.load(Ordering::SeqCst),
+        "the call must return at its own deadline, while the guard is still held"
     );
     let rendered = format!("{error:#}");
     assert!(
