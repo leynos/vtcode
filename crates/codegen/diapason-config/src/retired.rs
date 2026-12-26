@@ -94,7 +94,7 @@ fn remove_at(table: &mut dyn TableLike, parents: &[&str], leaf: &str) {
 mod tests {
     use super::{RETIRED_SETTINGS, keep_retired_settings_as_written, retired_settings_in};
 
-    /// A file that uses every retired setting with a recognisable value.
+    /// A file that uses every retired setting with a recognizable value.
     const EVERY_RETIRED_SETTING: &str = r#"
 [agent]
 theme = "private-marker"
