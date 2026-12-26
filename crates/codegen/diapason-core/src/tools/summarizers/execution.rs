@@ -53,12 +53,16 @@ impl Summarizer for BashSummarizer {
             summary.push_str(&format!("Command: {}\n", truncate_command(&cmd, 100)));
         }
 
-        // Exit status
-        summary.push_str(&format!(
-            "Exit code: {} ({})\n",
-            result.exit_code,
-            if result.success { "success" } else { "failed" }
-        ));
+        // Exit status. A command that is still running has no exit code yet.
+        if result.still_running {
+            summary.push_str("Status: still running\n");
+        } else {
+            summary.push_str(&format!(
+                "Exit code: {} ({})\n",
+                result.exit_code,
+                if result.success { "success" } else { "failed" }
+            ));
+        }
 
         // Execution time if available
         if let Some(duration_ms) = result.duration_ms {
@@ -111,6 +115,8 @@ impl Summarizer for BashSummarizer {
                 summary.push_str(&truncate_line(line, 120));
                 summary.push('\n');
             }
+        } else if result.still_running {
+            summary.push_str("\n(No output yet)\n");
         } else {
             summary.push_str("\n(No output)\n");
         }
@@ -125,6 +131,7 @@ struct BashResult {
     command: Option<String>,
     exit_code: i32,
     success: bool,
+    still_running: bool,
     duration_ms: Option<u64>,
     total_lines: usize,
     total_bytes: usize,
@@ -141,11 +148,9 @@ fn parse_bash_output(output: &str, metadata: Option<&Value>) -> BashResult {
     if let Ok(json) = serde_json::from_str::<Value>(output) {
         result.command = json.get("command").and_then(|c| c.as_str()).map(|s| s.to_string());
 
-        result.exit_code = json
-            .get("exit_code")
-            .or_else(|| json.get("exitCode"))
-            .and_then(|e| e.as_i64())
-            .unwrap_or(0) as i32;
+        let exit_code = json.get("exit_code").or_else(|| json.get("exitCode")).and_then(|e| e.as_i64());
+        result.still_running = exit_code.is_none() && json.get("is_exited").and_then(Value::as_bool) == Some(false);
+        result.exit_code = exit_code.unwrap_or(0) as i32;
 
         result.success = json.get("success").and_then(|s| s.as_bool()).unwrap_or(result.exit_code == 0);
 
@@ -300,6 +305,31 @@ mod tests {
             "Should save >70% on large output (got {:.1}%)",
             savings.savings_percent
         );
+    }
+
+    #[test]
+    fn test_bash_summarizer_running_without_output() {
+        let full_output = r#"{"command": "sleep 5", "success": true, "output": "", "is_exited": false}"#;
+
+        let summary = BashSummarizer::default().summarize(full_output, None).unwrap();
+
+        assert!(summary.contains("Status: still running"), "{summary}");
+        assert!(summary.contains("(No output yet)"), "{summary}");
+        assert!(!summary.contains("Exit code"), "{summary}");
+        assert!(!summary.contains("success"), "{summary}");
+        assert!(!summary.contains("(No output)"), "{summary}");
+    }
+
+    #[test]
+    fn test_bash_summarizer_running_with_partial_output() {
+        let full_output = r#"{"command": "tail -f log", "success": true, "output": "first line", "is_exited": false}"#;
+
+        let summary = BashSummarizer::default().summarize(full_output, None).unwrap();
+
+        assert!(summary.contains("Status: still running"), "{summary}");
+        assert!(summary.contains("first line"), "{summary}");
+        assert!(!summary.contains("Exit code"), "{summary}");
+        assert!(!summary.contains("success"), "{summary}");
     }
 
     #[test]
