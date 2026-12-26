@@ -308,3 +308,24 @@ fn a_config_without_retired_settings_does_not_warn() -> anyhow::Result<()> {
     assert!(!stderr.contains("deprecated presentation settings"), "{stderr}");
     Ok(())
 }
+
+#[rstest::rstest]
+fn generated_config_output_uses_no_retired_setting() -> anyhow::Result<()> {
+    let (_home, mut cmd) = isolated_diapason_command();
+    let output = cmd
+        .env("OPENAI_API_KEY", "offline-fixture")
+        .args(["--provider", "openai", "config"])
+        .output()?;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let stdout = String::from_utf8(output.stdout)?;
+    let (_, generated) = stdout
+        .split_once("Generated configuration:")
+        .ok_or_else(|| anyhow::anyhow!("no configuration in: {stdout}"))?;
+
+    // Builds with the profiling feature append a report to standard output.
+    let generated = generated.split_once("\n[hotpath]").map_or(generated, |(config, _)| config);
+    let config = toml::from_str(generated)?;
+
+    assert!(diapason_config::retired::retired_settings_in(&config).is_empty(), "{generated}");
+    Ok(())
+}
