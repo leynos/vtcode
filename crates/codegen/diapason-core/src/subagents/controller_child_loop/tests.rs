@@ -23,7 +23,7 @@ fn explorer_spec() -> SubagentSpec {
         .expect("explorer spec")
 }
 
-fn test_controller_config(workspace_root: PathBuf) -> SubagentControllerConfig {
+pub(super) fn test_controller_config(workspace_root: PathBuf) -> SubagentControllerConfig {
     let vt_cfg = DiapasonConfig::default();
     let pty_sessions = PtySessionManager::new(workspace_root.clone(), vt_cfg.pty.clone());
     let exec_sessions = ExecSessionManager::new(workspace_root.clone(), pty_sessions.clone());

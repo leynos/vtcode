@@ -21,6 +21,7 @@ pub(super) fn base_provider_config() -> ProviderConfig {
         anthropic: None,
         model_behaviour: None,
         workspace_root: None,
+        request_admission_class: super::RequestAdmissionClass::Parent,
     }
 }
 

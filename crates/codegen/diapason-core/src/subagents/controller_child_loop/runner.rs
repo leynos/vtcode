@@ -96,7 +96,7 @@ impl SubagentController {
                 })
                 .await?;
             let mut runner = Box::pin(
-                AgentRunner::new_with_bootstrap(
+                AgentRunner::new_with_bootstrap_and_request_admission_class(
                     agent_type_for_spec(&spec),
                     runtime.resolved_model,
                     self.config.api_key.clone(),
@@ -110,6 +110,7 @@ impl SubagentController {
                     archive.bootstrap,
                     Some(runtime.child_cfg.clone()),
                     self.config.openai_chatgpt_auth.clone(),
+                    diapason_llm::provider_config_types::RequestAdmissionClass::Child,
                 )
                 .await?,
             );
@@ -394,5 +395,50 @@ impl SubagentController {
                 transcript_path,
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn prepared_child_runner_uses_child_request_admission_class() {
+        let workspace = TempDir::new().expect("workspace");
+        let mut config = super::super::tests::test_controller_config(workspace.path().to_path_buf());
+        config.parent_model = crate::config::constants::models::openai::GPT_5_6_SOL.to_string();
+        let controller = SubagentController::new(config).await.expect("controller");
+        let spec = diapason_config::builtin_subagents()
+            .into_iter()
+            .find(|spec| spec.name == "default")
+            .expect("default child spec");
+        let context = ChildExecutionContext {
+            display_label: subagent_display_label(&spec),
+            spec,
+            session_id: "admission-child".to_string(),
+            parent_thread_id: "parent-session".to_string(),
+            bootstrap_messages: Vec::new(),
+            background: false,
+            worktree_path: None,
+            existing_child_controller: None,
+        };
+        let prepared = controller
+            .prepare_child_execution(
+                context,
+                ChildRunRequest {
+                    prompt: "inspect the repository".to_string(),
+                    max_turns: Some(1),
+                    model_override: None,
+                    reasoning_override: None,
+                },
+            )
+            .await
+            .expect("prepare child runner");
+
+        assert_eq!(
+            prepared.runner.request_admission_class(),
+            diapason_llm::provider_config_types::RequestAdmissionClass::Child,
+        );
     }
 }
