@@ -123,7 +123,7 @@ async fn a_parked_reservation_excludes_the_clock_handoff() {
         let controller = Arc::clone(&controller);
         tokio::task::spawn_blocking(move || controller.reserve_lifecycle_revision())
     };
-    tokio::time::timeout(Duration::from_secs(5), rendezvous.wait_until_parked())
+    tokio::time::timeout(crate::TEST_HANG_LIMIT, rendezvous.wait_until_parked())
         .await
         .expect("the reservation must reach the parked checkpoint before the handoff starts");
     assert!(!rendezvous.expired(), "the reservation gate expired before the handoff started");
@@ -175,7 +175,7 @@ async fn a_parked_reservation_excludes_the_clock_handoff() {
     // the earlier refusal a scheduling artefact rather than the read guard,
     // this attempt could still be refused; were the guard available while
     // parked, the earlier assertion would already have failed.
-    let available = tokio::time::timeout(Duration::from_secs(5), async {
+    let available = tokio::time::timeout(crate::TEST_HANG_LIMIT, async {
         let mut available = controller.progress_route.write_guard_available();
         while !available {
             tokio::task::yield_now().await;

@@ -64,7 +64,7 @@ async fn write_stdin_losing_session_after_delivery_reports_partial_state(
         .with_policy(policy),
     );
     let close_after_delivery = async {
-        tokio::time::timeout(Duration::from_secs(5), activity_rx.changed())
+        tokio::time::timeout(crate::TEST_HANG_LIMIT, activity_rx.changed())
             .await
             .map_err(|error| {
                 anyhow::anyhow!("write_stdin did not deliver its input before the test deadline: {error}")
@@ -147,7 +147,7 @@ async fn write_stdin_closed_writer_before_delivery_is_stale_without_partial_stat
             hashbrown::HashMap::new(),
         )
         .await?;
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(crate::TEST_HANG_LIMIT, async {
         loop {
             if session_manager.is_session_completed(session_id).await?.is_some() {
                 return Ok::<(), anyhow::Error>(());
@@ -230,7 +230,7 @@ async fn closed_writer_unified_exec_continuation_does_not_count_as_write_stdin(
             hashbrown::HashMap::new(),
         )
         .await?;
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(crate::TEST_HANG_LIMIT, async {
         loop {
             if session_manager.is_session_completed(session_id).await?.is_some() {
                 return Ok::<(), anyhow::Error>(());

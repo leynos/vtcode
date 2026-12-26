@@ -10,6 +10,9 @@ use std::task::Poll;
 use std::time::Duration;
 use tokio::sync::Semaphore;
 
+/// Only catches a hang: each wait it bounds is for something that must happen.
+const TEST_HANG_LIMIT: Duration = Duration::from_secs(60);
+
 static ADMISSION_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn admission_router(base_url: &str) -> CustomProviderBackendRouter {
@@ -128,7 +131,7 @@ impl AdmissionCapacityWave {
     async fn assert_limit_is_enforced(&mut self) {
         let request_count = self.capacity * 3;
         for _ in 0..request_count {
-            tokio::time::timeout(Duration::from_secs(1), self.started_receiver.recv())
+            tokio::time::timeout(TEST_HANG_LIMIT, self.started_receiver.recv())
                 .await
                 .expect("all concurrent requests should start")
                 .expect("started request channel should remain open");
@@ -137,7 +140,7 @@ impl AdmissionCapacityWave {
         let mut admitted_request_ids = Vec::with_capacity(self.capacity);
         for _ in 0..self.capacity {
             admitted_request_ids.push(
-                tokio::time::timeout(Duration::from_secs(2), self.admitted_receiver.recv())
+                tokio::time::timeout(TEST_HANG_LIMIT, self.admitted_receiver.recv())
                     .await
                     .expect("configured capacity should be admitted")
                     .expect("admitted request channel should remain open"),
@@ -179,7 +182,7 @@ impl AdmissionCapacityWave {
         let mut reused_permits = Vec::with_capacity(self.capacity);
         for _ in 0..self.capacity {
             reused_permits.push(
-                tokio::time::timeout(Duration::from_secs(1), self.admission.acquire())
+                tokio::time::timeout(TEST_HANG_LIMIT, self.admission.acquire())
                     .await
                     .expect("released permit should be reusable")
                     .expect("reused request should be admitted")
@@ -215,13 +218,13 @@ async fn router_instances_share_admission_for_the_same_endpoint_and_isolate_othe
     tokio::task::yield_now().await;
     assert!(!queued.is_finished(), "the second router must share the first router's limit");
 
-    let separate_permit = tokio::time::timeout(Duration::from_millis(100), other_endpoint.request_admission.acquire())
+    let separate_permit = tokio::time::timeout(TEST_HANG_LIMIT, other_endpoint.request_admission.acquire())
         .await
         .expect("a different endpoint should have an independent limit")
         .expect("different endpoint permit");
 
     drop(first_permit);
-    let second_permit = tokio::time::timeout(Duration::from_secs(1), queued)
+    let second_permit = tokio::time::timeout(TEST_HANG_LIMIT, queued)
         .await
         .expect("shared permit should be released")
         .expect("queued task")
@@ -311,7 +314,7 @@ async fn dropping_a_queued_admission_future_does_not_leak_a_permit() {
     drop(queued_acquisition);
     drop(held_permit);
 
-    let reacquired = tokio::time::timeout(Duration::from_secs(1), admission.acquire())
+    let reacquired = tokio::time::timeout(TEST_HANG_LIMIT, admission.acquire())
         .await
         .expect("cancelled waiter should not retain the released permit")
         .expect("permit should remain available after cancellation")

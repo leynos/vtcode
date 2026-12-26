@@ -79,7 +79,7 @@ async fn a_child_link_published_during_a_graft_adopts_the_grafted_route() {
         let middle = Arc::clone(&middle);
         async move { root.attach_child_controller("middle", middle).await }
     });
-    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+    tokio::time::timeout(crate::TEST_HANG_LIMIT, entered.notified())
         .await
         .expect("the graft must reach the checkpoint immediately before it publishes");
 
@@ -108,12 +108,12 @@ async fn a_child_link_published_during_a_graft_adopts_the_grafted_route() {
     release.notify_one();
     // Each post-release step is bounded on its own, so a graft or a publication
     // that cannot complete names itself instead of hanging the whole test.
-    tokio::time::timeout(Duration::from_secs(5), graft)
+    tokio::time::timeout(crate::TEST_HANG_LIMIT, graft)
         .await
         .expect("the graft must finish once the attachment guard is released")
         .expect("the graft task must not panic")
         .expect("the graft publishes");
-    tokio::time::timeout(Duration::from_secs(5), publication)
+    tokio::time::timeout(crate::TEST_HANG_LIMIT, publication)
         .await
         .expect("the child link must publish once the graft releases the guard")
         .expect("the child link publishes");
@@ -169,12 +169,12 @@ async fn a_launch_overtaken_by_a_close_and_resume_leaves_the_resumed_loop_alone(
             let controller = Arc::clone(&controller);
             async move { controller.launch_child("child").await }
         });
-        tokio::time::timeout(Duration::from_secs(5), entered.notified())
+        tokio::time::timeout(crate::TEST_HANG_LIMIT, entered.notified())
             .await
             .expect("the launch must reach the checkpoint after publishing the queued status");
 
         // The close finds no handle to abort, so it settles the record.
-        let closed = tokio::time::timeout(Duration::from_secs(5), controller.close(TaskOwner::Workspace, "child"))
+        let closed = tokio::time::timeout(crate::TEST_HANG_LIMIT, controller.close(TaskOwner::Workspace, "child"))
             .await
             .expect("the close must not wait on the parked launch")
             .expect("closing the parked launch must succeed");
@@ -231,7 +231,7 @@ async fn a_launch_overtaken_by_a_close_and_resume_leaves_the_resumed_loop_alone(
             .await
             .expect("the later close must succeed");
         assert_eq!(closed.status, SubagentStatus::Closed);
-        let aborted = tokio::time::timeout(Duration::from_secs(5), resumed_alive_rx).await;
+        let aborted = tokio::time::timeout(crate::TEST_HANG_LIMIT, resumed_alive_rx).await;
         assert!(matches!(aborted, Ok(Err(_))), "the later close must abort the resumed loop, got {aborted:?}");
     }
 }

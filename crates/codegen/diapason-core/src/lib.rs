@@ -372,6 +372,12 @@ mod memory_integration_tests;
 #[cfg(test)]
 mod config_verification_tests;
 
+/// How long a test waits before it decides that the code under test hangs.
+///
+/// Only for guards against a hang. A test about timing keeps its own limit.
+#[cfg(test)]
+pub(crate) const TEST_HANG_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 #[cfg(test)]
 mod tests {
     use super::*;

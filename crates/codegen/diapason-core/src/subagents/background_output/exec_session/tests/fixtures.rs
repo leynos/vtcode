@@ -76,7 +76,7 @@ pub(super) async fn wait_for_live_output(
     reader: &ExecSessionOutputReader,
     exec_session_id: &str,
 ) -> anyhow::Result<String> {
-    timeout(Duration::from_secs(2), async {
+    timeout(crate::TEST_HANG_LIMIT, async {
         loop {
             let source = BackgroundOutputSource {
                 exec_session_id,

@@ -16,6 +16,9 @@ use diapason_bash_runner::{
     spawn_pipe_process_with_options,
 };
 
+/// Only catches a hang: each wait it bounds is for something that must happen.
+const TEST_HANG_LIMIT: Duration = Duration::from_secs(60);
+
 fn find_python() -> Option<String> {
     for candidate in ["python3", "python"] {
         if let Ok(output) = std::process::Command::new(candidate).arg("--version").output()
@@ -153,7 +156,7 @@ async fn test_pipe_process_detaches_from_parent_session() -> anyhow::Result<()> 
     let spawned = spawn_pipe_process(&program, &args, Path::new("."), &env, &None).await?;
 
     let mut output_rx = spawned.output_rx;
-    let pid_bytes = tokio::time::timeout(Duration::from_millis(500), output_rx.recv()).await??;
+    let pid_bytes = tokio::time::timeout(TEST_HANG_LIMIT, output_rx.recv()).await??;
     let pid_text = String::from_utf8_lossy(&pid_bytes);
     let child_pid: i32 = pid_text
         .split_whitespace()

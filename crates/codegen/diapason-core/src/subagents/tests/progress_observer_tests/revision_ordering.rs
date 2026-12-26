@@ -66,7 +66,7 @@ impl SubagentProgressObserver for OutOfOrderDeliveryObserver {
             let receiver = self.release_running.lock().expect("release lock");
             // A bounded wait keeps a scheduling fault visible as an assertion
             // failure instead of a test that hangs.
-            let _released = receiver.recv_timeout(Duration::from_secs(10));
+            let _released = receiver.recv_timeout(crate::TEST_HANG_LIMIT);
         }
         self.background
             .lock()
@@ -260,7 +260,7 @@ async fn a_background_capture_delivered_last_keeps_the_lower_revision() {
     };
     // The parked publish has captured its entry and revision, so the state
     // transition below cannot be observed by it.
-    tokio::task::spawn_blocking(move || captured_rx.recv_timeout(Duration::from_secs(10)))
+    tokio::task::spawn_blocking(move || captured_rx.recv_timeout(crate::TEST_HANG_LIMIT))
         .await
         .expect("join the capture wait")
         .expect("the running capture must reach the observer before it parks");

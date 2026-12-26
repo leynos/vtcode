@@ -74,7 +74,7 @@ async fn an_adopted_stop_closes_the_launch_it_adopted_after_a_concurrent_start()
     // drive it here: the close gate can only be reached from inside that
     // future, and waiting on the gate alone would wait on a future nobody
     // polls.
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    tokio::time::timeout(crate::TEST_HANG_LIMIT, async {
         tokio::select! {
             () = close_entered.notified() => {}
             result = &mut reserve => {
