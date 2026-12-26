@@ -289,7 +289,10 @@ fn auth_recovery_guidance_credential_stored_mentions_overwrite() {
 fn auth_recovery_guidance_managed_auth_provider_mentions_login() {
     let guidance = ErrorCategory::Authentication.auth_recovery_guidance("GitHub Copilot", "copilot", true, false);
     assert_eq!(guidance.len(), 1);
-    assert_eq!(guidance[0], "Authentication failed for GitHub Copilot. Run `diapason login copilot` to re-authenticate.");
+    assert_eq!(
+        guidance[0],
+        "Authentication failed for GitHub Copilot. Run `diapason login copilot` to re-authenticate."
+    );
 }
 
 #[test]

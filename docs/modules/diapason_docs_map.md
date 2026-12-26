@@ -1904,6 +1904,7 @@ relevant sections from the files listed below based on the topic area.
 ## Enhanced Trigger Questions
 
 ### Core Capabilities & Features
+
 - "What can Diapason do?"
 - "What are Diapason's main features?"
 - "How does Diapason compare to other AI coding tools?"
@@ -1915,6 +1916,7 @@ relevant sections from the files listed below based on the topic area.
 - "How can I reduce token usage with tool documentation modes?"
 
 ### Workflows & Agent Behaviour
+
 - "How do I use the planning workflow?"
 - "How do I use the @ symbol to reference files in my messages?"
 - "How do I use the /files slash command to browse my workspace?"
@@ -1922,6 +1924,7 @@ relevant sections from the files listed below based on the topic area.
 - "How does the agent handle long-running conversations?"
 
 ### Security & Reliability
+
 - "What security layers does Diapason implement?"
 - "How does Diapason ensure shell command safety?"
 - "What is the 5-layer security model in Diapason?"
@@ -1930,6 +1933,7 @@ relevant sections from the files listed below based on the topic area.
 - "Is my code and data safe with Diapason?"
 
 ### Integrations & Protocols
+
 - "How do I use Diapason inside the Zed editor?"
 - "What is the Agent Client Protocol (ACP) and how is it used?"
 - "What is the Agent2Agent (A2A) protocol?"
@@ -1938,6 +1942,7 @@ relevant sections from the files listed below based on the topic area.
 - "What are lifecycle hooks and how do I configure them?"
 
 ### Local Models & Providers
+
 - "Can I use Diapason with local models via Ollama?"
 - "How do I integrate Diapason with LM Studio?"
 - "Which AI providers are supported (OpenAI, Anthropic, Gemini, etc.)?"
@@ -1945,6 +1950,7 @@ relevant sections from the files listed below based on the topic area.
 - "How can I use Hugging Face Inference Providers?"
 
 ### Getting Started & Setup
+
 - "How do I install Diapason?"
 - "How do I get started with Diapason?"
 - "How do I set up Diapason for the first time?"
@@ -1955,6 +1961,7 @@ relevant sections from the files listed below based on the topic area.
 - "What are the most common keyboard shortcuts?"
 
 ### Development & Maintenance
+
 - "How do I build Diapason from source?"
 - "How do I run the test suite?"
 - "How do I add a new tool to Diapason?"
@@ -1968,6 +1975,7 @@ relevant sections from the files listed below based on the topic area.
 ## Diapason Feature Categories
 
 ### Core Capabilities
+
 - **Multi-LLM Provider Support**: OpenAI, Anthropic, Google, DeepSeek, xAI,
   OpenRouter, Moonshot AI, Ollama, LM Studio
 - **Terminal Interface**: Modern TUI with mouse support, text selection, and
@@ -1984,8 +1992,9 @@ relevant sections from the files listed below based on the topic area.
 ## Additional Resources
 
 ### External Documentation
-- **Repository**: https://github.com/leynos/vtcode
-- **Crate**: https://crates.io/crates/diapason
+
+- **Repository**: <https://github.com/leynos/vtcode>
+- **Crate**: <https://crates.io/crates/diapason>
 - **VS Code Extension**: Open VSX and VS Code Marketplace
 
 ______________________________________________________________________
