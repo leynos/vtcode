@@ -56,6 +56,25 @@ pub fn keep_retired_settings_as_written(existing: Option<&str>, serialized: &str
     Ok(rewritten.to_string())
 }
 
+/// Put back the retired settings that merging a save into the existing document dropped.
+///
+/// A merge replaces or removes an inline table as one value, taking the retired
+/// keys inside it. `agent.theme` is left to the merge because it is still a
+/// typed field, so a save may legitimately reset it.
+pub(crate) fn restore_dropped_retired_settings(existing: &DocumentMut, merged: &mut DocumentMut) {
+    for path in RETIRED_SETTINGS.iter().filter(|path| **path != "agent.theme") {
+        let keys: Vec<&str> = path.split('.').collect();
+        let Some((leaf, parents)) = keys.split_last() else {
+            continue;
+        };
+        if let Some(item) = item_at(existing.as_table(), parents, leaf)
+            && item_at(merged.as_table(), parents, leaf).is_none()
+        {
+            insert_at(merged.as_table_mut(), parents, leaf, item.clone());
+        }
+    }
+}
+
 fn item_at<'a>(table: &'a dyn TableLike, parents: &[&str], leaf: &str) -> Option<&'a Item> {
     match parents.split_first() {
         Some((first, rest)) => item_at(table.get(first)?.as_table_like()?, rest, leaf),

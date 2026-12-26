@@ -14,6 +14,7 @@ use crate::loader::layers::{
     ConfigLayerEntry, ConfigLayerMetadata, ConfigLayerSource, ConfigLayerStack, LayerDisabledReason,
 };
 use crate::loader::session_override;
+use crate::retired::restore_dropped_retired_settings;
 use diapason_commons::DiapasonPaths;
 use diapason_commons::canonicalize;
 
@@ -995,6 +996,7 @@ impl ConfigManager {
             let mut doc = original_content
                 .parse::<toml_edit::DocumentMut>()
                 .with_context(|| format!("Failed to parse existing config: {}", path.display()))?;
+            let as_written = doc.clone();
             Self::remove_deprecated_config_keys(&mut doc);
             if repository_controlled {
                 Self::remove_repository_provider_settings(&mut doc);
@@ -1012,6 +1014,7 @@ impl ConfigManager {
 
             // Update values while preserving structure and comments
             Self::merge_sparse_toml_documents(&mut doc, &new_doc, &default_doc);
+            restore_dropped_retired_settings(&as_written, &mut doc);
 
             DiapasonPaths::write_private_file_atomic(path, doc.to_string().as_bytes())
                 .with_context(|| format!("Failed to write config file: {}", path.display()))?;

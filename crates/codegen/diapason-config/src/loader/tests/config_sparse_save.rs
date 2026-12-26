@@ -109,3 +109,31 @@ fn saving_keeps_retired_settings_the_user_wrote() {
         assert!(saved.contains(line), "lost {line:?} on save. Got:\n{saved}");
     }
 }
+
+#[test]
+fn saving_keeps_retired_settings_inside_inline_tables() {
+    for original in [
+        "ui = { vim_mode = true }\n",
+        "ui = { vim_mode = true, tool_output_mode = \"full\" }\n",
+        "tui = { animations = false }\n",
+        "tui = { animations = false, notifications = false }\n",
+        "[ui]\nstatus_line = { show_clock = false }\n",
+        "agent = { prompt_suggestions = { enabled = false } }\n",
+    ] {
+        let temp_dir = tempfile::tempdir().expect("failed to create temporary directory");
+        let config_path = temp_dir.path().join("config.toml");
+        fs::write(&config_path, original).expect("failed to write initial config");
+        let config: DiapasonConfig = toml::from_str(original).expect("fixture must load");
+
+        ConfigManager::save_config_to_path(&config_path, &config).expect("failed to save config");
+
+        let saved = fs::read_to_string(&config_path).expect("failed to read saved config");
+        let before = toml::from_str(original).expect("fixture parses");
+        let after = toml::from_str(&saved).expect("saved config parses");
+        assert_eq!(
+            crate::retired::retired_settings_in(&after),
+            crate::retired::retired_settings_in(&before),
+            "{original:?} was saved as:\n{saved}"
+        );
+    }
+}
