@@ -107,7 +107,6 @@ Before installing, the script validates:
 ## Notes
 
 - Skills installed from GitHub are placed in the User scope.
-- After installation, the skill is immediately available in the current
-    session.
-- Use `/skills list` to verify installation.
-- Use `/skills load <skill-name>` to activate the skill.
+- Run `diapason skills list` to verify installation.
+- To use the skill in the current session, read
+    `~/.agents/skills/<skill-name>/SKILL.md` and follow it.
