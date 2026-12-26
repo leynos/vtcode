@@ -42,10 +42,23 @@ session.
 
 ### Retired presentation settings
 
-Remove `agent.theme`, `tui.show_tooltips`, `tui.animations` and
-`tui.alternate_screen` from your configuration. During the transition, startup
-accepts these settings with one warning on standard error. The warning lists
-the retired keys without printing your values. Defaults do not trigger it.
+Remove these settings from your configuration:
+
+- `agent.theme` and the `agent.prompt_suggestions` table;
+- `tui.alternate_screen`, `tui.animations` and `tui.show_tooltips`;
+- `ui.vim_mode`, `ui.status_line`, `ui.fullscreen` and `ui.transcript_review`;
+  and
+- the `open_transcript_review` entry of `ui.keybindings`.
+
+During the transition, startup accepts these settings with one warning on
+standard error. The warning names the retired settings it finds without
+printing your values. Defaults do not trigger it. When Diapason rewrites a
+configuration file, it keeps the retired settings you wrote. The
+`DIAPASON_FULLSCREEN_MOUSE_CAPTURE`, `DIAPASON_FULLSCREEN_COPY_ON_SELECT` and
+`DIAPASON_FULLSCREEN_SCROLL_SPEED` environment variables are ignored.
+
+The `[tui]` notification settings (`notifications`, `notification_method` and
+`notification_condition`) still apply.
 
 One setting requires action before startup. Remove
 `tui.alternate_screen = "always"`, which explicitly requests the retired

@@ -652,9 +652,6 @@ api_key_env = "OPENAI_API_KEY"
 # Default model to use when no specific model is specified
 default_model = "gpt-5.6-sol"
 
-# Visual theme for the terminal interface
-theme = "ciapre-dark"
-
 # Enable TODO planning helper mode for structured task management
 todo_planning_mode = true
 

@@ -64,6 +64,7 @@ pub mod models;
 pub mod network_allowlist;
 pub mod optimization;
 pub mod output_styles;
+pub mod retired;
 pub mod root;
 pub mod safety;
 #[cfg(feature = "schema")]

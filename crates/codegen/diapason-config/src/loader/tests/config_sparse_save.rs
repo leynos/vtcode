@@ -94,3 +94,18 @@ use_root_config = true
         );
     }
 }
+
+#[test]
+fn saving_keeps_retired_settings_the_user_wrote() {
+    let temp_dir = tempfile::tempdir().expect("failed to create temporary directory");
+    let config_path = temp_dir.path().join("config.toml");
+    let original = "[tui]\nanimations = false\n\n[ui]\nvim_mode = true\n\n[ui.status_line]\nmode = \"auto\"\n\n[agent.prompt_suggestions]\nenabled = true\n";
+    fs::write(&config_path, original).expect("failed to write initial config");
+
+    ConfigManager::save_config_to_path(&config_path, &DiapasonConfig::default()).expect("failed to save config");
+
+    let saved = fs::read_to_string(&config_path).expect("failed to read saved config");
+    for line in original.lines().filter(|line| !line.is_empty()) {
+        assert!(saved.contains(line), "lost {line:?} on save. Got:\n{saved}");
+    }
+}
