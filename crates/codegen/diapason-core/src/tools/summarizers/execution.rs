@@ -53,8 +53,11 @@ impl Summarizer for BashSummarizer {
             summary.push_str(&format!("Command: {}\n", truncate_command(&cmd, 100)));
         }
 
-        // Exit status. A command that is still running has no exit code yet.
-        if result.still_running {
+        // Exit status. A command that failed to run, or is still running, has
+        // no exit code.
+        if let Some(error) = &result.error {
+            summary.push_str(&format!("Status: failed\nError: {error}\n"));
+        } else if result.still_running {
             summary.push_str("Status: still running\n");
         } else {
             summary.push_str(&format!(
@@ -117,7 +120,7 @@ impl Summarizer for BashSummarizer {
             }
         } else if result.still_running {
             summary.push_str("\n(No output yet)\n");
-        } else {
+        } else if result.error.is_none() {
             summary.push_str("\n(No output)\n");
         }
 
@@ -132,6 +135,7 @@ struct BashResult {
     exit_code: i32,
     success: bool,
     still_running: bool,
+    error: Option<String>,
     duration_ms: Option<u64>,
     total_lines: usize,
     total_bytes: usize,
@@ -149,6 +153,9 @@ fn parse_bash_output(output: &str, metadata: Option<&Value>) -> BashResult {
         result.command = json.get("command").and_then(|c| c.as_str()).map(|s| s.to_string());
 
         let exit_code = json.get("exit_code").or_else(|| json.get("exitCode")).and_then(|e| e.as_i64());
+        if exit_code.is_none() {
+            result.error = json.get("error").filter(|error| !error.is_null()).map(error_message);
+        }
         result.still_running = exit_code.is_none() && json.get("is_exited").and_then(Value::as_bool) == Some(false);
         result.exit_code = exit_code.unwrap_or(0) as i32;
 
@@ -170,8 +177,10 @@ fn parse_bash_output(output: &str, metadata: Option<&Value>) -> BashResult {
             parse_output_lines(stdout_str, &mut result);
         }
 
-        // Extract stderr
-        if let Some(stderr) = json.get("stderr").or_else(|| json.get("error")) {
+        // Extract stderr. An `error` already reported as the status is not
+        // repeated here.
+        let error_as_stderr = json.get("error").filter(|_| result.error.is_none());
+        if let Some(stderr) = json.get("stderr").or(error_as_stderr) {
             result.stderr = stderr.as_str().unwrap_or("").to_string();
         }
     } else {
@@ -186,6 +195,20 @@ fn parse_bash_output(output: &str, metadata: Option<&Value>) -> BashResult {
     }
 
     result
+}
+
+/// The message of a structured result's `error` field.
+///
+/// The field is either a string or the object written by
+/// `ToolExecutionError::to_json_value`. A caller that nests that whole value
+/// under `error` again wraps the object twice.
+fn error_message(error: &Value) -> String {
+    error
+        .as_str()
+        .or_else(|| error.get("message").and_then(Value::as_str))
+        .or_else(|| error.pointer("/error/message").and_then(Value::as_str))
+        .unwrap_or("no error message")
+        .to_string()
 }
 
 /// Parse output text into head/tail lines
@@ -330,6 +353,41 @@ mod tests {
         assert!(summary.contains("first line"), "{summary}");
         assert!(!summary.contains("Exit code"), "{summary}");
         assert!(!summary.contains("success"), "{summary}");
+    }
+
+    #[test]
+    fn test_bash_summarizer_error_object() {
+        let full_output = r#"{"error": {"tool_name": "exec_command", "message": "command 'sleep 1' is not permitted", "retryable": false}}"#;
+
+        let summary = BashSummarizer::default().summarize(full_output, None).unwrap();
+
+        assert!(summary.contains("Status: failed\nError: command 'sleep 1' is not permitted\n"), "{summary}");
+        assert!(!summary.contains("retryable"), "{summary}");
+        assert!(!summary.contains("Exit code"), "{summary}");
+        assert!(!summary.contains("success"), "{summary}");
+        assert!(!summary.contains("(No output)"), "{summary}");
+    }
+
+    #[test]
+    fn test_bash_summarizer_error_string() {
+        let full_output = r#"{"error": "session not found"}"#;
+
+        let summary = BashSummarizer::default().summarize(full_output, None).unwrap();
+
+        assert!(summary.contains("Status: failed\nError: session not found\n"), "{summary}");
+        assert!(!summary.contains("Exit code"), "{summary}");
+        assert!(!summary.contains("success"), "{summary}");
+        assert!(!summary.contains("(No output)"), "{summary}");
+        assert!(!summary.contains("Error output:"), "{summary}");
+    }
+
+    #[test]
+    fn test_bash_summarizer_wrapped_error_object() {
+        let full_output = r#"{"error": {"error": {"message": "circuit breaker open"}}}"#;
+
+        let summary = BashSummarizer::default().summarize(full_output, None).unwrap();
+
+        assert!(summary.contains("Status: failed\nError: circuit breaker open\n"), "{summary}");
     }
 
     #[test]
