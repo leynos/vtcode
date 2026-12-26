@@ -132,15 +132,18 @@ async fn test_process_handle_terminate() -> anyhow::Result<()> {
     let env: HashMap<String, String> = std::env::vars().collect();
     let spawned = spawn_pipe_process(&program, &args, Path::new("."), &env, &None).await?;
 
-    // Give it a moment to start
-    tokio::time::sleep(Duration::from_millis(100)).await;
-
     // Terminate
     spawned.session.terminate();
 
     // Process should be terminated
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(spawned.session.has_exited() || spawned.session.is_writer_closed());
+    let terminated = || spawned.session.has_exited() || spawned.session.is_writer_closed();
+    let _expired = tokio::time::timeout(TEST_HANG_LIMIT, async {
+        while !terminated() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(terminated(), "the terminated process must be reported as exited");
 
     Ok(())
 }
@@ -237,11 +240,39 @@ async fn test_pipe_reliable_output_preserves_high_volume_stream() -> anyhow::Res
     Ok(())
 }
 
+/// Kills the process whose ID a fixture wrote to a file, however the test ends.
+#[cfg(unix)]
+struct KillOnDrop(std::path::PathBuf);
+
+#[cfg(unix)]
+impl KillOnDrop {
+    fn pid(&self) -> anyhow::Result<nix::unistd::Pid> {
+        Ok(nix::unistd::Pid::from_raw(std::fs::read_to_string(&self.0)?.trim().parse()?))
+    }
+}
+
+#[cfg(unix)]
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        if let Ok(pid) = self.pid() {
+            let _result = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL);
+        }
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn test_reliable_wait_bounds_inherited_pipe_drain_after_child_exit() -> anyhow::Result<()> {
-    let (program, args) = shell_command("sleep 10 & exit 0");
-    let env: HashMap<String, String> = std::env::vars().collect();
+    // The background process inherits the output pipes and outlives the shell.
+    // It leaves the process group, which is killed when the wait drops the
+    // session, and the shell exits only once it has done so.
+    let script = r#"perl -MPOSIX -e 'POSIX::setsid(); open my $f, ">", $ARGV[0] or die; print $f "$$\n"; close $f; exec "sleep", "300"' "$PID_FILE" &
+while [ ! -s "$PID_FILE" ]; do sleep 0.01; done"#;
+    let temp = assert_fs::TempDir::new()?;
+    let background = KillOnDrop(temp.path().join("background.pid"));
+    let (program, args) = shell_command(script);
+    let mut env: HashMap<String, String> = std::env::vars().collect();
+    let _previous = env.insert("PID_FILE".to_owned(), background.0.display().to_string());
     let spawned = spawn_pipe_process_with_options(
         PipeSpawnOptions::new(program, ".")
             .args(args)
@@ -251,9 +282,13 @@ async fn test_reliable_wait_bounds_inherited_pipe_drain_after_child_exit() -> an
     )
     .await?;
 
-    let result = tokio::time::timeout(Duration::from_secs(3), spawned.wait_with_output(2_000)).await?;
-    let (_, code) = result;
+    let timeout_ms = u64::try_from(TEST_HANG_LIMIT.as_millis())?;
+    let (_, code) = tokio::time::timeout(TEST_HANG_LIMIT, spawned.wait_with_output(timeout_ms)).await?;
     assert_eq!(code, 0, "the direct shell process should exit successfully");
+    assert!(
+        nix::sys::signal::kill(background.pid()?, None).is_ok(),
+        "the wait must return while the process holding the pipes is still running"
+    );
     Ok(())
 }
 
