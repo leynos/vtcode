@@ -90,7 +90,7 @@ jobs:
           components: rustfmt
       - name: Install mdtablefix
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        uses: leynos/shared-actions/.github/actions/install-mdtablefix@a84a9e93fef3e4698bc736833c0900e52a9fc3a1
+        uses: leynos/shared-actions/.github/actions/install-mdtablefix@124e252701c3fe8be910f79924f465a2e4cf401b
         with:
           version: "0.6.1"
       - name: Enforce workflow security invariants
@@ -202,7 +202,7 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
       - name: Set up Rust with the compiler cache
-        uses: leynos/shared-actions/.github/actions/setup-rust@a84a9e93fef3e4698bc736833c0900e52a9fc3a1
+        uses: leynos/shared-actions/.github/actions/setup-rust@124e252701c3fe8be910f79924f465a2e4cf401b
       - name: Setup uv
         uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990
         with:
@@ -327,7 +327,7 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
       - name: Set up Rust with the compiler cache
-        uses: leynos/shared-actions/.github/actions/setup-rust@a84a9e93fef3e4698bc736833c0900e52a9fc3a1
+        uses: leynos/shared-actions/.github/actions/setup-rust@124e252701c3fe8be910f79924f465a2e4cf401b
       - run: cargo check --locked --jobs 4
 
   check-windows:
@@ -379,7 +379,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ripgrep
 
       - name: Set up Rust with the compiler cache
-        uses: leynos/shared-actions/.github/actions/setup-rust@a84a9e93fef3e4698bc736833c0900e52a9fc3a1
+        uses: leynos/shared-actions/.github/actions/setup-rust@124e252701c3fe8be910f79924f465a2e4cf401b
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@fae525311e5e299134b606bf247d465dd0df8190  # nextest
@@ -484,7 +484,7 @@ jobs:
       group: report-failure-ci
       cancel-in-progress: false
     steps:
-      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@705e71b7d83d14971184cd0184cc3e3eccf904b6
+      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@124e252701c3fe8be910f79924f465a2e4cf401b
         with:
           lane: ci
           needs: ${{ toJSON(needs) }}
