@@ -20,7 +20,7 @@ validation, bundling, template rendering, and native plugin support.
 | ---------------------- | ------------------------------------------- |
 | `authoring`            | Skill authoring and creation tools          |
 | `bundle`               | Skill packaging and bundling                |
-| `command_skills`       | Built-in command skill definitions          |
+| `command_skills`       | Command skill names, aliases and usage text |
 | `container`            | Skill container management                  |
 | `container_validation` | Container validation rules                  |
 | `context_manager`      | Skill context and state management          |

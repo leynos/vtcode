@@ -8,7 +8,6 @@ use crate::config::ToolDocumentationMode;
 use crate::config::types::CapabilityLevel;
 use crate::llm::provider::ToolDefinition;
 use crate::skills::cli_bridge::CliToolConfig;
-use crate::skills::command_skills::merge_built_in_command_skill_metadata;
 use crate::skills::discovery::{DiscoveryConfig, SkillDiscovery};
 use crate::skills::executor::{ForkSkillExecutor, SkillToolAdapter};
 use crate::skills::file_references::FileReferenceValidator;
@@ -298,7 +297,7 @@ fn discover_session_skill_metadata(workspace_root: &Path, codex_home: &Path) -> 
     #[cfg(not(test))]
     let mut discovery = crate::skills::loader::discover_skill_metadata_lightweight(&config);
 
-    merge_built_in_command_skill_metadata(&mut discovery.skills);
+    discovery.skills.sort_by(|left, right| left.name.cmp(&right.name));
     discovery
 }
 
@@ -371,11 +370,6 @@ fn unsupported_activation_error(skill_name: &str, skill: EnhancedSkill) -> anyho
     let message = match skill {
         EnhancedSkill::CliTool(_) => {
             format!("Skill '{skill_name}' is a system utility and cannot be activated via load_skill")
-        }
-        EnhancedSkill::BuiltInCommand(_) => {
-            format!(
-                "Skill '{skill_name}' is a built-in command skill and cannot be activated via load_skill; use /skills use {skill_name} instead"
-            )
         }
         EnhancedSkill::NativePlugin(_) => {
             format!("Skill '{skill_name}' is a native plugin and cannot be activated via load_skill")
@@ -614,7 +608,7 @@ impl Tool for ListSkillsTool {
                 },
                 "variety": {
                     "type": "string",
-                    "enum": ["agent_skill", "system_utility", "built_in"],
+                    "enum": ["agent_skill", "system_utility"],
                     "description": "Optional variety to filter by"
                 }
             },
@@ -793,9 +787,7 @@ impl Tool for LoadSkillResourceTool {
 
         let skills = self.skills.read().await;
         if skills.is_empty() {
-            return Err(anyhow::anyhow!(
-                "No skills are active in this session yet. Use `load_skill` first."
-            ));
+            return Err(anyhow::anyhow!("No skills are active in this session yet. Use `load_skill` first."));
         }
         if let Some(skill) = skills.get(skill_name) {
             let full_path = resolve_skill_resource_path(&skill.path, resource_path)?;

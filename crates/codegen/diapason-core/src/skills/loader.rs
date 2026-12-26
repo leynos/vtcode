@@ -12,10 +12,7 @@
 //! codex home to both discovery listings and single-skill lookups.
 
 use crate::skills::cli_bridge::{CliToolBridge, CliToolConfig, discover_cli_tools};
-use crate::skills::command_skills::{
-    BuiltInCommandSkill, built_in_command_skill, command_skill_id_alias, merge_built_in_command_skill_contexts,
-    select_by_name_or_alias,
-};
+use crate::skills::command_skills::{command_skill_id_alias, select_by_name_or_alias};
 use crate::skills::container_validation::{
     ContainerSkillsValidator, ContainerValidationReport, ContainerValidationResult,
 };
@@ -787,8 +784,6 @@ pub enum EnhancedSkill {
     Traditional(Box<Skill>),
     /// CLI-based tool skill
     CliTool(Box<CliToolBridge>),
-    /// Built-in Diapason command skill
-    BuiltInCommand(Box<BuiltInCommandSkill>),
     /// Native code plugin skill reserved for explicitly gated integrations
     NativePlugin(Box<dyn crate::skills::native_plugin::NativePluginTrait>),
 }
@@ -798,7 +793,6 @@ impl std::fmt::Debug for EnhancedSkill {
         match self {
             Self::Traditional(skill) => f.debug_tuple("Traditional").field(skill).finish(),
             Self::CliTool(tool) => f.debug_tuple("CliTool").field(tool).finish(),
-            Self::BuiltInCommand(skill) => f.debug_tuple("BuiltInCommand").field(skill).finish(),
             Self::NativePlugin(plugin) => f.debug_tuple("NativePlugin").field(plugin).finish(),
         }
     }
@@ -889,7 +883,13 @@ impl EnhancedSkillLoader {
     pub async fn discover_all_skills(&mut self) -> Result<DiscoveryResult> {
         self.ensure_system_skills_installed();
         let mut result = self.discovery.discover_all(&self.workspace_root).await?;
-        merge_built_in_command_skill_contexts(&mut result.skills);
+        // One entry per name; the sort is stable, so the first discovered wins.
+        result
+            .skills
+            .sort_by(|left, right| left.manifest().name.cmp(&right.manifest().name));
+        result
+            .skills
+            .dedup_by(|left, right| left.manifest().name == right.manifest().name);
         filter_disabled_skill_contexts_from_codex_home(&mut result.skills, &self.codex_home);
         Ok(result)
     }
@@ -920,10 +920,6 @@ impl EnhancedSkillLoader {
                 let bridge = CliToolBridge::new(tool_config.clone())?;
                 return Ok(EnhancedSkill::CliTool(Box::new(bridge)));
             }
-        }
-
-        if let Some(skill) = built_in_command_skill(name) {
-            return Ok(EnhancedSkill::BuiltInCommand(Box::new(skill)));
         }
 
         // Native plugins are intentionally not loaded by the generic skill
@@ -1145,7 +1141,6 @@ pub fn discover_skill_metadata_lightweight_hermetic(config: &SkillLoaderConfig) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::skills::CommandSkillBackend;
     use crate::skills::command_skills::{command_skill_specs, skill_scope_rank};
     use crate::skills::system::{install_system_skills, system_cache_root_dir};
     use proptest::prelude::*;
@@ -1596,20 +1591,38 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn enhanced_loader_discovers_and_loads_built_in_command_skills() {
-        let temp_dir = TempDir::new().expect("temp dir");
-        let mut loader = EnhancedSkillLoader::new(temp_dir.path().to_path_buf());
+    async fn a_removed_command_skill_name_is_not_found() {
+        let workspace = TempDir::new().expect("workspace");
+        let codex_home = TempDir::new().expect("codex home");
+        let mut loader =
+            EnhancedSkillLoader::with_codex_home(workspace.path().to_path_buf(), codex_home.path().to_path_buf());
 
         let discovery = loader.discover_all_skills().await.expect("discover skills");
-        assert!(
-            discovery
-                .skills
-                .iter()
-                .any(|skill_ctx| skill_ctx.manifest().name == "cmd-status")
-        );
+        assert!(!discovery.skills.iter().any(|skill| skill.manifest().name == "cmd-status"));
 
-        let skill = loader.get_skill("cmd-status").await.expect("load cmd-status");
-        assert!(matches!(skill, EnhancedSkill::BuiltInCommand(_)));
+        let error = loader.get_skill("cmd-status").await.expect_err("cmd-status was removed");
+        assert_eq!(error.to_string(), skill_ops::skill_not_found_error("cmd-status").to_string());
+    }
+
+    #[tokio::test]
+    async fn a_user_skill_may_use_a_removed_command_skill_name() {
+        let workspace = TempDir::new().expect("workspace");
+        let codex_home = TempDir::new().expect("codex home");
+        write_skill(&workspace.path().join(".agents/skills/cmd-status"), "cmd-status", "My own status skill");
+        let mut loader =
+            EnhancedSkillLoader::with_codex_home(workspace.path().to_path_buf(), codex_home.path().to_path_buf());
+
+        let discovery = loader.discover_all_skills().await.expect("discover skills");
+        let listed: Vec<&str> = discovery
+            .skills
+            .iter()
+            .filter(|skill| skill.manifest().name == "cmd-status")
+            .map(|skill| skill.manifest().description.as_str())
+            .collect();
+        assert_eq!(listed, ["My own status skill"]);
+
+        let skill = loader.get_skill("cmd-status").await.expect("load the user skill");
+        assert!(matches!(skill, EnhancedSkill::Traditional(_)));
     }
 
     #[tokio::test]
@@ -1825,22 +1838,11 @@ mod tests {
                 .await
                 .unwrap_or_else(|error| panic!("failed to load {}: {error}", spec.skill_name));
 
-            match spec.backend {
-                CommandSkillBackend::TraditionalSkill { .. } => {
-                    assert!(
-                        matches!(skill, EnhancedSkill::Traditional(_)),
-                        "{} should load as a traditional skill",
-                        spec.skill_name
-                    );
-                }
-                CommandSkillBackend::BuiltInCommand { .. } => {
-                    assert!(
-                        matches!(skill, EnhancedSkill::BuiltInCommand(_)),
-                        "{} should load as a built-in command skill",
-                        spec.skill_name
-                    );
-                }
-            }
+            assert!(
+                matches!(skill, EnhancedSkill::Traditional(_)),
+                "{} should load as a traditional skill",
+                spec.skill_name
+            );
         }
     }
 
