@@ -23,12 +23,11 @@ The closest concept mapping is:
 | `compact_boundary`           | `thread.compact_boundary`                                     |
 | Fresh plan execution handoff | `context.reset`                                               |
 
-`turn.started`, `turn.completed`, `turn.failed`, and `turn.blocked` remain VT
-Code turn wrappers around the inner item lifecycle. `turn.blocked` is emitted
-alongside `turn.failed` for blocked turns with streak/total/caps/last-tool
-counters so UI layers get a first-class signal instead of inferring it. Harness
+`turn.started`, `turn.completed`, and `turn.failed` remain Diapason turn
+wrappers around the inner item lifecycle. The contract also defines the
+`turn.blocked` event, with streak/total/caps/last-tool counters, and the harness
 `TurnBlocked`, `BlockedRecoveryStarted`, and `BlockedRecoveryFinished` item
-events cover the recovery lifecycle.
+events. Only the terminal chat emitted these, so no headless command does.
 
 ### Tool-result ordering and bounded request repair
 
@@ -99,7 +98,8 @@ For `diapason exec`, `outcome_code` comes from `TaskOutcome::code()`.
 
 ## Canonical event persistence
 
-Interactive and exec runs share one authoritative persistence contract:
+`diapason exec` and the other autonomous runs share one authoritative
+persistence contract:
 
 | Concern          | Contract                                                                                                                                                   |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -112,11 +112,9 @@ Interactive and exec runs share one authoritative persistence contract:
 | Retention        | Closed sessions use the 50-session/30-day defaults. Active sessions, the current session, symlinks, and unrelated files are preserved.                     |
 
 `agent.harness.event_log_path` and exec `--events` are explicit compatibility
-exports. They do not replace the canonical store, and no global The user state
-directory's `sessions` harness artefact is created by default. ATIF and Open
-Responses files, when enabled by the interactive harness, are derived under the
-canonical session's `derived/` directory. Historical global artefacts are left
-untouched.
+exports. They do not replace the canonical store, and no global `sessions`
+harness artefact is created in the user state directory by default. Historical
+global artefacts are left untouched.
 
 ## Compaction Boundary
 

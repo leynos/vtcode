@@ -34,7 +34,7 @@ pub use config::{
     ToolConfig,
 };
 pub use dependencies::{DependenciesSubcommand, ManagedDependency};
-pub use exec::{ExecEvalArgs, ExecResumeArgs, ExecSubcommand};
+pub use exec::{ExecEvalArgs, ExecResumeArgs, ExecSubcommand, exec_resume_command};
 pub use models::ModelCommands;
 pub use plugins::PluginsSubcommand;
 pub use pods::PodsCommands;

@@ -29,6 +29,14 @@ pub struct ExecEvalArgs {
     pub output: Option<String>,
 }
 
+/// The command that continues an archived `diapason exec` session.
+///
+/// `exec resume` needs a follow-up prompt unless one is piped in, so the
+/// command carries a placeholder for it.
+pub fn exec_resume_command(session_id: &str) -> String {
+    format!("diapason exec resume {session_id} \"<prompt>\"")
+}
+
 /// Arguments for `diapason exec resume`.
 #[derive(Args, Debug, Clone)]
 pub struct ExecResumeArgs {

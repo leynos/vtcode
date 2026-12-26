@@ -26,8 +26,11 @@ max_tool_loops = 40
 
 ## Blocked-call limits and blocked handoffs
 
-No headless command enforces these limits. The terminal chat was their only
-reader; existing configuration that sets them still loads.
+No headless command enforces the blocked-call limits set by
+`tools.max_consecutive_blocked_tool_calls_per_turn`,
+`tools.max_total_blocked_tool_calls_per_turn` or
+`tools.blocked_tool_thresholds`. The terminal chat was their only reader;
+existing configuration that sets them still loads.
 
 `diapason exec` writes a blocked handoff to
 `.diapason/tasks/current_blocked.md`, with a copy under

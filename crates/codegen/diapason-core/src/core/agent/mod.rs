@@ -40,8 +40,8 @@ pub mod types;
 // Re-export main types for convenience
 pub use blocked_handoff::{
     AsyncApprovalArtefacts, BlockedHandoffArtefacts, BlockedHandoffInfo, BlockedHandoffResume,
-    clear_current_blocked_handoff, clear_current_blocked_handoff_for_session, exec_resume_command,
-    read_current_blocked_handoff, write_blocked_handoff, write_blocked_handoff_with_resume,
+    clear_current_blocked_handoff, clear_current_blocked_handoff_for_session, read_current_blocked_handoff,
+    write_blocked_handoff, write_blocked_handoff_with_resume,
 };
 pub use bootstrap::{AgentComponentBuilder, AgentComponentSet};
 pub use context_reset::{ContextResetDecision, ContextResetManifest};

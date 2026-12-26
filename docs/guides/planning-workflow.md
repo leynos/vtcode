@@ -36,8 +36,11 @@ implementation.
 
 ## Bounded blocked-call recovery
 
-No headless command enforces these limits. The terminal chat was their only
-reader; existing configuration that sets them still loads.
+No headless command enforces the blocked-call limits set by
+`tools.max_consecutive_blocked_tool_calls_per_turn`,
+`tools.max_total_blocked_tool_calls_per_turn` or
+`tools.blocked_tool_thresholds`. The terminal chat was their only reader;
+existing configuration that sets them still loads.
 
 `diapason exec` writes a blocked handoff to
 `.diapason/tasks/current_blocked.md`, with a copy under
@@ -80,11 +83,11 @@ updates accept positive flat indices or positive hierarchical `index_path`
 values such as `2.1`. Use `items` for bulk synchronization rather than an item
 index.
 
-Successful tracker updates render as one compact hierarchical tree in both the
-inline transcript and the TODO panel. Parent rows show their branch and
-description; leaf rows use `[-]`, `□`, `[x]`, or `[!]` for in-progress,
-pending, completed, and blocked work. Files, outcomes, and verification
-commands remain structured tracker metadata rather than extra visible rows.
+Successful tracker updates carry one compact hierarchical tree in the result's
+`view` field. Parent rows show their branch and description; leaf rows use
+`[-]`, `□`, `[x]`, or `[!]` for in-progress, pending, completed, and blocked
+work. Files, outcomes, and verification commands remain structured tracker
+metadata rather than extra rows.
 
 ## Usage
 

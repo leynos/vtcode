@@ -7,6 +7,7 @@ use chrono::Utc;
 use diapason_commons::canonicalize;
 use uuid::Uuid;
 
+use crate::cli::args::exec_resume_command;
 use crate::utils::session_archive::VerifiedSessionArchiveIdentifier;
 use crate::utils::session_debug::sanitize_debug_component;
 
@@ -36,14 +37,6 @@ pub enum BlockedHandoffResume<'a> {
     Available(&'a VerifiedSessionArchiveIdentifier),
     /// No durable archive can be advertised for this handoff.
     Unavailable(&'a str),
-}
-
-/// The command that continues an archived `diapason exec` session.
-///
-/// `exec resume` needs a follow-up prompt unless one is piped in, so the
-/// command carries a placeholder for it.
-pub fn exec_resume_command(session_id: &str) -> String {
-    format!("diapason exec resume {session_id} \"<prompt>\"")
 }
 
 /// Write a blocked-handoff artefact when the agent hits an unrecoverable blocker.

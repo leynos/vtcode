@@ -10,8 +10,11 @@
 )]
 
 use anyhow::{Context, Result};
+use diapason_core::cli::args::exec_resume_command;
 use diapason_core::core::agent::task::TaskResults;
-use diapason_core::exec::events::{CommandExecutionStatus, ThreadEvent, ThreadItem, ThreadItemDetails, ToolCallStatus};
+use diapason_core::exec::events::{
+    CommandExecutionStatus, ThreadEvent, ThreadItem, ThreadItemDetails, ToolCallStatus, TurnBlockedEvent,
+};
 use diapason_core::utils::colours::style;
 use std::fmt::Write as _;
 use std::fs::File;
@@ -252,6 +255,17 @@ pub(super) fn serialize_event_line(event: &ThreadEvent) -> Result<String> {
     Ok(line)
 }
 
+fn blocked_line(blocked: &TurnBlockedEvent) -> String {
+    format!(
+        "{} {} (streak {}, total {}) — run `{}` to continue; details: .diapason/tasks/current_blocked.md",
+        style("[BLOCKED]").red().bold(),
+        blocked.message,
+        blocked.blocked_streak,
+        blocked.blocked_total,
+        exec_resume_command("<session>")
+    )
+}
+
 pub(super) fn human_event_line(event: &ThreadEvent) -> Option<String> {
     match event {
         ThreadEvent::ItemStarted(started) => match &started.item.details {
@@ -346,14 +360,7 @@ pub(super) fn human_event_line(event: &ThreadEvent) -> Option<String> {
             _ => None,
         },
         ThreadEvent::TurnFailed(failed) => Some(format!("{} {}", style("[ERROR]").red().bold(), failed.message)),
-        ThreadEvent::TurnBlocked(blocked) => Some(format!(
-            "{} {} (streak {}, total {}) — run `{}` to continue; details: .diapason/tasks/current_blocked.md",
-            style("[BLOCKED]").red().bold(),
-            blocked.message,
-            blocked.blocked_streak,
-            blocked.blocked_total,
-            diapason_core::core::agent::exec_resume_command("<session>")
-        )),
+        ThreadEvent::TurnBlocked(blocked) => Some(blocked_line(blocked)),
         ThreadEvent::Error(error) => Some(format!("{} {}", style("[ERROR]").red().bold(), error.message)),
         _ => None,
     }
