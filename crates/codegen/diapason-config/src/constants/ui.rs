@@ -1,11 +1,4 @@
-//! Compatibility defaults for persisted preferences and agent metadata.
-
-pub const TOOL_OUTPUT_MODE_COMPACT: &str = "compact";
-pub const TOOL_OUTPUT_MODE_FULL: &str = "full";
-pub const DEFAULT_INLINE_VIEWPORT_ROWS: u16 = 16;
-pub const DEFAULT_REASONING_VISIBLE: bool = true;
-
-pub const THEME_MIN_CONTRAST_RATIO: f32 = 4.5;
+//! Agent metadata constants.
 
 /// Build agent hue - red (warm, implementation / go-signal).
 pub const AGENT_COLOUR_BUILD: &str = "red";

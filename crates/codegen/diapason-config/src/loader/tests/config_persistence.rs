@@ -134,20 +134,20 @@ fn save_config_updates_disk_file() {
 
     // Write initial config
     let initial_config = r#"
-[ui]
-display_mode = "minimal"
-show_sidebar = false
+[ui.notifications]
+enabled = false
+repeat_window_seconds = 30
 "#;
     fs::write(&config_path, initial_config).expect("failed to write initial config");
 
     // Load config
     let mut manager = ConfigManager::load_from_workspace(workspace).expect("failed to load config");
-    assert_eq!(manager.config().ui.display_mode, crate::UiDisplayMode::Minimal);
+    assert!(!manager.config().ui.notifications.enabled);
 
-    // Modify config (simulating /config palette changes)
+    // Modify config
     let mut modified_config = manager.config().clone();
-    modified_config.ui.display_mode = crate::UiDisplayMode::Full;
-    modified_config.ui.show_sidebar = true;
+    modified_config.ui.notifications.repeat_window_seconds = 45;
+    modified_config.ui.notifications.enabled = true;
 
     // Save config
     manager.save_config(&modified_config).expect("failed to save config");
@@ -155,29 +155,25 @@ show_sidebar = false
     // Verify disk file was updated
     let saved_content = fs::read_to_string(&config_path).expect("failed to read saved config");
     assert!(
-        saved_content.contains("display_mode = \"full\""),
-        "saved config should contain full display_mode. Got:\n{saved_content}"
+        saved_content.contains("repeat_window_seconds = 45"),
+        "saved config should contain the new window. Got:\n{saved_content}"
     );
     assert!(
-        !saved_content.contains("show_sidebar"),
-        "saved config should prune default show_sidebar. Got:\n{saved_content}"
+        !saved_content.contains("enabled"),
+        "saved config should prune the default master toggle. Got:\n{saved_content}"
     );
 
-    // Create a NEW manager to simulate reopening /config palette
+    // Create a new manager to simulate reopening the configuration
     let new_manager = ConfigManager::load_from_workspace(workspace).expect("failed to reload config");
     assert_eq!(
-        new_manager.config().ui.display_mode,
-        crate::UiDisplayMode::Full,
-        "reloaded config should have full display_mode"
+        new_manager.config().ui.notifications.repeat_window_seconds,
+        45,
+        "reloaded config should have the new window"
     );
 
     // Force disk read by loading from file directly
     let new_manager2 = ConfigManager::load_from_file(&config_path).expect("failed to reload from file");
-    assert!(
-        new_manager2.config().ui.show_sidebar,
-        "reloaded config should have show_sidebar = true, got: {}",
-        new_manager2.config().ui.show_sidebar
-    );
+    assert!(new_manager2.config().ui.notifications.enabled);
 }
 
 #[test]

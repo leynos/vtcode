@@ -46,8 +46,8 @@ pub use prompt_cache::{
 pub use provider::{
     AnthropicConfig, OpenAIConfig, OpenAIHostedShellConfig, OpenAIHostedShellDomainSecret,
     OpenAIHostedShellEnvironment, OpenAIHostedShellNetworkPolicy, OpenAIHostedShellNetworkPolicyType,
-    OpenAIHostedSkill, OpenAIHostedSkillVersion, OpenAIManualCompactionConfig, OpenAIServiceTier,
-    OpenAIToolSearchConfig, ThinkingDisplayMode, ToolSearchAlgorithm, ToolSearchConfig,
+    OpenAIHostedSkill, OpenAIHostedSkillVersion, OpenAIServiceTier, OpenAIToolSearchConfig, ThinkingDisplayMode,
+    ToolSearchAlgorithm, ToolSearchConfig,
 };
 pub use provider_override::ProviderOverrideConfig;
 pub use sandbox::{
@@ -58,6 +58,6 @@ pub use sandbox::{
 pub use security::{GatekeeperConfig, SecurityConfig};
 pub use skills::{BundledSkillsConfig, PromptFormat, SkillsConfig, SkillsRenderMode};
 pub use tools::{
-    EditorToolConfig, ToolPolicy, ToolProfile, ToolsConfig, WebFetchConfig, WebFetchMode, WebSearchConfig,
-    WebSearchProvider, tool_call_delay_for_rate, tool_loop_limit_reached,
+    ToolPolicy, ToolProfile, ToolsConfig, WebFetchConfig, WebFetchMode, WebSearchConfig, WebSearchProvider,
+    tool_call_delay_for_rate, tool_loop_limit_reached,
 };

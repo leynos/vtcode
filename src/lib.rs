@@ -172,8 +172,3 @@
 //! For the core library functionality, see [`diapason-core`](https://docs.rs/diapason-core).
 
 pub use diapason_acp as acp;
-
-/// Re-exports from diapason-config's config watcher module.
-pub mod config_watcher {
-    pub use diapason_config::loader::watch::*;
-}

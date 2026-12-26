@@ -98,10 +98,6 @@ pub struct ToolsConfig {
     #[serde(default)]
     pub plugins: PluginRuntimeConfig,
 
-    /// External editor integration settings of the retired terminal UI
-    #[serde(default)]
-    pub editor: EditorToolConfig,
-
     /// Tool-specific loop thresholds (Adaptive Loop Detection)
     /// Allows setting higher loop limits for read-only tools (e.g., ls, grep)
     /// and lower limits for mutating tools.
@@ -117,23 +113,6 @@ pub struct ToolsConfig {
     /// eager MCP schemas are the dominant source of token inflation.
     #[serde(default = "default_client_tool_search")]
     pub client_tool_search: bool,
-}
-
-/// External editor integration configuration
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct EditorToolConfig {
-    /// Enable external editor support (no headless command opens an editor)
-    #[serde(default = "default_editor_enabled")]
-    pub enabled: bool,
-
-    /// Preferred editor command override (supports arguments, e.g. "code --wait")
-    #[serde(default)]
-    pub preferred_editor: String,
-
-    /// Suspend the TUI event loop while editor is running
-    #[serde(default = "default_editor_suspend_tui")]
-    pub suspend_tui: bool,
 }
 
 /// Web fetch security mode
@@ -254,7 +233,6 @@ impl Default for ToolsConfig {
             web_fetch: WebFetchConfig::default(),
             web_search: WebSearchConfig::default(),
             plugins: PluginRuntimeConfig::default(),
-            editor: EditorToolConfig::default(),
             loop_thresholds: IndexMap::new(),
             client_tool_search: default_client_tool_search(),
         }
@@ -335,16 +313,6 @@ impl Default for WebSearchConfig {
     }
 }
 
-impl Default for EditorToolConfig {
-    fn default() -> Self {
-        Self {
-            enabled: default_editor_enabled(),
-            preferred_editor: String::new(),
-            suspend_tui: default_editor_suspend_tui(),
-        }
-    }
-}
-
 /// Tool execution policy
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -421,16 +389,6 @@ const fn default_web_search_cache_ttl_secs() -> u64 {
 #[inline]
 const fn default_web_search_session_max_requests() -> u32 {
     12
-}
-
-#[inline]
-const fn default_editor_enabled() -> bool {
-    true
-}
-
-#[inline]
-const fn default_editor_suspend_tui() -> bool {
-    true
 }
 
 #[inline]
@@ -522,14 +480,6 @@ mod tests {
     }
 
     #[test]
-    fn editor_config_defaults_are_enabled() {
-        let config = ToolsConfig::default();
-        assert!(config.editor.enabled);
-        assert!(config.editor.preferred_editor.is_empty());
-        assert!(config.editor.suspend_tui);
-    }
-
-    #[test]
     fn disabled_tool_loop_limit_never_trips() {
         assert!(!tool_loop_limit_reached(1, 0));
         assert!(!tool_loop_limit_reached(32, 0));
@@ -598,25 +548,6 @@ client_tool_search = false
         )
         .expect("tools config should parse with client_tool_search disabled");
         assert!(!disabled.client_tool_search);
-    }
-
-    #[test]
-    fn editor_config_deserializes_from_toml() {
-        let config: ToolsConfig = toml::from_str(
-            r#"
-default_policy = "prompt"
-
-[editor]
-enabled = false
-preferred_editor = "code --wait"
-suspend_tui = false
-"#,
-        )
-        .expect("tools config should parse");
-
-        assert!(!config.editor.enabled);
-        assert_eq!(config.editor.preferred_editor, "code --wait");
-        assert!(!config.editor.suspend_tui);
     }
 
     #[test]

@@ -271,20 +271,73 @@ fn a_config_with_retired_settings_loads_and_warns_once() -> anyhow::Result<()> {
         r#"
 [agent]
 theme = "private-marker"
+
 [agent.prompt_suggestions]
 model = "private-marker"
+
+[tools.editor]
+preferred_editor = "private-marker"
+
+[ide_context]
+show_in_tui = "private-marker"
+
+[provider.openai.manual_compaction]
+instructions = "private-marker"
+
 [tui]
 alternate_screen = "never"
 animations = false
 show_tooltips = false
+
 [ui]
+allow_tool_ansi = "private-marker"
+bold_is_bright = "private-marker"
+color_scheme_mode = "private-marker"
+colour_scheme_mode = "private-marker"
+dim_completed_todos = "private-marker"
+display_mode = "private-marker"
+hide_header = "private-marker"
+inline_viewport_rows = "private-marker"
+layout_mode = "private-marker"
+message_block_spacing = "private-marker"
+minimum_contrast = "private-marker"
+reasoning_display_mode = "private-marker"
+reasoning_visible_default = "private-marker"
+reduce_motion_keep_progress_animation = "private-marker"
+reduce_motion_mode = "private-marker"
+safe_colors_only = "private-marker"
+safe_colours_only = "private-marker"
+screen_reader_mode = "private-marker"
+show_diagnostics_in_transcript = "private-marker"
+show_sidebar = "private-marker"
+show_task_panel = "private-marker"
+show_turn_timer = "private-marker"
+thinking_display = "private-marker"
+tool_display_mode = "private-marker"
+tool_output_max_lines = "private-marker"
+tool_output_mode = "private-marker"
+tool_output_spool_bytes = "private-marker"
+tool_output_spool_dir = "private-marker"
 vim_mode = true
+
 [ui.fullscreen]
 scroll_speed = 7
+
 [ui.key_bindings]
 open_transcript_review = ["private-marker"]
+
+[ui.keybindings]
+submit = ["private-marker"]
+
+[ui.keyboard_protocol]
+mode = "private-marker"
+
 [ui.status_line]
 command = "private-marker"
+
+[ui.terminal_title]
+items = "private-marker"
+
 [ui.transcript_review]
 show_hints = false
 "#,
@@ -292,10 +345,7 @@ show_hints = false
 
     assert_eq!(stderr.matches("Remove deprecated presentation settings").count(), 1, "{stderr}");
     for setting in diapason_config::retired::RETIRED_SETTINGS {
-        // The two spellings of the keybinding table cannot both appear in one file.
-        if *setting != "ui.keybindings.open_transcript_review" {
-            assert!(stderr.contains(setting), "{setting} is missing from: {stderr}");
-        }
+        assert!(stderr.contains(setting), "{setting} is missing from: {stderr}");
     }
     assert!(!stderr.contains("private-marker"), "{stderr}");
     Ok(())
@@ -303,7 +353,7 @@ show_hints = false
 
 #[rstest::rstest]
 fn a_config_without_retired_settings_does_not_warn() -> anyhow::Result<()> {
-    let stderr = startup_with_user_config("[ui]\ntool_output_mode = \"full\"\n[tui]\nnotifications = false\n")?;
+    let stderr = startup_with_user_config("[ui.notifications]\nenabled = false\n[tui]\nnotifications = false\n")?;
 
     assert!(!stderr.contains("deprecated presentation settings"), "{stderr}");
     Ok(())

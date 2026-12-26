@@ -72,11 +72,11 @@ fn explicit_session_override_save_config_writes_override_file() {
 
     let mut manager = ConfigManager::load_from_workspace(&workspace).expect("load with override");
     let mut modified = manager.config().clone();
-    modified.ui.display_mode = crate::UiDisplayMode::Full;
+    modified.ui.notifications.repeat_window_seconds = 45;
     manager.save_config(&modified).expect("save with override");
 
     let saved = fs::read_to_string(&override_path).expect("read saved override file");
-    assert!(saved.contains("display_mode = \"full\""), "override file must receive the save. Got:\n{saved}");
+    assert!(saved.contains("repeat_window_seconds = 45"), "override file must receive the save. Got:\n{saved}");
     let workspace_saved = fs::read_to_string(&workspace_config).expect("read workspace config");
     assert_eq!(
         workspace_saved, "agent.provider = \"anthropic\"\n",

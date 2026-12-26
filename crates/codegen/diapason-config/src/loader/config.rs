@@ -361,11 +361,6 @@ impl DiapasonConfig {
             .map_err(anyhow::Error::msg)
             .context("Invalid agent configuration")?;
 
-        self.ui
-            .keyboard_protocol
-            .validate()
-            .context("Invalid keyboard_protocol configuration")?;
-
         self.pty.validate().context("Invalid pty configuration")?;
 
         // Validate custom providers
@@ -857,45 +852,8 @@ require_write_tool_for_claims = true
 # Auto-apply patches without prompting (DANGEROUS - disable for safety)
 auto_apply_detected_patches = false
 
-# UI configuration - Terminal and display settings
+# Notification settings
 [ui]
-# Tool output display mode
-# "compact" - Concise tool output
-# "full" - Detailed tool output
-tool_output_mode = "compact"
-
-# Tool transition summary display mode
-# "compact" - Render one compact summary per call and keep live PTY output bounded
-# "expanded" - Render the expanded summary layout per call
-tool_display_mode = "compact"
-
-# Maximum number of lines to display in tool output (prevents transcript flooding)
-# Lines beyond this limit are truncated to a tail preview
-tool_output_max_lines = 600
-
-# Maximum bytes threshold for spooling tool output to disk
-# Output exceeding this size is written to .diapason/tool-output/*.log
-tool_output_spool_bytes = 200000
-
-# Optional custom directory for spooled tool output logs
-# If not set, defaults to .diapason/tool-output/
-# tool_output_spool_dir = "/path/to/custom/spool/dir"
-
-# Allow ANSI escape sequences in tool output (enables colours but may cause layout issues)
-allow_tool_ansi = false
-
-# Number of rows to allocate for inline UI viewport
-inline_viewport_rows = 16
-
-# Show elapsed time divider after each completed turn
-show_turn_timer = false
-
-# Show warning/error/fatal diagnostic lines directly in transcript
-# Effective in debug/development builds only
-show_diagnostics_in_transcript = false
-
-# Show timeline navigation panel
-show_timeline_pane = false
 
 # Runtime notification preferences
 [ui.notifications]
@@ -933,11 +891,6 @@ tool_success = false
 # Repeated notification suppression
 repeat_window_seconds = 30
 max_identical_in_window = 1
-
-# Terminal title configuration
-[ui.terminal_title]
-# Ordered terminal title items (empty list disables Diapason-managed titles)
-items = ["spinner", "project"]
 
 # PTY (Pseudo Terminal) configuration - For interactive command execution
 [pty]
@@ -1179,7 +1132,6 @@ list_files = true
 [ide_context]
 enabled = true
 inject_into_prompt = true
-show_in_tui = true
 include_selection_text = true
 provider_mode = "auto"
 

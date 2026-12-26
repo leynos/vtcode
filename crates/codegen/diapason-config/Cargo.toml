@@ -22,7 +22,6 @@ hashbrown = { workspace = true }
 dirs = { workspace = true }
 directories = "6.0"
 indexmap = { workspace = true }
-notify = "8.2.0"
 once_cell = { workspace = true }
 regex = { workspace = true }
 semver = { workspace = true, features = ["serde"] }
@@ -46,7 +45,6 @@ bootstrap = []
 schema = ["dep:schemars", "diapason-auth/schema", "diapason-commons/schema"]
 
 [dev-dependencies]
-filetime = { workspace = true }
 assert_fs = { workspace = true }
 serial_test = { workspace = true }
 

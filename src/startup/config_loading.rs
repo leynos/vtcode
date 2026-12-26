@@ -274,8 +274,10 @@ mod presentation_tests {
     #[case("tui.alternate_screen = 'never'", true)]
     #[case("agent.theme = 'private-marker'\ntui.animations = true", true)]
     #[case("ui.vim_mode = true", true)]
+    #[case("ui.tool_output_mode = 'full'", true)]
+    #[case("tools = { editor = { enabled = false } }", true)]
     #[case("ui.status_line.command = 'private-marker'", true)]
-    #[case("ui.tool_output_mode = 'full'\ntui.notifications = true", false)]
+    #[case("ui.notifications.enabled = false\ntui.notifications = true", false)]
     fn presentation_warning_only_for_explicit_keys(#[case] source: &str, #[case] expected: bool) {
         let config = toml::from_str(source).unwrap();
         let warning = presentation_warning(&config).unwrap();
