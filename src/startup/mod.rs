@@ -19,6 +19,8 @@ mod first_run_prompts;
 
 mod resume;
 
+pub(crate) mod runtime;
+
 mod theme;
 
 mod validation;
