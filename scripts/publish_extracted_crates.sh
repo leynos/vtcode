@@ -219,6 +219,14 @@ if [[ -n "$START_FROM" ]]; then
 	CRATES=("${filtered[@]}")
 fi
 
+# Refuse before anything runs when a listed crate is marked `publish = false`.
+blocked=$(cargo metadata --no-deps --format-version 1 |
+	python3 -c 'import json, sys; print(" ".join(sorted(p["name"] for p in json.load(sys.stdin)["packages"] if p["publish"] == [] and p["name"] in sys.argv[1:])))' "${CRATES[@]}")
+if [[ -n "$blocked" ]]; then
+	echo "Publishing refused: these crates say publish = false: ${blocked}" >&2
+	exit 1
+fi
+
 run_cmd() {
 	echo "+ $*"
 	eval "$@"

@@ -27,6 +27,17 @@
   migration actions, including the `catalog` to `catalogue` Rust API rename and
   the external spellings that remain unchanged.
 
+## Publication and releases
+
+No crate in this workspace is published to crates.io, and every manifest says
+`publish = false`. The crates are public and follow semantic versioning.
+
+`scripts/release.sh` therefore does not publish to crates.io unless
+`--publish-crates` is given, and refuses that flag before anything is
+committed, tagged or pushed while a crate says `publish = false`.
+`--skip-crates` is still accepted. `scripts/publish_extracted_crates.sh` is
+reached only through that flag, or by running it directly.
+
 ## Catalogue naming
 
 The naming and compatibility decisions are recorded in

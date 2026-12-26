@@ -168,7 +168,9 @@ Cargo.toml so the size-optimized profiles are actually applied.
 
 - **Build Binaries**: Triggers `build-linux-windows.yml`
 - **Create Release**: Drafts GitHub Release with changelog
-- **Publish**: Publishes to crates.io and Homebrew
+- **Publish**: Publishes to Homebrew. Crates are not published to crates.io;
+  `scripts/release.sh --publish-crates` is refused while the manifests say
+  `publish = false`
 
 ### 6. Spelling (`spelling.yml`)
 

@@ -5,7 +5,7 @@
 # This script handles local releases for Diapason:
 # 1. Builds binaries locally (Sanity Check)
 # 2. Runs cargo-release to version, tag, and push
-# 3. Hands off crates.io publishing to the staged release script
+# 3. Skips crates.io publishing unless --publish-crates is given
 # 4. Uploads pre-built binaries to GitHub Releases
 # 5. Reports the source-build-only Homebrew formula
 #
@@ -150,7 +150,9 @@ Options:
   --draft             Create the GitHub Release as a draft (hold publication
                       until `gh release edit <tag> --draft=false` is run).
                       Used to stage assets for smoke checks before publishing.
-  --skip-crates       Skip the crates.io publish handoff
+  --publish-crates    Publish the crates to crates.io. Refused while a
+                      manifest says `publish = false`
+  --skip-crates       Do not publish to crates.io (the default)
   --skip-binaries     Skip building and uploading release binaries
   --skip-docs         Skip docs.rs rebuild trigger
   --full-ci           Use GitHub Actions for ALL platforms (including macOS)
@@ -758,12 +760,24 @@ trigger_docs_rs_rebuild() {
 	done
 }
 
+# Fail when a crate that --publish-crates would upload is marked
+# `publish = false`. Run before anything is committed, tagged or pushed.
+check_crates_publishable() {
+	local blocked
+	blocked=$(cargo metadata --no-deps --format-version 1 --manifest-path "$SCRIPT_DIR/../Cargo.toml" |
+		python3 -c 'import json, sys; print(" ".join(sorted(p["name"] for p in json.load(sys.stdin)["packages"] if p["publish"] == [] and p["name"] != "xtask")))')
+	if [[ -n "$blocked" ]]; then
+		print_error "--publish-crates refused: these crates say publish = false: $blocked"
+		exit 1
+	fi
+}
+
 main() {
 	local release_argument=''
 	local increment_type=''
 	local dry_run=false
 	local release_draft=false
-	local skip_crates=false
+	local skip_crates=true
 	local skip_binaries=false
 	local skip_docs=false
 	local full_ci=false
@@ -793,6 +807,10 @@ main() {
 			;;
 		--draft)
 			release_draft=true
+			shift
+			;;
+		--publish-crates)
+			skip_crates=false
 			shift
 			;;
 		--skip-crates)
@@ -837,6 +855,10 @@ main() {
 
 	if [[ -n "$increment_type" ]]; then
 		release_argument=$increment_type
+	fi
+
+	if [[ "$skip_crates" == 'false' ]]; then
+		check_crates_publishable
 	fi
 
 	check_branch
@@ -1475,7 +1497,9 @@ main() {
 
 	print_success "Release process finished for $released_version"
 	print_info "Distribution:"
-	print_info "  ✓ Cargo (crates.io)"
+	if [[ "$skip_crates" == 'false' ]]; then
+		print_info "  ✓ Cargo (crates.io)"
+	fi
 	print_info "  ✓ GitHub Releases (all platforms: macOS local + Linux/Windows CI)"
 	print_info "  ✓ Homebrew source formula (no published binary assets)"
 	print_info ""

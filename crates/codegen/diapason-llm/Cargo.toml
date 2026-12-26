@@ -1,5 +1,8 @@
 [package]
 name = "diapason-llm"
+# Not published to crates.io: we do not expect to release it there. The code
+# is public and follows semantic versioning.
+publish = false
 version.workspace = true
 edition = "2024"
 rust-version = "1.93.0"
