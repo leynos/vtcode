@@ -1,5 +1,5 @@
 //! Session memory envelope + local compaction helpers, shared by every
-//! compaction path (auto, manual `/compact`, model-switch, recovery, fork).
+//! compaction path (auto, on-demand, model-switch, recovery, fork).
 //!
 //! This module was extracted from the binary unified runloop so that both the
 //! binary runloop and the `diapason-core` `AgentRunner` loop use a single

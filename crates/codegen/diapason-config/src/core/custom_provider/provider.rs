@@ -26,7 +26,7 @@ pub struct CustomProviderConfig {
     /// Must be lowercase alphanumeric with optional hyphens/underscores.
     pub name: String,
 
-    /// Human-friendly label shown in the TUI header, footer, and model picker
+    /// Human-friendly label shown in model listings and diagnostics
     /// (e.g., "MyCorporateName").
     pub display_name: String,
 
@@ -136,17 +136,17 @@ pub struct CustomProviderConfig {
     /// Default model to use with this endpoint (e.g., "gpt-5-mini").
     ///
     /// When [`models`](Self::models) is empty, this single model is what the
-    /// `/model` picker offers for this provider. When [`models`](Self::models)
+    /// model list offers for this provider. When [`models`](Self::models)
     /// is non-empty, this field is used as the default selection but the
-    /// picker lists every entry in [`models`](Self::models).
+    /// list shows every entry in [`models`](Self::models).
     #[serde(default)]
     pub model: String,
 
     /// Optional list of additional model identifiers offered by the provider.
     ///
     /// Useful for OpenAI-compatible aggregators such as Atlas Cloud that
-    /// expose many models behind a single endpoint. When set, the `/model`
-    /// picker shows one entry per model. When empty, the picker falls back to
+    /// expose many models behind a single endpoint. When set, the model
+    /// list shows one entry per model. When empty, it falls back to
     /// the single [`model`](Self::model) field.
     #[serde(default)]
     pub models: Vec<String>,
@@ -189,7 +189,7 @@ impl CustomProviderConfig {
         self.auth.is_some()
     }
 
-    /// Return the list of models the `/model` picker should offer for this
+    /// Return the list of models that should be offered for this
     /// provider.
     ///
     /// If `models` is non-empty, every entry is returned (trimmed). Otherwise

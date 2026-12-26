@@ -65,7 +65,7 @@ pub fn validate_model_exists(provider: &str, model: &str) -> Result<()> {
                 && let Some((replacement, reason)) =
                     diapason_config::constants::models::openai::deprecated_model_replacement(model)
             {
-                bail!("{reason}. Update your config to use '{replacement}' or run /model to pick a current model.");
+                bail!("{reason}. Update your config to use '{replacement}' or pass --model to pick a current model.");
             }
             bail!("Model '{}' not found for provider '{}'. Available models: {}", model, provider, models.join(", "));
         }

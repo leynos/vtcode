@@ -24,7 +24,7 @@ pub struct ProviderOverrideConfig {
     /// Additional model identifiers to offer for this built-in provider.
     ///
     /// These models are appended to the provider's hardcoded model list
-    /// and appear in the `/model` picker alongside built-in entries.
+    /// and are offered alongside built-in entries.
     #[serde(default)]
     pub models: Vec<String>,
 

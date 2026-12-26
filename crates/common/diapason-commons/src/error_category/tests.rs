@@ -271,7 +271,7 @@ fn auth_recovery_guidance_no_credential_mentions_secret_add() {
     assert_eq!(guidance.len(), 1);
     assert_eq!(
         guidance[0],
-        "Authentication failed for StepFun. Run /secret add stepfun to store your API key in secure storage (OS keyring or encrypted file)."
+        "Authentication failed for StepFun. Run `diapason secret add stepfun` to store your API key in secure storage (OS keyring or encrypted file)."
     );
 }
 
@@ -281,7 +281,7 @@ fn auth_recovery_guidance_credential_stored_mentions_overwrite() {
     assert_eq!(guidance.len(), 1);
     assert_eq!(
         guidance[0],
-        "Authentication failed for StepFun. The stored API key was rejected — run /secret add stepfun to replace it with a valid key."
+        "Authentication failed for StepFun. The stored API key was rejected — run `diapason secret add stepfun` to replace it with a valid key."
     );
 }
 
@@ -289,7 +289,7 @@ fn auth_recovery_guidance_credential_stored_mentions_overwrite() {
 fn auth_recovery_guidance_managed_auth_provider_mentions_login() {
     let guidance = ErrorCategory::Authentication.auth_recovery_guidance("GitHub Copilot", "copilot", true, false);
     assert_eq!(guidance.len(), 1);
-    assert_eq!(guidance[0], "Authentication failed for GitHub Copilot. Run /login copilot to re-authenticate.");
+    assert_eq!(guidance[0], "Authentication failed for GitHub Copilot. Run `diapason login copilot` to re-authenticate.");
 }
 
 #[test]

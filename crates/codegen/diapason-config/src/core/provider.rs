@@ -376,7 +376,7 @@ impl Default for OpenAIToolSearchConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, Default)]
 pub struct OpenAIManualCompactionConfig {
-    /// Optional custom instructions appended to manual `/compact` requests.
+    /// Optional custom instructions appended to manual compaction requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
 }
@@ -407,7 +407,7 @@ pub struct OpenAIConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_tier: Option<OpenAIServiceTier>,
 
-    /// Manual `/compact` defaults for the native OpenAI standalone compaction endpoint.
+    /// Manual compaction defaults for the native OpenAI standalone compaction endpoint.
     #[serde(default)]
     pub manual_compaction: OpenAIManualCompactionConfig,
 

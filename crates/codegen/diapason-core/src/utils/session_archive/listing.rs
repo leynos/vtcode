@@ -221,7 +221,7 @@ pub async fn find_session_by_identifier(identifier: &str) -> Result<Option<Sessi
     Ok(Some(SessionListing { path, snapshot }))
 }
 
-/// Find a saved session by ID or name for TUI `/resume` command.
+/// Find a saved session by ID or name.
 ///
 /// Searches both the session identifier (UUID or file stem) and matches
 /// against recent sessions. Returns a descriptive error message when no

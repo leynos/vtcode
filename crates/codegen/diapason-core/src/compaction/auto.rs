@@ -58,7 +58,7 @@ pub struct AutoCompactionInput<'a> {
     pub prefire: Option<&'a crate::compaction::PrefireState>,
     /// Mutable auto-compaction suppression state. `SUPPRESS_NONE` allows
     /// compaction; any other value gates automatic compaction until cleared
-    /// by success, model switch, or explicit `/compact`.
+    /// by success, or model switch.
     pub auto_compact_suppressed: &'a mut u8,
     /// Force a pending soft-threshold compaction at the next outer turn
     /// boundary. This is set only by the runloop boundary, never by a tool
@@ -148,7 +148,7 @@ pub async fn auto_compact_messages(
             }
         }
 
-        // Route through the same strategy dispatch as the manual `/compact` command
+        // Route through the same strategy dispatch as `compact_history_manual`
         // so every provider uses its correct native strategy (or falls back to a
         // local LLM summary). This guarantees a *visible* structured summary plus
         // envelope for every provider, preserving conversational continuity rather

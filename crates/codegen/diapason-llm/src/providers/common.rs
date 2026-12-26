@@ -992,7 +992,7 @@ pub(crate) fn validate_request_common(
             diapason_config::constants::models::openai::deprecated_model_replacement(&request.model)
     {
         let msg = format!(
-            "Unsupported model: {}. {}. Update your config to use `{}` or run /model to pick a current model.",
+            "Unsupported model: {}. {}. Update your config to use `{}` or pass --model to pick a current model.",
             request.model, reason, replacement
         );
         let formatted = error_display::format_llm_error(provider_name, &msg);
@@ -1028,7 +1028,7 @@ fn build_unsupported_model_error(validation_provider: &str, model: &str) -> Stri
             diapason_config::constants::models::openai::deprecated_model_replacement(model)
     {
         return format!(
-            "Unsupported model: {model}. {reason}. Update your config to use `{replacement}` or run /model to pick a current model."
+            "Unsupported model: {model}. {reason}. Update your config to use `{replacement}` or pass --model to pick a current model."
         );
     }
     format!("Unsupported model: {model}")
