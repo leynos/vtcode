@@ -137,11 +137,11 @@ relevant sections from the files listed below based on the topic area.
     git-cliff?", "How does Configuration work?", "How does Usage work?"
 
 - **File**: `docs/development/configuration-reload.md`
-  - **Content**: Configuration reset and live reload
-  - **Topics**: Shared reset service, Runtime reload contract, Verification
+  - **Content**: Configuration reset and loading
+  - **Topics**: Shared reset service, Loading contract, Verification
   - **User Questions**: "What can you tell me about Configuration reset and
-    live reload?", "How does Shared reset service work?", "How does Runtime
-    reload contract work?"
+    loading?", "How does Shared reset service work?", "How does Loading
+    contract work?"
 
 - **File**: `docs/development/CGP_ARCHITECTURE.md`
   - **Content**: Context-Generic Programming (CGP) in Diapason
@@ -318,9 +318,7 @@ relevant sections from the files listed below based on the topic area.
 
 - **File**: `docs/development/tool-summary-display.md`
   - **Content**: Tool Summary Display
-  - **Topics**: Model-visible tool output budget
-  - **User Questions**: "What can you tell me about Tool Summary Display?",
-    "How does Model-visible tool output budget work?"
+  - **User Questions**: "What can you tell me about Tool Summary Display?"
 
 - **File**: `docs/development/vidaimock-fixtures.md`
   - **Content**: VidaiMock Arli scenarios
@@ -715,11 +713,11 @@ relevant sections from the files listed below based on the topic area.
 
 - **File**: `docs/guides/COLOUR_GUIDELINES.md`
   - **Content**: Terminal Colour Guidelines
-  - **Topics**: Standards Implemented, Configuration Reference, Light/Dark Mode
-    Detection, Bold-is-Bright Compatibility, Available Themes
+  - **Topics**: Standards Implemented, Light and dark detection, Available
+    Themes, References
   - **User Questions**: "What can you tell me about Terminal Colour
-    Guidelines?", "How does Standards Implemented work?", "How does
-    Configuration Reference work?"
+    Guidelines?", "How does Standards Implemented work?", "How does Light and
+    dark detection work?"
 
 - **File**: `docs/guides/terminal-rendering-best-practices.md`
   - **Content**: Terminal Rendering Best Practices for Diapason
@@ -1833,10 +1831,8 @@ relevant sections from the files listed below based on the topic area.
 
 - **File**: `docs/tools/EDITOR_CONFIG.md`
   - **Content**: External Editor Configuration
-  - **Topics**: Overview, Configuration, Editor Detection Order, Usage
-    Examples, Setting Your Preferred Editor
   - **User Questions**: "What can you tell me about External Editor
-    Configuration?", "How does Overview work?", "How does Configuration work?"
+    Configuration?"
 
 - **File**: `docs/tools/GIT_COMMAND_EXECUTION.md`
   - **Content**: Git Command Execution Policy

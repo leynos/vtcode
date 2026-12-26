@@ -93,21 +93,18 @@ subagent discovery | `core/network_allowlist.rs` | `core/provider_override.rs`
   the serde-skipped `DiapasonConfig.workspace_lifecycle_hooks` (built only by
   `ConfigManager::collect_workspace_lifecycle_hooks` at load) and gate the
   session's lifecycle engine behind per-workspace approval — never construct it
-  outside load. UI presentation defaults and transcript-review controls belong
-  under `ui`, and keybinding overrides stay in `ui.keybindings` so layered
-  config remains authoritative.
+  outside load.
 - Repository-controlled Workspace/Project layers cannot define non-empty
   `custom_providers` or override `provider_overrides.*.base_url`/`api_key_env`;
   origin checks run before provider validation and registration. Keep
   command-backed auth and endpoint/credential overrides in system, user, or
   explicitly selected config files, and use the repository-safe writer for any
-  full-config persistence into those layers. Normal workspace startup and live
-  reload remove only those protected fields from stale repository files written
-  by older releases, then retry strict validation; malformed or symlinked files
-  still fail closed, and explicit config files are never repaired.
-- Keep `ui.tool_display_mode` separate from `ui.tool_output_mode`; the former
-  controls compact-vs-expanded per-call transition summaries, while the latter
-  controls tool output rendering.
+  full-config persistence into those layers. Normal workspace startup removes
+  only those protected fields from stale repository files written by older
+  releases, then retry strict validation; malformed or symlinked files still
+  fail closed, and explicit config files are never repaired.
+- `ui` holds only notification preferences. A removed setting goes into
+  `retired::RETIRED_SETTINGS`, so old files load and rewrites keep it.
   `timeouts.long_running_command_ceiling_seconds` bounds explicit session
   waits; update config docs and field-reference tables with timeout changes.
   `webmcp` is separate from `mcp`, disabled by default, loopback-only, and

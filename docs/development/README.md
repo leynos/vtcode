@@ -48,7 +48,7 @@ Entry point for Diapason contributor workflows.
   - Async architecture performance findings.
 - [Session Event Persistence](./session-persistence.md) - Canonical session
   events, exporter boundaries, retention, and verification.
-- [Configuration reset and live reload](./configuration-reload.md) - Shared
+- [Configuration reset and loading](./configuration-reload.md) - Shared
   reset service, watcher contract, runtime application, and verification.
 - [Custom Provider Request Policy](./CUSTOM_PROVIDER_REQUEST_POLICY.md) -
   Per-process admission, retries, cancellation, and turn safety for custom

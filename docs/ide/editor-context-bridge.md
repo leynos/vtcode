@@ -1,5 +1,11 @@
 # Editor Context Bridge
 
+> **Status:** headless commands do not add editor context to requests. The
+> retired terminal interface was the only consumer. `exec` reads the snapshot
+> that `DIAPASON_IDE_CONTEXT_FILE` names, but no prompt includes it, and the
+> workspace fallback files are not read. The contract below records the file
+> format.
+
 Diapason accepts editor context from any IDE that writes a canonical JSON
 snapshot file and sets `DIAPASON_IDE_CONTEXT_FILE` in the Diapason process
 environment.

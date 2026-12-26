@@ -705,7 +705,8 @@ Notes:
 ## External editor
 
 The `tools.editor` table configured how the retired terminal interface opened
-files. No headless command opens an editor. Existing values still load.
+files. No headless command opens an editor. The table has been removed;
+existing values still load and have no effect.
 
 ## Execution environment
 
@@ -1276,14 +1277,13 @@ timeout = 30  # seconds
 
 ### ide_context
 
-Diapason can ingest active-editor context from supported IDE families through a
-shared file bridge:
+Supported IDE families can describe the active editor through a shared file
+bridge, configured as follows:
 
 ```toml
 [ide_context]
 enabled = true
 inject_into_prompt = true
-show_in_tui = true
 include_selection_text = true
 provider_mode = "auto"
 
@@ -1297,15 +1297,10 @@ enabled = true
 enabled = true
 ```
 
-- `inject_into_prompt` injects a compact `Active Editor Context` block into
-  request-time model input, outside the static system prompt.
-- `show_in_tui` applied to the retired terminal interface's header and has no
-  headless effect.
-- `include_selection_text` only sends text when there is an explicit selection.
-- `provider_mode` can force one family: `auto`, `vscode_compatible`, `zed`, or
-  `generic`.
-- `generic` is the stable bridge for JetBrains and other external adapters that
-  write a canonical JSON snapshot and set `DIAPASON_IDE_CONTEXT_FILE`.
+Headless commands do not add editor context to requests, so none of these
+settings has a headless effect. `exec` reads the snapshot that
+`DIAPASON_IDE_CONTEXT_FILE` names, but no prompt includes it. The retired
+terminal interface was the only consumer.
 
 For the generic file contract and example payload, see
 [`docs/ide/editor-context-bridge.md`](../ide/editor-context-bridge.md).
