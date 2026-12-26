@@ -32,28 +32,30 @@ All Diapason crates require Rust 1.88 or later due to dependencies (ratatui
 
 ### Crate Version Matrix
 
+No crate is published to crates.io: every manifest says `publish = false`.
+
 | Crate                       | Version  | MSRV | Edition | Published | Notes                                                      |
 | --------------------------- | -------- | ---- | ------- | --------- | ---------------------------------------------------------- |
-| diapason                    | 0.133.21 | 1.88 | 2024    | Yes       | Binary crate                                               |
-| diapason-core               | 0.133.21 | 1.88 | 2024    | Yes       | Main runtime                                               |
-| diapason-config             | 0.133.21 | 1.88 | 2024    | Yes       | Configuration                                              |
-| diapason-commons            | 0.133.21 | 1.88 | 2024    | Yes       | Shared primitives                                          |
-| diapason-indexer            | 0.133.21 | 1.88 | 2024    | Yes       | File indexing + markdown storage                           |
-| diapason-bash-runner        | 0.133.21 | 1.88 | 2024    | Yes       | Shell execution                                            |
-| diapason-exec-events        | 0.133.21 | 1.88 | 2024    | Yes       | Event schemas                                              |
-| diapason-webmcp             | 0.147.4  | 1.93 | 2024    | Yes       | Authenticated browser bridge and bounded workspace adapter |
-| diapason-memory             | 0.133.21 | 1.88 | 2024    | No        | Internal (publish=false)                                   |
-| diapason-eval               | 0.135.4  | 1.88 | 2024    | No        | Internal (publish=false)                                   |
-| diapason-acp                | 0.133.21 | 1.88 | 2024    | Yes       | Agent Communication Protocol                               |
-| diapason-auth               | 0.133.21 | 1.88 | 2024    | Yes       | OAuth/PKCE                                                 |
-| diapason-macros             | 0.133.21 | 1.88 | 2024    | Yes       | Proc macros                                                |
-| diapason-ui                 | 0.133.21 | 1.88 | 2024    | Yes       | TUI framework                                              |
-| diapason-utility-tool-specs | 0.133.21 | 1.88 | 2024    | Yes       | Tool schemas                                               |
-| diapason-safety             | 0.133.21 | 1.88 | 2024    | No        | Internal (publish=false)                                   |
-| diapason-a2a                | 0.133.21 | 1.88 | 2024    | No        | Internal (publish=false)                                   |
-| diapason-mcp                | 0.133.21 | 1.88 | 2024    | No        | Internal (publish=false)                                   |
-| diapason-llm                | 0.133.21 | 1.88 | 2024    | No        | Internal (publish=false)                                   |
-| diapason-skills             | 0.133.21 | 1.88 | 2024    | No        | Internal (publish=false)                                   |
+| diapason                    | 0.133.21 | 1.88 | 2024    | No        | Binary crate                                               |
+| diapason-core               | 0.133.21 | 1.88 | 2024    | No        | Main runtime                                               |
+| diapason-config             | 0.133.21 | 1.88 | 2024    | No        | Configuration                                              |
+| diapason-commons            | 0.133.21 | 1.88 | 2024    | No        | Shared primitives                                          |
+| diapason-indexer            | 0.133.21 | 1.88 | 2024    | No        | File indexing + markdown storage                           |
+| diapason-bash-runner        | 0.133.21 | 1.88 | 2024    | No        | Shell execution                                            |
+| diapason-exec-events        | 0.133.21 | 1.88 | 2024    | No        | Event schemas                                              |
+| diapason-webmcp             | 0.147.4  | 1.93 | 2024    | No        | Authenticated browser bridge and bounded workspace adapter |
+| diapason-memory             | 0.133.21 | 1.88 | 2024    | No        | Internal                                                   |
+| diapason-eval               | 0.135.4  | 1.88 | 2024    | No        | Internal                                                   |
+| diapason-acp                | 0.133.21 | 1.88 | 2024    | No        | Agent Communication Protocol                               |
+| diapason-auth               | 0.133.21 | 1.88 | 2024    | No        | OAuth/PKCE                                                 |
+| diapason-macros             | 0.133.21 | 1.88 | 2024    | No        | Proc macros                                                |
+| diapason-ui                 | 0.133.21 | 1.88 | 2024    | No        | TUI framework                                              |
+| diapason-utility-tool-specs | 0.133.21 | 1.88 | 2024    | No        | Tool schemas                                               |
+| diapason-safety             | 0.133.21 | 1.88 | 2024    | No        | Internal                                                   |
+| diapason-a2a                | 0.133.21 | 1.88 | 2024    | No        | Internal                                                   |
+| diapason-mcp                | 0.133.21 | 1.88 | 2024    | No        | Internal                                                   |
+| diapason-llm                | 0.133.21 | 1.88 | 2024    | No        | Internal                                                   |
+| diapason-skills             | 0.133.21 | 1.88 | 2024    | No        | Internal                                                   |
 | diapason-agent-plugins      | 0.133.21 | 1.88 | 2024    | No        | Agent Plugins loader                                       |
 | xtask                       | 0.133.21 | 1.88 | 2024    | No        | Internal build tasks                                       |
 
