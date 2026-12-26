@@ -1297,10 +1297,10 @@ enabled = true
 enabled = true
 ```
 
-Headless commands do not add editor context to requests, so none of these
-settings has a headless effect. `exec` reads the snapshot that
-`DIAPASON_IDE_CONTEXT_FILE` names, but no prompt includes it. The retired
-terminal interface was the only consumer.
+`exec`, `ask` and ACP sessions do not send editor context to the model. A
+bridge snapshot, whether `DIAPASON_IDE_CONTEXT_FILE` names it or it sits at
+`.diapason/ide-context.json`, has no effect, and neither does any of these
+settings. The retired terminal chat was the only consumer.
 
 For the generic file contract and example payload, see
 [`docs/ide/editor-context-bridge.md`](../ide/editor-context-bridge.md).

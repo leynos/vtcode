@@ -65,9 +65,10 @@ configuration file, it keeps the retired settings you wrote. The
 Diapason no longer watches configuration files while it runs. An edit applies
 to the next run.
 
-The terminal interface added active-editor context to requests from the
-[editor context bridge](../ide/editor-context-bridge.md). Headless commands do
-not.
+Editor context went with the chat. The terminal interface added the active file
+and selection from the [editor context bridge](../ide/editor-context-bridge.md)
+to requests. `exec`, `ask` and ACP sessions do not send editor context to the
+model, and the bridge file and `.diapason/ide-context.json` have no effect.
 
 ### Old spooled tool output
 
