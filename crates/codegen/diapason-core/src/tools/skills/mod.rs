@@ -794,7 +794,7 @@ impl Tool for LoadSkillResourceTool {
         let skills = self.skills.read().await;
         if skills.is_empty() {
             return Err(anyhow::anyhow!(
-                "No skills are active in this session yet. Use `load_skill` (or `/skills load <name>`) first."
+                "No skills are active in this session yet. Use `load_skill` first."
             ));
         }
         if let Some(skill) = skills.get(skill_name) {
@@ -1125,7 +1125,7 @@ Use `/rust-skills`.
             .await
             .expect_err("resource load should fail before activation");
 
-        assert!(error.to_string().contains("Use `load_skill` (or `/skills load <name>`) first."));
+        assert!(error.to_string().contains("Use `load_skill` first."));
     }
 
     #[tokio::test]
