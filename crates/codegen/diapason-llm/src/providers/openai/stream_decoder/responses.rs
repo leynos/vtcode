@@ -58,6 +58,9 @@ fn merge_final_response_metadata(
     final_response: &Value,
     include_cached_prompt_metrics: bool,
 ) {
+    if let Some(usage_value) = final_response.get("usage") {
+        crate::providers::shared::usage::openai(usage_value, include_cached_prompt_metrics);
+    }
     if let Some(usage) = crate::providers::common::parse_usage_openai_format_for(
         crate::providers::common::OpenAiUsageWireFormat::Responses,
         final_response,

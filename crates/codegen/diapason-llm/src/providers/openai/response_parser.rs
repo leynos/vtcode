@@ -82,6 +82,7 @@ pub(crate) fn parse_chat_response(
         tool_calls,
         model,
         usage: response_json.get("usage").map(|usage_value| {
+            crate::providers::shared::usage::openai(usage_value, include_cached_prompt_tokens);
             // One parser owns the shape list, so this path cannot drop a cache
             // count the streaming decoder understands.
             let cached_prompt_tokens = crate::providers::shared::parse_cached_prompt_tokens_from_usage(

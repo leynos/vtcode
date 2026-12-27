@@ -337,7 +337,8 @@ fn full_inference_budget_preserves_turns_and_root() -> Result<()> {
     for _ in 0..100 {
         trace.observe(&ThreadEvent::TurnStarted(Default::default()));
         let identity = inference::Identity { provider: "openai", model: Some("gpt-4o-mini") };
-        if let Some(span) = trace.inference(identity) {
+        if let Some(mut span) = trace.inference(identity) {
+            span.usage("complete");
             if let Some(request) = trace.attempt(&span.context(), u32::MAX) {
                 request.finish(outcome::Outcome::Failure, Duration::ZERO, Some("authentication"));
             }
@@ -461,6 +462,87 @@ async fn concurrent_dispatches_isolate_physical_retries() -> Result<()> {
             assert_eq!(counts, [vec![1], vec![1, 2]]);
             assert_eq!(String::from_utf8_lossy(body).matches("rate_limit").count(), 1);
         }
+    }
+    Ok(())
+}
+
+#[rstest]
+#[case(true)]
+#[case(false)]
+#[tokio::test]
+async fn exported_usage_is_terminal_and_attempt_scoped(#[case] retry: bool) -> Result<()> {
+    use opentelemetry_proto::tonic::metrics::v1::{metric::Data, number_data_point};
+    let sink = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&sink)
+        .await;
+    let provider = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&provider)
+        .await;
+    let client = reqwest::Client::builder().no_proxy().build()?;
+    let mut options = runtime(&sink.uri())?;
+    options.traces = None;
+    assert!(usage_recorder().is_none());
+    options
+        .run(async {
+            let call = Inference::start("openai", "gpt-4");
+            call.attempts()
+                .run(async {
+                    let send = || observe_provider_http(client.post(provider.uri()).send());
+                    let late = if retry {
+                        let _response = send().await?;
+                        let first = usage_recorder().unwrap();
+                        first.record(UsageFrame::Snapshot(Tokens { input: Some(100), ..Tokens::default() }));
+                        Some(first)
+                    } else {
+                        None
+                    };
+                    let _response = send().await?;
+                    if let Some(late) = late {
+                        late.record(UsageFrame::Invalid);
+                    }
+                    let terminal = UsageFrame::Final(Tokens {
+                        input: Some(1000),
+                        output: Some(200),
+                        cache_read: Some(300),
+                        cache_write: Some(0),
+                        reasoning: Some(50),
+                    });
+                    let recorder = usage_recorder().unwrap();
+                    recorder.record(terminal);
+                    recorder.record(terminal);
+                    Ok::<_, anyhow::Error>(())
+                })
+                .await?;
+            call.finish(InferenceResult::Complete);
+            Ok(())
+        })
+        .await?;
+    let requests = sink.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    let metrics = ExportMetricsServiceRequest::decode(requests[0].body.as_slice())?;
+    let records = &metrics.resource_metrics[0].scope_metrics[0].metrics;
+    let data = |name: &str| records.iter().find(|m| m.name == name).and_then(|m| m.data.as_ref());
+    for (suffix, expected) in [
+        ("input_tokens", if retry { 1100 } else { 1000 }),
+        ("output_tokens", 200),
+        ("cache_read.input_tokens", 300),
+        ("reasoning.output_tokens", 50),
+    ] {
+        let Some(Data::Sum(sum)) = data(&format!("gen_ai.client.inference.usage.{suffix}")) else {
+            panic!("missing {suffix}")
+        };
+        assert_eq!(sum.data_points.len(), 1);
+        assert_eq!(sum.data_points[0].value, Some(number_data_point::Value::AsInt(expected)));
+    }
+    assert!(data("gen_ai.client.inference.usage.cache_write.input_tokens").is_none());
+    assert_eq!(data("diapason.usage.unknown").is_some(), retry);
+    for direction in ["input", "output"] {
+        let histogram = data(&format!("gen_ai.client.inference.operation.{direction}_tokens"));
+        assert_eq!(matches!(histogram, Some(Data::Histogram(_))), !retry);
     }
     Ok(())
 }
