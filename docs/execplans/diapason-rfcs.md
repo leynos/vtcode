@@ -111,6 +111,9 @@ inconclusive allocator results.
   and resolved Cargo packages. The five product feature combinations and three
   headless regression tests passed. The application integration also passed all
   five boundary tests with the same catalogue.
+- [x] (2026-12-13 03:05Z) M3 inline previews. Retire the chat-only PTY
+  preview renderer and its export. The headless source check and 77 selected
+  session, screen, Unicode and command tests passed.
 - [x] (2026-12-12 08:28Z) M3 remove the UI crate and tui feature. Keep
   PTY tools and plain diffs. ACP lists traditional skills and templates.
   Desktop notifications require explicit feature selection. Locked Rust 1.93.0
