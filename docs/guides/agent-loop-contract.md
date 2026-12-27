@@ -23,22 +23,18 @@ The closest concept mapping is:
 | `compact_boundary`           | `thread.compact_boundary`                                     |
 | Fresh plan execution handoff | `context.reset`                                               |
 
-`turn.started`, `turn.completed`, `turn.failed`, and `turn.blocked` remain VT
-Code turn wrappers around the inner item lifecycle. `turn.blocked` is emitted
-alongside `turn.failed` for blocked turns with streak/total/caps/last-tool
-counters so UI layers get a first-class signal instead of inferring it. Harness
+`turn.started`, `turn.completed`, and `turn.failed` remain Diapason turn
+wrappers around the inner item lifecycle. The contract also defines the
+`turn.blocked` event, with streak/total/caps/last-tool counters, and the harness
 `TurnBlocked`, `BlockedRecoveryStarted`, and `BlockedRecoveryFinished` item
-events cover the recovery lifecycle.
+events. Only the terminal chat emitted these, so no headless command does.
 
 ### Tool-result ordering and bounded request repair
 
 An assistant message with tool calls is one protocol batch. Every matching tool
 result is sent immediately after that assistant message and before any
 intervening system, user, or assistant message; batch result order is retained.
-Deferred prompt-injection warnings and recovery directives are appended only
-after all results in the batch. The warning is rendered to the UI as soon as a
-probe flags output, but its model-facing message is queued and deduplicated so
-it cannot split the provider batch.
+Recovery directives are appended only after all results in the batch.
 
 Before a provider request, Diapason keeps a borrowed history view when this
 invariant already holds. Otherwise it builds an idempotent request-only view
@@ -79,14 +75,11 @@ native reasoning. For non-trivial tool work, the model should state the next
 phase in one brief line before the first call, provide one or two concise
 sentences only when the phase or next action changes, and end with a standalone
 recap of findings, changes, verification, and next steps. It must not narrate
-every tool call or expose hidden chain-of-thought. When compact UI hides
-successful output, it should summarize material findings in those visible
-updates or the final reply instead of rerunning commands solely to display
-output; complete evidence remains available through Transcript Review.
+every tool call or expose hidden chain-of-thought.
 
 ## Terminal Thread Result
 
-Diapason now emits `thread.completed` at the end of a session or exec run.
+Diapason now emits `thread.completed` at the end of an autonomous run.
 
 Fields:
 
@@ -102,11 +95,11 @@ Fields:
 - `num_turns`: total turn count
 
 For `diapason exec`, `outcome_code` comes from `TaskOutcome::code()`.
-Interactive sessions preserve the corresponding Diapason session end semantics.
 
 ## Canonical event persistence
 
-Interactive and exec runs share one authoritative persistence contract:
+`diapason exec` and the other autonomous runs share one authoritative
+persistence contract:
 
 | Concern          | Contract                                                                                                                                                   |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -119,11 +112,9 @@ Interactive and exec runs share one authoritative persistence contract:
 | Retention        | Closed sessions use the 50-session/30-day defaults. Active sessions, the current session, symlinks, and unrelated files are preserved.                     |
 
 `agent.harness.event_log_path` and exec `--events` are explicit compatibility
-exports. They do not replace the canonical store, and no global The user state
-directory's `sessions` harness artefact is created by default. ATIF and Open
-Responses files, when enabled by the interactive harness, are derived under the
-canonical session's `derived/` directory. Historical global artefacts are left
-untouched.
+exports. They do not replace the canonical store, and no global `sessions`
+harness artefact is created in the user state directory by default. Historical
+global artefacts are left untouched.
 
 ## Compaction Boundary
 
@@ -158,17 +149,10 @@ Open Responses response model.
 
 ## Fresh Plan Execution Context
 
-Selecting “Yes, clear context and implement” is a plan-to-build handoff inside
-the same user session. The runtime preserves the approved plan, task tracker,
-working tree, configuration, permissions, authentication, and aggregate usage.
-It clears only the live transcript and other transient continuation, recovery,
-cache-lineage, request-segment, and tool-budget state, then starts a normal
-build turn with a compact handoff directive.
-
-The successful handoff emits `context.reset` with `trigger`, `plan_preserved`,
-`previous_context_usage_percent`, and `tool_budget_reset`. The event is also
-written to the normal JSONL/log stream and forwarded by the Open Responses
-bridge as `diapason.context_reset`.
+The plan-to-build handoff that cleared context belonged to the terminal chat,
+and no headless command emits `context.reset`. The event type remains part of
+the contract: the Open Responses bridge still maps it to
+`diapason.context_reset`.
 
 ### Unified auto-compaction
 

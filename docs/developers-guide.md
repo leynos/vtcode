@@ -119,9 +119,9 @@ bundled path `.system/cmd-analyse`. In
 `crates/codegen/diapason-skills/src/command_skills.rs`,
 `LEGACY_ANALYSE_COMMAND_SKILL_ID` holds the legacy ID `cmd-analyze`, and
 `command_skill_id_alias` maps either spelling to the other.
-`find_command_skill_by_skill_name` accepts both IDs, so `/skills info` and
-`/skills use` resolve the same skill from either spelling, and the `analyze`
-slash alias continues to route to it.
+`find_command_skill_by_skill_name` accepts both IDs, so `diapason skills info`
+resolves the same skill from either spelling, and
+`find_command_skill_by_slash_name` accepts the `analyze` alias.
 
 Alias precedence is one rule, expressed by `SkillScope`: `Repo` outranks
 `User`, which outranks `Admin`, which outranks the bundled `System` scope.
@@ -133,8 +133,8 @@ Unrelated exact-name duplicates keep their separate contract: the preload
 lookup keeps the last entry by design, not as a second precedence rule.
 
 Command skills never enter the model-invocable catalogue. Both IDs are excluded
-from the `## Skills` prompt section, so use slash completion or `/skills`
-discovery to reach them.
+from the `## Skills` prompt section, so use ACP command completion or
+`diapason skills list` to find them.
 
 ## Workflow validation tooling
 

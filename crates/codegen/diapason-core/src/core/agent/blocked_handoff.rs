@@ -7,6 +7,7 @@ use chrono::Utc;
 use diapason_commons::canonicalize;
 use uuid::Uuid;
 
+use crate::cli::args::exec_resume_command;
 use crate::utils::session_archive::VerifiedSessionArchiveIdentifier;
 use crate::utils::session_debug::sanitize_debug_component;
 
@@ -583,18 +584,21 @@ fn render_blocked_handoff(
         .join("\n");
 
     let (resume_front_matter, resume_metadata, resume_actionable) = match resume {
-        BlockedHandoffResume::Available(identifier) => (
-            format!("resume_command: \"diapason --resume {}\"\n", identifier.as_str()),
-            format!("- Resume command: `diapason --resume {}`\n", identifier.as_str()),
-            format!("- From terminal: Run `diapason --resume {}`\n", identifier.as_str()),
-        ),
+        BlockedHandoffResume::Available(identifier) => {
+            let command = exec_resume_command(identifier.as_str());
+            (
+                format!("resume_command: '{command}'\n"),
+                format!("- Resume command: `{command}`\n"),
+                format!("- From terminal: Run `{command}`\n"),
+            )
+        }
         BlockedHandoffResume::Unavailable(explanation) => {
             (String::new(), format!("- Resume unavailable: {}\n", explanation.trim()), String::new())
         }
     };
 
     let actionable_steps = format!(
-        "## Actionable Next Steps\n\n- In this session: Type `continue` to retry with retained history, or provide alternative instructions.\n{resume_actionable}- Archived details: `{}`.\n- Live pointer: `{}` may be cleared after this session recovers successfully.",
+        "## Actionable Next Steps\n\n{resume_actionable}- Archived details: `{}`.\n- Live pointer: `{}` may be cleared after this session recovers successfully.",
         handoff_paths.archive.display(),
         handoff_paths.current.display()
     );
@@ -673,7 +677,9 @@ pub fn write_async_approval_blocker(
 
 #[cfg(test)]
 mod tests {
+    use crate::cli::args::{Cli, Commands, ExecSubcommand};
     use crate::utils::session_archive::VerifiedSessionArchiveIdentifier;
+    use clap::Parser;
 
     use super::*;
 
@@ -815,8 +821,29 @@ mod tests {
         .expect("write handoff");
 
         let current = fs::read_to_string(&artefacts.current_path).expect("current handoff");
-        assert!(current.contains("diapason --resume session-archive-id"));
-        assert!(!current.contains("diapason --resume runtime-session"));
+        assert!(current.contains(&exec_resume_command("session-archive-id")));
+        assert!(!current.contains(&exec_resume_command("runtime-session")));
+        assert!(!current.contains("Type `continue`"));
+    }
+
+    #[test]
+    fn advertised_resume_command_is_accepted_by_the_cli_parser() {
+        let command = exec_resume_command("session-archive-id").replace("\"<prompt>\"", "follow-up");
+        let cli = Cli::try_parse_from(command.split_whitespace()).expect("advertised command must parse");
+
+        let Some(Commands::Exec { command: Some(ExecSubcommand::Resume(resume)), .. }) = cli.command else {
+            panic!("advertised command must select `exec resume`");
+        };
+        assert_eq!(resume.session_or_prompt.as_deref(), Some("session-archive-id"));
+        assert_eq!(resume.prompt.as_deref(), Some("follow-up"));
+    }
+
+    #[test]
+    fn handoff_written_with_the_old_resume_command_still_parses() {
+        let content = "---\nsession_id: s\noutcome: blocked\nresume_command: \"diapason --resume s\"\n---\n\n# Blocker Summary\n\nstalled\n";
+
+        let info = parse_blocked_handoff_content(content).expect("old handoff");
+        assert_eq!(info.resume_command.as_deref(), Some("diapason --resume s"));
     }
 
     #[test]
@@ -901,7 +928,7 @@ mod tests {
         assert_eq!(info.outcome_code, "blocked");
         assert_eq!(info.blocker_summary, "Tool call failed repeatedly with permission errors.");
         assert!(info.created_at.is_some());
-        assert_eq!(info.resume_command.as_deref(), Some("diapason --resume session-archive-id"));
+        assert_eq!(info.resume_command, Some(exec_resume_command("session-archive-id")));
 
         // Clear it
         assert!(clear_current_blocked_handoff(temp.path()).unwrap());

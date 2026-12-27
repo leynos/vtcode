@@ -5,14 +5,13 @@
 //!
 //! ## Current Implementation Note
 //!
-//! As of v0.50.7, Diapason implements skills as **callable tools** (via Tool trait),
-//! not as prompt text in the system prompt. Skills are loaded on-demand via
-//! `/skills load <name>` commands and registered in the tool registry.
+//! The system prompt lists eligible skills by name, description and path, and
+//! the model reads a skill's `SKILL.md` when it needs it.
 //!
 //! The `prompt_format` and `render_mode` configs are currently **unused** but
 //! available for future features such as:
 //! - Optional skills summary in system prompt (opt-in via config flag)
-//! - Rich formatting for `/skills list` command output
+//! - Rich formatting for `diapason skills list` output
 //! - Documentation generation
 //!
 //! Per Agent Skills specification: Skills are loaded on-demand, not auto-loaded.

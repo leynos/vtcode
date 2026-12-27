@@ -15,13 +15,6 @@ pub(super) struct CliToolRow {
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct BuiltInSkillRow {
-    pub(super) name: String,
-    pub(super) description: String,
-    pub(super) usage: String,
-}
-
-#[derive(Debug, Clone)]
 pub(super) struct LoadedSkillSummary {
     pub(super) headline: String,
     pub(super) details: Vec<String>,
@@ -77,25 +70,10 @@ pub(super) fn print_cli_tools(rows: &[CliToolRow]) {
     }
 }
 
-pub(super) fn print_built_in_skills(rows: &[BuiltInSkillRow]) {
-    if rows.is_empty() {
-        return;
-    }
-
-    println!("\nAvailable Built-In Command Skills:");
-    println!("{:-<70}", "");
-
-    for row in rows {
-        println!("⌘ {}\n  {}\n  Usage: {}\n", row.name, row.description, row.usage);
-    }
-}
-
 pub(super) fn print_list_usage() {
     println!("\nUsage:");
     println!("  Load skill:    diapason skills load <name>");
     println!("  Skill info:    diapason skills info <name>");
-    println!("  Use in chat:   /skills load <name>");
-    println!("  Or:            /skills use <name> <input>");
 }
 
 pub(super) fn print_loaded_skill(summary: &LoadedSkillSummary) {
@@ -106,7 +84,7 @@ pub(super) fn print_loaded_skill(summary: &LoadedSkillSummary) {
 }
 
 pub(super) fn print_skill_ready(name: &str) {
-    println!("\nSkill is ready to use. Use it in chat mode or with: diapason ask 'Use {name} for...'");
+    println!("\nSkill is ready to use. Use it with: diapason ask 'Use {name} for...'");
 }
 
 pub(super) fn print_skill_config(workspace: &Path) {

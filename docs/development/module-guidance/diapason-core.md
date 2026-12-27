@@ -66,11 +66,11 @@
   unrelated durable state remains on V1. Final session archives retain only a
   lightweight last-turn diagnostics block; full progress history remains
   checkpoint-only. Blocker archives are session-owned, path-contained, and
-  append a durable resolution before their live pointer is cleared;
-  archive-less runner handoffs must not claim a session-archive resume ID.
-  `ModelsManager` must read provider-scoped and legacy unscoped cache
-  snapshots, with canonical entries taking precedence; approval and installer
-  backoff caches must likewise recover legacy files.
+  append a durable resolution before their live pointer is cleared (no headless
+  command clears it); archive-less runner handoffs must not claim a
+  session-archive resume ID. `ModelsManager` must read provider-scoped and
+  legacy unscoped cache snapshots, with canonical entries taking precedence;
+  approval and installer backoff caches must likewise recover legacy files.
 - Trajectory logging is best effort: retain line/byte bounds and expose
   drops/failures through diagnostics. Spool references are consumed through
   `SpooledOutputReference`; binary consumers must not reopen spool paths to
@@ -150,20 +150,16 @@
   mutating; keep optional SQLite on rusqlite 0.39 until stable cfg_select
   support is available.
 - `web_fetch` accepts remote HTTP(S) URLs only; local reads must use `read_file`
-  /`unified_file`. `AnsiRenderer` owns the session-local tool-summary display
-  mode; Markdown table widths must be reduced for transcript indentation and
-  framing before rendering. Compact mode groups only contiguous successful
-  command calls; PTY live previews stay bounded while complete command output
-  is retained in the current-session viewer, and merged `output`/stream aliases
-  must not duplicate payloads. Active names stay read-only; `write_stdin`/
-  `apply_patch` remain blocked while internal plan persistence is available.
-  Pipe/PTy and MCP stdio children inherit filtered environment policy; use the
-  sandbox-aware launch APIs rather than bypassing them. Batch file ranges
-  remain under the absolute line cap, and duplicate tool calls may batch only
-  after preflight marks each call parallel-safe; unified and runner dispatch
-  honour `agent.harness.max_parallel_tool_calls`. Persistent-memory remember
-  planning may receive only one explicitly selected immediate assistant reply
-  for deictic requests; keep that reference separate from supplemental answers,
+  /`unified_file`. Merged `output`/stream aliases must not duplicate payloads.
+  Active names stay read-only; `write_stdin`/ `apply_patch` remain blocked
+  while internal plan persistence is available. Pipe/PTy and MCP stdio children
+  inherit filtered environment policy; use the sandbox-aware launch APIs rather
+  than bypassing them. Batch file ranges remain under the absolute line cap,
+  and duplicate tool calls may batch only after preflight marks each call
+  parallel-safe; unified and runner dispatch honour
+  `agent.harness.max_parallel_tool_calls`. Persistent-memory remember planning
+  may receive only one explicitly selected immediate assistant reply for
+  deictic requests; keep that reference separate from supplemental answers,
   tool output, and wider conversation history, and preserve planner validation,
   confirmation, and post-write candidate read-back gates.
 - Read-only shell commands targeting `.diapason/context/tool_outputs/` must set

@@ -9,7 +9,7 @@ use diapason_core::permissions::{
     ResolvedPermissionDecision, build_advertised_permission_requests, evaluate_agent_permissions,
 };
 use diapason_core::prompts::PromptTemplate;
-use diapason_core::skills::{CommandSkillBackend, CommandSkillSpec, command_skill_specs};
+use diapason_core::skills::{CommandSkillSpec, command_skill_specs};
 use diapason_core::tools::names::canonical_tool_name;
 use std::collections::HashSet;
 use std::path::Path;
@@ -403,11 +403,7 @@ fn build_available_command(spec: &CommandSkillSpec) -> acp::AvailableCommand {
 }
 
 pub(crate) fn build_available_commands(prompt_templates: &[PromptTemplate]) -> Vec<acp::AvailableCommand> {
-    let mut available_commands = command_skill_specs()
-        .iter()
-        .filter(|spec| matches!(spec.backend, CommandSkillBackend::TraditionalSkill { .. }))
-        .map(build_available_command)
-        .collect::<Vec<_>>();
+    let mut available_commands = command_skill_specs().iter().map(build_available_command).collect::<Vec<_>>();
 
     let mut seen_names = available_commands
         .iter()

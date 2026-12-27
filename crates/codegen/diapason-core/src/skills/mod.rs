@@ -20,9 +20,7 @@ pub use diapason_skills::bundle::{
     import_skill_bundle, load_skill_index,
 };
 pub use diapason_skills::command_skills::{
-    BuiltInCommandExecutor, BuiltInCommandSkill, CommandSkillBackend, CommandSkillSpec, built_in_command_skill,
-    built_in_command_skill_contexts, command_skill_specs, find_command_skill_by_skill_name,
-    find_command_skill_by_slash_name,
+    CommandSkillSpec, command_skill_specs, find_command_skill_by_skill_name, find_command_skill_by_slash_name,
 };
 pub use diapason_skills::container::{
     SkillContainer, SkillSource as ContainerSkillSource, SkillSpec, SkillType, SkillVersion,

@@ -8,7 +8,7 @@ use crate::zed::connection::ConnectionHandle;
 use crate::zed::constants::SESSION_WORKSPACE_RUNTIME_UNAVAILABLE_FAILURE;
 use anyhow::Result;
 use diapason_core::prompts::discover_prompt_templates;
-use diapason_core::skills::{CommandSkillBackend, command_skill_specs};
+use diapason_core::skills::command_skill_specs;
 
 impl ZedAgent {
     pub(super) async fn send_update(
@@ -40,10 +40,7 @@ impl ZedAgent {
             .flatten()
             .map_or_else(|| self.config.workspace.clone(), |runtime| runtime.workspace_root.clone());
         let prompt_templates = discover_prompt_templates(&workspace).await;
-        let skill_command_count = command_skill_specs()
-            .iter()
-            .filter(|spec| matches!(spec.backend, CommandSkillBackend::TraditionalSkill { .. }))
-            .count();
+        let skill_command_count = command_skill_specs().len();
         let available_commands = build_available_commands(&prompt_templates);
 
         tracing::debug!(

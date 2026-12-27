@@ -548,15 +548,9 @@ fn register_apply_patch(_plan_state: Option<&PlanningWorkflowState>) -> ToolRegi
 // ---------------------------------------------------------------------------
 // SKILL MANAGEMENT TOOLS (3 tools)
 // ---------------------------------------------------------------------------
-// Note: These tools are created dynamically in session_setup.rs
-// because they depend on runtime context (skills map, tool registry).
-// They are NOT registered here; instead they are registered
-// on-demand in session initialization.
-//
-// Tools created in session_setup.rs:
-// - list_skills
-// - load_skill
-// - load_skill_resource
+// `list_skills`, `load_skill` and `load_skill_resource` are not registered
+// here because they need runtime context (skills map, tool registry). Only the
+// terminal chat registered them, so no headless path provides them.
 
 #[allow(dead_code, reason = "Intentional compatibility, platform, or test-only suppression.")]
 fn with_builtin_behaviour(registration: ToolRegistration) -> ToolRegistration {

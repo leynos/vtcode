@@ -96,16 +96,8 @@ where
 }
 
 fn embedded_system_skills_fingerprint() -> String {
-    let mut items: Vec<(String, Option<String>)> = SYSTEM_SKILLS_DIR
-        .entries()
-        .iter()
-        .map(|entry| match entry {
-            include_dir::DirEntry::Dir(dir) => (dir.path().to_string_lossy().to_string(), None),
-            include_dir::DirEntry::File(file) => {
-                (file.path().to_string_lossy().to_string(), Some(calculate_sha256(file.contents())))
-            }
-        })
-        .collect();
+    let mut items = Vec::new();
+    collect_fingerprint_items(&SYSTEM_SKILLS_DIR, &mut items);
     items.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
 
     stable_manifest_fingerprint(
@@ -114,6 +106,22 @@ fn embedded_system_skills_fingerprint() -> String {
             .iter()
             .map(|(path, contents_hash)| (path.as_str(), contents_hash.as_deref())),
     )
+}
+
+/// List every embedded directory and file, so that an edit to any file changes
+/// the fingerprint and refreshes installed copies.
+fn collect_fingerprint_items(dir: &Dir<'_>, items: &mut Vec<(String, Option<String>)>) {
+    for entry in dir.entries() {
+        match entry {
+            include_dir::DirEntry::Dir(subdir) => {
+                items.push((subdir.path().to_string_lossy().to_string(), None));
+                collect_fingerprint_items(subdir, items);
+            }
+            include_dir::DirEntry::File(file) => {
+                items.push((file.path().to_string_lossy().to_string(), Some(calculate_sha256(file.contents()))));
+            }
+        }
+    }
 }
 
 /// Writes the embedded `include_dir::Dir` to disk under `dest`.
@@ -174,8 +182,8 @@ impl SystemSkillsError {
 #[cfg(test)]
 mod tests {
     use super::{
-        SYSTEM_SKILLS_MARKER_FILENAME, SYSTEM_SKILLS_MARKER_SALT, embedded_system_skills_fingerprint,
-        install_system_skills, stable_manifest_fingerprint, system_cache_root_dir,
+        SYSTEM_SKILLS_DIR, SYSTEM_SKILLS_MARKER_FILENAME, SYSTEM_SKILLS_MARKER_SALT, collect_fingerprint_items,
+        embedded_system_skills_fingerprint, install_system_skills, stable_manifest_fingerprint, system_cache_root_dir,
     };
     use std::fs;
 
@@ -196,6 +204,19 @@ mod tests {
     #[test]
     fn embedded_system_skills_fingerprint_uses_full_sha256_digest() {
         assert_eq!(embedded_system_skills_fingerprint().len(), 64);
+    }
+
+    #[test]
+    fn the_fingerprint_covers_files_inside_each_skill() {
+        let mut items = Vec::new();
+        collect_fingerprint_items(&SYSTEM_SKILLS_DIR, &mut items);
+
+        assert!(
+            items
+                .iter()
+                .any(|(path, hash)| path == "skill-installer/SKILL.md" && hash.is_some()),
+            "a change to a skill's contents must refresh installed copies"
+        );
     }
 
     #[test]
