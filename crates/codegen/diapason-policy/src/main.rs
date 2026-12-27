@@ -13,7 +13,25 @@ use std::process::{Child, Command, Stdio};
 #[cfg(target_os = "linux")]
 use std::time::{Duration, Instant};
 #[cfg(target_os = "linux")]
-use wait_timeout::ChildExt;
+fn wait_worker(child: &mut Child, remaining: Duration) -> std::io::Result<Option<std::process::ExitStatus>> {
+    use rustix::event::{PollFd, PollFlags, poll};
+    use rustix::process::{Pid, PidfdFlags, pidfd_open};
+
+    // Poll only this worker. A process-wide SIGCHLD handler can fail in a sandbox.
+    if let Some(status) = child.try_wait()? {
+        return Ok(Some(status));
+    }
+    let fd = pidfd_open(Pid::from_child(child), PidfdFlags::empty())?;
+    let mut events = [PollFd::new(&fd, PollFlags::IN)];
+    let timeout = remaining.try_into().map_err(|_error| std::io::ErrorKind::InvalidInput)?;
+    if poll(&mut events, Some(&timeout))? == 0 {
+        return Ok(None);
+    }
+    child
+        .try_wait()?
+        .map(Some)
+        .ok_or_else(|| std::io::Error::other("worker status unavailable"))
+}
 
 #[cfg(target_os = "linux")]
 fn collect(
@@ -22,9 +40,20 @@ fn collect(
     budget: Duration,
     clock: &dyn MonotonicClock,
 ) -> Result<i32, &'static str> {
+    collect_with(child, started, budget, clock, wait_worker)
+}
+
+#[cfg(target_os = "linux")]
+fn collect_with(
+    child: &mut Child,
+    started: Instant,
+    budget: Duration,
+    clock: &dyn MonotonicClock,
+    wait: impl FnOnce(&mut Child, Duration) -> std::io::Result<Option<std::process::ExitStatus>>,
+) -> Result<i32, &'static str> {
     let elapsed = || clock.now().saturating_duration_since(started);
     let result = match budget.checked_sub(elapsed()) {
-        Some(remaining) => child.wait_timeout(remaining),
+        Some(remaining) => wait(child, remaining),
         None => Ok(None),
     };
     match result {
@@ -157,6 +186,24 @@ fn main() -> ExitCode {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+
+    #[rstest::rstest]
+    fn exited_worker_returns_cached_status() {
+        let mut child = Command::new("/usr/bin/true").spawn().unwrap();
+        let status = child.wait().unwrap();
+        assert_eq!(wait_worker(&mut child, Duration::ZERO).unwrap(), Some(status));
+    }
+
+    #[rstest::rstest]
+    fn unavailable_wait_kills_and_reaps_worker() {
+        let mut child = Command::new("/usr/bin/sleep").arg("30").spawn().unwrap();
+        let clock = StdMonotonicClock;
+        let result = collect_with(&mut child, clock.now(), Duration::from_secs(5), &clock, |_, _| {
+            Err(std::io::ErrorKind::Unsupported.into())
+        });
+        assert_eq!(result, Err("fault:worker"));
+        assert!(!child.try_wait().unwrap().unwrap().success());
+    }
 
     #[test]
     fn timeout_kills_and_reaps_waiting_worker() {

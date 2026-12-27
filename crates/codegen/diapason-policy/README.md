@@ -1,6 +1,9 @@
 # Diapason policy feasibility probe
 
-Run from the workspace root on Linux with procfs mounted.
+Run from the workspace root on Linux with procfs mounted. The supervisor polls
+a process descriptor for each worker. Linux must allow `pidfd_open` and
+polling. If monitoring fails, the supervisor terminates and reaps the worker
+and reports `fault:worker`.
 
 ```sh
 printf '%s\n' 'echo example' | cargo run --locked -q -p diapason-policy
