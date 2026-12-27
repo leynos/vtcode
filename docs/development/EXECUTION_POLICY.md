@@ -3,6 +3,10 @@
 This document describes what commands and operations the Diapason agent can
 execute without prompting, and which require confirmation.
 
+See [shell policy examples](../guides/shell-policy-examples.md) for offline
+rule comparisons, review decisions and a proposed worktree boundary. The probe
+cannot grant execution permission.
+
 ## Summary
 
 The execution policy is designed to allow engineers typical software
