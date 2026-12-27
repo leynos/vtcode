@@ -240,6 +240,17 @@ class CheckUnmaintainedBaselineTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0)
 
+    def test_new_age_finding_fails_the_ratchet(self) -> None:
+        """Check that a newly stale package fails beside an accepted one."""
+        known = finding(repo_status={"Age": 400})
+        stale = finding(name="newly-stale", repo_status={"Age": 366})
+
+        result = self.run_checker([known, stale], 1, [baseline_entry(known)])
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("newly-stale@1.2.3", result.stderr)
+        self.assertNotIn("known-package", result.stderr)
+
     def test_new_or_changed_finding_fails_the_ratchet(self) -> None:
         """Check that new or changed findings fail the ratchet with status 1."""
         known = finding()
