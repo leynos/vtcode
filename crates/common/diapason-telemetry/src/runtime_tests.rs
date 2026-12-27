@@ -378,20 +378,27 @@ async fn concurrent_dispatches_isolate_physical_retries(#[case] websocket_first:
     let client = reqwest::Client::builder().no_proxy().build()?;
     let send = |path: &str| observe_provider_http(client.post(format!("{}{path}", provider.uri())).send());
     let call = |retry: bool| async move {
-        let inference = Inference::start("openai", "gpt-4");
+        let clock = monotony::test_util::SharedManualMonotonicClock::new(std::time::Instant::now());
+        let inference = Inference::with_clock("openai", "gpt-4", clock.clone());
         inference
             .attempts()
             .run(async {
                 if retry {
                     if websocket_first {
-                        let failed = async { Err::<(), _>("SOCKET_CANARY") };
+                        let failed = async {
+                            clock.advance(Duration::from_millis(17));
+                            Err::<(), _>("SOCKET_CANARY")
+                        };
                         assert_eq!(observe_provider_websocket(failed).await, Err("SOCKET_CANARY"));
                     } else {
                         assert_eq!(send("/busy").await.unwrap().status(), 429);
                     }
                 }
                 if websocket_first && !retry {
-                    let success = async { Ok::<_, ()>("REPLY_CANARY") };
+                    let success = async {
+                        clock.advance(Duration::from_millis(17));
+                        Ok::<_, ()>("REPLY_CANARY")
+                    };
                     assert_eq!(observe_provider_websocket(success).await, Ok("REPLY_CANARY"));
                 } else {
                     assert_eq!(send("/ok").await.unwrap().status(), 200);
@@ -466,6 +473,9 @@ async fn concurrent_dispatches_isolate_physical_retries(#[case] websocket_first:
                     let Some(Value::IntValue(index)) = attr.value.as_ref().unwrap().value else {
                         panic!("attempt index")
                     };
+                    let elapsed = child.end_time_unix_nano - child.start_time_unix_nano;
+                    let expected = if websocket_first && index == 1 { 17_000_000 } else { 0 };
+                    assert_eq!(elapsed, expected);
                     indices.push(index);
                 }
                 counts.push(indices);

@@ -4,6 +4,7 @@ use crate::{
     outcome::Outcome,
     traces::{AttemptSpan, InferenceSpan},
 };
+use monotony::{MonotonicClock, MonotonicClockExt};
 use opentelemetry::trace::SpanContext;
 use std::{cell::Cell, sync::Arc, time::Instant};
 
@@ -18,6 +19,7 @@ pub struct AttemptScope {
     metrics: Option<Arc<Metrics>>,
     index: Cell<u32>,
     usage: Option<SharedUsage>,
+    clock: Option<Arc<dyn MonotonicClock>>,
 }
 
 impl AttemptScope {
@@ -25,12 +27,14 @@ impl AttemptScope {
         parent: Option<&InferenceSpan>,
         metrics: Option<Arc<Metrics>>,
         usage: Option<SharedUsage>,
+        clock: Option<Arc<dyn MonotonicClock>>,
     ) -> Self {
         Self {
             parent: parent.map(InferenceSpan::context),
             metrics,
             index: Cell::new(0),
             usage,
+            clock,
         }
     }
 
@@ -40,6 +44,7 @@ impl AttemptScope {
     }
 
     fn start(&self) -> Option<Attempt> {
+        let clock = self.clock.as_ref()?;
         let index = self.index.get().saturating_add(1);
         self.index.set(index);
         if let Some(usage) = &self.usage {
@@ -59,7 +64,8 @@ impl AttemptScope {
         (span.is_some() || self.metrics.is_some()).then(|| Attempt {
             span,
             metrics: self.metrics.clone(),
-            start: Instant::now(),
+            start: clock.now(),
+            clock: Arc::clone(clock),
             outcome: Outcome::Abandoned,
             class: None,
         })
@@ -69,6 +75,7 @@ impl AttemptScope {
 struct Attempt {
     span: Option<AttemptSpan>,
     metrics: Option<Arc<Metrics>>,
+    clock: Arc<dyn MonotonicClock>,
     start: Instant,
     outcome: Outcome,
     class: Option<&'static str>,
@@ -76,7 +83,7 @@ struct Attempt {
 
 impl Drop for Attempt {
     fn drop(&mut self) {
-        let elapsed = self.start.elapsed();
+        let elapsed = self.clock.elapsed_since(self.start);
         if let Some(metrics) = &self.metrics {
             metrics.finish_attempt(self.outcome, elapsed);
         }
