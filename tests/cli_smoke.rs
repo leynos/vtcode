@@ -90,3 +90,20 @@ fn webmcp_exposes_supported_commands() {
     let _configured = cmd.args(["webmcp", "--help"]);
     let _assertion = cmd.assert().success().stdout(contains("serve")).stdout(contains("pair"));
 }
+
+#[rstest::rstest]
+#[case(&[])]
+#[case(&["--quiet"])]
+#[case(&["--provider", "openai"])]
+fn no_command_prints_usage_offline(#[case] options: &[&str]) {
+    let (home, mut cmd) = isolated_diapason_command();
+    let _configured = cmd
+        .env_clear()
+        .env("USER", "fixture")
+        .env("HOME", home.path())
+        .env("NO_COLOR", "1")
+        .args(options)
+        .timeout(std::time::Duration::from_secs(5));
+    let _assertion = cmd.assert().success().stdout(contains("Usage: diapason [OPTIONS]")).stderr("");
+    assert!(!home.path().join(".diapason").exists());
+}
