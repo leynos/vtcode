@@ -101,6 +101,8 @@ local collection and managed deployment review. See
   - Requires 1.1.3 and 1.1.4.
 
 - [ ] 2.1.2. Add `diapason telemetry status --json` and `doctor`.
+  - [x] Identify effective endpoint sources across explicit files, CLI and
+    environment settings. Exercise both export vetoes and path redaction.
   - Report effective signals, safe endpoint origins, source precedence, schema
     versions and last local export health without revealing header values.
   - Success: both commands work without provider credentials; `doctor` makes

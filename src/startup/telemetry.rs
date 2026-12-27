@@ -86,13 +86,24 @@ fn report(args: &Cli, command: &TelemetryCommand, disabled: bool) -> Result<Valu
     // The manager already applied explicit CLI overrides above the trusted file.
     let resolved = resolve_otel(trusted, json!({}), &environment, &OtelConstraints::default(), disabled)?;
     let settings = resolved.config();
-    let sources = origins
+    let mut sources = origins
         .iter()
         .filter_map(|(key, meta)| {
             key.strip_prefix("telemetry.otel.")
                 .map(|field| (field, source_category(&meta.name)))
         })
         .collect::<std::collections::BTreeMap<_, _>>();
+    // Endpoints default to absent. The resolver adds environment settings only
+    // when enabled, below every explicit layer captured by the manager.
+    for (field, signal) in [
+        ("traces.endpoint", &settings.traces),
+        ("metrics.endpoint", &settings.metrics),
+        ("logs.endpoint", &settings.logs),
+    ] {
+        if settings.enabled && signal.endpoint.is_some() {
+            sources.entry(field).or_insert("environment");
+        }
+    }
     let probe = match command {
         TelemetryCommand::Doctor { send_test: true } => Some(send_test(&resolved)?),
         _ => None,
