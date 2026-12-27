@@ -1,5 +1,6 @@
 //! Linux feasibility probe for RFC 0001. No result authorizes execution.
 mod graph;
+mod legacy;
 mod worker;
 
 #[cfg(target_os = "linux")]
@@ -62,15 +63,15 @@ fn probe() -> Result<&'static str, &'static str> {
 }
 
 #[cfg(target_os = "linux")]
-fn probe() -> Result<&'static str, &'static str> {
+fn sealed_output(mode: &str, expected: u8, deadline: u64) -> Result<std::fs::File, &'static str> {
     use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
     use std::io::Seek;
     let mut graph = std::fs::File::from(
         memfd_create("evidence", MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING).map_err(|_error| "fault:worker")?,
     );
     let output = graph.try_clone().map_err(|_error| "fault:worker")?;
-    match supervise("--parse", Stdio::inherit(), output.into(), 250)? {
-        worker::PARSED => (),
+    match supervise(mode, Stdio::inherit(), output.into(), deadline)? {
+        code if code == expected => (),
         worker::SOURCE => return Err("fault:source"),
         worker::PARSE => return Err("fault:parse"),
         _ => return Err("fault:worker"),
@@ -78,6 +79,24 @@ fn probe() -> Result<&'static str, &'static str> {
     let seals = SealFlags::WRITE | SealFlags::GROW | SealFlags::SHRINK | SealFlags::SEAL;
     fcntl_add_seals(&graph, seals).map_err(|_error| "fault:worker")?;
     graph.rewind().map_err(|_error| "fault:worker")?;
+    Ok(graph)
+}
+
+#[cfg(target_os = "linux")]
+fn compare_legacy() -> Result<String, &'static str> {
+    use std::io::Read;
+    let file = sealed_output("--legacy-worker", worker::REPORT, 100)?;
+    let mut bytes = Vec::new();
+    if file.take(65537).read_to_end(&mut bytes).map_err(|_error| "fault:report")? > 65536 {
+        return Err("fault:report");
+    }
+    let report: legacy::Report = serde_json::from_slice(&bytes).map_err(|_error| "fault:report")?;
+    serde_json::to_string(&report).map_err(|_error| "fault:report")
+}
+
+#[cfg(target_os = "linux")]
+fn probe() -> Result<&'static str, &'static str> {
+    let graph = sealed_output("--parse", worker::PARSED, 250)?;
     match supervise("--evaluate", graph.into(), Stdio::null(), 100)? {
         worker::REVIEW => Ok("review"),
         _ => Err("fault:policy"),
@@ -86,6 +105,12 @@ fn probe() -> Result<&'static str, &'static str> {
 
 fn main() -> ExitCode {
     if let Some(mode) = std::env::args_os().nth(1) {
+        #[cfg(target_os = "linux")]
+        if mode == "--compare-legacy" {
+            let result = compare_legacy();
+            println!("{}", result.as_deref().unwrap_or_else(|fault| *fault));
+            return ExitCode::from(if result.is_ok() { 2 } else { 1 });
+        }
         return ExitCode::from(worker::run(mode.to_str().unwrap_or_default()));
     }
     let result = probe();
