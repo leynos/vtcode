@@ -301,12 +301,8 @@ shell
 
 ### Issue: Colours are disabled in output
 
-**This is expected** - Diapason disables colours for consistent parsing:
-
-```toml
-[tools.policies]
-allow_tool_ansi = true  # Enable ANSI escape sequences (optional)
-```
+**This is expected** - Diapason strips ANSI sequences from captured command
+output for consistent parsing.
 
 ## Environment Variables by Use Case
 

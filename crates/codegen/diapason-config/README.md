@@ -30,14 +30,13 @@ default) to scaffold configuration directories with project-specific defaults.
 
 ## Public entrypoints
 
-| Export                                  | Description                                         |
-| --------------------------------------- | --------------------------------------------------- |
-| `DiapasonConfig`                        | Deserialized configuration root                     |
-| `ConfigManager`                         | Load, merge, and watch configuration files          |
-| `ConfigDefaultsProvider`                | Trait for customizing default paths and values      |
-| `install_config_defaults_provider`      | Register a custom defaults provider globally        |
-| `ConfigLayerStack`                      | Ordered stack of config layers with merge semantics |
-| `ConfigWatcher` / `SimpleConfigWatcher` | File-system watchers for live reload                |
+| Export                             | Description                                         |
+| ---------------------------------- | --------------------------------------------------- |
+| `DiapasonConfig`                   | Deserialized configuration root                     |
+| `ConfigManager`                    | Load and merge configuration files                  |
+| `ConfigDefaultsProvider`           | Trait for customizing default paths and values      |
+| `install_config_defaults_provider` | Register a custom defaults provider globally        |
+| `ConfigLayerStack`                 | Ordered stack of config layers with merge semantics |
 
 ## Usage
 

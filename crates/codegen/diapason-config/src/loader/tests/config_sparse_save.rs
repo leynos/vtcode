@@ -114,7 +114,11 @@ fn saving_keeps_retired_settings_the_user_wrote() {
 fn saving_keeps_retired_settings_inside_inline_tables() {
     for original in [
         "ui = { vim_mode = true }\n",
-        "ui = { vim_mode = true, tool_output_mode = \"full\" }\n",
+        "ui = { vim_mode = true, notifications = { enabled = false } }\n",
+        "ui = { colour_scheme_mode = \"dark\", safe_colors_only = true }\n",
+        "tools = { editor = { preferred_editor = \"vim\" } }\n",
+        "[ide_context]\nshow_in_tui = false\n",
+        "provider = { openai = { manual_compaction = { instructions = \"brief\" } } }\n",
         "tui = { animations = false }\n",
         "tui = { animations = false, notifications = false }\n",
         "[ui]\nstatus_line = { show_clock = false }\n",

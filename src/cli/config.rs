@@ -1,4 +1,5 @@
 use anyhow::Result;
+use diapason_config::retired::keep_retired_settings_as_written;
 use diapason_core::cli::args::{ConfigCommand, ConfigResetArgs};
 use diapason_core::config::{ConfigReadRequest, ConfigResetRequest, ConfigService, ConfigWriteTarget, DiapasonConfig};
 use diapason_core::utils::colours::style;
@@ -105,8 +106,12 @@ fn generate_default_config() -> String {
         DiapasonConfig::default()
     };
 
-    // Generate TOML content from the loaded/created config
-    toml::to_string_pretty(&config).unwrap_or_else(|_| {
+    // Generate TOML content from the loaded/created config, without the retired
+    // settings that serializing the typed configuration would introduce.
+    let serialized = toml::to_string_pretty(&config)
+        .ok()
+        .and_then(|content| keep_retired_settings_as_written(None, &content).ok());
+    serialized.unwrap_or_else(|| {
         // Fallback to hardcoded template if serialization fails
         r#"# Diapason Configuration File
 # This file contains the configuration for Diapason

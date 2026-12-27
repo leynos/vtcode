@@ -1,4 +1,4 @@
-use super::{models, ui};
+use super::models;
 
 pub const DEFAULT_MODEL: &str = models::openrouter::DEFAULT_MODEL;
 pub const DEFAULT_CLI_MODEL: &str = models::openrouter::DEFAULT_MODEL;
@@ -12,7 +12,6 @@ pub const DEFAULT_MAX_SEQUENTIAL_SPOOL_CHUNK_READS_PER_TURN: usize = 6;
 pub const DEFAULT_MAX_CONSECUTIVE_BLOCKED_TOOL_CALLS_PER_TURN: usize = 8;
 pub const DEFAULT_PTY_STDOUT_TAIL_LINES: usize = 20;
 pub const DEFAULT_PTY_SCROLLBACK_LINES: usize = 400;
-pub const DEFAULT_TOOL_OUTPUT_MODE: &str = ui::TOOL_OUTPUT_MODE_COMPACT;
 pub use super::tool_limits::DEFAULT_MAX_CONVERSATION_TURNS;
 pub const DEFAULT_PRIMARY_AGENT_NAME: &str = "build";
 

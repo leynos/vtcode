@@ -12,8 +12,7 @@ SOS control sequences. Core re-exports the parser through
 `crates/codegen/diapason-core/src/utils/ansi_parser.rs`.
 
 PTY and tool output paths use the parser before producing plain-text summaries.
-`allow_tool_ansi` defaults to `false`; see the
-[ANSI stripping guide](../ansi/ANSI_STRIPPING_GUIDE.md).
+See the [ANSI stripping guide](../ansi/ANSI_STRIPPING_GUIDE.md).
 
 ## Shared ANSI Sequences
 

@@ -74,12 +74,9 @@
 - Trajectory logging is best effort: retain line/byte bounds and expose
   drops/failures through diagnostics. Spool references are consumed through
   `SpooledOutputReference`; binary consumers must not reopen spool paths to
-  reconstruct previews. Provider-facing tool previews share a 32 KiB per-turn
-  budget; exhausted previews retain bounded scalar outcome/control metadata,
-  record suppression diagnostics, and never invite equivalent retry calls;
-  complete spool output is retained only for the current-session viewer. Direct
-  and intercepted `apply_patch` must validate the turn cwd and every target
-  against the session workspace with symlink-aware containment before mutation.
+  reconstruct previews. Direct and intercepted `apply_patch` must validate the
+  turn cwd and every target against the session workspace with symlink-aware
+  containment before mutation.
 
 ## Workflows
 
@@ -183,15 +180,8 @@
   policy echo, and keep rejected drafts in assistant history. Planning
   empty-response recovery allows one strict tool-free synthesis after two
   empties; failure is a resumable blocked handoff, never another interactive
-  prompt. Live-preview queue pressure must remain visible through bounded
-  coalesced diagnostics; compact PTY calls suppress transient live rows,
-  expanded calls keep bounded previews, and complete command output stays in
-  the current-session viewer. User-facing progress prompts must announce the
-  next phase before non-trivial tool work, update only at phase/next-action
-  changes, and finish with a standalone evidence/verification recap without
-  narrating calls or hidden reasoning. Keep terminal palette queries out of
-  core. Failure-like results retain bounded evidence and attach deterministic
-  or lightweight-model `diagnosis` data before tool-free recovery; collapsed
-  output uses one provider-neutral typed turn-scoped marker after tool results,
-  with Anthropic `clear_at` only on eligible wires and ordinary system/history
-  mapping elsewhere; update prompt golden/compactness tests with changes.
+  prompt. User-facing progress prompts must announce the next phase before
+  non-trivial tool work, update only at phase/next-action changes, and finish
+  with a standalone evidence/verification recap without narrating calls or
+  hidden reasoning. Keep terminal palette queries out of core. Update prompt
+  golden/compactness tests with changes.

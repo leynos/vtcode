@@ -71,7 +71,6 @@ pub mod safety;
 pub mod schema;
 pub mod subagents;
 pub mod telemetry;
-pub mod terminal_title;
 pub mod timeouts;
 pub mod types;
 pub mod update;
@@ -88,17 +87,16 @@ pub use core::{
     AgentCodexAppServerConfig, AgentConfig, AgentOnboardingConfig, AuthConfig, AutoPermissionConfig,
     AutoPermissionEnvironmentConfig, AutomationConfig, BundledSkillsConfig, CommandsConfig, CopilotAuthConfig,
     CustomProviderApiFormat, CustomProviderCommandAuthConfig, CustomProviderConfig, CustomProviderPricingConfig,
-    CustomProviderProfileConfig, DockerSandboxConfig, EditorToolConfig, ExternalSandboxConfig, ExternalSandboxType,
-    FullAutoConfig, GatekeeperConfig, MemoriesConfig, MicroVMSandboxConfig, MicroVmProvider, ModelConfig,
-    NetworkAllowlistEntryConfig, NetworkConfig, NetworkPolicy, OpenAIAuthConfig, OpenAIConfig, OpenAIHostedShellConfig,
+    CustomProviderProfileConfig, DockerSandboxConfig, ExternalSandboxConfig, ExternalSandboxType, FullAutoConfig,
+    GatekeeperConfig, MemoriesConfig, MicroVMSandboxConfig, MicroVmProvider, ModelConfig, NetworkAllowlistEntryConfig,
+    NetworkConfig, NetworkPolicy, OpenAIAuthConfig, OpenAIConfig, OpenAIHostedShellConfig,
     OpenAIHostedShellDomainSecret, OpenAIHostedShellEnvironment, OpenAIHostedShellNetworkPolicy,
-    OpenAIHostedShellNetworkPolicyType, OpenAIHostedSkill, OpenAIManualCompactionConfig, OpenAIPreferredMethod,
-    OpenAIServiceTier, OpenResponsesConfig, OpenRouterAuthConfig, PluginRuntimeConfig, PluginTrustLevel,
-    PromptCacheRetention, PromptCachingConfig, ProviderOverrideConfig, ProviderPromptCachingConfig,
-    ResolvedCustomProviderProfile, ResourceLimitsConfig, ResourceLimitsPreset, SandboxConfig, SandboxPolicy,
-    SeccompConfig, SeccompProfilePreset, SecurityConfig, SensitivePathsConfig, SkillsConfig, SkillsRenderMode,
-    ThinkingDisplayMode, ToolPolicy, ToolProfile, ToolSearchAlgorithm, ToolsConfig, WebFetchConfig, WebFetchMode,
-    WebSearchConfig, WebSearchProvider,
+    OpenAIHostedShellNetworkPolicyType, OpenAIHostedSkill, OpenAIPreferredMethod, OpenAIServiceTier,
+    OpenResponsesConfig, OpenRouterAuthConfig, PluginRuntimeConfig, PluginTrustLevel, PromptCacheRetention,
+    PromptCachingConfig, ProviderOverrideConfig, ProviderPromptCachingConfig, ResolvedCustomProviderProfile,
+    ResourceLimitsConfig, ResourceLimitsPreset, SandboxConfig, SandboxPolicy, SeccompConfig, SeccompProfilePreset,
+    SecurityConfig, SensitivePathsConfig, SkillsConfig, SkillsRenderMode, ThinkingDisplayMode, ToolPolicy, ToolProfile,
+    ToolSearchAlgorithm, ToolsConfig, WebFetchConfig, WebFetchMode, WebSearchConfig, WebSearchProvider,
 };
 pub use debug::{DebugConfig, TraceLevel};
 pub use defaults::{
@@ -106,18 +104,6 @@ pub use defaults::{
     WorkspacePathsDefaults, current_config_defaults, get_config_dir, get_data_dir, install_config_defaults_provider,
     reset_to_default_config_defaults, with_config_defaults,
 };
-/// Default collapse state of agent thinking/reasoning blocks in the transcript.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum ThinkingBlockState {
-    /// Thinking blocks render collapsed (a single summary line) by default.
-    #[default]
-    Collapsed,
-    /// Thinking blocks render fully expanded by default.
-    Extended,
-}
-
 pub use hooks::{
     HookCommandConfig, HookCommandKind, HookGroupConfig, HooksConfig, LifecycleHooksConfig, WorkspaceHookCommand,
     WorkspaceLifecycleHooks,
@@ -131,9 +117,9 @@ pub use loader::layers::{
     LayerDisabledReason,
 };
 pub use loader::{
-    ConfigBuilder, ConfigManager, ConfigWatcher, DiapasonConfig, FeaturesConfig, SimpleConfigWatcher,
-    SyntaxHighlightingConfig, WorkspaceConfig, explicit_config_path, fingerprint_str, fingerprint_toml_value,
-    merge_toml_values, merge_toml_values_with_origins, set_explicit_config_path,
+    ConfigBuilder, ConfigManager, DiapasonConfig, FeaturesConfig, SyntaxHighlightingConfig, WorkspaceConfig,
+    explicit_config_path, fingerprint_str, fingerprint_toml_value, merge_toml_values, merge_toml_values_with_origins,
+    set_explicit_config_path,
 };
 pub use mcp::{
     McpAllowListConfig, McpAllowListRules, McpClientConfig, McpHttpServerConfig, McpLifecycleConfig, McpProviderConfig,
@@ -150,8 +136,8 @@ pub use optimization::{
 };
 pub use output_styles::{OutputStyle, OutputStyleConfig, OutputStyleManager};
 pub use root::{
-    AskQuestionsConfig, ChatConfig, LayoutModeOverride, NotificationBackend, NotificationDeliveryMode, PtyConfig,
-    ReasoningDisplayMode, ToolDisplayMode, ToolOutputMode, UiConfig, UiDisplayMode, UiNotificationsConfig,
+    AskQuestionsConfig, ChatConfig, NotificationBackend, NotificationDeliveryMode, PtyConfig, UiConfig,
+    UiNotificationsConfig,
 };
 #[cfg(feature = "schema")]
 pub use schema::{diapason_config_schema, diapason_config_schema_json, diapason_config_schema_pretty};
@@ -162,7 +148,6 @@ pub use subagents::{
     load_subagent_from_file,
 };
 pub use telemetry::TelemetryConfig;
-pub use terminal_title::{DEFAULT_TERMINAL_TITLE_ITEMS, TerminalTitleConfig};
 pub use timeouts::{TimeoutsConfig, resolve_timeout};
 pub use types::{
     ReasoningEffortLevel, ResolvedShellPromptProfile, ShellProfilePlatform, ShellPromptProfile, SystemPromptMode,

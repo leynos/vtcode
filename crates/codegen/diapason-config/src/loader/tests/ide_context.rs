@@ -7,7 +7,6 @@ fn ide_context_fields_round_trip_through_toml() {
     let mut config = DiapasonConfig::default();
     config.ide_context.enabled = false;
     config.ide_context.inject_into_prompt = false;
-    config.ide_context.show_in_tui = false;
     config.ide_context.include_selection_text = false;
     config.ide_context.provider_mode = IdeContextProviderMode::Zed;
     config.ide_context.providers = IdeContextProvidersConfig {
@@ -21,7 +20,6 @@ fn ide_context_fields_round_trip_through_toml() {
 
     assert!(!parsed.ide_context.enabled);
     assert!(!parsed.ide_context.inject_into_prompt);
-    assert!(!parsed.ide_context.show_in_tui);
     assert!(!parsed.ide_context.include_selection_text);
     assert_eq!(parsed.ide_context.provider_mode, IdeContextProviderMode::Zed);
     assert!(!parsed.ide_context.providers.vscode_compatible.enabled);

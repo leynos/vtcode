@@ -1,5 +1,10 @@
 # Editor Context Bridge
 
+> **Status:** `exec`, `ask` and ACP sessions do not send editor context to the
+> model. The bridge file, whether named by `DIAPASON_IDE_CONTEXT_FILE` or placed
+> at `.diapason/ide-context.json`, has no effect. The retired terminal chat was
+> the only consumer. The contract below records the file format.
+
 Diapason accepts editor context from any IDE that writes a canonical JSON
 snapshot file and sets `DIAPASON_IDE_CONTEXT_FILE` in the Diapason process
 environment.

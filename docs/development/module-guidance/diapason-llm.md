@@ -43,11 +43,12 @@ cache-write counts for provider usage adapters.
   `thinking.budget_tokens` (clamped below `max_tokens`) for thinking-budget
   routes, never a generic provider-wide field; preserve provider
   `ReasoningStage` events when converting to normalized streams so the core
-  runtime lifecycle can render them. Collapsed-output notices use one typed
-  `MessageClearAt` marker after tool-result user messages; only provider/model
-  routes advertising native support use the required beta and `clear_at`, while
-  all other builders translate the marker to ordinary system/history
-  instructions without sending `clear_at`.
+  runtime lifecycle can render them. Turn-scoped system messages carry the typed
+  `MessageClearAt` marker. Nothing in production creates one now, but archived
+  histories still decode it: only provider/model routes advertising native
+  support use the required beta and `clear_at`, while all other builders
+  translate the marker to ordinary system/history instructions without sending
+  `clear_at`.
 - `ModelResolver::resolve_with_mode` and `availability_with_mode` must receive
   the loaded config's credential storage mode; compatibility wrappers are only
   for callers without workspace config.

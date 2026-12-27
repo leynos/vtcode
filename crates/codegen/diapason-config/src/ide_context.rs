@@ -60,8 +60,6 @@ pub struct IdeContextConfig {
     /// Inject active editor context into request-time model input.
     #[serde(default = "default_inject_into_prompt")]
     pub inject_into_prompt: bool,
-    #[serde(default = "default_show_in_tui")]
-    pub show_in_tui: bool,
     #[serde(default = "default_include_selection_text")]
     pub include_selection_text: bool,
     #[serde(default)]
@@ -100,7 +98,6 @@ impl Default for IdeContextConfig {
         Self {
             enabled: default_enabled(),
             inject_into_prompt: default_inject_into_prompt(),
-            show_in_tui: default_show_in_tui(),
             include_selection_text: default_include_selection_text(),
             provider_mode: IdeContextProviderMode::default(),
             providers: IdeContextProvidersConfig::default(),
@@ -113,10 +110,6 @@ const fn default_provider_enabled() -> bool {
 }
 
 const fn default_inject_into_prompt() -> bool {
-    default_enabled()
-}
-
-const fn default_show_in_tui() -> bool {
     default_enabled()
 }
 

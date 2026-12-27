@@ -33,9 +33,9 @@ pub use api_keys::ApiKeySources;
 pub use context::{ContextFeaturesConfig, LedgerConfig};
 pub use core::{
     AgentConfig, AgentOnboardingConfig, AutoPermissionConfig, AutoPermissionEnvironmentConfig, AutomationConfig,
-    CommandsConfig, EditorToolConfig, FullAutoConfig, GatekeeperConfig, ModelConfig, OpenAIPromptCacheKeyMode,
-    PermissionsConfig, PersistentMemoryConfig, PromptCachingConfig, ProviderPromptCachingConfig, ScheduledTasksConfig,
-    SecurityConfig, ToolPolicy, ToolProfile, ToolsConfig, build_openai_prompt_cache_key, tool_call_delay_for_rate,
+    CommandsConfig, FullAutoConfig, GatekeeperConfig, ModelConfig, OpenAIPromptCacheKeyMode, PermissionsConfig,
+    PersistentMemoryConfig, PromptCachingConfig, ProviderPromptCachingConfig, ScheduledTasksConfig, SecurityConfig,
+    ToolPolicy, ToolProfile, ToolsConfig, build_openai_prompt_cache_key, tool_call_delay_for_rate,
     tool_loop_limit_reached,
 };
 pub use core::{PluginRuntimeConfig, PluginTrustLevel};
@@ -45,11 +45,7 @@ pub use defaults::{
     reset_to_default_config_defaults, with_config_defaults,
 };
 pub use diapason_config::WebmcpConfig;
-pub use diapason_config::root::{
-    KeyboardProtocolConfig, KeyboardProtocolMode, LayoutModeOverride, PtyConfig, ReasoningDisplayMode, ToolDisplayMode,
-    ToolOutputMode, UiConfig, UiDisplayMode,
-};
-pub use diapason_config::terminal_title::{DEFAULT_TERMINAL_TITLE_ITEMS, TerminalTitleConfig};
+pub use diapason_config::root::{PtyConfig, UiConfig};
 pub use diapason_config::{
     FileOpener, HistoryConfig, HistoryPersistence, NotificationCondition, TerminalNotificationMethod, TuiConfig,
     TuiNotificationEvent, TuiNotificationsConfig,

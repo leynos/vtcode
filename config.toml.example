@@ -75,9 +75,6 @@ use_memories = true
 atif_enabled = true
 bottleneck_tracing = false
 
-[ui.terminal_title]
-items = ["project", "spinner", "app-name", "git-branch"]
-
 [tools.policies]
 # Add only the overrides you want to differ from defaults.
 start_planning = "prompt"

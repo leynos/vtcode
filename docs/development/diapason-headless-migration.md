@@ -46,16 +46,40 @@ Remove these settings from your configuration:
 
 - `agent.theme` and the `agent.prompt_suggestions` table;
 - `tui.alternate_screen`, `tui.animations` and `tui.show_tooltips`;
-- `ui.vim_mode`, `ui.status_line`, `ui.fullscreen` and `ui.transcript_review`;
-  and
-- the `open_transcript_review` entry of `ui.keybindings`.
+- everything under `ui` except `ui.notifications`, including `keybindings`,
+  `keyboard_protocol`, `terminal_title` and the tool output, reasoning, layout,
+  colour and accessibility settings;
+- the `tools.editor` table;
+- `ide_context.show_in_tui`; and
+- the `provider.openai.manual_compaction` table.
 
 During the transition, startup accepts these settings with one warning on
 standard error. The warning names the retired settings it finds without
 printing your values. Defaults do not trigger it. When Diapason rewrites a
 configuration file, it keeps the retired settings you wrote. The
 `DIAPASON_FULLSCREEN_MOUSE_CAPTURE`, `DIAPASON_FULLSCREEN_COPY_ON_SELECT` and
-`DIAPASON_FULLSCREEN_SCROLL_SPEED` environment variables are ignored.
+`DIAPASON_FULLSCREEN_SCROLL_SPEED` environment variables are ignored. So are
+`DIAPASON_SCREEN_READER`, `DIAPASON_REDUCE_MOTION`,
+`DIAPASON_KEYBOARD_PROTOCOL_ENABLED` and `DIAPASON_KEYBOARD_PROTOCOL_MODE`.
+
+Diapason no longer watches configuration files while it runs. An edit applies
+to the next run.
+
+Editor context went with the chat. The terminal interface added the active file
+and selection from the [editor context bridge](../ide/editor-context-bridge.md)
+to requests. `exec`, `ask` and ACP sessions do not send editor context to the
+model, and the bridge file and `.diapason/ide-context.json` have no effect.
+
+### Old spooled tool output
+
+The terminal interface saved long tool results to files, and startup deleted
+the large ones after 24 hours. Nothing does that now. Delete these files
+yourself if you no longer need them:
+
+- the `large-output` directory in the Diapason
+  [cache directory](../guides/user-data-directories.md);
+- `.diapason/tool-output/` in each workspace; and
+- the directory you set in `ui.tool_output_spool_dir`, if any.
 
 The `[tui]` notification settings (`notifications`, `notification_method` and
 `notification_condition`) still apply.
@@ -64,7 +88,7 @@ One setting requires action before startup. Remove
 `tui.alternate_screen = "always"`, which explicitly requests the retired
 renderer. Use ACP for an interactive client or `exec` for a single task. The
 effective value after configuration merging determines the diagnostic. This
-change leaves syntax highlighting and tool output limits alone.
+change leaves syntax highlighting alone.
 
 ### Initialization and protocols
 

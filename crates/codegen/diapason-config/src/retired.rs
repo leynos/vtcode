@@ -9,13 +9,46 @@ use toml_edit::{DocumentMut, Item, Table, TableLike, TomlError};
 pub const RETIRED_SETTINGS: &[&str] = &[
     "agent.prompt_suggestions",
     "agent.theme",
+    "ide_context.show_in_tui",
+    "provider.openai.manual_compaction",
+    "tools.editor",
     "tui.alternate_screen",
     "tui.animations",
     "tui.show_tooltips",
+    "ui.allow_tool_ansi",
+    "ui.bold_is_bright",
+    "ui.color_scheme_mode",
+    "ui.colour_scheme_mode",
+    "ui.dim_completed_todos",
+    "ui.display_mode",
     "ui.fullscreen",
-    "ui.key_bindings.open_transcript_review",
-    "ui.keybindings.open_transcript_review",
+    "ui.hide_header",
+    "ui.inline_viewport_rows",
+    "ui.key_bindings",
+    "ui.keybindings",
+    "ui.keyboard_protocol",
+    "ui.layout_mode",
+    "ui.message_block_spacing",
+    "ui.minimum_contrast",
+    "ui.reasoning_display_mode",
+    "ui.reasoning_visible_default",
+    "ui.reduce_motion_keep_progress_animation",
+    "ui.reduce_motion_mode",
+    "ui.safe_colors_only",
+    "ui.safe_colours_only",
+    "ui.screen_reader_mode",
+    "ui.show_diagnostics_in_transcript",
+    "ui.show_sidebar",
+    "ui.show_task_panel",
+    "ui.show_turn_timer",
     "ui.status_line",
+    "ui.terminal_title",
+    "ui.thinking_display",
+    "ui.tool_display_mode",
+    "ui.tool_output_max_lines",
+    "ui.tool_output_mode",
+    "ui.tool_output_spool_bytes",
+    "ui.tool_output_spool_dir",
     "ui.transcript_review",
     "ui.vim_mode",
 ];
@@ -121,12 +154,49 @@ theme = "private-marker"
 [agent.prompt_suggestions]
 model = "private-marker"
 
+[tools.editor]
+preferred_editor = "private-marker"
+
+[ide_context]
+show_in_tui = "private-marker"
+
+[provider.openai.manual_compaction]
+instructions = "private-marker"
+
 [tui]
 alternate_screen = "never"
 animations = false
 show_tooltips = false
 
 [ui]
+allow_tool_ansi = "private-marker"
+bold_is_bright = "private-marker"
+color_scheme_mode = "private-marker"
+colour_scheme_mode = "private-marker"
+dim_completed_todos = "private-marker"
+display_mode = "private-marker"
+hide_header = "private-marker"
+inline_viewport_rows = "private-marker"
+layout_mode = "private-marker"
+message_block_spacing = "private-marker"
+minimum_contrast = "private-marker"
+reasoning_display_mode = "private-marker"
+reasoning_visible_default = "private-marker"
+reduce_motion_keep_progress_animation = "private-marker"
+reduce_motion_mode = "private-marker"
+safe_colors_only = "private-marker"
+safe_colours_only = "private-marker"
+screen_reader_mode = "private-marker"
+show_diagnostics_in_transcript = "private-marker"
+show_sidebar = "private-marker"
+show_task_panel = "private-marker"
+show_turn_timer = "private-marker"
+thinking_display = "private-marker"
+tool_display_mode = "private-marker"
+tool_output_max_lines = "private-marker"
+tool_output_mode = "private-marker"
+tool_output_spool_bytes = "private-marker"
+tool_output_spool_dir = "private-marker"
 vim_mode = true
 
 [ui.fullscreen]
@@ -136,10 +206,16 @@ scroll_speed = 7
 open_transcript_review = ["private-marker"]
 
 [ui.keybindings]
-open_transcript_review = ["private-marker"]
+submit = ["private-marker"]
+
+[ui.keyboard_protocol]
+mode = "private-marker"
 
 [ui.status_line]
 command = "private-marker"
+
+[ui.terminal_title]
+items = "private-marker"
 
 [ui.transcript_review]
 show_hints = false
@@ -150,6 +226,15 @@ show_hints = false
         let config = toml::from_str(EVERY_RETIRED_SETTING).expect("fixture parses");
 
         assert_eq!(retired_settings_in(&config), RETIRED_SETTINGS);
+    }
+
+    #[test]
+    fn a_file_with_retired_settings_of_any_type_still_loads() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let path = directory.path().join("config.toml");
+        std::fs::write(&path, EVERY_RETIRED_SETTING).expect("write fixture");
+
+        crate::loader::ConfigManager::load_from_file(&path).expect("retired settings must not be checked");
     }
 
     #[test]
@@ -165,7 +250,7 @@ show_hints = false
     #[test]
     fn retained_settings_are_not_reported() {
         let config =
-            toml::from_str("[tui]\nnotifications = true\n[ui]\ntool_output_mode = \"full\"").expect("fixture parses");
+            toml::from_str("[tui]\nnotifications = true\n[ui.notifications]\nenabled = false").expect("fixture parses");
 
         assert!(retired_settings_in(&config).is_empty());
     }
