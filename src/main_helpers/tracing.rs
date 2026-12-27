@@ -6,19 +6,9 @@ use diapason_core::utils::session_debug::{
     set_runtime_debug_log_path,
 };
 use diapason_core::utils::trace_writer::FlushableWriter;
-use diapason_ui::tui::log::{is_tui_log_capture_enabled, make_tui_log_layer};
 use std::path::Path;
 
-fn maybe_tui_log_layer() -> Option<diapason_ui::tui::log::TuiLogLayer> {
-    if is_tui_log_capture_enabled() {
-        Some(make_tui_log_layer())
-    } else {
-        None
-    }
-}
-
-/// Build the common tracing stack: line-buffered file writer + TUI layer + error collector.
-///
+/// Route diagnostics to the session file and error archive.
 /// Returns `Ok(())` on success, or an error if subscriber init fails.
 fn install_tracing_stack(log_file: &Path, env_filter: tracing_subscriber::EnvFilter) -> Result<()> {
     use tracing_subscriber::{fmt::format::FmtSpan, prelude::*};
@@ -35,7 +25,6 @@ fn install_tracing_stack(log_file: &Path, env_filter: tracing_subscriber::EnvFil
     tracing_subscriber::registry()
         .with(env_filter)
         .with(fmt_layer)
-        .with(maybe_tui_log_layer())
         .with(ErrorLogCollectorLayer)
         .try_init()
         .map_err(|err| anyhow::anyhow!("{err}"))
