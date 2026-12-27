@@ -3,6 +3,7 @@
 
 mod logs;
 mod metrics;
+mod outcome;
 mod probe;
 mod runtime;
 mod traces;

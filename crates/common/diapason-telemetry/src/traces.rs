@@ -1,11 +1,12 @@
 //! Isolated, bounded interaction trace capture.
 
-use std::borrow::Cow;
+use crate::outcome::Outcome;
+use diapason_exec_events::ThreadEvent;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context as _, Result, anyhow, ensure};
-use opentelemetry::trace::{Span as _, SpanKind, Status, Tracer as _, TracerProvider as _};
+use opentelemetry::trace::{Span as _, SpanKind, TraceContextExt as _, Tracer as _, TracerProvider as _};
 use opentelemetry::{Context, KeyValue};
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use opentelemetry_proto::transform::common::tonic::ResourceAttributesWithSchema;
@@ -21,8 +22,8 @@ const INTERACTION_SPAN_NAME: &str = "diapason.interaction";
 const OUTCOME_ATTRIBUTE: &str = "diapason.outcome";
 const MAX_SERVICE_NAME_BYTES: usize = 64;
 const MAX_ENCODED_REQUEST_BYTES: usize = 16 * 1024;
-const MAX_CAPTURED_SPANS: usize = 1;
-const MAX_ATTRIBUTES_PER_SPAN: u32 = 1;
+const MAX_TURNS: u16 = 32;
+const MAX_ATTRIBUTES_PER_SPAN: u32 = 2;
 const MAX_EVENTS_PER_SPAN: u32 = 0;
 const MAX_LINKS_PER_SPAN: u32 = 0;
 const MAX_ATTRIBUTES_PER_EVENT: u32 = 0;
@@ -31,8 +32,10 @@ const MAX_ATTRIBUTES_PER_LINK: u32 = 0;
 /// A single interaction span captured without installing global SDK state.
 pub(crate) struct Interaction {
     span: SdkSpan,
+    turn: Option<SdkSpan>,
+    turn_index: u16,
     provider: SdkTracerProvider,
-    finished_span: Arc<Mutex<Option<SpanData>>>,
+    finished: Arc<Mutex<Vec<SpanData>>>,
     resource: Resource,
     started_at: Instant,
     start_time: SystemTime,
@@ -48,8 +51,8 @@ impl Interaction {
     pub(crate) fn start(service_name: &str, ratio: f64) -> Self {
         let service_name = sanitize_service_name(service_name);
         let resource = Resource::builder_empty().with_service_name(service_name).build();
-        let finished_span = Arc::new(Mutex::new(None));
-        let processor = CaptureProcessor { finished_span: Arc::clone(&finished_span) };
+        let finished = Arc::new(Mutex::new(Vec::new()));
+        let processor = CaptureProcessor { finished: Arc::clone(&finished) };
 
         let provider = SdkTracerProvider::builder()
             .with_resource(resource.clone())
@@ -77,50 +80,103 @@ impl Interaction {
         Self {
             span,
             provider,
-            finished_span,
+            finished,
+            turn: None,
+            turn_index: 0,
             resource,
             started_at,
             start_time,
         }
     }
 
-    /// Finish the interaction and encode its sampled span as an OTLP request.
-    pub(crate) fn finish(mut self, success: bool) -> Result<Option<Vec<u8>>> {
-        self.span
-            .set_attribute(KeyValue::new(OUTCOME_ATTRIBUTE, if success { "success" } else { "failure" }));
-        self.span.set_status(if success {
-            Status::Ok
-        } else {
-            Status::Error { description: Cow::Borrowed("") }
-        });
-        let sampled = self.span.span_context().trace_flags().is_sampled();
-        let end_time = self
-            .start_time
+    fn timestamp(&self) -> SystemTime {
+        self.start_time
             .checked_add(self.started_at.elapsed())
-            .unwrap_or_else(SystemTime::now);
-        self.span.end_with_timestamp(end_time);
+            .unwrap_or(self.start_time)
+    }
 
+    pub(crate) fn observe(&mut self, event: &ThreadEvent) {
+        if !self.span.span_context().is_sampled() {
+            return;
+        }
+        match event {
+            ThreadEvent::TurnStarted(_) => {
+                self.end_turn(Outcome::Abandoned);
+                if self.turn_index >= MAX_TURNS {
+                    return;
+                }
+                self.turn_index += 1;
+                let parent = Context::new().with_remote_span_context(self.span.span_context().clone());
+                let tracer = self.provider.tracer(INSTRUMENTATION_SCOPE);
+                let mut turn = tracer.build_with_context(
+                    tracer.span_builder("diapason.turn").with_start_time(self.timestamp()),
+                    &parent,
+                );
+                turn.set_attribute(KeyValue::new("diapason.turn.index", i64::from(self.turn_index)));
+                self.turn = Some(turn);
+            }
+            ThreadEvent::TurnCompleted(_) => self.end_turn(Outcome::Success),
+            ThreadEvent::TurnFailed(_) | ThreadEvent::TurnBlocked(_) => self.end_turn(Outcome::Failure),
+            ThreadEvent::ThreadCompleted(event) => {
+                let outcome = Outcome::Success.terminal(event.subtype);
+                self.end_turn(if outcome == Outcome::Success {
+                    Outcome::Abandoned
+                } else {
+                    outcome
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn end_turn(&mut self, outcome: Outcome) {
+        if let Some(mut turn) = self.turn.take() {
+            finish_span(&mut turn, outcome, self.timestamp());
+        }
+    }
+
+    pub(crate) fn end(&mut self, outcome: Outcome) {
+        self.end_turn(if outcome == Outcome::Success {
+            Outcome::Abandoned
+        } else {
+            outcome
+        });
+        let end_time = self.timestamp();
+        finish_span(&mut self.span, outcome, end_time);
+    }
+
+    #[cfg(test)]
+    fn finish(mut self, success: bool) -> Result<Option<Vec<u8>>> {
+        self.end(if success { Outcome::Success } else { Outcome::Failure });
+        self.encode()
+    }
+
+    pub(crate) fn encode(self) -> Result<Option<Vec<u8>>> {
         self.provider.shutdown().context("failed to shut down local trace provider")?;
-        if !sampled {
+        let mut spans = std::mem::take(
+            &mut *self
+                .finished
+                .lock()
+                .map_err(|_poisoned| anyhow!("local trace capture lock was poisoned"))?,
+        );
+        if spans.is_empty() {
             return Ok(None);
         }
-
-        let span = self
-            .finished_span
-            .lock()
-            .map_err(|_poisoned| anyhow!("local trace capture lock was poisoned"))?
-            .take();
-        let Some(span) = span else {
-            return Ok(None);
-        };
-
-        encode_request(span, &self.resource).map(Some)
+        // The root closes last. Keep child spans in their original order.
+        spans.rotate_right(1);
+        encode_request(spans, &self.resource).map(Some)
     }
+}
+
+fn finish_span(span: &mut SdkSpan, outcome: Outcome, timestamp: SystemTime) {
+    span.set_attribute(KeyValue::new(OUTCOME_ATTRIBUTE, outcome.label()));
+    span.set_status(outcome.status());
+    span.end_with_timestamp(timestamp);
 }
 
 #[derive(Debug)]
 struct CaptureProcessor {
-    finished_span: Arc<Mutex<Option<SpanData>>>,
+    finished: Arc<Mutex<Vec<SpanData>>>,
 }
 
 impl SpanProcessor for CaptureProcessor {
@@ -131,11 +187,11 @@ impl SpanProcessor for CaptureProcessor {
             return;
         }
 
-        let Ok(mut finished_span) = self.finished_span.lock() else {
+        let Ok(mut finished) = self.finished.lock() else {
             return;
         };
-        if finished_span.is_none() && MAX_CAPTURED_SPANS > 0 {
-            *finished_span = Some(span);
+        if finished.len() <= usize::from(MAX_TURNS) {
+            finished.push(span);
         }
     }
 
@@ -172,10 +228,10 @@ fn sanitize_ratio(ratio: f64) -> f64 {
     }
 }
 
-fn encode_request(span: SpanData, resource: &Resource) -> Result<Vec<u8>> {
+fn encode_request(spans: Vec<SpanData>, resource: &Resource) -> Result<Vec<u8>> {
     let resource = ResourceAttributesWithSchema::from(resource);
     let request = ExportTraceServiceRequest {
-        resource_spans: group_spans_by_resource_and_scope(vec![span], &resource),
+        resource_spans: group_spans_by_resource_and_scope(spans, &resource),
     };
     let encoded_len = request.encoded_len();
     ensure!(encoded_len <= MAX_ENCODED_REQUEST_BYTES, "encoded interaction trace exceeds the local size limit");
