@@ -30,6 +30,8 @@ provider delay, compilation, tool children, and already-skipped TUI work.
 ### 1.2. Measure the production path
 
 - [ ] 1.2.1. Add a bounded offline ACP benchmark driver.
+  - [x] Stop stdout transport reads during a timed pause and record both
+    boundaries. Check cancellation and recovery against a local provider.
   - Reuse the real binary and local provider/tool/duplex fixtures; capture raw
     timing, resource, and semantic-trace evidence without live credentials.
   - Success: 1-, 10-, and resource-permitting 50-process cases reproduce the
