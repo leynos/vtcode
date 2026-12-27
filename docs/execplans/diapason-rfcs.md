@@ -86,6 +86,9 @@ inconclusive allocator results.
   reducer. Nextest passed all 61 policy tests. Both offline CLI examples exited
   2 with the expected denial comparison and review. Path facts are synthetic
   and the example has no runtime authority.
+- [x] (2026-12-12 09:25Z) M1 added offline policy manifest checks. All 93
+      policy tests
+  passed. Filesystem discovery and activation remain open under 3.1.1.
 - [ ] M5. Run the paired allocator experiment and record the decision.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 

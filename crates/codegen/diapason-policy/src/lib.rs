@@ -1,5 +1,6 @@
 //! Host reduction of validated policy findings.
 
+pub mod manifest;
 mod precedence;
 mod reduction;
 mod units;
