@@ -224,6 +224,9 @@ and workflow totals rely on them. See
     partial operations and avoid mixing currency bases.
   - Success: the same consumer query can separate reported, estimated and
     unknown amounts by logical operation without adding subsets twice.
+  - Terminal metrics and traces accept whole-operation evidence. Current
+    adapters emit the unpriced reason. Binding verified prices to a provider
+    instance and retaining session subtotals remain open.
   - Requires 3.1.3.
   - See [design §6.2](../design/diapason-observability-design.md).
 

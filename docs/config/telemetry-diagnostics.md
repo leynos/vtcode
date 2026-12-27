@@ -132,6 +132,29 @@ contributions intact. A decreasing snapshot or impossible subset invalidates
 that attempt. Cancellation before a provider reports usage can leave charges
 unknown. This evidence cannot establish invoice totals.
 
+### Inference cost
+
+The current adapters supply no currency-qualified billing evidence. Expect
+`diapason.usage.unknown` with `reason=unpriced` even for complete token counts.
+Filter by reason when counting operations. An operation missing both tokens and
+pricing contributes to both series.
+
+An integration with verified operation totals can use
+`Inference::finish_with_cost`. Supply amounts in billionths of the declared
+currency, with opaque UUID references to the evidence set and billing model. A
+reported subtotal takes precedence over any estimate, including when the report
+covers only some attempts. An estimate requires a price revision. Include
+retries once and exclude token subsets already counted in the totals.
+
+For USD, group `diapason.usage.cost` by `basis` to separate `provider_reported`
+and `estimated`. A partial subtotal also increments `reason=partial_cost`.
+Other currencies increment `reason=non_usd` and contribute no USD sample.
+Sampled inference spans contain the selected amount, currency, completeness and
+references under `diapason.cost.*`. References never become metric labels. To
+fit the 16 KiB trace limit the exporter can remove whole cost annotations
+starting at the end of the span list. The OTLP dropped attribute count records
+this loss. Metrics remain independent.
+
 ### Completion and shutdown
 
 Completion metrics and the root span share one outcome. A command error or

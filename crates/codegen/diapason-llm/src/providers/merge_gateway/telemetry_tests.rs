@@ -2,6 +2,7 @@
 
 use super::MergeGatewayProvider;
 use crate::provider::{LLMProvider, LLMRequest, Message, NormalizedStreamEvent};
+use crate::providers::shared::usage_test_support::unknown_usage_reasons;
 use diapason_config::constants::models;
 use diapason_telemetry::{
     Inference, InferenceResult, MetricOptions, TelemetryRuntime,
@@ -10,7 +11,6 @@ use diapason_telemetry::{
 use futures::StreamExt;
 use opentelemetry_proto::tonic::{
     collector::metrics::v1::ExportMetricsServiceRequest,
-    common::v1::any_value,
     metrics::v1::{metric::Data, number_data_point},
 };
 use prost::Message as _;
@@ -214,23 +214,12 @@ async fn native_responses_count_one_attempt_and_selected_usage(
         assert_eq!(matches!(histogram, Some(Data::Histogram(_))), output.is_some());
     }
 
-    let unknown = data("diapason.usage.unknown");
-    if output.is_some() {
-        assert!(unknown.is_none());
+    // The adapter supplies no price, so every inference also counts as unpriced.
+    let expected = if output.is_some() {
+        vec!["unpriced"]
     } else {
-        let Some(Data::Sum(sum)) = unknown else {
-            panic!("missing unknown usage counter")
-        };
-        assert_eq!(sum.data_points.len(), 1);
-        let point = &sum.data_points[0];
-        assert_eq!(point.value, Some(number_data_point::Value::AsInt(1)));
-        let reason = point
-            .attributes
-            .iter()
-            .find(|attribute| attribute.key == "reason")
-            .and_then(|attribute| attribute.value.as_ref())
-            .and_then(|value| value.value.as_ref());
-        assert_eq!(reason, Some(&any_value::Value::StringValue("partial".into())));
-    }
+        vec!["partial", "unpriced"]
+    };
+    assert_eq!(unknown_usage_reasons(data("diapason.usage.unknown")), expected);
     Ok(())
 }

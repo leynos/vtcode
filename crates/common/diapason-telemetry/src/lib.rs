@@ -3,6 +3,8 @@
 
 mod attempts;
 pub use attempts::{AttemptScope, agent_attempt, agent_retry, observe_provider_http, observe_provider_websocket};
+mod cost;
+pub use cost::{Charge, CostEvidence, Currency};
 mod inference;
 pub use inference::{Inference, InferenceResult};
 mod logs;
