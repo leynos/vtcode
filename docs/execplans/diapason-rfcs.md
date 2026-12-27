@@ -78,6 +78,11 @@ inconclusive allocator results.
 - [x] (2026-12-12 06:22Z) M3 presentation retirement. Removed terminal
   palette probing, startup theme activation and the dormant init chat launcher.
   All 163 selected tests passed, including eight migration and help checks.
+- [x] (2026-12-12 06:39Z) M3 exec resume. Reproduced a missing archive on
+  workspace resume because debug setup excluded the selected ID on a second
+  lookup. Share one selection and apply limits after workspace filtering.
+  Passed 263 CLI tests, 10 core archive tests and both independent process
+  replays.
 - [x] (2026-12-12 06:14Z) M3 CLI diagnostics. Retire transcript log
   capture and isolate terminal recovery. All 153 selected binary and CLI tests
   passed, including an isolated panic.

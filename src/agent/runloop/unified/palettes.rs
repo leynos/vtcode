@@ -322,7 +322,7 @@ pub(crate) async fn refresh_runtime_config_from_manager(
     ConfigManager::invalidate_workspace_cache(&config.workspace);
     let runtime_manager = ConfigManager::load_from_workspace(&config.workspace)?;
     let mut runtime_config = runtime_manager.config().clone();
-    crate::agent::agents::apply_live_reload_overrides(Some(&mut runtime_config), config);
+    crate::session::apply_live_reload_overrides(Some(&mut runtime_config), config);
     let custom_providers_unchanged = vt_cfg
         .as_ref()
         .is_some_and(|old| old.custom_providers == runtime_config.custom_providers);
