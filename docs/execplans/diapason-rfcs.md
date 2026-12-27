@@ -75,6 +75,9 @@ inconclusive allocator results.
   debug runs establish correctness only. The preceding startup and feature
   tests passed in both configurations (16 default, 23 enabled).
 - [ ] M4. Qualify forwarding budgets and cancellation under load.
+- [x] (2026-12-12 06:22Z) M3 presentation retirement. Removed terminal
+  palette probing, startup theme activation and the dormant init chat launcher.
+  All 163 selected tests passed, including eight migration and help checks.
 - [x] (2026-12-12 06:14Z) M3 CLI diagnostics. Retire transcript log
   capture and isolate terminal recovery. All 153 selected binary and CLI tests
   passed, including an isolated panic.

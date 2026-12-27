@@ -55,6 +55,18 @@ pub(crate) fn resolve_runtime_colour_policy(args: &Cli) -> ColourOutputPolicy {
 
 pub(crate) fn build_augmented_cli_command() -> clap::Command {
     let mut cmd = Cli::command();
+    // Recognize obsolete spellings only to diagnose them before loading
+    // configuration. Keep short options local so subcommands retain their own.
+    for (name, short) in [("tick-rate", 't'), ("frame-rate", 'f')] {
+        cmd = cmd.arg(clap::Arg::new(name).long(name).short(short).hide(true));
+    }
+    cmd = cmd.arg(clap::Arg::new("theme").long("theme").global(true).hide(true)).arg(
+        clap::Arg::new("show-file-diffs")
+            .long("show-file-diffs")
+            .global(true)
+            .hide(true)
+            .action(clap::ArgAction::SetTrue),
+    );
     if !cfg!(feature = "webmcp") {
         cmd = cmd
             .mut_subcommand("webmcp", |command| command.hide(true))
