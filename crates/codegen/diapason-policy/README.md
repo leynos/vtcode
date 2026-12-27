@@ -119,6 +119,15 @@ permissions. Pass a verifier that compiles and checks the retained bytes of
 each unit, including replacement targets. The barrier retains the entire
 inventory for audit and exposes surviving sources in catalogue order.
 
+Pass product defaults as `Root::Defaults` with an exact, non-empty inventory of
+pinned digests. Keep mandatory administrator controls in separate
+`Root::Administrator` inventories. A user replacement requires a direct
+permission from the default owner and cannot supersede an administrator
+control. The final review callback receives changed logical IDs with before and
+after values. Each value identifies the digest, owner, active status and any
+verified replacement permission. The callback runs outside the lock.
+Publication rechecks the baseline and deadline after review.
+
 Use `Update::Required` at startup and after revocation. An increased trust
 epoch freezes the old generation and requires a fresh submission. A failed
 required check keeps the barrier frozen. An optional update needs a live

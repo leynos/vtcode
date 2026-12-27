@@ -254,7 +254,10 @@ See design §7 and RFC 0001 §§3–5, 7.
     and redacted explanations without executing proposed actions.
   - Success: add, restrict, replace, stale-target, and unauthorized-replacement
     examples each have a reproducible result.
-- [ ] 3.2.4. Document drop-in discovery, trust, and replacement behaviour.
+- [x] 3.2.4. Document drop-in discovery, trust, and replacement behaviour.
+  - See
+    [the offline walkthrough](../guides/shell-policy-examples.md#check-a-drop-in-directory-on-linux)
+    and [host publication](../../crates/codegen/diapason-policy/README.md#publish-a-checked-snapshot).
   - See [design §7][design-7].
   - Specify user and opted-in workspace locations, activation failures,
     author fixtures, and how mandatory policy differs from defaults.

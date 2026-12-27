@@ -208,11 +208,12 @@ mod publication {
         let now = Instant::now();
         let barrier = Barrier::<Installed, _>::new(Clock(now, Default::default()), 7);
         barrier
-            .install(Update::Required, trust(now), &roots, |_| None, |_| Ok::<_, ()>(()))
+            .install(Update::Required, trust(now), &roots, |_| None, |_| Ok::<_, ()>(()), |_| true)
             .expect("baseline");
         let prior = barrier.pin().expect("live");
         let _ = add(&root, "second", "b");
         let calls = Cell::new(0);
+        let mut reviewed = false;
         let result = barrier.install(
             update,
             trust(now),
@@ -222,9 +223,14 @@ mod publication {
                 calls.set(calls.get() + 1);
                 if source.digest() == old { Ok(()) } else { Err("second") }
             },
+            |_| {
+                reviewed = true;
+                false
+            },
         );
         assert_eq!(result, Err(Failure::Validation("second")));
         assert_eq!(calls.get(), 2);
+        assert!(!reviewed);
         let pin = barrier.baseline().expect("retained");
         let active = pin
             .retained()
@@ -246,27 +252,75 @@ mod publication {
         let barrier = Barrier::<Installed, _>::new(Clock(now, Default::default()), 7);
         let verify = |_: &Source| Ok::<_, ()>(());
         barrier
-            .install(Update::Required, trust(now), &roots, |_| None, verify)
+            .install(Update::Required, trust(now), &roots, |_| None, verify, |_| true)
             .expect("baseline");
         let prior = barrier.pin().expect("live");
         let current = || Trust { epoch: 8, ..trust(now) };
         assert_eq!(
-            barrier.install(Update::Optional, current(), &roots, |_| None, verify),
+            barrier.install(Update::Optional, current(), &roots, |_| None, verify, |_| true),
             Err(Failure::Publication(Blocked::Changed))
         );
         assert_eq!(barrier.commit(prior, || true), Err(Blocked::Changed));
         assert_eq!(
-            barrier.install(Update::Optional, current(), &roots, |_| None, verify),
+            barrier.install(Update::Optional, current(), &roots, |_| None, verify, |_| true),
             Err(Failure::Publication(Blocked::Frozen))
         );
         barrier
-            .install(Update::Required, current(), &roots, |_| None, verify)
+            .install(Update::Required, current(), &roots, |_| None, verify, |_| true)
             .expect("revalidated");
         assert_eq!(
-            barrier.install(Update::Required, trust(now), &roots, |_| None, verify),
+            barrier.install(Update::Required, trust(now), &roots, |_| None, verify, |_| true),
             Err(Failure::Publication(Blocked::Changed))
         );
         assert_eq!(barrier.pin().expect("new generation").epoch(), 8);
+    }
+
+    #[rstest]
+    fn pinned_defaults_and_administrator_controls_have_separate_owners() {
+        let (root, dir) = fixture();
+        let digest = add(&root, "base", "default");
+        let pins = BTreeSet::from([digest.clone()]);
+        let now = Instant::now();
+        let barrier = Barrier::<Installed, _>::new(Clock(now, Default::default()), 7);
+        let verify = |_: &Source| Ok::<_, ()>(());
+        let admin = NonZeroU64::MIN;
+        let original = [Root::Administrator(admin, dir.as_fd(), &pins)];
+        barrier
+            .install(Update::Required, trust(now), &original, |_| None, verify, |_| true)
+            .expect("baseline");
+        let pinned = barrier.pin().expect("pinned");
+        let defaults = [Root::Defaults(dir.as_fd(), &pins)];
+        let result = barrier.install(
+            Update::Optional,
+            trust(now),
+            &defaults,
+            |_| None,
+            verify,
+            |changes| {
+                assert_eq!(changes.len(), 1);
+                let change = changes.values().next().expect("ownership change");
+                let before = change.before.as_ref().expect("old principal");
+                let after = change.after.as_ref().expect("new principal");
+                assert_eq!(before.digest, after.digest);
+                assert_eq!(before.owner, Owner::Administrator(admin));
+                assert_eq!(after.owner, Owner::Default);
+                false
+            },
+        );
+        assert_eq!(result, Err(Failure::Publication(Blocked::Refused)));
+        assert_eq!(barrier.commit(pinned, || true), Ok(()));
+        let wrong = BTreeSet::from(["unrecognized".to_owned()]);
+        assert_eq!(
+            barrier.install(
+                Update::Optional,
+                trust(now),
+                &[Root::Defaults(dir.as_fd(), &wrong)],
+                |_| None,
+                verify,
+                |_| true
+            ),
+            Err(Failure::Discovery(DiscoveryError::Inventory))
+        );
     }
 
     #[rstest]
@@ -297,11 +351,28 @@ mod publication {
         };
         let verify = |_: &Source| Ok::<_, ()>(());
         assert_eq!(
-            barrier.install(Update::Required, trust(now), &roots, |_| None, verify),
+            barrier.install(Update::Required, trust(now), &roots, |_| None, verify, |_| true),
             Err(Failure::Authority(Refusal::Permission))
         );
         barrier
-            .install(Update::Required, trust(now), &roots, |_| Some(grant), verify)
+            .install(
+                Update::Required,
+                trust(now),
+                &roots,
+                |_| Some(grant),
+                verify,
+                |changes| {
+                    let edge = changes
+                        .values()
+                        .filter_map(|change| change.after.as_ref()?.replaces)
+                        .next()
+                        .expect("approval");
+                    assert_eq!(edge.issuer, owner);
+                    assert_eq!(edge.target, original);
+                    assert_eq!(edge.expires, 11);
+                    true
+                },
+            )
             .expect("replace");
         elapsed.store(249, Ordering::SeqCst);
         let pin = barrier.pin().expect("before expiry");
