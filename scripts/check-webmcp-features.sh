@@ -8,10 +8,7 @@ check_product() {
     local expected=$1 graph actual=absent
     shift
     graph=$("${CARGO:-cargo}" tree --locked -p diapason --edges normal --target all --prefix none "$@")
-    if grep -E '^(diapason-ui|ratatui(-[^ ]+)?|crossterm|ansi-to-tui|arboard|termion) v' <<<"$graph" >&2; then
-        printf 'Retired presentation dependency in product graph [%s]\n' "$*" >&2
-        exit 1
-    fi
+    python3 scripts/renderer_boundary.py <<<"$graph"
     if ! grep -q '^portable-pty v' <<<"$graph"; then
         printf 'Missing PTY backend in product graph [%s]\n' "$*" >&2
         exit 1
