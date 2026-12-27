@@ -60,6 +60,19 @@ Concurrent changes to a live installation do not constitute an atomic update.
 
 ## Resolve a candidate set on Linux
 
+For offline discovery, pass open `policies.d` directories to
+`discovery::Candidates::discover`. The host chooses every root and principal.
+Include all required administrator roots with their exact non-empty sets of
+trusted source digests. Omit workspace roots until the user opts in. An empty
+root list discovers nothing. The caller must detect missing required roots
+before discovery and keep staging directories private throughout the scan.
+
+Discovery accepts up to 64 roots and 64 units in total. It loads immediate
+child directories in lexical order. A stray file, symbolic link, conflicting
+unit or mismatched managed inventory rejects the whole set. The returned
+`Candidates` exposes the resolved catalogue and a digest-based owner lookup for
+the same snapshots. No file becomes active through discovery.
+
 Pass up to 64 snapshots to `catalogue::Catalogue::resolve`. Each dependency and
 replacement must name a supplied unit and its exact digest. Duplicate IDs,
 shared namespaces, cycles and competing replacements fail validation. The
