@@ -96,6 +96,14 @@ impl<C: MonotonicClock> Inference<C> {
         Self { clock, active }
     }
 
+    /// Capture a new per-dispatch context before polling the adapter.
+    pub fn attempts(&self) -> crate::AttemptScope {
+        crate::AttemptScope::new(
+            self.active.as_ref().and_then(|a| a.span.as_ref()),
+            self.active.as_ref().and_then(|a| a.metrics.clone()),
+        )
+    }
+
     /// Call only after decoding non-empty output. Repeated chunks do no work.
     pub fn output(&mut self) {
         if let Some(active) = &mut self.active

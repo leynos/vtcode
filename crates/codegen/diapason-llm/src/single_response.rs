@@ -10,7 +10,7 @@ pub async fn collect_single_response(
     request: LLMRequest,
 ) -> Result<LLMResponse, LLMError> {
     let mut inference = Inference::start(provider.name(), &request.model);
-    let result = collect(provider, request, &mut inference).await;
+    let result = inference.attempts().run(collect(provider, request, &mut inference)).await;
     inference.finish(match &result {
         Ok(response) if !matches!(response.finish_reason, super::provider::FinishReason::Error(_)) => {
             InferenceResult::Complete
