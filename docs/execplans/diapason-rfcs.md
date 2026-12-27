@@ -65,6 +65,14 @@ inconclusive allocator results.
   compile the upstream file parser.
 - [x] (2026-12-12 01:55Z) M2 diagnostics. Offline status and doctor
   passed provider-free command tests including invalid settings and redaction.
+- [x] (2026-12-12 01:57Z) M2 one-shot transport. All 72 SDK, queue and
+  collector tests passed, including trace and log correlation, partial
+  rejection, transient retries and a silent collector. Full provider, ACP and
+  delegated interaction coverage remains open.
+- [x] (2026-12-12 02:07Z) M2 dispatch. All 30 focused root tests passed.
+  With VidaiMock, the explicit doctor probe sent three synthetic records.
+  Workspace-only selection and the command veto sent none. The trusted ask sent
+  metrics and a trace. No prompt or credential canary appeared.
 - [ ] M2. Export privacy-safe signals and verify collector parity.
 - [x] (2026-12-12 01:03Z) M3 dependency selection. The four normal
   dependency trees matched the requested feature states. Both default and

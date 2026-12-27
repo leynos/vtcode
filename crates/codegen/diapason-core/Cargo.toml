@@ -110,6 +110,7 @@ portable-pty = "0.9.0"
 diapason-commons = { workspace = true }
 diapason-macros = { workspace = true }
 diapason-exec-events = { workspace = true }
+diapason-telemetry.workspace = true
 diapason-memory = { workspace = true }
 diapason-auth = { workspace = true }
 diapason-config = { workspace = true }

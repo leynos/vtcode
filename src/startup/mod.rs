@@ -19,6 +19,7 @@ mod config_loading;
 
 pub(crate) mod runtime;
 
+pub(crate) mod observation;
 pub(crate) mod telemetry;
 
 mod user_stores;
@@ -51,6 +52,7 @@ pub(crate) use workspace_trust::{ensure_full_auto_workspace_trust, require_full_
 /// Aggregated data required for CLI command execution after startup.
 #[derive(Debug, Clone)]
 pub(crate) struct StartupContext {
+    pub(crate) telemetry_settings: Option<observation::Settings>,
     pub(crate) workspace: PathBuf,
     pub(crate) config: DiapasonConfig,
     pub(crate) agent_config: CoreAgentConfig,
@@ -388,6 +390,7 @@ impl StartupContext {
 
         Ok(StartupContext {
             latest_exec_id: crate::session::latest_exec_id(args, &loaded.workspace).await?,
+            telemetry_settings: loaded.telemetry_settings,
             workspace: loaded.workspace,
             config,
             agent_config,
