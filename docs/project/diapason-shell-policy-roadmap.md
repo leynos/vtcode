@@ -236,6 +236,10 @@ See design §7 and RFC 0001 §§3–5, 7.
 - [ ] 3.2.1. Implement source identity and delegated authority records.
   - See [design §7][design-7].
   - Requires 1.2.3 and 3.1.3.
+  - [x] Check a product owner's replacement mandate and an administrator's
+    approval together at publication. Preserve the intermediate decision and
+    both expiries for review. Live authentication and grant and configuration
+    authority remain open.
   - Bind issuer, subject, operation, scope, workspace, expiry, and revocation
     epoch to host trust data.
   - Success: self-delegation, cycles, revoked grants, and expired grants

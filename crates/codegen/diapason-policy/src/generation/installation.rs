@@ -5,7 +5,7 @@
 pub mod review;
 use super::{Barrier, Blocked};
 use crate::discovery::{Candidates, DiscoveryError, Root};
-use crate::replacement::{Permission, Refusal, Scope, select};
+use crate::replacement::{Authority, Permission, Refusal, Scope, select};
 use crate::source::Source;
 use monotony::MonotonicClock;
 use review::{Authorization, Changes};
@@ -84,7 +84,29 @@ impl<C: MonotonicClock> Barrier<Installed, C> {
         update: Update,
         trust: Trust,
         roots: &[Root<'_>],
-        permission: impl FnMut(&Source) -> Option<Permission<'p>>,
+        mut permission: impl FnMut(&Source) -> Option<Permission<'p>>,
+        verify: impl FnMut(&Source) -> Result<(), E>,
+        review: impl FnOnce(&Changes<'_>) -> bool,
+    ) -> Result<(), Failure<E>> {
+        self.install_with_authority(
+            update,
+            trust,
+            roots,
+            |source| permission(source).map(Authority::Direct),
+            verify,
+            review,
+        )
+    }
+
+    /// Stage the same complete inventory as [Self::install] with direct or
+    /// delegated replacement authority. Supply authenticated records from
+    /// the same host trust snapshot, never values supplied by a policy unit.
+    pub fn install_with_authority<'p, E>(
+        &self,
+        update: Update,
+        trust: Trust,
+        roots: &[Root<'_>],
+        permission: impl FnMut(&Source) -> Option<Authority<'p>>,
         verify: impl FnMut(&Source) -> Result<(), E>,
         review: impl FnOnce(&Changes<'_>) -> bool,
     ) -> Result<(), Failure<E>> {
@@ -119,7 +141,7 @@ impl<C: MonotonicClock> Barrier<Installed, C> {
 fn stage<'p, E>(
     trust: &Trust,
     roots: &[Root<'_>],
-    mut permission: impl FnMut(&Source) -> Option<Permission<'p>>,
+    mut permission: impl FnMut(&Source) -> Option<Authority<'p>>,
     mut verify: impl FnMut(&Source) -> Result<(), E>,
 ) -> Result<(Installed, Instant), Failure<E>> {
     let inventory = Candidates::discover(roots).map_err(Failure::Discovery)?;
@@ -139,12 +161,13 @@ fn stage<'p, E>(
         scope,
         |source| inventory.owner(source),
         |source| {
-            let record = permission(source)?;
+            let (record, delegation) = permission(source)?.resolve()?;
             let remaining = Duration::from_secs(record.expires).checked_sub(trust.unix_time)?;
             deadline = deadline.min(trust.sampled.checked_add(remaining)?);
             let _ = permissions.insert(
                 source.digest().to_owned(),
                 Authorization {
+                    delegation,
                     issuer: record.issuer,
                     target: record.target.to_owned(),
                     workspace: record.workspace,

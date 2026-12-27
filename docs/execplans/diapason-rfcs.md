@@ -140,6 +140,11 @@ inconclusive allocator results.
   ownership and activation changes before publication, require exact pins for
   product defaults and document the offline workflow. All 195 policy tests
   passed. The host still has to validate delegated trust chains.
+- [x] (2026-12-13 01:01Z) M1 replacement delegation. Bound the supported
+  indirect route to a product owner, a named administrator and a user. Validate
+  both records and retain both deadlines for review. The host must still
+  authenticate the records. Grant and configuration authority remain separate
+  work.
 - [ ] M5. Run the paired allocator experiment and record the decision.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 

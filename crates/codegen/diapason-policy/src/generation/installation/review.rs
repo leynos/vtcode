@@ -2,13 +2,15 @@
 
 use super::Installed;
 use crate::manifest::UnitId;
-use crate::replacement::{Owner, Refusal};
+use crate::replacement::{Delegation, Owner, Refusal};
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 
 /// A verified replacement edge. The source digest identifies its subject unit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Authorization {
+    /// Intermediate decision and original deadlines for a delegated change.
+    pub delegation: Option<Delegation>,
     /// Principal that permitted removal of the target.
     pub issuer: Owner,
     /// Pinned digest of the unit being superseded.
