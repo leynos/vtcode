@@ -59,6 +59,10 @@ inconclusive allocator results.
 - [x] (2026-12-12 01:03Z) M3 dependency selection. The four normal
   dependency trees matched the requested feature states. Both default and
   enabled binary Clippy checks passed. Runtime tests and pairing remain open.
+- [x] (2026-12-12 01:55Z) M3 usage and provider progress. Bare invocation
+  displays usage before provider setup. Five provider tests passed after
+  removing the LLM crate's direct Ratatui dependency. The root binary and core
+  still link the UI.
 - [x] (2026-12-12 03:08Z) M3 paired exec. Move the active bridge to the
   binary session owner. Require existing full-auto trust and explicit opt-in
   before opening a listener. The enabled build passed 108 selected tests. Six
@@ -220,7 +224,12 @@ comparison.
 
 ## Outcomes & retrospective
 
-Stack initialization succeeded. Implementation and qualification remain open.
+The draft stack preserves existing shell authority and allocator selection. The
+[experiment controls](../development/diapason-replay-controls.md)
+pin the pre-export revision, thresholds and evidence requirements. The Linux
+process marks itself non-dumpable at startup. Reading its memory breakdown from
+the driver failed with permission denied. Do not weaken process hardening. No
+resource improvement or launch-default change is established.
 
 ## Revision note
 
