@@ -247,3 +247,105 @@ fn turn_budget_reserves_root_and_closes_each_turn_once() -> Result<()> {
     }
     Ok(())
 }
+
+#[rstest]
+#[case(Some(InferenceResult::Complete), true, "success")]
+#[case(Some(InferenceResult::Failed), true, "failure")]
+#[case(Some(InferenceResult::Cancelled), false, "cancelled")]
+#[case(None, false, "abandoned")]
+#[tokio::test]
+async fn inference_observes_first_output_once(
+    #[case] terminal: Option<InferenceResult>,
+    #[case] output: bool,
+    #[case] outcome: &str,
+) -> Result<()> {
+    use monotony::test_util::SharedManualMonotonicClock;
+    use opentelemetry_proto::tonic::metrics::v1::metric::Data;
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    let mut options = runtime(&server.uri())?;
+    options.logs = None;
+    options
+        .run(async {
+            observe(&ThreadEvent::TurnStarted(Default::default()));
+            let clock = SharedManualMonotonicClock::new(std::time::Instant::now());
+            let mut call = Inference::with_clock("PROVIDER_CANARY", "MODEL_CANARY", clock.clone());
+            clock.advance(Duration::from_millis(125));
+            if output {
+                call.output();
+            }
+            clock.advance(Duration::from_millis(375));
+            if output {
+                call.output();
+            }
+            clock.advance(Duration::from_millis(500));
+            if let Some(result) = terminal {
+                call.finish(result);
+            }
+            Ok(())
+        })
+        .await?;
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 2);
+    for request in requests {
+        let body = request.body.as_slice();
+        assert!(!String::from_utf8_lossy(body).contains("CANARY"));
+        if request.url.path() == "/v1/metrics" {
+            let metrics = ExportMetricsServiceRequest::decode(body)?;
+            let mut values = std::collections::BTreeMap::new();
+            for metric in &metrics.resource_metrics[0].scope_metrics[0].metrics {
+                if !metric.name.starts_with("gen_ai.") {
+                    continue;
+                }
+                let Some(Data::Histogram(histogram)) = &metric.data else {
+                    panic!("expected histogram")
+                };
+                assert_eq!(metric.unit, "s");
+                assert_eq!(histogram.data_points.len(), 1);
+                let point = &histogram.data_points[0];
+                assert_eq!(point.count, 1);
+                assert_eq!(point.explicit_bounds.last(), Some(&81.92));
+                assert!(values.insert(metric.name.as_str(), point.sum.unwrap()).is_none());
+            }
+            assert_eq!(values.get("gen_ai.client.inference.duration"), Some(&1.0));
+            assert_eq!(values.get("gen_ai.client.inference.time_to_first_chunk").copied(), output.then_some(0.125));
+        } else {
+            let traces = ExportTraceServiceRequest::decode(body)?;
+            let spans = &traces.resource_spans[0].scope_spans[0].spans;
+            assert_eq!(spans.len(), 3);
+            let chat = spans.iter().find(|s| s.name == "chat").unwrap();
+            let turn = spans.iter().find(|s| s.name == "diapason.turn").unwrap();
+            assert_eq!(chat.parent_span_id, turn.span_id);
+            assert_eq!(chat.end_time_unix_nano - chat.start_time_unix_nano, 1_000_000_000);
+            assert_eq!(chat.dropped_attributes_count, 0);
+            let value = chat.attributes.iter().find(|a| a.key == "diapason.outcome").unwrap();
+            assert_eq!(
+                value.value.as_ref().unwrap().value,
+                Some(opentelemetry_proto::tonic::common::v1::any_value::Value::StringValue(outcome.into()))
+            );
+        }
+    }
+    Ok(())
+}
+
+#[rstest]
+fn full_inference_budget_preserves_turns_and_root() -> Result<()> {
+    let mut trace = traces::Interaction::start(&"x".repeat(64), 1.0);
+    for _ in 0..100 {
+        trace.observe(&ThreadEvent::TurnStarted(Default::default()));
+        let identity = inference::Identity { provider: "openai", model: Some("gpt-4o-mini") };
+        if let Some(span) = trace.inference(identity) {
+            span.finish(outcome::Outcome::Abandoned, Duration::ZERO, Some(Duration::ZERO));
+        }
+    }
+    trace.end(outcome::Outcome::Abandoned);
+    let bytes = trace.encode()?.unwrap();
+    let traces = ExportTraceServiceRequest::decode(bytes.as_slice())?;
+    let spans = &traces.resource_spans[0].scope_spans[0].spans;
+    assert_eq!(spans[0].name, "diapason.interaction");
+    assert_eq!(spans.len(), 49);
+    Ok(())
+}
