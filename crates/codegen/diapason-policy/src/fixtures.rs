@@ -1,4 +1,5 @@
 //! Offline fixture replay in a worker with no authority to activate policy.
+mod profile;
 use crate::worker;
 use diapason_policy::source::Source;
 use diapason_policy::{Decision, Effect, EffectId, Profiles, UnitResult, reduce_units};
@@ -44,6 +45,9 @@ pub(super) fn run() -> Option<u8> {
     for path in manifest.modules() {
         let module = std::str::from_utf8(source.files().get(path)?).ok()?;
         let _package = engine.add_policy(path.clone(), module.to_owned()).ok()?;
+    }
+    if !engine.get_modules().iter().all(|module| profile::accepts(module)) {
+        return None;
     }
     // Semantic components distinguish a single quoted name containing dots.
     for package in engine.get_policy_package_components().ok()? {
