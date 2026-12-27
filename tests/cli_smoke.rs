@@ -253,3 +253,58 @@ fn retired_sessions_fail_before_runtime(#[case] args: &[&str]) {
         .stderr(contains("has been removed"))
         .stderr(contains("diapason exec"));
 }
+
+fn startup_with_user_config(config: &str) -> anyhow::Result<String> {
+    let (home, mut cmd) = isolated_diapason_command();
+    let directory = home.path().join(".config").join("diapason");
+    std::fs::create_dir_all(&directory)?;
+    std::fs::write(directory.join("config.toml"), config)?;
+    let output = cmd.args(["tool-policy", "status"]).output()?;
+    let stderr = String::from_utf8(output.stderr)?;
+    anyhow::ensure!(output.status.success(), "startup failed: {stderr}");
+    Ok(stderr)
+}
+
+#[rstest::rstest]
+fn a_config_with_retired_settings_loads_and_warns_once() -> anyhow::Result<()> {
+    let stderr = startup_with_user_config(
+        r#"
+[agent]
+theme = "private-marker"
+[agent.prompt_suggestions]
+model = "private-marker"
+[tui]
+alternate_screen = "never"
+animations = false
+show_tooltips = false
+[ui]
+vim_mode = true
+[ui.fullscreen]
+scroll_speed = 7
+[ui.key_bindings]
+open_transcript_review = ["private-marker"]
+[ui.status_line]
+command = "private-marker"
+[ui.transcript_review]
+show_hints = false
+"#,
+    )?;
+
+    assert_eq!(stderr.matches("Remove deprecated presentation settings").count(), 1, "{stderr}");
+    for setting in diapason_config::retired::RETIRED_SETTINGS {
+        // The two spellings of the keybinding table cannot both appear in one file.
+        if *setting != "ui.keybindings.open_transcript_review" {
+            assert!(stderr.contains(setting), "{setting} is missing from: {stderr}");
+        }
+    }
+    assert!(!stderr.contains("private-marker"), "{stderr}");
+    Ok(())
+}
+
+#[rstest::rstest]
+fn a_config_without_retired_settings_does_not_warn() -> anyhow::Result<()> {
+    let stderr = startup_with_user_config("[ui]\ntool_output_mode = \"full\"\n[tui]\nnotifications = false\n")?;
+
+    assert!(!stderr.contains("deprecated presentation settings"), "{stderr}");
+    Ok(())
+}

@@ -54,9 +54,7 @@ checkpoint, pins referenced spool outputs so resume can still read them, and
 creates the blocked handoff. A persisted archive produces a verified
 `diapason --resume <archive-id>` command. Disabled history or a failed
 checkpoint produces a handoff without a resume command and states why resume is
-unavailable. Interactive sessions remain available for the next user input; the
-TUI shows a `Blocked` header badge, `Blocked • continue to retry…` footer hint,
-and a transcript banner with resume guidance.
+unavailable.
 
 Runner paths without session-archive support likewise omit the resume command
 instead of treating a runtime session ID as an archive identifier.

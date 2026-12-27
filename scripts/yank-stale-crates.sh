@@ -2,9 +2,8 @@
 set -euo pipefail
 
 # yank-stale-crates.sh — Yanks all published versions of diapason-tui,
-# diapason-design, and diapason-theme from crates.io. These crates have been
-# consolidated into diapason-ui and should no longer be resolvable by new
-# consumers.
+# diapason-design, and diapason-theme from crates.io. These crates belonged to
+# the retired terminal UI and should no longer be resolvable by new consumers.
 #
 # Prerequisites:
 #   - Authenticated with crates.io: run `cargo login` first

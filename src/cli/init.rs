@@ -40,7 +40,7 @@ pub async fn handle_init_command(workspace: &Path, force: bool) -> Result<()> {
         } else if stdin_is_tty {
             prompt_guided_answers(&plan.questions)?
         } else {
-            println!("Using inferred defaults for {} guided /init question(s).", plan.questions.len());
+            println!("Using inferred defaults for {} initialization question(s).", plan.questions.len());
             GuidedInitAnswers::default()
         };
 
@@ -100,12 +100,12 @@ fn prompt_guided_answers(questions: &[GuidedInitQuestion]) -> Result<GuidedInitA
 
         loop {
             print!("Select an option{}: ", recommended_index.map(|index| format!(" [{index}]")).unwrap_or_default());
-            io::stdout().flush().context("failed to flush guided /init prompt")?;
+            io::stdout().flush().context("failed to flush initialization prompt")?;
 
             let mut input = String::new();
             io::stdin()
                 .read_line(&mut input)
-                .context("failed to read guided /init answer")?;
+                .context("failed to read initialization answer")?;
 
             let trimmed = input.trim();
             if trimmed.is_empty()
@@ -154,12 +154,12 @@ fn prompt_guided_answers(questions: &[GuidedInitQuestion]) -> Result<GuidedInitA
 
 fn prompt_custom_answer(key: GuidedInitQuestionKey) -> Result<String> {
     print!("{} [{}]: ", key.custom_label(), key.custom_placeholder());
-    io::stdout().flush().context("failed to flush custom guided /init prompt")?;
+    io::stdout().flush().context("failed to flush custom initialization prompt")?;
 
     let mut input = String::new();
     io::stdin()
         .read_line(&mut input)
-        .context("failed to read custom guided /init answer")?;
+        .context("failed to read custom initialization answer")?;
 
     let trimmed = input.trim();
     Ok(trimmed.to_string())

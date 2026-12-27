@@ -549,7 +549,7 @@ impl OpenAIProvider {
         };
 
         format!(
-            "`--native-only` `/compact` requires a native server-side compaction endpoint, which is unavailable for this configuration. Active provider/backend/model: {} / {} / {}. Reason: {}. Run `/compact` without `--native-only` to compact via the local summarization fallback.",
+            "Native compaction requires a server-side compaction endpoint, which is unavailable for this configuration. Active provider/backend/model: {} / {} / {}. Reason: {}.",
             self.name(),
             backend,
             requested,

@@ -93,8 +93,7 @@ pub const STAY_PHRASES: &[&str] = &[
     "revise plan",
 ];
 
-/// Phrases that enter plan mode (does not include the `/plan` slash command,
-/// which callers check separately).
+/// Phrases that enter plan mode.
 pub const ENTER_PHRASES: &[&str] = &[
     "make a plan",
     "create a plan",
@@ -189,7 +188,6 @@ pub fn matches_stay_intent(normalized: &str) -> bool {
 }
 
 /// Whether the normalized text is an explicit request to enter plan mode
-/// (excluding the `/plan` slash command, which callers check separately).
 pub fn matches_enter_intent(normalized: &str) -> bool {
     ENTER_PHRASES.iter().any(|phrase| normalized.contains(phrase))
 }

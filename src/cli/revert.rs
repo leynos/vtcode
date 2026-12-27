@@ -20,10 +20,7 @@ pub async fn handle_revert_command(config: &CoreAgentConfig, turn: usize, partia
                 println!("Loaded checkpoint turn {turn} without applying code changes.");
             }
             if scope.includes_conversation() {
-                println!(
-                    "Conversation history has {} messages. Use /rewind in chat to review.",
-                    restored.conversation.len()
-                );
+                println!("Conversation history has {} messages.", restored.conversation.len());
             }
         }
         None => {

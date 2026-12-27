@@ -37,8 +37,8 @@ pub struct AgentSessionState {
     /// Statistics for the current session.
     pub stats: SessionStats,
     /// Auto-compaction suppression state: `SUPPRESS_NONE` allows compaction;
-    /// other values gate automatic compaction until cleared by success, model
-    /// switch, or explicit `/compact`.
+    /// other values gate automatic compaction until cleared by success or a
+    /// model switch.
     pub auto_compact_suppressed: u8,
 
     /// Constraints and limits for the session.

@@ -2,7 +2,6 @@ use anyhow::{Result, anyhow, bail};
 use hashbrown::HashMap;
 use serde::{Deserialize, Serialize};
 
-use crate::status_line::StatusLineConfig;
 use crate::terminal_title::TerminalTitleConfig;
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -220,65 +219,6 @@ impl Default for UiNotificationsConfig {
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct UiFullscreenConfig {
-    /// Capture mouse events inside the fullscreen UI.
-    /// Can also be controlled via DIAPASON_FULLSCREEN_MOUSE_CAPTURE=0/1.
-    #[serde(default = "default_fullscreen_mouse_capture")]
-    pub mouse_capture: bool,
-
-    /// Copy selected transcript text immediately when the mouse selection ends.
-    /// Can also be controlled via DIAPASON_FULLSCREEN_COPY_ON_SELECT=0/1.
-    #[serde(default = "default_fullscreen_copy_on_select")]
-    pub copy_on_select: bool,
-
-    /// Multiplier applied to mouse wheel transcript scrolling in fullscreen mode.
-    /// Values are clamped to the range 1..=20.
-    /// Can also be controlled via DIAPASON_FULLSCREEN_SCROLL_SPEED.
-    #[serde(default = "default_fullscreen_scroll_speed")]
-    pub scroll_speed: u8,
-}
-
-impl Default for UiFullscreenConfig {
-    fn default() -> Self {
-        Self {
-            mouse_capture: default_fullscreen_mouse_capture(),
-            copy_on_select: default_fullscreen_copy_on_select(),
-            scroll_speed: default_fullscreen_scroll_speed(),
-        }
-    }
-}
-
-/// Presentation controls for the session-local Transcript Review overlay.
-/// These settings affect only the interactive UI; captured transcript content
-/// and exported output remain complete and independent of the controls.
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct UiTranscriptReviewConfig {
-    /// Show the click/keyboard affordance on compact command rows.
-    #[serde(default = "default_transcript_review_control")]
-    pub show_hints: bool,
-
-    /// Show the keyboard guide footer inside Transcript Review.
-    #[serde(default = "default_transcript_review_control")]
-    pub show_shortcut_guide: bool,
-
-    /// Show the mouse-clickable close control in the Transcript Review title.
-    #[serde(default = "default_transcript_review_control")]
-    pub show_close_button: bool,
-}
-
-impl Default for UiTranscriptReviewConfig {
-    fn default() -> Self {
-        Self {
-            show_hints: default_transcript_review_control(),
-            show_shortcut_guide: default_transcript_review_control(),
-            show_close_button: default_transcript_review_control(),
-        }
-    }
-}
-
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct UiConfig {
     /// Tool output display mode ("compact" or "full")
     #[serde(default = "default_tool_output_mode")]
@@ -329,14 +269,6 @@ pub struct UiConfig {
     /// Default collapse state of agent thinking/reasoning blocks ("collapsed" or "extended")
     #[serde(default = "default_thinking_display")]
     pub thinking_display: crate::ThinkingBlockState,
-
-    /// Enable Vim-style prompt editing in the interactive terminal UI.
-    #[serde(default = "default_vim_mode")]
-    pub vim_mode: bool,
-
-    /// Status line configuration settings
-    #[serde(default)]
-    pub status_line: StatusLineConfig,
 
     /// Terminal title configuration settings
     #[serde(default)]
@@ -432,10 +364,6 @@ pub struct UiConfig {
     #[serde(default)]
     pub notifications: UiNotificationsConfig,
 
-    /// Fullscreen interaction settings for alternate-screen rendering.
-    #[serde(default)]
-    pub fullscreen: UiFullscreenConfig,
-
     /// Screen reader mode: disables animations, uses plain text indicators,
     /// and optimizes output for assistive technology compatibility.
     /// Can also be enabled via DIAPASON_SCREEN_READER=1 environment variable.
@@ -454,10 +382,6 @@ pub struct UiConfig {
     /// Hide the full TUI header, showing only version info in a compact line.
     #[serde(default = "default_hide_header")]
     pub hide_header: bool,
-
-    /// Transcript Review presentation controls.
-    #[serde(default)]
-    pub transcript_review: UiTranscriptReviewConfig,
 }
 
 /// Colour scheme mode for theme selection
@@ -510,10 +434,6 @@ fn default_show_turn_timer() -> bool {
 }
 
 fn default_show_diagnostics_in_transcript() -> bool {
-    false
-}
-
-fn default_vim_mode() -> bool {
     false
 }
 
@@ -584,28 +504,6 @@ fn env_bool_var(name: &str) -> Option<bool> {
     })
 }
 
-fn env_u8_var(name: &str) -> Option<u8> {
-    crate::env_helpers::read_env_var(name)
-        .and_then(|value| value.trim().parse::<u8>().ok())
-        .map(clamp_fullscreen_scroll_speed)
-}
-
-fn clamp_fullscreen_scroll_speed(value: u8) -> u8 {
-    value.clamp(1, 20)
-}
-
-fn default_fullscreen_mouse_capture() -> bool {
-    env_bool_var("DIAPASON_FULLSCREEN_MOUSE_CAPTURE").unwrap_or(true)
-}
-
-fn default_fullscreen_copy_on_select() -> bool {
-    env_bool_var("DIAPASON_FULLSCREEN_COPY_ON_SELECT").unwrap_or(true)
-}
-
-fn default_fullscreen_scroll_speed() -> u8 {
-    env_u8_var("DIAPASON_FULLSCREEN_SCROLL_SPEED").unwrap_or(3)
-}
-
 fn default_screen_reader_mode() -> bool {
     env_bool_var("DIAPASON_SCREEN_READER").unwrap_or(false)
 }
@@ -619,10 +517,6 @@ fn default_reduce_motion_keep_progress_animation() -> bool {
 }
 
 fn default_hide_header() -> bool {
-    true
-}
-
-fn default_transcript_review_control() -> bool {
     true
 }
 
@@ -648,8 +542,6 @@ impl Default for UiConfig {
             reasoning_display_mode: default_reasoning_display_mode(),
             reasoning_visible_default: default_reasoning_visible_default(),
             thinking_display: default_thinking_display(),
-            vim_mode: default_vim_mode(),
-            status_line: StatusLineConfig::default(),
             terminal_title: TerminalTitleConfig::default(),
             keyboard_protocol: KeyboardProtocolConfig::default(),
             layout_mode: LayoutModeOverride::default(),
@@ -666,12 +558,10 @@ impl Default for UiConfig {
             safe_colours_only: default_safe_colours_only(),
             colour_scheme_mode: default_colour_scheme_mode(),
             notifications: UiNotificationsConfig::default(),
-            fullscreen: UiFullscreenConfig::default(),
             screen_reader_mode: default_screen_reader_mode(),
             reduce_motion_mode: default_reduce_motion_mode(),
             reduce_motion_keep_progress_animation: default_reduce_motion_keep_progress_animation(),
             hide_header: default_hide_header(),
-            transcript_review: UiTranscriptReviewConfig::default(),
         }
     }
 }
@@ -704,30 +594,8 @@ impl Default for AskQuestionsConfig {
 mod tests {
     use super::*;
     use crate::ThinkingBlockState;
-    use serial_test::serial;
-
-    fn with_env_var<F>(key: &str, value: Option<&str>, f: F)
-    where
-        F: FnOnce(),
-    {
-        let previous = crate::env_helpers::test_env_overrides::get(key);
-        crate::env_helpers::test_env_overrides::set(key, value);
-        f();
-        crate::env_helpers::test_env_overrides::restore(key, previous);
-    }
 
     #[test]
-    #[serial]
-    fn fullscreen_defaults_match_expected_values() {
-        let fullscreen = UiFullscreenConfig::default();
-
-        assert!(fullscreen.mouse_capture);
-        assert!(fullscreen.copy_on_select);
-        assert_eq!(fullscreen.scroll_speed, 3);
-    }
-
-    #[test]
-    #[serial]
     fn thinking_display_defaults_to_collapsed() {
         let ui = UiConfig::default();
         assert_eq!(ui.thinking_display, ThinkingBlockState::Collapsed);
@@ -738,30 +606,6 @@ mod tests {
         let ui = UiConfig::default();
         assert_eq!(ui.tool_display_mode, ToolDisplayMode::Compact);
         assert!(ui.keybindings.is_empty());
-        assert!(ui.transcript_review.show_hints);
-        assert!(ui.transcript_review.show_shortcut_guide);
-        assert!(ui.transcript_review.show_close_button);
-    }
-
-    #[test]
-    fn transcript_review_controls_and_keybindings_parse() {
-        let ui: UiConfig = toml::from_str(
-            r#"
-            [keybindings]
-            open_transcript_review = ["ctrl+x"]
-
-            [transcript_review]
-            show_hints = false
-            show_shortcut_guide = false
-            show_close_button = false
-            "#,
-        )
-        .expect("transcript review settings parse");
-
-        assert_eq!(ui.keybindings.get("open_transcript_review"), Some(&vec!["ctrl+x".to_string()]));
-        assert!(!ui.transcript_review.show_hints);
-        assert!(!ui.transcript_review.show_shortcut_guide);
-        assert!(!ui.transcript_review.show_close_button);
     }
 
     #[test]
@@ -843,33 +687,6 @@ mod tests {
     fn unknown_tool_display_mode_is_compatible() {
         let ui: UiConfig = toml::from_str("tool_display_mode = \"future_mode\"").expect("unknown mode parses");
         assert_eq!(ui.tool_display_mode, ToolDisplayMode::Unknown);
-    }
-
-    #[test]
-    #[serial]
-    fn fullscreen_env_overrides_apply_to_defaults() {
-        with_env_var("DIAPASON_FULLSCREEN_MOUSE_CAPTURE", Some("0"), || {
-            with_env_var("DIAPASON_FULLSCREEN_COPY_ON_SELECT", Some("false"), || {
-                with_env_var("DIAPASON_FULLSCREEN_SCROLL_SPEED", Some("7"), || {
-                    let fullscreen = UiFullscreenConfig::default();
-                    assert!(!fullscreen.mouse_capture);
-                    assert!(!fullscreen.copy_on_select);
-                    assert_eq!(fullscreen.scroll_speed, 7);
-                });
-            });
-        });
-    }
-
-    #[test]
-    #[serial]
-    fn fullscreen_scroll_speed_is_clamped() {
-        with_env_var("DIAPASON_FULLSCREEN_SCROLL_SPEED", Some("0"), || {
-            assert_eq!(UiFullscreenConfig::default().scroll_speed, 1);
-        });
-
-        with_env_var("DIAPASON_FULLSCREEN_SCROLL_SPEED", Some("99"), || {
-            assert_eq!(UiFullscreenConfig::default().scroll_speed, 20);
-        });
     }
 }
 

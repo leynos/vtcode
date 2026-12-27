@@ -85,7 +85,7 @@ impl ErrorCategory {
 
     /// Build actionable guidance for authentication errors.
     ///
-    /// Returns a single line directing the user to `/secret` for API-key
+    /// Returns a single line directing the user to `diapason secret` for API-key
     /// providers or `/login` for managed-auth providers.
     #[must_use]
     pub fn auth_recovery_guidance(
@@ -101,15 +101,15 @@ impl ErrorCategory {
 
         if is_managed_auth {
             vec![format!(
-                "Authentication failed for {provider_label}. Run /login {provider_key} to re-authenticate."
+                "Authentication failed for {provider_label}. Run `diapason login {provider_key}` to re-authenticate."
             )]
         } else if has_stored_credential {
             vec![format!(
-                "Authentication failed for {provider_label}. The stored API key was rejected — run /secret add {provider_key} to replace it with a valid key."
+                "Authentication failed for {provider_label}. The stored API key was rejected — run `diapason secret add {provider_key}` to replace it with a valid key."
             )]
         } else {
             vec![format!(
-                "Authentication failed for {provider_label}. Run /secret add {provider_key} to store your API key in secure storage (OS keyring or encrypted file)."
+                "Authentication failed for {provider_label}. Run `diapason secret add {provider_key}` to store your API key in secure storage (OS keyring or encrypted file)."
             )]
         }
     }

@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
+use diapason_config::retired::retired_settings_in;
 use diapason_core::cli::args::Cli;
 use diapason_core::config::loader::{ConfigBuilder, DiapasonConfig, set_explicit_config_path};
 use diapason_core::utils::validation::validate_path_exists;
@@ -243,7 +244,7 @@ provider = "openai""#
 }
 
 /// Inspect explicit merged settings only. Never include configured values in diagnostics.
-fn presentation_warning(config: &toml::Value) -> Result<Option<&'static str>> {
+fn presentation_warning(config: &toml::Value) -> Result<Option<String>> {
     let tui = config.get("tui");
     if tui
         .and_then(|value| value.get("alternate_screen"))
@@ -252,15 +253,13 @@ fn presentation_warning(config: &toml::Value) -> Result<Option<&'static str>> {
     {
         bail!("tui.alternate_screen requests the removed terminal renderer. Remove the setting and use ACP or exec.");
     }
-    let has_theme = config.get("agent").and_then(|agent| agent.get("theme")).is_some();
-    let has_presentation = tui.is_some_and(|table| {
-        ["animations", "alternate_screen", "show_tooltips"]
-            .iter()
-            .any(|key| table.get(*key).is_some())
-    });
-    Ok((has_theme || has_presentation).then_some(
-        "Remove deprecated presentation settings (agent.theme, tui.animations, tui.alternate_screen, tui.show_tooltips). The headless runtime ignores them.",
-    ))
+    let retired = retired_settings_in(config);
+    Ok((!retired.is_empty()).then(|| {
+        format!(
+            "Remove deprecated presentation settings ({}). The headless runtime ignores them.",
+            retired.join(", ")
+        )
+    }))
 }
 
 #[cfg(test)]
@@ -274,11 +273,26 @@ mod presentation_tests {
     #[case("tui.show_tooltips = false", true)]
     #[case("tui.alternate_screen = 'never'", true)]
     #[case("agent.theme = 'private-marker'\ntui.animations = true", true)]
+    #[case("ui.vim_mode = true", true)]
+    #[case("ui.status_line.command = 'private-marker'", true)]
+    #[case("ui.tool_output_mode = 'full'\ntui.notifications = true", false)]
     fn presentation_warning_only_for_explicit_keys(#[case] source: &str, #[case] expected: bool) {
         let config = toml::from_str(source).unwrap();
         let warning = presentation_warning(&config).unwrap();
         assert_eq!(warning.is_some(), expected);
         assert!(!warning.unwrap_or_default().contains("private-marker"));
+    }
+
+    #[rstest]
+    fn presentation_warning_names_only_the_settings_found() {
+        let config = toml::from_str("ui.vim_mode = true\nagent.theme = 'private-marker'").unwrap();
+
+        let warning = presentation_warning(&config).unwrap().unwrap();
+
+        assert_eq!(
+            warning,
+            "Remove deprecated presentation settings (agent.theme, ui.vim_mode). The headless runtime ignores them."
+        );
     }
 
     #[rstest]

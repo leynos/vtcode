@@ -98,7 +98,7 @@ pub struct ToolsConfig {
     #[serde(default)]
     pub plugins: PluginRuntimeConfig,
 
-    /// External editor integration settings used by `/edit` and keyboard shortcuts
+    /// External editor integration settings of the retired terminal UI
     #[serde(default)]
     pub editor: EditorToolConfig,
 
@@ -123,7 +123,7 @@ pub struct ToolsConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct EditorToolConfig {
-    /// Enable external editor support for `/edit` and keyboard shortcuts
+    /// Enable external editor support (no headless command opens an editor)
     #[serde(default = "default_editor_enabled")]
     pub enabled: bool,
 

@@ -147,7 +147,7 @@ impl ConfigValidator {
                     )
             {
                 result.errors.push(format!(
-                    "{reason}. Update your config to use '{replacement}' or run /model to pick a current model."
+                    "{reason}. Update your config to use '{replacement}' or pass --model to pick a current model."
                 ));
             } else {
                 result.errors.push(format!(

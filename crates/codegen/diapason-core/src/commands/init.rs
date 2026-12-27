@@ -1,4 +1,4 @@
-//! Guided `/init` support for repository analysis and `AGENTS.md` generation.
+//! Guided `diapason init` support for repository analysis and `AGENTS.md` generation.
 
 use anyhow::{Context, Result};
 use diapason_commons::walk::{build_default_walker, is_excluded_dir};

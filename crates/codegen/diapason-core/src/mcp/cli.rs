@@ -10,6 +10,7 @@ use diapason_commons::DiapasonPaths;
 use diapason_config::auth::{
     AuthCallbackOutcome, McpOAuthConfig, McpOAuthService, OAuthCallbackPage, start_auth_code_callback_server,
 };
+use diapason_config::retired::keep_retired_settings_as_written;
 use hashbrown::HashMap;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -568,7 +569,16 @@ async fn write_global_config(path: &Path, config: &DiapasonConfig) -> Result<()>
             .with_context(|| format!("failed to create directory {}", parent.display()))?;
     }
 
-    let contents = toml::to_string_pretty(config).context("failed to serialize configuration")?;
+    let serialized = toml::to_string_pretty(config).context("failed to serialize configuration")?;
+    let existing = match tokio::fs::read_to_string(path).await {
+        Ok(content) => Some(content),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read configuration at {}", path.display()));
+        }
+    };
+    let contents = keep_retired_settings_as_written(existing.as_deref(), &serialized)
+        .with_context(|| format!("failed to rewrite configuration at {}", path.display()))?;
     DiapasonPaths::write_private_file_atomic(path, contents.as_bytes())
         .with_context(|| format!("failed to write configuration to {}", path.display()))?;
     Ok(())
@@ -708,7 +718,9 @@ fn print_http_table(rows: &[[String; 6]]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{GLOBAL_CONFIG_PATH_OVERRIDE, parse_env_pair, validate_provider_name};
+    use super::{GLOBAL_CONFIG_PATH_OVERRIDE, parse_env_pair, validate_provider_name, write_global_config};
+    use crate::config::DiapasonConfig;
+    use diapason_config::retired::retired_settings_in;
     use std::path::PathBuf;
 
     #[test]
@@ -737,5 +749,18 @@ mod tests {
         let resolved = super::global_config_path().expect("global config path");
         assert_eq!(resolved, override_path);
         *GLOBAL_CONFIG_PATH_OVERRIDE.lock().expect("override mutex should be available") = None;
+    }
+
+    #[tokio::test]
+    async fn rewriting_the_global_configuration_keeps_retired_settings_as_written() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("config.toml");
+        std::fs::write(&path, "[tui]\nanimations = false\n[ui]\nvim_mode = true\n")?;
+
+        write_global_config(&path, &DiapasonConfig::default()).await?;
+
+        let rewritten = toml::from_str(&std::fs::read_to_string(&path)?)?;
+        assert_eq!(retired_settings_in(&rewritten), ["tui.animations", "ui.vim_mode"]);
+        Ok(())
     }
 }

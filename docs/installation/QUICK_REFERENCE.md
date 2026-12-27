@@ -109,16 +109,16 @@ credentials, run `codex logout` separately. See
 
 ### Managing API-key secrets
 
-```
-/secret         # interactive secret manager (list, add, delete)
-/secret list    # show which provider keys are stored (no values printed)
-/secret add openai OPENAI_API_KEY
-/secret delete openai OPENAI_API_KEY
+```bash
+diapason secret list    # show which provider keys are stored (no values printed)
+diapason secret add openai --key-name OPENAI_API_KEY
+diapason secret delete openai --key-name OPENAI_API_KEY
 ```
 
 Secrets are stored in the system keyring or encrypted file storage (see
 `agent.credential_storage_mode` in config). OAuth sessions and API-key secrets
-are separate — `/secret` manages API keys; `/login` manages OAuth.
+are separate: `diapason secret` manages API keys; `diapason login` manages
+OAuth.
 
 ## Resources
 

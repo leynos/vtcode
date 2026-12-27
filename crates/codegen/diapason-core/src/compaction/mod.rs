@@ -192,7 +192,7 @@ pub async fn compact_history(
     ))
 }
 
-/// How the manual `/compact` command compacts for a given provider/model.
+/// How an on-demand compaction runs for a given provider/model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompactionStrategy {
     /// Provider exposes a standalone on-demand compaction endpoint
@@ -234,7 +234,7 @@ pub fn manual_compaction_strategy(provider: &dyn LLMProvider, model: &str) -> Co
 /// Universally meaningful manual-compaction options.
 ///
 /// Provider-specific extras (OpenAI `service_tier` / `prompt_cache_key` / `store` /
-/// `include`) are intentionally absent: the manual `/compact` command exposes only
+/// `include`) are intentionally absent: on-demand compaction exposes only
 /// the options that apply across every provider.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ManualCompactionOptions {
@@ -279,7 +279,7 @@ impl CompactionConfig {
     }
 }
 
-/// Compact history for the manual `/compact` command using provider-native
+/// Compact history on demand using provider-native
 /// compaction when available, falling back to local summarization otherwise.
 ///
 /// Returns the compacted messages and the `CompactionMode` that produced them
@@ -364,9 +364,9 @@ async fn compact_history_native_inline(
     // The inline compaction request is Anthropic-specific (`compact_20260112`).
     // If the provider does not actually support inline compaction (e.g. it was
     // selected because it exposes a different standalone Responses compact
-    // endpoint) the request may be rejected. Per the manual `/compact` contract
+    // endpoint) the request may be rejected. Per the on-demand compaction contract
     // ("always succeeds"), swallow the inline error and fall back to local
-    // summarization rather than aborting the whole command.
+    // summarization rather than aborting the whole compaction.
     let response = match provider.generate(request).await {
         Ok(response) => response,
         Err(error) => {
@@ -1656,8 +1656,8 @@ mod tests {
         let config = CompactionConfig::default();
 
         // A provider dispatched to NativeInline that rejects the Anthropic
-        // `compact_20260112` edit must not abort the whole command; the dispatch
-        // falls back to Local summarization (the manual `/compact` contract:
+        // `compact_20260112` edit must not abort the whole compaction; the dispatch
+        // falls back to Local summarization (the on-demand compaction contract:
         // always succeeds).
         let (compacted, mode) = compact_history_manual(
             &InlineRejectingProvider,

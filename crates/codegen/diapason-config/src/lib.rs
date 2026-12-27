@@ -64,11 +64,11 @@ pub mod models;
 pub mod network_allowlist;
 pub mod optimization;
 pub mod output_styles;
+pub mod retired;
 pub mod root;
 pub mod safety;
 #[cfg(feature = "schema")]
 pub mod schema;
-pub mod status_line;
 pub mod subagents;
 pub mod telemetry;
 pub mod terminal_title;
@@ -85,20 +85,20 @@ pub use acp::{
 pub use api_keys::ApiKeySources;
 pub use context::{ContextFeaturesConfig, DynamicContextConfig, LedgerConfig};
 pub use core::{
-    AgentCodexAppServerConfig, AgentConfig, AgentOnboardingConfig, AgentPromptSuggestionsConfig, AuthConfig,
-    AutoPermissionConfig, AutoPermissionEnvironmentConfig, AutomationConfig, BundledSkillsConfig, CommandsConfig,
-    CopilotAuthConfig, CustomProviderApiFormat, CustomProviderCommandAuthConfig, CustomProviderConfig,
-    CustomProviderPricingConfig, CustomProviderProfileConfig, DockerSandboxConfig, EditorToolConfig,
-    ExternalSandboxConfig, ExternalSandboxType, FullAutoConfig, GatekeeperConfig, MemoriesConfig, MicroVMSandboxConfig,
-    MicroVmProvider, ModelConfig, NetworkAllowlistEntryConfig, NetworkConfig, NetworkPolicy, OpenAIAuthConfig,
-    OpenAIConfig, OpenAIHostedShellConfig, OpenAIHostedShellDomainSecret, OpenAIHostedShellEnvironment,
-    OpenAIHostedShellNetworkPolicy, OpenAIHostedShellNetworkPolicyType, OpenAIHostedSkill,
-    OpenAIManualCompactionConfig, OpenAIPreferredMethod, OpenAIServiceTier, OpenResponsesConfig, OpenRouterAuthConfig,
-    PluginRuntimeConfig, PluginTrustLevel, PromptCacheRetention, PromptCachingConfig, ProviderOverrideConfig,
-    ProviderPromptCachingConfig, ResolvedCustomProviderProfile, ResourceLimitsConfig, ResourceLimitsPreset,
-    SandboxConfig, SandboxPolicy, SeccompConfig, SeccompProfilePreset, SecurityConfig, SensitivePathsConfig,
-    SkillsConfig, SkillsRenderMode, ThinkingDisplayMode, ToolPolicy, ToolProfile, ToolSearchAlgorithm, ToolsConfig,
-    WebFetchConfig, WebFetchMode, WebSearchConfig, WebSearchProvider,
+    AgentCodexAppServerConfig, AgentConfig, AgentOnboardingConfig, AuthConfig, AutoPermissionConfig,
+    AutoPermissionEnvironmentConfig, AutomationConfig, BundledSkillsConfig, CommandsConfig, CopilotAuthConfig,
+    CustomProviderApiFormat, CustomProviderCommandAuthConfig, CustomProviderConfig, CustomProviderPricingConfig,
+    CustomProviderProfileConfig, DockerSandboxConfig, EditorToolConfig, ExternalSandboxConfig, ExternalSandboxType,
+    FullAutoConfig, GatekeeperConfig, MemoriesConfig, MicroVMSandboxConfig, MicroVmProvider, ModelConfig,
+    NetworkAllowlistEntryConfig, NetworkConfig, NetworkPolicy, OpenAIAuthConfig, OpenAIConfig, OpenAIHostedShellConfig,
+    OpenAIHostedShellDomainSecret, OpenAIHostedShellEnvironment, OpenAIHostedShellNetworkPolicy,
+    OpenAIHostedShellNetworkPolicyType, OpenAIHostedSkill, OpenAIManualCompactionConfig, OpenAIPreferredMethod,
+    OpenAIServiceTier, OpenResponsesConfig, OpenRouterAuthConfig, PluginRuntimeConfig, PluginTrustLevel,
+    PromptCacheRetention, PromptCachingConfig, ProviderOverrideConfig, ProviderPromptCachingConfig,
+    ResolvedCustomProviderProfile, ResourceLimitsConfig, ResourceLimitsPreset, SandboxConfig, SandboxPolicy,
+    SeccompConfig, SeccompProfilePreset, SecurityConfig, SensitivePathsConfig, SkillsConfig, SkillsRenderMode,
+    ThinkingDisplayMode, ToolPolicy, ToolProfile, ToolSearchAlgorithm, ToolsConfig, WebFetchConfig, WebFetchMode,
+    WebSearchConfig, WebSearchProvider,
 };
 pub use debug::{DebugConfig, TraceLevel};
 pub use defaults::{
@@ -151,12 +151,10 @@ pub use optimization::{
 pub use output_styles::{OutputStyle, OutputStyleConfig, OutputStyleManager};
 pub use root::{
     AskQuestionsConfig, ChatConfig, LayoutModeOverride, NotificationBackend, NotificationDeliveryMode, PtyConfig,
-    ReasoningDisplayMode, ToolDisplayMode, ToolOutputMode, UiConfig, UiDisplayMode, UiFullscreenConfig,
-    UiNotificationsConfig, UiTranscriptReviewConfig,
+    ReasoningDisplayMode, ToolDisplayMode, ToolOutputMode, UiConfig, UiDisplayMode, UiNotificationsConfig,
 };
 #[cfg(feature = "schema")]
 pub use schema::{diapason_config_schema, diapason_config_schema_json, diapason_config_schema_pretty};
-pub use status_line::{StatusLineConfig, StatusLineMode};
 pub use subagents::{
     AgentMode, DiscoveredSubagents, IsolationMode, SubagentDiscoveryInput, SubagentMcpServer, SubagentMemoryScope,
     SubagentRuntimeLimits, SubagentSource, SubagentSpec, builtin_plan_agent, builtin_primary_auto_agent,
@@ -186,6 +184,6 @@ pub use auth::{
     save_openai_chatgpt_session,
 };
 pub use codex::{
-    FileOpener, HistoryConfig, HistoryPersistence, NotificationCondition, TerminalNotificationMethod,
-    TuiAlternateScreen, TuiConfig, TuiNotificationEvent, TuiNotificationsConfig,
+    FileOpener, HistoryConfig, HistoryPersistence, NotificationCondition, TerminalNotificationMethod, TuiConfig,
+    TuiNotificationEvent, TuiNotificationsConfig,
 };

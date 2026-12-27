@@ -245,7 +245,7 @@ pub trait LLMProvider: Send + Sync {
         false
     }
 
-    /// Whether the provider supports the interactive manual `/compact` command path.
+    /// Whether the provider supports manual compaction through a native endpoint.
     ///
     /// This is narrower than general Responses compaction support and may exclude
     /// compatible endpoints that do not match Diapason's native OpenAI UX contract.
@@ -269,15 +269,14 @@ pub trait LLMProvider: Send + Sync {
         false
     }
 
-    /// Explain why the `--native-only` manual `/compact` path is unavailable.
+    /// Explain why native manual compaction is unavailable.
     ///
-    /// This message only surfaces when the user explicitly passes `--native-only`
-    /// and the provider does not expose a native server-side compaction endpoint.
-    /// The plain `/compact` command is provider-agnostic and always falls back to
-    /// local summarization, so it is never refused on capability grounds.
+    /// This surfaces only when native compaction is requested from a provider
+    /// without a server-side compaction endpoint. Diapason's own dispatch falls
+    /// back to local summarization instead.
     fn manual_openai_compaction_unavailable_message(&self, model: &str) -> String {
         format!(
-            "`--native-only` `/compact` requires a provider that exposes a native server-side compaction endpoint, which this provider does not. Active provider/model: {} / {}. Run `/compact` without `--native-only` to compact via the universal local summarization fallback.",
+            "Native compaction requires a provider that exposes a server-side compaction endpoint, which this provider does not. Active provider/model: {} / {}.",
             self.name(),
             model,
         )

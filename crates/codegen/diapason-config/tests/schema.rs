@@ -28,7 +28,21 @@ fn schema_helpers_produce_consistent_output() {
     let title_from_root = root.get("title").and_then(|value| value.as_str()).unwrap_or("");
     assert_eq!(title_from_value, title_from_root);
 
-    assert!(as_string.contains("\"vim_mode\""), "pretty schema output should include ui.vim_mode");
+    assert!(
+        as_string.contains("\"tool_output_mode\""),
+        "pretty schema output should include ui.tool_output_mode"
+    );
+    for removed in [
+        "vim_mode",
+        "status_line",
+        "fullscreen",
+        "transcript_review",
+        "prompt_suggestions",
+        "alternate_screen",
+        "show_tooltips",
+    ] {
+        assert!(!as_string.contains(&format!("\"{removed}\"")), "pretty schema output should not include {removed}");
+    }
     assert!(
         as_string.contains("\"notification\""),
         "pretty schema output should include hooks.lifecycle.notification"

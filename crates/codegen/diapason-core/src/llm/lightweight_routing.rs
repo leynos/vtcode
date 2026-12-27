@@ -15,8 +15,6 @@ use diapason_config::auth::AuthCredentialsStoreMode;
 pub enum LightweightFeature {
     /// Conversation memory summarization.
     Memory,
-    /// Generating prompt suggestions for the user.
-    PromptSuggestions,
     /// Refining user-provided prompts before execution.
     PromptRefinement,
     /// Reviewing auto-permission decisions.
@@ -305,8 +303,7 @@ fn feature_uses_shared_model(
         LightweightFeature::LargeReadSummary => shared_cfg.use_for_large_reads,
         LightweightFeature::WebSummary => shared_cfg.use_for_web_summary,
         LightweightFeature::GitHistorySummary => shared_cfg.use_for_git_history,
-        LightweightFeature::PromptSuggestions
-        | LightweightFeature::PromptRefinement
+        LightweightFeature::PromptRefinement
         | LightweightFeature::AutoPermissionReview
         | LightweightFeature::AutoPermissionProbe
         | LightweightFeature::Subagent
@@ -525,7 +522,7 @@ mod tests {
         let mut vt_cfg = DiapasonConfig::default();
         vt_cfg.agent.small_model.model = "claude-4-5-haiku".to_string();
 
-        let route = resolve_lightweight_route(&runtime, Some(&vt_cfg), LightweightFeature::PromptSuggestions, None);
+        let route = resolve_lightweight_route(&runtime, Some(&vt_cfg), LightweightFeature::PromptRefinement, None);
 
         assert_eq!(route.primary.provider_name, "openai");
         assert_eq!(route.primary.model, ModelId::GPT56Terra.as_str());
@@ -549,7 +546,7 @@ mod tests {
         let route = resolve_lightweight_route(
             &runtime,
             Some(&vt_cfg),
-            LightweightFeature::PromptSuggestions,
+            LightweightFeature::PromptRefinement,
             Some("  gpt-5.6-luna  "),
         );
 
@@ -579,7 +576,7 @@ mod tests {
         });
 
         // Act: resolve the shared configured lightweight model.
-        let route = resolve_lightweight_route(&runtime, Some(&vt_cfg), LightweightFeature::PromptSuggestions, None);
+        let route = resolve_lightweight_route(&runtime, Some(&vt_cfg), LightweightFeature::PromptRefinement, None);
 
         // Assert: the declared model is selected through the active custom provider.
         assert_eq!(
