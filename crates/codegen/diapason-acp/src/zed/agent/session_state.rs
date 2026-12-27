@@ -22,9 +22,9 @@ use tracing::{debug, warn};
 
 use super::super::session::AcpSessionWorkspace;
 use super::super::types::{SessionHandle, SessionPromptGuard, lock_poison_error};
-use super::{SessionWorkspaceLease, SessionWorkspaceRuntime};
 #[cfg(test)]
-use metadata::BoundedMetadataSizeWriter;
+use super::serialized_size::BoundedSizeWriter;
+use super::{SessionWorkspaceLease, SessionWorkspaceRuntime};
 use metadata::{
     ACP_SESSION_METADATA_NAMESPACE, MAX_ACP_METADATA_ENTRIES, MAX_SESSION_ARCHIVE_EXTENSION_BYTES,
     SESSION_ARCHIVE_LEGACY_FIELDS_NAMESPACE, merge_bounded_acp_meta, migrate_legacy_acp_meta,
