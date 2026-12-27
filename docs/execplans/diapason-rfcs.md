@@ -176,6 +176,10 @@ inconclusive allocator results.
       alternate-screen rejection. Locked Clippy and 72 startup tests passed.
       Isolated CLI runs verified silent defaults, stderr-only warnings and
       rejection before output.
+- [x] (2026-12-12 13:40Z) M2 included OpenAI Responses WebSocket generation in
+      the shared attempt sequence. All 117 telemetry, WebSocket and
+      single-response tests passed. Warmups and handshakes remain outside
+      inference counts.
 - [x] (2026-12-12 14:42Z) M3 and #42. Use one renderer catalogue for Rust
       imports
   and resolved Cargo packages. The five product feature combinations and three
