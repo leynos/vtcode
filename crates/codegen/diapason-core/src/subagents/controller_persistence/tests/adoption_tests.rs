@@ -37,6 +37,7 @@ pub(super) fn ownership_controller_config(workspace_root: PathBuf) -> SubagentCo
         pty_manager: pty_sessions.manager().clone(),
         managed_background_runtime: false,
         lock_scope: None,
+        user_store: None,
     }
 }
 

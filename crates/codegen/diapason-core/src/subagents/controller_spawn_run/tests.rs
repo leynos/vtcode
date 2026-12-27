@@ -54,6 +54,7 @@ pub(super) fn test_config_with(workspace_root: PathBuf, vt_cfg: DiapasonConfig) 
         pty_manager: pty_sessions.manager().clone(),
         managed_background_runtime: false,
         lock_scope: None,
+        user_store: None,
     }
 }
 

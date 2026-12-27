@@ -24,7 +24,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use crate::session::{apply_persisted_resume_metadata, apply_runtime_overrides};
-use crate::startup::require_full_auto_workspace_trust;
+use crate::startup::{StartupContext, require_full_auto_workspace_trust};
 
 use super::super::exec::ExecCommandOptions;
 
@@ -116,10 +116,12 @@ fn resolve_resume_command(resume: ExecResumeArgs, latest_exec_id: Option<&str>) 
 }
 
 pub(super) async fn prepare_exec_run(
-    config: &CoreAgentConfig,
-    vt_cfg: &DiapasonConfig,
+    startup: &StartupContext,
     options: &ExecCommandOptions,
 ) -> Result<ExecPreparedRun> {
+    let config = &startup.agent_config;
+    let vt_cfg = &startup.config;
+    let user_store = startup.stores.config()?;
     validate_resume_prompt_requirement(&options.command, io::stdin().is_tty_ext())?;
 
     let (prompt, resume_listing) = match &options.command {
@@ -168,25 +170,21 @@ pub(super) async fn prepare_exec_run(
         anyhow::ensure!(!origin.trim().is_empty(), "WebMCP requires an exact origin");
         crate::startup::ensure_webmcp_feature_available(true)?;
         anyhow::ensure!(
-            diapason_core::utils::dot_config::load_workspace_trust_level(&run_config.workspace).await?
+            user_store.workspace_trust_level(&run_config.workspace).await?
                 == Some(diapason_core::config::WorkspaceTrustLevel::FullAuto),
             "WebMCP exec requires existing full-auto workspace trust"
         );
     } else if automation_cfg.enabled {
-        let current_trust = diapason_core::utils::dot_config::load_workspace_trust_level(&run_config.workspace)
-            .await
-            .unwrap_or(None);
+        let current_trust = user_store.workspace_trust_level(&run_config.workspace).await.unwrap_or(None);
         if current_trust.is_none() {
-            diapason_core::utils::dot_config::update_workspace_trust(
-                &run_config.workspace,
-                diapason_core::config::WorkspaceTrustLevel::FullAuto,
-            )
-            .await
-            .ok();
+            user_store
+                .update_workspace_trust(&run_config.workspace, diapason_core::config::WorkspaceTrustLevel::FullAuto)
+                .await
+                .ok();
         }
     }
 
-    require_full_auto_workspace_trust(&run_config.workspace, "exec runs", "exec").await?;
+    require_full_auto_workspace_trust(&startup.stores, &run_config.workspace, "exec runs", "exec").await?;
 
     if !automation_cfg.enabled {
         bail!("Automation is disabled in configuration. Enable [automation.full_auto] to continue.");

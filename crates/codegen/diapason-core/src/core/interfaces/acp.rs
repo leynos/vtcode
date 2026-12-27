@@ -4,6 +4,7 @@ use async_trait::async_trait;
 
 use crate::config::loader::DiapasonConfig;
 use crate::config::types::AgentConfig as CoreAgentConfig;
+use crate::utils::dot_config::DotManager;
 
 /// Parameters required to launch an Agent Client Protocol adapter.
 #[derive(Debug)]
@@ -14,14 +15,22 @@ pub struct AcpLaunchParams<'a> {
     pub runtime_config: &'a DiapasonConfig,
     /// Whether ordinary tool confirmation prompts should be bypassed.
     pub skip_confirmations: bool,
+    /// User configuration store for workspace trust and hook approvals. An
+    /// adapter that records trust fails to launch without one.
+    pub user_store: Option<&'a DotManager>,
 }
 
 impl<'a> AcpLaunchParams<'a> {
     /// Create launch parameters with ordinary permission confirmations enabled.
-    pub fn new(agent_config: &'a CoreAgentConfig, runtime_config: &'a DiapasonConfig) -> Self {
+    pub fn new(
+        agent_config: &'a CoreAgentConfig,
+        runtime_config: &'a DiapasonConfig,
+        user_store: Option<&'a DotManager>,
+    ) -> Self {
         Self {
             agent_config,
             runtime_config,
+            user_store,
             skip_confirmations: false,
         }
     }
@@ -84,7 +93,7 @@ mod tests {
         let agent_config = sample_agent_config();
         let runtime_config = DiapasonConfig::default();
 
-        let params = AcpLaunchParams::new(&agent_config, &runtime_config).with_skip_confirmations(true);
+        let params = AcpLaunchParams::new(&agent_config, &runtime_config, None).with_skip_confirmations(true);
 
         assert!(params.skip_confirmations);
     }

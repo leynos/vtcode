@@ -6,8 +6,6 @@
 
 use anyhow::{Context, Result};
 use chrono::Utc;
-use diapason_core::config::DiapasonConfig;
-use diapason_core::config::types::AgentConfig as CoreAgentConfig;
 use diapason_core::core::agent::events::SessionStoreSink;
 use diapason_core::core::agent::runner::{AgentRunner, RunnerSettings};
 use diapason_core::core::agent::task::{ContextItem, Task};
@@ -33,6 +31,7 @@ use super::{ExecCommandKind, ExecCommandOptions, prep};
 use crate::codex_app_server::{
     CODEX_PROVIDER, CodexNonInteractiveRun, CodexReviewTarget, run_codex_noninteractive_with_instructions,
 };
+use crate::startup::StartupContext;
 
 const EXEC_TASK_ID: &str = "exec-task";
 const EXEC_TASK_TITLE: &str = "Exec Task";
@@ -165,21 +164,18 @@ async fn checkpoint_exec_archive(
     Ok(())
 }
 
-pub(super) async fn handle_exec_command_impl(
-    config: &CoreAgentConfig,
-    vt_cfg: &DiapasonConfig,
-    options: ExecCommandOptions,
-) -> Result<()> {
+pub(super) async fn handle_exec_command_impl(startup: &StartupContext, options: ExecCommandOptions) -> Result<()> {
+    let config = &startup.agent_config;
     // Handle eval command separately — it runs multiple tasks, not a single one.
     if let ExecCommandKind::Eval { suite_path, output_path } = &options.command {
-        return super::eval::handle_eval_command(config, vt_cfg, suite_path, output_path.as_deref()).await;
+        return super::eval::handle_eval_command(startup, suite_path, output_path.as_deref()).await;
     }
 
     if config.provider.eq_ignore_ascii_case(CODEX_PROVIDER) {
-        return handle_codex_exec_command_impl(config, vt_cfg, options).await;
+        return handle_codex_exec_command_impl(startup, options).await;
     }
 
-    let prepared = prep::prepare_exec_run(config, vt_cfg, &options).await?;
+    let prepared = prep::prepare_exec_run(startup, &options).await?;
     let prep::ExecPreparedRun {
         #[cfg(feature = "webmcp")]
         bridge,
@@ -313,12 +309,8 @@ pub(super) async fn handle_exec_command_impl(
     Ok(())
 }
 
-async fn handle_codex_exec_command_impl(
-    config: &CoreAgentConfig,
-    vt_cfg: &DiapasonConfig,
-    options: ExecCommandOptions,
-) -> Result<()> {
-    let prepared = prep::prepare_exec_run(config, vt_cfg, &options).await?;
+async fn handle_codex_exec_command_impl(startup: &StartupContext, options: ExecCommandOptions) -> Result<()> {
+    let prepared = prep::prepare_exec_run(startup, &options).await?;
     let prep::ExecPreparedRun {
         #[cfg(feature = "webmcp")]
         bridge,

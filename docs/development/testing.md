@@ -251,17 +251,24 @@ records trust for its workspace, so `ZedAgentSetup` and `AcpLaunchOptions`
 require the caller to supply the synchronizer. ACP test fixtures pass
 `NoOpWorkspaceTrustSynchronizer` from
 `crates/codegen/diapason-acp/src/zed/agent/test_support.rs`, which accepts each
-request without storing it. Pass `DefaultWorkspaceTrustSynchronizer` only in a
-test of that implementation, with the user directories isolated.
+request without storing it. A test of `DefaultWorkspaceTrustSynchronizer` gives
+it a store on a temporary directory.
 
-Startup is an exception to the injection rule for now. It saves model, theme
-and trust preferences through a process-wide dot-config manager that tests
-cannot replace. Until [issue #411](https://github.com/leynos/vtcode/issues/411)
-makes the store injectable, a root-crate test that builds a `StartupContext` or
-saves a preference must hold the shared environment lock and create
-`IsolatedUserDirs` from `src/startup/test_support.rs`. The guard points the XDG
-user directories at a temporary root, and fails if the manager already uses
-another path.
+User preferences, workspace trust and lifecycle-hook approvals live in a
+`DotManager` store that the binary creates once and passes on. A test builds
+its own with `DotManager::from_paths`, on paths from
+`DiapasonPaths::from_environment`, and needs no environment change for it. Root
+crate tests use `temp_user_store` from `src/startup/test_support.rs`.
+
+Injecting the store does not isolate everything. Some code still resolves the
+user directories from the environment: loading the configuration layers and the
+user instruction and agent files
+([issue #413](https://github.com/leynos/vtcode/issues/413)), and auth storage
+([issue #414](https://github.com/leynos/vtcode/issues/414)). A test that
+reaches any of these also redirects the XDG directories, holding the shared
+environment lock for the whole test. Root crate tests use
+`block_on_with_env_user_dirs_redirected` from `src/startup/test_support.rs`.
+These redirects are temporary: #413 and #414 remove the need for them.
 
 A test that runs the `diapason` binary must set `XDG_CONFIG_HOME`,
 `XDG_STATE_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `HOME` on the child

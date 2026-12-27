@@ -240,6 +240,7 @@ mod tests {
                 pty_manager: registry.pty_manager().clone(),
                 managed_background_runtime: false,
                 lock_scope: None,
+                user_store: None,
             },
             Some("session-a"),
         )
@@ -351,6 +352,7 @@ mod tests {
             pty_manager: registry.pty_manager().clone(),
             managed_background_runtime,
             lock_scope: None,
+            user_store: None,
         }
     }
 

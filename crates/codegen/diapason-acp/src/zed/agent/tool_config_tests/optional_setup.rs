@@ -25,6 +25,7 @@ async fn optional_setup_reports_configuration_disabled_components() {
         workspace_gated: false,
         defer_background_restore: false,
         owner_migration_failed: false,
+        user_store: None,
     })
     .await;
     let mcp_outcome = attach_acp_mcp_client(&registry, Some(&vt_cfg), temp.path()).await;
@@ -53,6 +54,7 @@ async fn optional_setup_reports_successfully_attached_components() {
         workspace_gated: false,
         defer_background_restore: false,
         owner_migration_failed: false,
+        user_store: None,
     })
     .await;
     let mcp_outcome = attach_acp_mcp_client(&registry, Some(&vt_cfg), temp.path()).await;

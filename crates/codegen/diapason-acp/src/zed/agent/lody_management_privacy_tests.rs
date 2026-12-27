@@ -37,30 +37,7 @@ async fn close_race_liveness_diagnostic_never_publishes_the_exec_session_id() {
     // A storage backend names the record it was asked for in its own message,
     // which is how an identifier would reach the reason and the log.
     exec_sessions.fail_snapshot_reads(format!("PTY session '{CLOSING_EXEC_SESSION}' closed while reading"));
-    let controller = Arc::new(
-        SubagentController::new_with_background_owner(
-            SubagentControllerConfig {
-                workspace_root: temp.path().to_path_buf(),
-                parent_session_id: "session-a".to_string(),
-                parent_model: "test-model".to_string(),
-                parent_provider: "openai".to_string(),
-                parent_reasoning_effort: ReasoningEffortLevel::Medium,
-                api_key: "test-key".to_string(),
-                vt_cfg,
-                openai_chatgpt_auth: None,
-                depth: 0,
-                workspace_gated: false,
-                exec_sessions,
-                output_reader: None,
-                pty_manager: pty_sessions.manager().clone(),
-                managed_background_runtime: false,
-                lock_scope: None,
-            },
-            Some("session-a"),
-        )
-        .await
-        .expect("scoped controller"),
-    );
+    let controller = session_a_controller(temp.path(), pty_sessions, exec_sessions).await;
     let controllers = [Arc::clone(&controller)];
 
     let (observed, events) =

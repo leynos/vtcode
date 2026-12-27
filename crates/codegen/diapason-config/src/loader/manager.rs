@@ -18,6 +18,8 @@ use crate::retired::restore_dropped_retired_settings;
 use diapason_commons::DiapasonPaths;
 use diapason_commons::canonicalize;
 
+mod global;
+
 type CachedManager = Arc<ConfigManager>;
 
 #[derive(Debug)]
@@ -189,81 +191,6 @@ impl ConfigManager {
         cache_insert(canonical_workspace, Arc::new(manager.clone()));
 
         Ok(manager)
-    }
-
-    /// Load only the system and user configuration layers.
-    ///
-    /// This is used by global configuration commands that must honour legacy
-    /// and XDG search precedence without accidentally importing the current
-    /// workspace's `config.toml`.
-    pub fn load_global() -> Result<Self> {
-        let defaults_provider = defaults::current_config_defaults();
-        let config_file_name = defaults_provider.config_file_name().to_string();
-        let canonical_user_config_path = defaults_provider.canonical_user_config_path(&config_file_name)?;
-        let mut tracked_user_config_paths = defaults_provider.home_config_paths(&config_file_name);
-        if let Some(path) = &canonical_user_config_path
-            && !tracked_user_config_paths.iter().any(|existing| existing == path)
-        {
-            tracked_user_config_paths.push(path.clone());
-        }
-
-        let mut layer_sources = Vec::new();
-        for system_config_path in defaults_provider.system_config_paths(&config_file_name)? {
-            push_unique_layer_source(&mut layer_sources, ConfigLayerSource::System { file: system_config_path });
-        }
-        for home_config_path in &tracked_user_config_paths {
-            push_unique_layer_source(&mut layer_sources, ConfigLayerSource::User { file: home_config_path.clone() });
-        }
-
-        let mut layer_stack = ConfigLayerStack::default();
-        for source in layer_sources {
-            if let Some(layer) = Self::load_optional_layer(source) {
-                layer_stack.push(layer);
-            }
-        }
-
-        if let Some((layer, error)) = layer_stack.first_layer_error() {
-            bail!("Configuration layer '{}' failed to load: {}", layer.source.label(), error.message);
-        }
-
-        let (config, config_path) = if layer_stack.layers().is_empty() {
-            let config = DiapasonConfig::default();
-            config.validate().context("Default configuration failed validation")?;
-            (config, None)
-        } else {
-            let (effective_toml, origins) = layer_stack.effective_config_with_origins();
-            let mut config: DiapasonConfig = effective_toml
-                .try_into()
-                .context("Failed to deserialize effective global configuration")?;
-            Self::validate_restricted_agent_fields(&layer_stack, &origins)?;
-            Self::validate_provider_security_fields(&layer_stack, &origins, &config, false)?;
-            config.validate().context("Global configuration failed validation")?;
-            config.workspace_lifecycle_hooks =
-                Some(Self::collect_workspace_lifecycle_hooks(&layer_stack, &config.hooks));
-            let config_path = layer_stack
-                .layers()
-                .iter()
-                .rev()
-                .find(|layer| layer.is_enabled())
-                .and_then(|layer| match &layer.source {
-                    ConfigLayerSource::System { file } | ConfigLayerSource::User { file } => Some(file.clone()),
-                    _ => None,
-                });
-            (config, config_path)
-        };
-
-        Ok(Self {
-            config,
-            config_path,
-            canonical_user_config_path,
-            tracked_user_config_paths,
-            write_global_config_to_canonical: false,
-            explicit_config_is_trusted: false,
-            workspace_root: None,
-            config_file_name,
-            layer_stack,
-            phase_timing: None,
-        })
     }
 
     /// Invalidate the cached configuration for a specific workspace.

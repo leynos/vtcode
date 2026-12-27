@@ -6,6 +6,7 @@
 //! Handler tests and session-state tests run in one test binary; a second lock
 //! would let them race.
 use crate::workspace::{WorkspaceTrustSyncOutcome, WorkspaceTrustSynchronizer};
+use crate::zed::agent::{AcpSubagentControllerSetup, ZedAgent};
 use diapason_config::codex::HistoryPersistence;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -23,6 +24,25 @@ impl WorkspaceTrustSynchronizer for NoOpWorkspaceTrustSynchronizer {
         desired_level: diapason_core::config::WorkspaceTrustLevel,
     ) -> anyhow::Result<WorkspaceTrustSyncOutcome> {
         Ok(WorkspaceTrustSyncOutcome::AlreadyMatches(desired_level))
+    }
+}
+
+/// Setup that attaches a launch-scope sub-agent controller to `agent`: no
+/// owning session, no workspace gating and no hook approvals.
+pub(in crate::zed::agent) fn launch_controller_setup<'a>(
+    agent: &'a ZedAgent,
+    vt_config: &'a diapason_config::DiapasonConfig,
+) -> AcpSubagentControllerSetup<'a> {
+    AcpSubagentControllerSetup {
+        registry: &agent.local_tool_registry,
+        agent_config: &agent.config,
+        custom_providers: &[],
+        vt_config: Some(vt_config),
+        owner_session_id: None,
+        workspace_gated: false,
+        user_store: None,
+        defer_background_restore: false,
+        owner_migration_failed: false,
     }
 }
 

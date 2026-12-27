@@ -11,6 +11,7 @@ use diapason_core::tools::file_ops::FileOpsTool;
 use diapason_core::tools::grep_file::GrepSearchManager;
 use diapason_core::tools::handlers::{SessionSurface, SessionToolsConfig, ToolModelCapabilities};
 use diapason_core::tools::registry::ToolRegistry as CoreToolRegistry;
+use diapason_core::utils::dot_config::DotManager;
 use futures::future::BoxFuture;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -41,6 +42,7 @@ pub(super) struct SessionWorkspaceRuntimeConfig {
     pub(super) commands_config: CommandsConfig,
     pub(super) custom_providers: Vec<CustomProviderConfig>,
     pub(super) skip_confirmations: bool,
+    pub(super) user_store: Option<DotManager>,
 }
 
 struct SessionWorkspaceRuntimeSetup<'a> {
@@ -88,6 +90,7 @@ struct OptionalWorkspaceComponentsSetup<'a> {
     agent_config: &'a CoreAgentConfig,
     custom_providers: &'a [CustomProviderConfig],
     vt_config: Option<&'a DiapasonConfig>,
+    user_store: Option<&'a DotManager>,
     workspace_gated: bool,
     workspace_root: &'a Path,
     /// Whether this build defers the workspace controller's restore of
@@ -314,6 +317,7 @@ pub(super) async fn build_launch_workspace_runtime(
         commands_config: setup.commands_config.clone(),
         custom_providers: setup.custom_providers.to_vec(),
         skip_confirmations: setup.skip_confirmations,
+        user_store: setup.user_store.clone(),
     };
     let prepared = prepare_launch_workspace(setup, &runtime_config, ports)?;
     build_prepared_workspace_runtime(prepared, false, ports).await
@@ -622,6 +626,7 @@ async fn initialize_workspace_tool_registry(
             agent_config: &prepared.session_config,
             custom_providers: &prepared.runtime_config.custom_providers,
             vt_config: prepared.vt_config,
+            user_store: prepared.runtime_config.user_store.as_ref(),
             workspace_gated: prepared.workspace_hooks_gated,
             workspace_root: &prepared.workspace_root,
             defer_background_restore: prepared.deferred_by.is_some(),
@@ -694,6 +699,7 @@ async fn attach_optional_workspace_components(
             agent_config: setup.agent_config,
             custom_providers: setup.custom_providers,
             vt_config: setup.vt_config,
+            user_store: setup.user_store,
             workspace_gated: setup.workspace_gated,
             defer_background_restore: setup.defer_background_restore,
             // The workspace controller has no owner, so it has no owner

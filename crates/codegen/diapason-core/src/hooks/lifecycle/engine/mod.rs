@@ -14,7 +14,7 @@ use tokio::time;
 use crate::config::{HookCommandConfig, HooksConfig};
 use crate::exec::events::{CompactionMode, CompactionTrigger};
 use crate::permissions::PermissionRequest;
-use crate::utils::dot_config::load_lifecycle_hook_approval;
+use crate::utils::dot_config::DotManager;
 
 use crate::hooks::lifecycle::compiled::CompiledLifecycleHooks;
 use crate::hooks::lifecycle::interpret::{
@@ -775,13 +775,20 @@ fn commands_digest(hooks: &CompiledLifecycleHooks) -> String {
 /// Restore a persisted workspace lifecycle-hook approval onto a freshly built
 /// engine. The persisted record only applies when its digest still matches the
 /// engine's exact command set; any configuration change since approval leaves
-/// the engine fail-closed.
-pub async fn restore_workspace_hook_approval(engine: &LifecycleHookEngine, workspace: &std::path::Path) {
+/// the engine fail-closed, as does a missing `store` or a failed read.
+pub async fn restore_workspace_hook_approval(
+    engine: &LifecycleHookEngine,
+    store: Option<&DotManager>,
+    workspace: &std::path::Path,
+) {
     if !engine.workspace_gated() {
         return;
     }
     let digest = engine.command_digest().to_string();
-    let Ok(Some(record)) = load_lifecycle_hook_approval(workspace).await else {
+    let Some(store) = store else {
+        return;
+    };
+    let Ok(Some(record)) = store.lifecycle_hook_approval(workspace).await else {
         return;
     };
     if record.config_digest == digest {
@@ -799,6 +806,7 @@ pub async fn restore_workspace_hook_approval(engine: &LifecycleHookEngine, works
 pub async fn carry_or_restore_workspace_hook_approval(
     previous: Option<&LifecycleHookEngine>,
     next: &LifecycleHookEngine,
+    store: Option<&DotManager>,
     workspace: &std::path::Path,
 ) {
     let previous_approved_same_set = match previous {
@@ -812,6 +820,6 @@ pub async fn carry_or_restore_workspace_hook_approval(
     if previous_approved_same_set {
         next.approve_workspace_hooks().await;
     } else {
-        restore_workspace_hook_approval(next, workspace).await;
+        restore_workspace_hook_approval(next, store, workspace).await;
     }
 }

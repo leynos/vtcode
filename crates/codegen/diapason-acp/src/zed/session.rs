@@ -13,9 +13,11 @@ use anyhow::{Context, Result};
 use diapason_config::{SubagentDiscoveryInput, discover_subagents};
 use diapason_core::config::DiapasonConfig;
 use diapason_core::config::types::AgentConfig as CoreAgentConfig;
+use diapason_core::core::interfaces::acp::AcpLaunchParams;
 use diapason_core::hooks::SessionEndReason;
 use diapason_core::llm::factory::register_custom_providers;
 use diapason_core::prompts::system::generate_system_instruction_with_config;
+use diapason_core::utils::dot_config::{DotError, DotManager};
 use std::error::Error as StdError;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -157,6 +159,7 @@ pub(super) struct AcpAgentStartup {
     system_prompt: String,
     primary_agents: PrimaryAgentCatalogue,
     workspace_trust_synchronizer: SharedWorkspaceTrustSynchronizer,
+    user_store: Option<DotManager>,
 }
 
 /// Runs the ACP agent over stdio using the supplied core and Diapason config.
@@ -174,14 +177,20 @@ pub(super) struct AcpAgentStartup {
 /// A connection failure is returned.
 /// After a successful connection, individual SessionEnd hook command failures
 /// are logged; session-state errors and shutdown timeouts are returned.
-pub async fn run_acp_agent(
-    config: &CoreAgentConfig,
-    vt_cfg: &DiapasonConfig,
-    title: Option<String>,
-    skip_confirmations: bool,
-) -> Result<()> {
-    let options = AcpLaunchOptions::recording_user_trust(title, skip_confirmations);
-    let startup = prepare_acp_agent_startup(config, vt_cfg, options).await?;
+pub async fn run_acp_agent(params: AcpLaunchParams<'_>, title: Option<String>) -> Result<()> {
+    let AcpLaunchParams {
+        agent_config,
+        runtime_config,
+        skip_confirmations,
+        user_store,
+    } = params;
+    // Launch records workspace trust, so it cannot proceed without a store.
+    let user_store = user_store
+        .cloned()
+        .ok_or(DotError::HomeDirNotFound)
+        .context("Failed to synchronize workspace trust for ACP bridge")?;
+    let options = AcpLaunchOptions::recording_user_trust(user_store, title, skip_confirmations);
+    let startup = prepare_acp_agent_startup(agent_config, runtime_config, options).await?;
     run_acp_agent_runtime(startup).await
 }
 
@@ -197,6 +206,7 @@ pub(super) async fn prepare_acp_agent_startup(
         title,
         skip_confirmations,
         workspace_trust_synchronizer,
+        user_store,
     } = options;
     register_acp_custom_providers(vt_cfg);
     let audit_logger = initialize_acp_audit_logger(vt_cfg).await?;
@@ -224,6 +234,7 @@ pub(super) async fn prepare_acp_agent_startup(
         system_prompt,
         primary_agents,
         workspace_trust_synchronizer,
+        user_store,
     })
 }
 
@@ -255,6 +266,7 @@ pub(super) async fn create_acp_agent(startup: AcpAgentStartup) -> Result<ZedAgen
         system_prompt,
         primary_agents,
         workspace_trust_synchronizer,
+        user_store,
     } = startup;
     Box::pin(ZedAgent::new(ZedAgentSetup {
         config,
@@ -271,6 +283,7 @@ pub(super) async fn create_acp_agent(startup: AcpAgentStartup) -> Result<ZedAgen
         vt_config: Some(&vt_config),
         audit_logger,
         workspace_trust_synchronizer,
+        user_store,
     }))
     .await
 }

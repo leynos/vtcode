@@ -39,7 +39,7 @@ fn public_types_are_usable_from_an_external_crate() {
         model_behaviour: None,
     };
     let runtime_config = DiapasonConfig::default();
-    let launch_params = AcpLaunchParams::new(&agent_config, &runtime_config).with_skip_confirmations(true);
+    let launch_params = AcpLaunchParams::new(&agent_config, &runtime_config, None).with_skip_confirmations(true);
     assert!(launch_params.skip_confirmations);
 
     let invocation = ToolAuditInvocation {

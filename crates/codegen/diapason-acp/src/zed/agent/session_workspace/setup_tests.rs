@@ -126,6 +126,7 @@ fn runtime_config() -> SessionWorkspaceRuntimeConfig {
         commands_config: CommandsConfig::default(),
         custom_providers: Vec::new(),
         skip_confirmations: false,
+        user_store: None,
     }
 }
 
@@ -258,6 +259,7 @@ async fn optional_workspace_attachments_preserve_degraded_and_disabled_outcomes(
             workspace_gated: false,
             workspace_root: temp.path(),
             defer_background_restore: false,
+            user_store: None,
         },
         &ports,
     )

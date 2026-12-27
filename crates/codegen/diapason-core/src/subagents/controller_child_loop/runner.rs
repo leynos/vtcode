@@ -229,6 +229,7 @@ impl SubagentController {
             openai_chatgpt_auth: self.config.openai_chatgpt_auth.clone(),
             depth: self.config.depth.saturating_add(1),
             workspace_gated: self.config.workspace_gated,
+            user_store: self.config.user_store.clone(),
             exec_sessions: self.config.exec_sessions.clone(),
             output_reader: None,
             pty_manager: self.config.pty_manager.clone(),

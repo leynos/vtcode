@@ -17,6 +17,7 @@ use diapason_core::utils::validation::validate_path_exists;
 
 mod config_loading;
 
+mod user_stores;
 mod validation;
 
 mod workspace_trust;
@@ -36,8 +37,7 @@ use diapason_core::core::agent::config::{
     RuntimeModelSelection, build_runtime_agent_config, provider_label, resolve_runtime_model_selection,
 };
 
-use diapason_core::{initialize_dot_folder, update_model_preference};
-
+pub(crate) use user_stores::UserStores;
 use validation::{
     apply_cli_permission_overrides, validate_full_auto_configuration, validate_runtime_provider,
     validate_startup_configuration,
@@ -55,6 +55,7 @@ pub(crate) struct StartupContext {
     pub(crate) automation_prompt: Option<String>,
     pub(crate) primary_agent_explicitly_configured: bool,
     pub(crate) latest_exec_id: Option<String>,
+    pub(crate) stores: UserStores,
 }
 
 /// Startup work selected by the command being launched.
@@ -226,7 +227,7 @@ pub(crate) fn is_config_reset_command(args: &Cli) -> bool {
 }
 
 impl StartupContext {
-    pub(crate) async fn from_cli_args(args: &Cli) -> Result<Self> {
+    pub(crate) async fn from_cli_args(args: &Cli, stores: UserStores) -> Result<Self> {
         let startup_start = std::time::Instant::now();
         let startup_policy = command_startup_policy(args);
         let config_phase = diapason_commons::startup_trace::phase_started();
@@ -273,7 +274,7 @@ impl StartupContext {
         let codex_fallback_notice = if !startup_policy.resolve_provider_auth() {
             None
         } else {
-            maybe_apply_codex_sidecar_fallback(&mut config, &loaded.workspace, &mut selection).await?
+            maybe_apply_codex_sidecar_fallback(&mut config, &loaded.workspace, &mut selection, &stores).await?
         };
 
         // Fail fast on an unknown provider before the runtime
@@ -296,11 +297,7 @@ impl StartupContext {
         let skip_auth = !startup_policy.resolve_provider_auth();
         let skip_runtime_init = !startup_policy.initialize_runtime();
 
-        let dot_folder_fut = async {
-            if startup_policy.initialize_dot_folder() {
-                initialize_dot_folder().await.ok();
-            }
-        };
+        let dot_folder_fut = stores.initialize_config(startup_policy.initialize_dot_folder());
         let guardian_fut = async {
             if skip_runtime_init {
                 return;
@@ -392,6 +389,7 @@ impl StartupContext {
             full_auto_requested: loaded.full_auto_requested,
             automation_prompt: loaded.automation_prompt,
             primary_agent_explicitly_configured: loaded.primary_agent_explicitly_configured,
+            stores,
         })
     }
 }
@@ -406,6 +404,7 @@ async fn maybe_apply_codex_sidecar_fallback(
     config: &mut DiapasonConfig,
     workspace: &Path,
     selection: &mut RuntimeModelSelection,
+    stores: &UserStores,
 ) -> Result<Option<String>> {
     if !selection.provider.eq_ignore_ascii_case(crate::codex_app_server::CODEX_PROVIDER) {
         return Ok(None);
@@ -420,7 +419,7 @@ async fn maybe_apply_codex_sidecar_fallback(
         Ok(fallback) => fallback,
         Err(err) => return Err(anyhow!("{unavailable} {err}")),
     };
-    persist_runtime_selection(config, workspace, &fallback).await?;
+    persist_runtime_selection(config, workspace, &fallback, stores).await?;
 
     let notice = format!(
         "{} Falling back to {} ({}) and updating the saved Diapason selection.",
@@ -481,6 +480,7 @@ async fn persist_runtime_selection(
     config: &mut DiapasonConfig,
     workspace: &Path,
     selection: &RuntimeModelSelection,
+    stores: &UserStores,
 ) -> Result<()> {
     config.agent.provider = selection.provider.clone();
     config.agent.default_model = selection.model.clone();
@@ -491,7 +491,7 @@ async fn persist_runtime_selection(
 
     let mut manager = crate::main_helpers::load_workspace_config(workspace)?;
     manager.save_config(config)?;
-    update_model_preference(&selection.provider, &selection.model).await.ok();
+    stores.save_model_preference(&selection.provider, &selection.model).await;
     Ok(())
 }
 
@@ -667,7 +667,7 @@ pub(crate) mod test_support;
 
 #[cfg(test)]
 mod validation_tests {
-    use super::test_support::IsolatedUserDirs;
+    use super::test_support::{block_on_with_env_user_dirs_redirected, temp_user_store};
     use super::*;
     use anyhow::{Context, Result, anyhow};
     use assert_fs::TempDir;
@@ -916,135 +916,114 @@ mod validation_tests {
         assert!(msg.is_some());
     }
 
-    #[tokio::test]
-    async fn cli_model_override_updates_merged_startup_config() {
+    /// Starts Diapason with `extra_args`, an OpenAI key and a fresh workspace
+    /// that uses its root configuration, then runs `check` on the result.
+    fn check_openai_startup(extra_args: &[&str], check: impl FnOnce(&StartupContext)) {
         let env_guard = env_lock::lock();
-        let _user_dirs = IsolatedUserDirs::redirect(&env_guard).expect("isolate the user directories");
-        let temp = TempDir::new().expect("temp dir");
-        let workspace = temp.path().to_path_buf();
-        fs::write(workspace.join("config.toml"), "[workspace]\nuse_root_config = true\n")
-            .expect("write isolated workspace config");
+        block_on_with_env_user_dirs_redirected(async {
+            let (_user_dirs, store) = temp_user_store();
+            let temp = TempDir::new().expect("temp dir");
+            fs::write(temp.path().join("config.toml"), "[workspace]\nuse_root_config = true\n")
+                .expect("write isolated workspace config");
 
-        env_guard.set_var("OPENAI_API_KEY", "test");
-        let args = Cli::parse_from([
-            "diapason",
-            "--workspace",
-            workspace.to_str().expect("workspace path"),
-            "--model",
-            diapason_core::config::constants::models::openai::GPT_5,
-        ]);
+            env_guard.set_var("OPENAI_API_KEY", "test");
+            let workspace = temp.path().to_str().expect("workspace path");
+            let args = Cli::parse_from(["diapason", "--workspace", workspace].iter().chain(extra_args));
 
-        let ctx = StartupContext::from_cli_args(&args).await.expect("startup success");
-
-        assert_eq!(ctx.config.agent.default_model, diapason_core::config::constants::models::openai::GPT_5);
-        assert_eq!(ctx.agent_config.model, diapason_core::config::constants::models::openai::GPT_5);
+            let ctx = StartupContext::from_cli_args(&args, UserStores::with_config(store))
+                .await
+                .expect("startup success");
+            check(&ctx);
+        });
     }
 
-    #[tokio::test]
-    async fn cli_override_with_non_responses_model_warns() {
-        let env_guard = env_lock::lock();
-        let _user_dirs = IsolatedUserDirs::redirect(&env_guard).expect("isolate the user directories");
-        let temp = TempDir::new().expect("temp dir");
-        let workspace = temp.path().to_path_buf();
-        fs::write(workspace.join("config.toml"), "[workspace]\nuse_root_config = true\n")
-            .expect("write isolated workspace config");
+    #[test]
+    fn cli_model_override_updates_merged_startup_config() {
+        let model = diapason_core::config::constants::models::openai::GPT_5;
 
-        env_guard.set_var("OPENAI_API_KEY", "test");
-        let args = Cli::parse_from([
-            "diapason",
-            "--workspace",
-            workspace.to_str().expect("workspace path"),
+        check_openai_startup(&["--model", model], |ctx| {
+            assert_eq!(ctx.config.agent.default_model, model);
+            assert_eq!(ctx.agent_config.model, model);
+        });
+    }
+
+    #[test]
+    fn cli_override_with_non_responses_model_warns() {
+        let args = [
             "--model",
             "gpt-oss-20b",
             "--config",
             "prompt_cache.providers.openai.prompt_cache_retention=24h",
-        ]);
+        ];
 
-        let ctx = StartupContext::from_cli_args(&args).await.expect("startup success");
-        let maybe_warning =
-            check_prompt_cache_retention_compat(&ctx.config, &ctx.agent_config.model, &ctx.agent_config.provider);
-
-        assert!(maybe_warning.is_some());
+        check_openai_startup(&args, |ctx| {
+            let maybe_warning =
+                check_prompt_cache_retention_compat(&ctx.config, &ctx.agent_config.model, &ctx.agent_config.provider);
+            assert!(maybe_warning.is_some());
+        });
     }
 
-    #[tokio::test]
-    async fn cli_override_with_hosted_shell_on_non_responses_model_warns() {
-        let env_guard = env_lock::lock();
-        let _user_dirs = IsolatedUserDirs::redirect(&env_guard).expect("isolate the user directories");
-        let temp = TempDir::new().expect("temp dir");
-        let workspace = temp.path().to_path_buf();
-        fs::write(workspace.join("config.toml"), "[workspace]\nuse_root_config = true\n")
-            .expect("write isolated workspace config");
-
-        env_guard.set_var("OPENAI_API_KEY", "test");
-        let args = Cli::parse_from([
-            "diapason",
-            "--workspace",
-            workspace.to_str().expect("workspace path"),
+    #[test]
+    fn cli_override_with_hosted_shell_on_non_responses_model_warns() {
+        let args = [
             "--model",
             "gpt-oss-20b",
             "--config",
             "provider.openai.hosted_shell.enabled=true",
-        ]);
+        ];
 
-        let ctx = StartupContext::from_cli_args(&args).await.expect("startup success");
-        let maybe_warning = check_openai_hosted_shell_compat(&ctx.config, &ctx.agent_config.model, "openai");
-
-        assert!(maybe_warning.is_some());
+        check_openai_startup(&args, |ctx| {
+            let maybe_warning = check_openai_hosted_shell_compat(&ctx.config, &ctx.agent_config.model, "openai");
+            assert!(maybe_warning.is_some());
+        });
     }
 
-    #[tokio::test]
-    async fn cli_override_with_responses_model_no_warn() {
-        let env_guard = env_lock::lock();
-        let _user_dirs = IsolatedUserDirs::redirect(&env_guard).expect("isolate the user directories");
-        let temp = TempDir::new().expect("temp dir");
-        let workspace = temp.path().to_path_buf();
-        fs::write(workspace.join("config.toml"), "[workspace]\nuse_root_config = true\n")
-            .expect("write isolated workspace config");
-
-        env_guard.set_var("OPENAI_API_KEY", "test");
-        let args = Cli::parse_from([
-            "diapason",
-            "--workspace",
-            workspace.to_str().expect("workspace path"),
+    #[test]
+    fn cli_override_with_responses_model_no_warn() {
+        let model = diapason_core::config::constants::models::openai::GPT_5;
+        let args = [
             "--model",
-            diapason_core::config::constants::models::openai::GPT_5,
+            model,
             "--config",
             "prompt_cache.providers.openai.prompt_cache_retention=24h",
-        ]);
+        ];
 
-        let ctx = StartupContext::from_cli_args(&args).await.expect("startup success");
-        let maybe_warning =
-            check_prompt_cache_retention_compat(&ctx.config, &ctx.agent_config.model, &ctx.agent_config.provider);
-
-        assert!(maybe_warning.is_none());
+        check_openai_startup(&args, |ctx| {
+            let maybe_warning =
+                check_prompt_cache_retention_compat(&ctx.config, &ctx.agent_config.model, &ctx.agent_config.provider);
+            assert!(maybe_warning.is_none());
+        });
     }
 
-    #[tokio::test]
-    async fn full_auto_preserves_separate_state_without_skip_confirmations() {
+    #[test]
+    fn full_auto_preserves_separate_state_without_skip_confirmations() {
         let env_guard = env_lock::lock();
-        let _user_dirs = IsolatedUserDirs::redirect(&env_guard).expect("isolate the user directories");
-        let temp = TempDir::new().expect("temp dir");
-        let workspace = temp.path().to_path_buf();
-        let mut config = DiapasonConfig::default();
-        config.agent.provider = "openai".to_string();
-        config.agent.default_model = diapason_core::config::constants::models::openai::GPT_5.to_string();
-        config.automation.full_auto.enabled = true;
-        config.automation.full_auto.require_profile_ack = false;
-        save_workspace_config(&workspace, &config).expect("write full-auto workspace configuration");
+        block_on_with_env_user_dirs_redirected(async {
+            let (_user_dirs, store) = temp_user_store();
+            let temp = TempDir::new().expect("temp dir");
+            let workspace = temp.path().to_path_buf();
+            let mut config = DiapasonConfig::default();
+            config.agent.provider = "openai".to_string();
+            config.agent.default_model = diapason_core::config::constants::models::openai::GPT_5.to_string();
+            config.automation.full_auto.enabled = true;
+            config.automation.full_auto.require_profile_ack = false;
+            save_workspace_config(&workspace, &config).expect("write full-auto workspace configuration");
 
-        env_guard.set_var("OPENAI_API_KEY", "test");
-        let args = Cli::parse_from([
-            "diapason",
-            "--workspace",
-            workspace.to_str().expect("workspace path"),
-            "--full-auto",
-        ]);
+            env_guard.set_var("OPENAI_API_KEY", "test");
+            let args = Cli::parse_from([
+                "diapason",
+                "--workspace",
+                workspace.to_str().expect("workspace path"),
+                "--full-auto",
+            ]);
 
-        let ctx = StartupContext::from_cli_args(&args).await.expect("startup success");
+            let ctx = StartupContext::from_cli_args(&args, UserStores::with_config(store))
+                .await
+                .expect("startup success");
 
-        assert!(ctx.full_auto_requested);
-        assert!(!ctx.skip_confirmations);
+            assert!(ctx.full_auto_requested);
+            assert!(!ctx.skip_confirmations);
+        });
     }
 
     #[test]
@@ -1084,6 +1063,7 @@ mod validation_tests {
             .to_str()
             .ok_or_else(|| anyhow!("fallback workspace path is not valid UTF-8: {}", workspace.display()))?;
         let root = workspace.as_os_str();
+        let (_user_dirs, store) = temp_user_store();
         let _environment_guard = env_lock::lock();
         temp_env::with_vars(
             [
@@ -1108,7 +1088,7 @@ mod validation_tests {
                     .block_on(async {
                         let args = Cli::try_parse_from(["diapason", "--workspace", workspace_str, "ask", "hello"])
                             .context("parse isolated fallback startup arguments")?;
-                        let ctx = StartupContext::from_cli_args(&args)
+                        let ctx = StartupContext::from_cli_args(&args, UserStores::with_config(store))
                             .await
                             .context("start with the unavailable Codex sidecar")?;
                         let persisted = ConfigManager::load_from_workspace(workspace)
@@ -1199,89 +1179,93 @@ mod validation_tests {
         Ok(())
     }
 
-    #[tokio::test]
-    async fn missing_codex_sidecar_falls_back_to_copilot_when_openai_is_unavailable() {
+    #[test]
+    fn missing_codex_sidecar_falls_back_to_copilot_when_openai_is_unavailable() {
         let env_guard = env_lock::lock();
-        let user_dirs = IsolatedUserDirs::redirect(&env_guard).expect("isolate the user directories");
-        let temp = TempDir::new().expect("temp dir");
-        let workspace = temp.path().to_path_buf();
-        let fake_copilot = workspace.join("copilot");
-        write_fake_executable(&fake_copilot);
+        block_on_with_env_user_dirs_redirected(async {
+            let (_user_dirs, store) = temp_user_store();
+            let temp = TempDir::new().expect("temp dir");
+            let workspace = temp.path().to_path_buf();
+            let fake_copilot = workspace.join("copilot");
+            write_fake_executable(&fake_copilot);
 
-        // Isolate CODEX_HOME so the Codex auth.json fallback doesn't pick up
-        // a real Codex session from the user's machine during this test.
-        let codex_temp = TempDir::new().expect("temp codex home");
-        env_guard.set_var("CODEX_HOME", codex_temp.path());
+            // Isolate CODEX_HOME so the Codex auth.json fallback doesn't pick up
+            // a real Codex session from the user's machine during this test.
+            let codex_temp = TempDir::new().expect("temp codex home");
+            env_guard.set_var("CODEX_HOME", codex_temp.path());
 
-        let mut config = DiapasonConfig::default();
-        config.agent.provider = "codex".to_string();
-        config.agent.default_model = "gpt-5-codex".to_string();
-        config.agent.codex_app_server.command = workspace.join("missing-codex").display().to_string();
-        config.agent.credential_storage_mode = AuthCredentialsStoreMode::File;
-        config.auth.openai.preferred_method = OpenAIPreferredMethod::Chatgpt;
-        config.auth.copilot.command = Some(fake_copilot.display().to_string());
-        save_workspace_config(&workspace, &config).expect("write Copilot fallback workspace configuration");
+            let mut config = DiapasonConfig::default();
+            config.agent.provider = "codex".to_string();
+            config.agent.default_model = "gpt-5-codex".to_string();
+            config.agent.codex_app_server.command = workspace.join("missing-codex").display().to_string();
+            config.agent.credential_storage_mode = AuthCredentialsStoreMode::File;
+            config.auth.openai.preferred_method = OpenAIPreferredMethod::Chatgpt;
+            config.auth.copilot.command = Some(fake_copilot.display().to_string());
+            save_workspace_config(&workspace, &config).expect("write Copilot fallback workspace configuration");
 
-        env_guard.remove_var("OPENAI_API_KEY");
-        env_guard.set_var("GITHUB_TOKEN", "test-github-token");
-        let args = Cli::parse_from([
-            "diapason",
-            "--workspace",
-            workspace.to_str().expect("workspace path"),
-            "ask",
-            "hello",
-        ]);
+            env_guard.remove_var("OPENAI_API_KEY");
+            env_guard.set_var("GITHUB_TOKEN", "test-github-token");
+            let args = Cli::parse_from([
+                "diapason",
+                "--workspace",
+                workspace.to_str().expect("workspace path"),
+                "ask",
+                "hello",
+            ]);
 
-        let ctx = StartupContext::from_cli_args(&args)
-            .await
-            .expect("startup should fall back to copilot");
+            let ctx = StartupContext::from_cli_args(&args, UserStores::with_config(store.clone()))
+                .await
+                .expect("startup should fall back to copilot");
 
-        assert_eq!(ctx.agent_config.provider, "copilot");
-        assert_eq!(ctx.agent_config.model, diapason_core::config::constants::models::copilot::DEFAULT_MODEL);
-        assert_eq!(ctx.config.agent.provider, "copilot");
-        let saved = fs::read_to_string(user_dirs.config_path()).expect("read the saved user preferences");
-        assert!(saved.contains("default_provider = \"copilot\""), "fallback preference was not saved: {saved}");
+            assert_eq!(ctx.agent_config.provider, "copilot");
+            assert_eq!(ctx.agent_config.model, diapason_core::config::constants::models::copilot::DEFAULT_MODEL);
+            assert_eq!(ctx.config.agent.provider, "copilot");
+            let saved = fs::read_to_string(store.config_path()).expect("read the saved user preferences");
+            assert!(saved.contains("default_provider = \"copilot\""), "fallback preference was not saved: {saved}");
+        });
     }
 
-    #[tokio::test]
-    async fn missing_codex_sidecar_without_fallback_reports_actionable_error() {
+    #[test]
+    fn missing_codex_sidecar_without_fallback_reports_actionable_error() {
         let env_guard = env_lock::lock();
-        let _user_dirs = IsolatedUserDirs::redirect(&env_guard).expect("isolate the user directories");
-        let temp = TempDir::new().expect("temp dir");
-        let workspace = temp.path().to_path_buf();
+        block_on_with_env_user_dirs_redirected(async {
+            let (_user_dirs, store) = temp_user_store();
+            let temp = TempDir::new().expect("temp dir");
+            let workspace = temp.path().to_path_buf();
 
-        // Isolate CODEX_HOME so the Codex auth.json fallback doesn't pick up
-        // a real Codex session from the user's machine during this test.
-        let codex_temp = TempDir::new().expect("temp codex home");
-        env_guard.set_var("CODEX_HOME", codex_temp.path());
+            // Isolate CODEX_HOME so the Codex auth.json fallback doesn't pick up
+            // a real Codex session from the user's machine during this test.
+            let codex_temp = TempDir::new().expect("temp codex home");
+            env_guard.set_var("CODEX_HOME", codex_temp.path());
 
-        let mut config = DiapasonConfig::default();
-        config.agent.provider = "codex".to_string();
-        config.agent.default_model = "gpt-5-codex".to_string();
-        config.agent.codex_app_server.command = workspace.join("missing-codex").display().to_string();
-        config.agent.credential_storage_mode = AuthCredentialsStoreMode::File;
-        config.auth.openai.preferred_method = OpenAIPreferredMethod::Chatgpt;
-        config.auth.copilot.command = Some(workspace.join("missing-copilot").display().to_string());
-        save_workspace_config(&workspace, &config).expect("write unavailable-fallback workspace configuration");
+            let mut config = DiapasonConfig::default();
+            config.agent.provider = "codex".to_string();
+            config.agent.default_model = "gpt-5-codex".to_string();
+            config.agent.codex_app_server.command = workspace.join("missing-codex").display().to_string();
+            config.agent.credential_storage_mode = AuthCredentialsStoreMode::File;
+            config.auth.openai.preferred_method = OpenAIPreferredMethod::Chatgpt;
+            config.auth.copilot.command = Some(workspace.join("missing-copilot").display().to_string());
+            save_workspace_config(&workspace, &config).expect("write unavailable-fallback workspace configuration");
 
-        env_guard.remove_var("OPENAI_API_KEY");
-        env_guard.remove_var("GITHUB_TOKEN");
-        let args = Cli::parse_from([
-            "diapason",
-            "--workspace",
-            workspace.to_str().expect("workspace path"),
-            "ask",
-            "hello",
-        ]);
+            env_guard.remove_var("OPENAI_API_KEY");
+            env_guard.remove_var("GITHUB_TOKEN");
+            let args = Cli::parse_from([
+                "diapason",
+                "--workspace",
+                workspace.to_str().expect("workspace path"),
+                "ask",
+                "hello",
+            ]);
 
-        let err = StartupContext::from_cli_args(&args)
-            .await
-            .expect_err("startup should fail without any fallback provider");
-        let message = err.to_string();
-        assert!(message.contains("Codex app-server sidecar is unavailable"));
-        assert!(message.contains("`$PATH`"));
-        assert!(message.contains("[agent.codex_app_server].command"));
-        assert!(message.contains("No authenticated fallback provider is available"));
+            let err = StartupContext::from_cli_args(&args, UserStores::with_config(store.clone()))
+                .await
+                .expect_err("startup should fail without any fallback provider");
+            let message = err.to_string();
+            assert!(message.contains("Codex app-server sidecar is unavailable"));
+            assert!(message.contains("`$PATH`"));
+            assert!(message.contains("[agent.codex_app_server].command"));
+            assert!(message.contains("No authenticated fallback provider is available"));
+        });
     }
 }
 

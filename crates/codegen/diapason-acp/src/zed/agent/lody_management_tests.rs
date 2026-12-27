@@ -48,6 +48,35 @@ fn persisted_running_record_json(exec_session_id: &str) -> Value {
     })
 }
 
+/// A controller owned by `session-a` over the ledger already written under
+/// `workspace`.
+async fn session_a_controller(
+    workspace: &std::path::Path,
+    pty_sessions: PtySessionManager,
+    exec_sessions: ExecSessionManager,
+) -> Arc<SubagentController> {
+    let config = SubagentControllerConfig {
+        workspace_root: workspace.to_path_buf(),
+        parent_session_id: "session-a".to_string(),
+        parent_model: "test-model".to_string(),
+        parent_provider: "openai".to_string(),
+        parent_reasoning_effort: ReasoningEffortLevel::Medium,
+        api_key: "test-key".to_string(),
+        vt_cfg: DiapasonConfig::default(),
+        openai_chatgpt_auth: None,
+        depth: 0,
+        workspace_gated: false,
+        user_store: None,
+        exec_sessions,
+        output_reader: None,
+        pty_manager: pty_sessions.manager().clone(),
+        managed_background_runtime: false,
+        lock_scope: None,
+    };
+    let controller = SubagentController::new_with_background_owner(config, Some("session-a")).await;
+    Arc::new(controller.expect("scoped controller"))
+}
+
 /// `_lody/subagents/list` is a read-only query: it projects cached records
 /// with liveness overlaid, so an exited process is not reported as running
 /// and a read never mutates the record set or rewrites the ledger.
@@ -65,30 +94,7 @@ async fn listing_projects_liveness_without_mutating_records() {
     let vt_cfg = DiapasonConfig::default();
     let pty_sessions = PtySessionManager::new(temp.path().to_path_buf(), vt_cfg.pty.clone());
     let exec_sessions = ExecSessionManager::new(temp.path().to_path_buf(), pty_sessions.clone());
-    let controller = Arc::new(
-        SubagentController::new_with_background_owner(
-            SubagentControllerConfig {
-                workspace_root: temp.path().to_path_buf(),
-                parent_session_id: "session-a".to_string(),
-                parent_model: "test-model".to_string(),
-                parent_provider: "openai".to_string(),
-                parent_reasoning_effort: ReasoningEffortLevel::Medium,
-                api_key: "test-key".to_string(),
-                vt_cfg,
-                openai_chatgpt_auth: None,
-                depth: 0,
-                workspace_gated: false,
-                exec_sessions,
-                output_reader: None,
-                pty_manager: pty_sessions.manager().clone(),
-                managed_background_runtime: false,
-                lock_scope: None,
-            },
-            Some("session-a"),
-        )
-        .await
-        .expect("scoped controller"),
-    );
+    let controller = session_a_controller(temp.path(), pty_sessions, exec_sessions).await;
     let controllers = [Arc::clone(&controller)];
 
     let cached = background_status_entries(&controllers, TaskOwner::Session("session-a")).await;
@@ -135,16 +141,7 @@ fn agent_with_launch_subagent_controller(workspace: &std::path::Path) -> impl Fu
         vt_config.subagents.background.enabled = true;
         agent.vt_config = Some(Box::new(vt_config.clone()));
         let outcome = crate::zed::agent::optional_setup::attach_acp_subagent_controller(
-            crate::zed::agent::AcpSubagentControllerSetup {
-                registry: &agent.local_tool_registry,
-                agent_config: &agent.config,
-                custom_providers: &[],
-                vt_config: Some(&vt_config),
-                owner_session_id: None,
-                workspace_gated: false,
-                defer_background_restore: false,
-                owner_migration_failed: false,
-            },
+            crate::zed::agent::test_support::launch_controller_setup(&agent, &vt_config),
         )
         .await;
         assert_eq!(

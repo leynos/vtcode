@@ -288,6 +288,7 @@ pub(super) async fn build_wire_test_agent_with_providers_and_options(
         vt_config,
         audit_logger,
         workspace_trust_synchronizer: Arc::new(NoOpWorkspaceTrustSynchronizer),
+        user_store: None,
     }))
     .await
     .expect("build test ACP agent")
@@ -299,6 +300,7 @@ pub(super) fn wire_launch_options() -> crate::zed::session::AcpLaunchOptions {
         title: None,
         skip_confirmations: true,
         workspace_trust_synchronizer: Arc::new(NoOpWorkspaceTrustSynchronizer),
+        user_store: None,
     }
 }
 

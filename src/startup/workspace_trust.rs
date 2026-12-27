@@ -2,8 +2,8 @@
 //!
 //! Startup uses this module to prompt for trust, to honour the environment
 //! override for non-interactive callers, and to stop commands that need
-//! full-auto trust the user has not granted. Decisions are saved through the
-//! dot-config manager in `diapason-core`.
+//! full-auto trust the user has not granted. Decisions are saved in the user
+//! configuration store of the stores that the caller supplies.
 
 use std::env;
 use std::io::{self, Write};
@@ -12,10 +12,12 @@ use std::path::Path;
 use anstyle::Ansi256Color;
 use anyhow::{Context, Result, bail};
 use diapason_commons::colour256_theme::rgb_to_ansi256_for_theme;
-use diapason_core::utils::dot_config::{WorkspaceTrustLevel, load_workspace_trust_level, update_workspace_trust};
+use diapason_core::utils::dot_config::{DotManager, WorkspaceTrustLevel};
 use diapason_core::utils::style_helpers::{ColourPalette, render_styled};
 use diapason_core::utils::tty::TtyExt;
 use diapason_core::utils::{ansi_capabilities, ansi_capabilities::ColourScheme};
+
+use super::UserStores;
 
 const WARNING_RGB: (u8, u8, u8) = (166, 51, 51);
 const INFO_RGB: (u8, u8, u8) = (217, 154, 78);
@@ -55,8 +57,8 @@ enum TrustOutcome {
 /// Best-effort path used by `diapason benchmark`: prompt the user interactively,
 /// fall back to env-var overrides, otherwise return `Ok(false)` so the caller
 /// can exit gracefully without a hard error.
-pub(crate) async fn ensure_full_auto_workspace_trust(workspace: &Path) -> Result<bool> {
-    let outcome = resolve_full_auto_workspace_trust(workspace, "benchmark").await?;
+pub(crate) async fn ensure_full_auto_workspace_trust(stores: &UserStores, workspace: &Path) -> Result<bool> {
+    let outcome = resolve_full_auto_workspace_trust(stores.config()?, workspace, "benchmark").await?;
     let palette = ColourPalette::default();
     match outcome {
         TrustOutcome::Granted => Ok(true),
@@ -85,11 +87,12 @@ pub(crate) async fn ensure_full_auto_workspace_trust(workspace: &Path) -> Result
 /// freshly accepted at an interactive prompt). Any other outcome surfaces an
 /// actionable error.
 pub(crate) async fn require_full_auto_workspace_trust(
+    stores: &UserStores,
     workspace: &Path,
     denied_action: &str,
     command_name: &str,
 ) -> Result<()> {
-    let outcome = resolve_full_auto_workspace_trust(workspace, command_name).await?;
+    let outcome = resolve_full_auto_workspace_trust(stores.config()?, workspace, command_name).await?;
     match outcome {
         TrustOutcome::Granted => Ok(()),
         TrustOutcome::UserDeclined => {
@@ -107,8 +110,13 @@ pub(crate) async fn require_full_auto_workspace_trust(
     }
 }
 
-async fn resolve_full_auto_workspace_trust(workspace: &Path, command_name: &str) -> Result<TrustOutcome> {
-    let current_level = load_workspace_trust_level(workspace)
+async fn resolve_full_auto_workspace_trust(
+    store: &DotManager,
+    workspace: &Path,
+    command_name: &str,
+) -> Result<TrustOutcome> {
+    let current_level = store
+        .workspace_trust_level(workspace)
         .await
         .with_context(|| format!("Failed to determine workspace trust level for {command_name}"))?;
 
@@ -119,7 +127,8 @@ async fn resolve_full_auto_workspace_trust(workspace: &Path, command_name: &str)
     if let Some(env_override) = parse_env_trust_override()? {
         return match env_override {
             EnvTrustOverride::FullAuto => {
-                update_workspace_trust(workspace, WorkspaceTrustLevel::FullAuto)
+                store
+                    .update_workspace_trust(workspace, WorkspaceTrustLevel::FullAuto)
                     .await
                     .context("Failed to persist full-auto workspace trust")?;
                 if !quiet_env_overrides() {
@@ -142,7 +151,8 @@ async fn resolve_full_auto_workspace_trust(workspace: &Path, command_name: &str)
 
     match read_user_selection()? {
         TrustSelection::FullAuto => {
-            update_workspace_trust(workspace, WorkspaceTrustLevel::FullAuto)
+            store
+                .update_workspace_trust(workspace, WorkspaceTrustLevel::FullAuto)
                 .await
                 .context("Failed to persist full-auto workspace trust")?;
             let palette = ColourPalette::default();
@@ -279,6 +289,7 @@ fn styled_prompt_message(message: &str, tone: PromptTone) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::startup::test_support::temp_user_store;
 
     #[test]
     fn parse_trust_selection_accepts_expected_choices() {
@@ -341,14 +352,20 @@ mod tests {
         // rejected before any full-auto session starts. This is the gate the
         // interactive codex-app-server path now shares with `--auto`.
         let temp = tempfile::TempDir::new().expect("tempdir");
+        let (_user_dirs, store) = temp_user_store();
 
         let env_guard = diapason_commons::env_lock::lock();
         let previous = env::var_os(TRUST_OVERRIDE_ENV);
         env_guard.set_var(TRUST_OVERRIDE_ENV, "deny");
 
-        let err = require_full_auto_workspace_trust(temp.path(), "interactive full-auto", "test")
-            .await
-            .expect_err("denied trust should error");
+        let err = require_full_auto_workspace_trust(
+            &UserStores::with_config(store),
+            temp.path(),
+            "interactive full-auto",
+            "test",
+        )
+        .await
+        .expect_err("denied trust should error");
 
         env_guard.restore_var(TRUST_OVERRIDE_ENV, previous);
 
@@ -361,14 +378,20 @@ mod tests {
         // run without one) yields a `NonInteractive` outcome that must surface
         // an actionable error rather than silently proceeding.
         let temp = tempfile::TempDir::new().expect("tempdir");
+        let (_user_dirs, store) = temp_user_store();
 
         let env_guard = diapason_commons::env_lock::lock();
         let previous = env::var_os(TRUST_OVERRIDE_ENV);
         env_guard.remove_var(TRUST_OVERRIDE_ENV);
 
-        let err = require_full_auto_workspace_trust(temp.path(), "interactive full-auto", "test")
-            .await
-            .expect_err("untrusted non-interactive should error");
+        let err = require_full_auto_workspace_trust(
+            &UserStores::with_config(store),
+            temp.path(),
+            "interactive full-auto",
+            "test",
+        )
+        .await
+        .expect_err("untrusted non-interactive should error");
 
         env_guard.restore_var(TRUST_OVERRIDE_ENV, previous);
 

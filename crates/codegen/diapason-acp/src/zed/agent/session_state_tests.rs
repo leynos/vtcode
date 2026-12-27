@@ -78,6 +78,15 @@ async fn build_agent_with_vt_config(
     default_primary_agent: &str,
     vt_config: Option<&diapason_core::config::DiapasonConfig>,
 ) -> ZedAgent {
+    build_agent_with_user_store(workspace, default_primary_agent, vt_config, None).await
+}
+
+async fn build_agent_with_user_store(
+    workspace: &Path,
+    default_primary_agent: &str,
+    vt_config: Option<&diapason_core::config::DiapasonConfig>,
+    user_store: Option<diapason_core::utils::dot_config::DotManager>,
+) -> ZedAgent {
     let mut discovery_input = SubagentDiscoveryInput::new(workspace.to_path_buf());
     discovery_input.include_user_agents = false;
     let discovered = discover_subagents(&discovery_input).expect("discover primary agents");
@@ -101,6 +110,7 @@ async fn build_agent_with_vt_config(
         vt_config,
         audit_logger: None,
         workspace_trust_synchronizer: Arc::new(NoOpWorkspaceTrustSynchronizer),
+        user_store,
     }))
     .await
     .expect("build test ACP agent")

@@ -21,7 +21,12 @@ impl ZedAgent {
             .workspace_runtime()
             .context("reading ACP session workspace runtime for SessionStart hooks")?
             .map_or_else(|| self.config.workspace.clone(), |runtime| runtime.workspace_root.clone());
-        diapason_core::hooks::restore_workspace_hook_approval(&hooks, &workspace).await;
+        diapason_core::hooks::restore_workspace_hook_approval(
+            &hooks,
+            self.workspace_runtime_config.user_store.as_ref(),
+            &workspace,
+        )
+        .await;
         let outcome = hooks.run_session_start().await?;
         for message in outcome.messages {
             warn_hook_message("SessionStart", &message);

@@ -9,6 +9,7 @@ use diapason_config::core::CustomProviderConfig;
 use diapason_core::config::types::AgentConfig as CoreAgentConfig;
 use diapason_core::subagents::{SubagentController, SubagentControllerConfig};
 use diapason_core::tools::registry::ToolRegistry as CoreToolRegistry;
+use diapason_core::utils::dot_config::DotManager;
 use futures::future::BoxFuture;
 use std::sync::Arc;
 use tracing::debug;
@@ -20,6 +21,8 @@ pub(in crate::zed::agent) struct AcpSubagentControllerSetup<'a> {
     pub(in crate::zed::agent) custom_providers: &'a [CustomProviderConfig],
     pub(in crate::zed::agent) vt_config: Option<&'a DiapasonConfig>,
     pub(in crate::zed::agent) workspace_gated: bool,
+    /// Store that holds lifecycle-hook approvals for the controller's hooks.
+    pub(in crate::zed::agent) user_store: Option<&'a DotManager>,
     /// Builds the controller without restoring its background sub-agents, so
     /// a caller can run a durability checkpoint before any child is launched.
     ///
@@ -88,6 +91,7 @@ pub(in crate::zed::agent) fn attach_acp_subagent_controller<'a>(
             custom_providers,
             vt_config,
             workspace_gated,
+            user_store,
             defer_background_restore,
             owner_migration_failed,
         } = setup;
@@ -110,30 +114,15 @@ pub(in crate::zed::agent) fn attach_acp_subagent_controller<'a>(
             openai_chatgpt_auth: agent_config.openai_chatgpt_auth.clone(),
             depth: 0,
             workspace_gated,
+            user_store: user_store.cloned(),
             exec_sessions: registry.exec_session_manager(),
             output_reader: None,
             pty_manager: registry.pty_manager().clone(),
             managed_background_runtime: false,
             lock_scope: None,
         };
-        // The controller loads the ledger at construction, so a row this
-        // session launched must carry its owner before that load. A resumed
-        // attach migrates before building its workspace runtime, and this run
-        // is only the retry after that migration failed. A new session's fresh
-        // owner can never match a persisted row, so migrating for it would
-        // take the ledger's lock for nothing.
-        let migration_failed = match owner_session_id {
-            Some(owner) if owner_migration_failed => {
-                match background_restore::migrate_legacy_owner_rows(&agent_config.workspace, owner).await {
-                    Ok(_) => false,
-                    Err(error) => {
-                        log_suppressed_error(&error, OPTIONAL_SETUP_OPERATION, "background_owner_migration_failed");
-                        true
-                    }
-                }
-            }
-            _ => false,
-        };
+        let migration_failed =
+            retry_owner_migration(owner_session_id, owner_migration_failed, &agent_config.workspace).await;
         let controller = match SubagentController::new_with_background_owner(controller_config, owner_session_id).await
         {
             Ok(controller) => Arc::new(controller),
@@ -170,6 +159,31 @@ pub(in crate::zed::agent) fn attach_acp_subagent_controller<'a>(
         registry.set_subagent_controller(controller);
         OptionalSetupOutcome::attached_with_degradation(failures)
     })
+}
+
+/// Retries a resumed session's failed owner migration, returning whether it
+/// failed again.
+///
+/// The controller loads the ledger at construction, so a row this session
+/// launched must carry its owner before that load. A resumed attach migrates
+/// before building its workspace runtime, and this run is only the retry after
+/// that migration failed. A new session's fresh owner can never match a
+/// persisted row, so migrating for it would take the ledger's lock for nothing.
+async fn retry_owner_migration(
+    owner_session_id: Option<&str>,
+    owner_migration_failed: bool,
+    workspace_root: &std::path::Path,
+) -> bool {
+    let Some(owner) = owner_session_id.filter(|_| owner_migration_failed) else {
+        return false;
+    };
+    match background_restore::migrate_legacy_owner_rows(workspace_root, owner).await {
+        Ok(_) => false,
+        Err(error) => {
+            log_suppressed_error(&error, OPTIONAL_SETUP_OPERATION, "background_owner_migration_failed");
+            true
+        }
+    }
 }
 
 /// Migrates ledger rows a resumed ACP session launched to that session's

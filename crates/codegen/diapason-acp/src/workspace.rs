@@ -3,8 +3,8 @@
 //! [`WorkspaceTrustSynchronizer`] separates the decision to trust a workspace
 //! from where that decision is stored. ACP launch and every session share one
 //! synchronizer, supplied when the agent is created.
-//! [`DefaultWorkspaceTrustSynchronizer`] stores trust in the user's real
-//! configuration, so tests supply their own implementation.
+//! [`DefaultWorkspaceTrustSynchronizer`] stores trust in the user configuration
+//! store it is given, which at launch is the one the binary created.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use diapason_core::config::WorkspaceTrustLevel;
-use diapason_core::utils::dot_config::{load_workspace_trust_level, update_workspace_trust};
+use diapason_core::utils::dot_config::DotManager;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkspaceTrustSyncOutcome {
@@ -36,13 +36,17 @@ pub trait WorkspaceTrustSynchronizer {
 /// A synchronizer shared by ACP launch and every session the agent opens.
 pub(crate) type SharedWorkspaceTrustSynchronizer = Arc<dyn WorkspaceTrustSynchronizer + Send + Sync>;
 
-/// Records trust in the user's real `config.toml`.
-#[derive(Default, Clone, Copy)]
-pub struct DefaultWorkspaceTrustSynchronizer;
+/// Records trust in the `config.toml` of a user configuration store.
+#[derive(Debug, Clone)]
+pub struct DefaultWorkspaceTrustSynchronizer {
+    store: DotManager,
+}
 
 impl DefaultWorkspaceTrustSynchronizer {
-    pub(crate) fn new() -> Self {
-        Self
+    /// Creates a synchronizer that reads and writes `store`.
+    #[must_use]
+    pub fn new(store: DotManager) -> Self {
+        Self { store }
     }
 }
 
@@ -53,15 +57,17 @@ impl WorkspaceTrustSynchronizer for DefaultWorkspaceTrustSynchronizer {
         workspace: &Path,
         desired_level: WorkspaceTrustLevel,
     ) -> Result<WorkspaceTrustSyncOutcome> {
-        ensure_workspace_trust_level_silent(workspace, desired_level).await
+        ensure_workspace_trust_level_silent(&self.store, workspace, desired_level).await
     }
 }
 
 async fn ensure_workspace_trust_level_silent(
+    store: &DotManager,
     workspace: &Path,
     desired_level: WorkspaceTrustLevel,
 ) -> Result<WorkspaceTrustSyncOutcome> {
-    let current_level = load_workspace_trust_level(workspace)
+    let current_level = store
+        .workspace_trust_level(workspace)
         .await
         .context("Failed to load user configuration for trust sync")?;
 
@@ -75,7 +81,8 @@ async fn ensure_workspace_trust_level_silent(
         }
     }
 
-    update_workspace_trust(workspace, desired_level)
+    store
+        .update_workspace_trust(workspace, desired_level)
         .await
         .context("Failed to persist workspace trust sync")?;
 

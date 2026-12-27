@@ -1,10 +1,9 @@
 use anyhow::Result;
-use diapason_core::config::DiapasonConfig;
-use diapason_core::config::types::AgentConfig as CoreAgentConfig;
 use diapason_core::review::ReviewSpec;
 use std::path::PathBuf;
 
 use super::exec::{ExecCommandKind, ExecCommandOptions};
+use crate::startup::StartupContext;
 
 #[derive(Debug, Clone)]
 pub struct ReviewCommandOptions {
@@ -15,11 +14,7 @@ pub struct ReviewCommandOptions {
     pub primary_agent_explicitly_configured: bool,
 }
 
-pub async fn handle_review_command(
-    config: &CoreAgentConfig,
-    vt_cfg: &DiapasonConfig,
-    options: ReviewCommandOptions,
-) -> Result<()> {
+pub async fn handle_review_command(startup: &StartupContext, options: ReviewCommandOptions) -> Result<()> {
     let exec_options = ExecCommandOptions {
         json: options.json,
         dry_run: false,
@@ -29,5 +24,5 @@ pub async fn handle_review_command(
         primary_agent_explicitly_configured: options.primary_agent_explicitly_configured,
     };
 
-    super::exec::handle_exec_command(config, vt_cfg, exec_options).await
+    super::exec::handle_exec_command(startup, exec_options).await
 }

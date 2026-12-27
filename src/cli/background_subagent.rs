@@ -22,7 +22,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use diapason_core::cli::args::BackgroundSubagentArgs;
-use diapason_core::subagents::{SpawnAgentRequest, SubagentController, SubagentControllerConfig, TaskOwner};
+use diapason_core::subagents::{
+    SpawnAgentRequest, SubagentController, SubagentControllerConfig, SubagentStatus, SubagentStatusEntry, TaskOwner,
+};
 use diapason_core::tools::exec_session::ExecSessionManager;
 use diapason_core::tools::registry::PtySessionManager;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -66,6 +68,7 @@ pub(crate) async fn handle_background_subagent_command(
         openai_chatgpt_auth: startup.agent_config.openai_chatgpt_auth.clone(),
         depth: 0,
         workspace_gated: true,
+        user_store: startup.stores.optional_config().cloned(),
         exec_sessions,
         output_reader: None,
         pty_manager: pty_sessions.manager().clone(),
@@ -94,26 +97,32 @@ pub(crate) async fn handle_background_subagent_command(
     let status = controller
         .wait(TaskOwner::Workspace, std::slice::from_ref(&spawned.id), Some(300_000))
         .await?;
-    if let Some(status) = status {
-        if let Some(summary) = status.summary.as_deref() {
-            println!("background-subagent-summary: {}", summary.trim());
-        }
-        if let Some(error) = status.error.as_deref() {
-            eprintln!("background-subagent-error: {}", error.trim());
-        }
-        if !status.status.is_terminal() || matches!(status.status, diapason_core::subagents::SubagentStatus::Completed)
-        {
-            println!("background-subagent-ready: {} {}", status.agent_name, status.session_id);
-        } else {
-            bail!("background subagent '{}' exited with status {}", status.agent_name, status.status.as_str());
-        }
-    } else {
-        println!("background-subagent-ready: {} {}", args.agent_name, args.session_id);
-    }
+    report_background_status(status, &args.agent_name, &args.session_id)?;
 
     loop {
         tokio::time::sleep(Duration::from_secs(3600)).await;
     }
+}
+
+/// Prints the summary, error and readiness markers for the awaited subagent.
+/// `status` is `None` when the wait timed out. Fails when the subagent ended
+/// in a terminal state other than `Completed`.
+fn report_background_status(status: Option<SubagentStatusEntry>, agent_name: &str, session_id: &str) -> Result<()> {
+    let Some(status) = status else {
+        println!("background-subagent-ready: {agent_name} {session_id}");
+        return Ok(());
+    };
+    if let Some(summary) = status.summary.as_deref() {
+        println!("background-subagent-summary: {}", summary.trim());
+    }
+    if let Some(error) = status.error.as_deref() {
+        eprintln!("background-subagent-error: {}", error.trim());
+    }
+    if status.status.is_terminal() && !matches!(status.status, SubagentStatus::Completed) {
+        bail!("background subagent '{}' exited with status {}", status.agent_name, status.status.as_str());
+    }
+    println!("background-subagent-ready: {} {}", status.agent_name, status.session_id);
+    Ok(())
 }
 
 async fn run_background_demo_subprocess(startup: &StartupContext, args: &BackgroundSubagentArgs) -> Result<()> {

@@ -31,7 +31,6 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
     let cfg = &startup.config;
     let core_cfg = &startup.agent_config;
     let skip_confirmations = startup.skip_confirmations;
-    let full_auto_requested = startup.full_auto_requested;
 
     // Register OpenAI-compatible custom providers for non-interactive CLI flows
     // such as `ask`, `review`, and `benchmark` before any provider is resolved.
@@ -39,14 +38,13 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
 
     match command {
         Commands::AgentClientProtocol { target } => {
-            handle_acp_command_with_adapters(core_cfg, cfg, target, skip_confirmations, zed_adapter, standard_adapter)
-                .await?;
+            handle_acp_command_with_adapters(startup, target, zed_adapter, standard_adapter).await?;
         }
         Commands::ToolPolicy { command } => {
             diapason_core::cli::tool_policy_commands::handle_tool_policy_command(command).await?;
         }
         Commands::Mcp { command } => {
-            handle_mcp_command(command).await?;
+            handle_mcp_command(command, startup.stores.config_defaults()?).await?;
         }
         Commands::A2a { command } => {
             diapason_core::cli::a2a::execute_a2a_command(command).await?;
@@ -63,7 +61,8 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
             handle_app_server_command(core_cfg, cfg, &listen).await?;
         }
         Commands::Models { command } => {
-            diapason_core::cli::models_commands::handle_models_command(args, &command).await?;
+            diapason_core::cli::models_commands::handle_models_command(args, &command, startup.stores.config()?)
+                .await?;
         }
         Commands::Pods { command } => {
             diapason_core::cli::pods_commands::handle_pods_command(command).await?;
@@ -106,7 +105,7 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
                 command,
                 primary_agent_explicitly_configured: startup.primary_agent_explicitly_configured,
             };
-            exec::handle_exec_command(core_cfg, cfg, options).await?;
+            exec::handle_exec_command(startup, options).await?;
         }
         Commands::Schedule { command } => {
             schedule::handle_schedule_command(startup, command).await?;
@@ -129,7 +128,7 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
                 spec,
                 primary_agent_explicitly_configured: startup.primary_agent_explicitly_configured,
             };
-            review::handle_review_command(core_cfg, cfg, options).await?;
+            review::handle_review_command(startup, options).await?;
         }
         Commands::Schema { command } => {
             print!("{}", dispatch_schema_command(command, cfg).await?);
@@ -183,7 +182,7 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
         }
         Commands::Benchmark { task_file, task, output, max_tasks } => {
             let options = benchmark::BenchmarkCommandOptions { task_file, inline_task: task, output, max_tasks };
-            benchmark::handle_benchmark_command(core_cfg, cfg, options, full_auto_requested).await?;
+            benchmark::handle_benchmark_command(startup, options).await?;
         }
         Commands::Man { command, output } => {
             man::handle_man_command(command, output).await?;
@@ -278,51 +277,53 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn schema_dispatch_receives_generic_profile_override_from_startup() {
+    #[test]
+    fn schema_dispatch_receives_generic_profile_override_from_startup() {
         let env_guard = env_lock::lock();
-        let _user_dirs =
-            crate::startup::test_support::IsolatedUserDirs::redirect(&env_guard).expect("isolate the user directories");
-        let temp = TempDir::new().expect("temp dir");
-        fs::write(temp.path().join("config.toml"), "[workspace]\nuse_root_config = true\n")
-            .expect("write isolated workspace config");
-        env_guard.set_var("OPENAI_API_KEY", "test");
-        // The default provider resolved from the built-in config is OpenRouter,
-        // so the startup context needs its key to initialize even though this
-        // test only exercises the offline schema dispatch path.
-        env_guard.set_var("OPENROUTER_API_KEY", "test");
-        let args = Cli::parse_from([
-            "diapason",
-            "--workspace",
-            temp.path().to_str().expect("workspace path"),
-            "-c",
-            "tools.profile=advanced_diapason",
-            "schema",
-            "tools",
-            "--format",
-            "ndjson",
-            "--name",
-            diapason_core::config::constants::tools::CODE_SEARCH,
-        ]);
-        let startup = StartupContext::from_cli_args(&args).await.expect("startup context");
-        let command = args.command.clone().expect("schema command");
+        crate::startup::test_support::block_on_with_env_user_dirs_redirected(async {
+            let (_user_dirs, store) = crate::startup::test_support::temp_user_store();
+            let temp = TempDir::new().expect("temp dir");
+            fs::write(temp.path().join("config.toml"), "[workspace]\nuse_root_config = true\n")
+                .expect("write isolated workspace config");
+            env_guard.set_var("OPENAI_API_KEY", "test");
+            // The default provider resolved from the built-in config is OpenRouter,
+            // so the startup context needs its key to initialize even though this
+            // test only exercises the offline schema dispatch path.
+            env_guard.set_var("OPENROUTER_API_KEY", "test");
+            let args = Cli::parse_from([
+                "diapason",
+                "--workspace",
+                temp.path().to_str().expect("workspace path"),
+                "-c",
+                "tools.profile=advanced_diapason",
+                "schema",
+                "tools",
+                "--format",
+                "ndjson",
+                "--name",
+                diapason_core::config::constants::tools::CODE_SEARCH,
+            ]);
+            let startup = StartupContext::from_cli_args(&args, crate::startup::UserStores::with_config(store))
+                .await
+                .expect("startup context");
+            let command = args.command.clone().expect("schema command");
 
-        assert_eq!(startup.config.tools.profile, ToolProfile::AdvancedDiapason);
-        let Commands::Schema { command } = command else {
-            panic!("expected schema command");
-        };
-        let output = dispatch_schema_command(command, &startup.config)
-            .await
-            .expect("schema dispatch");
+            assert_eq!(startup.config.tools.profile, ToolProfile::AdvancedDiapason);
+            let Commands::Schema { command } = command else {
+                panic!("expected schema command");
+            };
+            let output = dispatch_schema_command(command, &startup.config)
+                .await
+                .expect("schema dispatch");
 
-        assert!(output.contains("\"name\":\"code_search\""), "{output}");
+            assert!(output.contains("\"name\":\"code_search\""), "{output}");
+        });
     }
 
     #[test]
     fn parsed_acp_commands_dispatch_selected_adapter_with_startup_permission_setting() {
         let env_guard = env_lock::lock();
-        let _user_dirs =
-            crate::startup::test_support::IsolatedUserDirs::redirect(&env_guard).expect("isolate the user directories");
+        let (_user_dirs, store) = crate::startup::test_support::temp_user_store();
         let temp = TempDir::new().expect("isolated ACP CLI workspace");
         fs::write(temp.path().join("config.toml"), "[workspace]\nuse_root_config = true\n")
             .expect("write isolated workspace config");
@@ -334,12 +335,7 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(8 * 1024 * 1024)
             .spawn(move || {
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .expect("ACP CLI test runtime");
-
-                runtime.block_on(async move {
+                crate::startup::test_support::block_on_with_env_user_dirs_redirected(async move {
                     for (target_name, target) in [
                         ("zed", AgentClientProtocolTarget::Zed),
                         ("standard", AgentClientProtocolTarget::Standard),
@@ -360,7 +356,12 @@ mod tests {
                             arguments.push("acp".to_owned());
                             arguments.push(target_name.to_owned());
                             let args = Cli::try_parse_from(arguments).expect("parse ACP CLI boundary");
-                            let startup = StartupContext::from_cli_args(&args).await.expect("build startup context");
+                            let startup = StartupContext::from_cli_args(
+                                &args,
+                                crate::startup::UserStores::with_config(store.clone()),
+                            )
+                            .await
+                            .expect("build startup context");
                             assert_eq!(startup.skip_confirmations, skip_confirmations);
                             let zed = RecordingAdapter::default();
                             let standard = RecordingAdapter::default();
