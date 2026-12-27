@@ -19,6 +19,8 @@ mod config_loading;
 
 pub(crate) mod runtime;
 
+pub(crate) mod telemetry;
+
 mod user_stores;
 mod validation;
 
@@ -106,7 +108,8 @@ impl StartupPolicy {
             match args.command.as_ref() {
                 Some(Commands::Ask { .. }) => StartupCommandKind::Ask,
                 Some(
-                    Commands::Init { .. }
+                    Commands::Telemetry { .. }
+                    | Commands::Init { .. }
                     | Commands::InitProject { .. }
                     | Commands::Check { .. }
                     | Commands::Schema { .. }

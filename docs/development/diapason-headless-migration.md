@@ -156,7 +156,8 @@ creates no crash report.
 
 Use `RUST_LOG` or the existing debug tracing settings for session log files.
 The binary has retired `DIAPASON_TUI_LOGS` and the transcript log subscriber.
-The session error collector remains active.
+The session error collector remains active. Exporting telemetry still requires
+the [trusted telemetry configuration](../config/telemetry-diagnostics.md).
 
 ## Reading failed exec attempts
 

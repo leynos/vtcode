@@ -182,6 +182,10 @@ fn bootstrap_main() -> Result<()> {
         }
     }
     let args = Cli::from_arg_matches(&matches)?;
+    if let Some(diapason_core::cli::args::Commands::Telemetry { command }) = &args.command {
+        startup::telemetry::inspect(&args, command)?;
+        return Ok(());
+    }
     cli::reject_retired_session(&args)?;
     if args.command.is_none() && !args.ide && args.print.is_none() && args.full_auto.is_none() {
         command.print_help().context("failed to write command usage")?;
