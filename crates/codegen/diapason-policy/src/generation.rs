@@ -2,6 +2,9 @@
 //! Parsing, policy evaluation, operator interaction and execution stay outside
 //! this critical section. The caller owns validation of the staged contents.
 
+#[cfg(target_os = "linux")]
+pub mod installation;
+
 use monotony::MonotonicClock;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;

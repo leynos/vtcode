@@ -1,10 +1,13 @@
 //! Offline fixture replay in a worker with no authority to activate policy.
 mod profile;
 use crate::worker;
-use diapason_policy::discovery::{Candidates, Root};
+use diapason_policy::discovery::Root;
+use diapason_policy::generation::Barrier;
+use diapason_policy::generation::installation::{Failure, Installed, Trust, Update};
 use diapason_policy::manifest::Manifest;
 use diapason_policy::source::Source;
 use diapason_policy::{Decision, Effect, EffectId, Profiles, UnitResult, reduce_units};
+use monotony::{MonotonicClock, StdMonotonicClock};
 use regorus::{Engine, Value};
 use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
 use serde::Deserialize;
@@ -14,6 +17,7 @@ use std::io::Read;
 use std::num::NonZeroU64;
 use std::os::fd::AsFd;
 use std::process::Stdio;
+use std::time::Duration;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,25 +37,43 @@ pub(super) fn check(path: &OsStr, whole_root: bool) -> Result<&'static str, &'st
     )
     .map_err(|_error| "fault:source")?;
     if whole_root {
-        // Offline input has no delegated power. Never infer ownership from a manifest.
-        let candidates =
-            Candidates::discover(&[Root::User(NonZeroU64::MIN, directory.as_fd())]).map_err(|_error| "fault:source")?;
-        let sources = candidates.catalogue().sources();
-        if sources.is_empty() {
-            return Err("fault:source");
-        }
-        for source in sources {
-            let snapshot = sealed_snapshot(source)?;
-            if crate::supervise("--snapshot-worker", snapshot.into(), Stdio::null(), 500)? != worker::CHECKED {
-                return Err("fault:fixtures");
-            }
-        }
-        return Ok("root_fixtures_valid");
+        return check_inventory(directory.as_fd());
     }
     match crate::supervise("--fixture-worker", directory.into(), Stdio::null(), 500)? {
         worker::CHECKED => Ok("fixtures_valid"),
         _ => Err("fault:fixtures"),
     }
+}
+
+// This barrier lives for one offline check. No host permissions are
+// supplied, so the checker cannot authorize a replacement at any timestamp.
+fn check_inventory(directory: std::os::fd::BorrowedFd<'_>) -> Result<&'static str, &'static str> {
+    let sampled = StdMonotonicClock.now();
+    let trust = Trust {
+        workspace: NonZeroU64::MIN,
+        epoch: 0,
+        sampled,
+        unix_time: Duration::ZERO,
+        deadline: sampled + Duration::from_secs(60),
+    };
+    let barrier = Barrier::<Installed, _>::new(StdMonotonicClock, trust.epoch);
+    let roots = [Root::User(NonZeroU64::MIN, directory)];
+    barrier
+        .install(Update::Required, trust, &roots, |_| None, check_snapshot)
+        .map_err(|error| match error {
+            Failure::Validation(fault) => fault,
+            Failure::Publication(_) => "fault:deadline",
+            Failure::Discovery(_) | Failure::Empty | Failure::Authority(_) => "fault:source",
+        })?;
+    Ok("root_fixtures_valid")
+}
+
+fn check_snapshot(source: &Source) -> Result<(), &'static str> {
+    let snapshot = sealed_snapshot(source)?;
+    if crate::supervise("--snapshot-worker", snapshot.into(), Stdio::null(), 500)? != worker::CHECKED {
+        return Err("fault:fixtures");
+    }
+    Ok(())
 }
 
 pub(super) fn run() -> Option<u8> {
