@@ -6,7 +6,7 @@
 )]
 
 use diapason_policy::catalogue::{CatalogueError, MAX_UNITS};
-use diapason_policy::discovery::{Candidates, DiscoveryError, Root};
+use diapason_policy::discovery::{Candidates, DiscoveryError, PolicyDirectory, Root};
 use diapason_policy::replacement::Owner;
 use diapason_policy::source::Source;
 use rstest::rstest;
@@ -115,4 +115,57 @@ fn directory_count_is_bounded_before_loading_any_unit() {
     }
     let result = Candidates::discover(&[Root::User(NonZeroU64::MIN, account.as_fd())]);
     assert_eq!(result.err(), Some(DiscoveryError::Limit));
+}
+
+#[rstest]
+fn host_layout_pins_both_directories_before_a_checkout_swap() {
+    let (parent, fd) = fixture();
+    let id = NonZeroU64::MIN;
+    let workspace = parent.path().join(".vtcode");
+    fs::create_dir_all(workspace.join("policies.d")).expect("workspace layout");
+    fs::create_dir(parent.path().join("policies.d")).expect("account layout");
+    let local = add(&parent, "policies.d/local", "local");
+    let project = add(&parent, ".vtcode/policies.d/project", "project");
+    let user = PolicyDirectory::user(id, &fd).expect("account");
+    let trusted = PolicyDirectory::trusted_workspace(id, &fd).expect("checkout");
+    fs::rename(&workspace, parent.path().join("original")).expect("move");
+    symlink(parent.path(), &workspace).expect("replacement");
+    let set = Candidates::discover(&[user.root(), trusted.root()]).expect("pinned directories");
+    let owners: Vec<_> = set
+        .catalogue()
+        .sources()
+        .iter()
+        .map(|source| (source.digest(), set.owner(source)))
+        .collect();
+    assert_eq!(
+        owners,
+        [
+            (local.as_str(), Some(Owner::User(id))),
+            (project.as_str(), Some(Owner::Workspace(id)))
+        ]
+    );
+    assert!(PolicyDirectory::trusted_workspace(id, &fd).is_err());
+}
+
+#[rstest]
+#[case("policies.d")]
+#[case(".vtcode")]
+#[case(".vtcode/policies.d")]
+fn host_layout_rejects_missing_and_linked_components(#[case] component: &str) {
+    let (parent, fd) = fixture();
+    let (other, _) = fixture();
+    fs::create_dir(other.path().join("policies.d")).expect("target layout");
+    let select = || {
+        if component == "policies.d" {
+            PolicyDirectory::user(NonZeroU64::MIN, &fd)
+        } else {
+            PolicyDirectory::trusted_workspace(NonZeroU64::MIN, &fd)
+        }
+    };
+    assert!(select().is_err());
+    if component.contains('/') {
+        fs::create_dir(parent.path().join(".vtcode")).expect("parent");
+    }
+    symlink(other.path(), parent.path().join(component)).expect("link");
+    assert!(select().is_err());
 }

@@ -4,7 +4,7 @@
 use crate::catalogue::{Catalogue, CatalogueError, MAX_UNITS};
 use crate::replacement::Owner;
 use crate::source::{Source, SourceError, open};
-use rustix::fd::BorrowedFd;
+use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
 use rustix::fs::{Dir, OFlags};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
@@ -18,6 +18,47 @@ pub enum Root<'a> {
     User(NonZeroU64, BorrowedFd<'a>),
     /// Explicitly opted-in workspace and its policies.d directory.
     TrustedWorkspace(NonZeroU64, BorrowedFd<'a>),
+}
+
+/// A policy directory pinned relative to a host-selected parent. A caller
+/// must explicitly select a workspace before any workspace files are read.
+pub struct PolicyDirectory {
+    principal: NonZeroU64,
+    directory: OwnedFd,
+    kind: DirectoryKind,
+}
+
+enum DirectoryKind {
+    User,
+    Workspace,
+}
+
+impl PolicyDirectory {
+    /// Open an explicitly configured account's required policies.d directory.
+    pub fn user(principal: NonZeroU64, config: impl AsFd) -> Result<Self, DiscoveryError> {
+        Ok(Self {
+            principal,
+            directory: open(config, "policies.d", OFlags::RDONLY | OFlags::DIRECTORY)?,
+            kind: DirectoryKind::User,
+        })
+    }
+
+    /// Open a trusted checkout's required policy directory using the migration layout.
+    pub fn trusted_workspace(principal: NonZeroU64, checkout: impl AsFd) -> Result<Self, DiscoveryError> {
+        Ok(Self {
+            principal,
+            directory: open(checkout, ".vtcode/policies.d", OFlags::RDONLY | OFlags::DIRECTORY)?,
+            kind: DirectoryKind::Workspace,
+        })
+    }
+
+    /// Retain the source class and principal selected at open time.
+    pub fn root(&self) -> Root<'_> {
+        match self.kind {
+            DirectoryKind::User => Root::User(self.principal, self.directory.as_fd()),
+            DirectoryKind::Workspace => Root::TrustedWorkspace(self.principal, self.directory.as_fd()),
+        }
+    }
 }
 
 /// A discovery failure rejects the whole candidate set without exposing paths.
