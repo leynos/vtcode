@@ -55,7 +55,7 @@ defaults compiled into `diapason-config`, summarized in the following table:
 | `tool_timeout_seconds`         | `null`                                                              | Optional per-tool guard for long-running operations.                                                                                            |
 | `experimental_use_rmcp_client` | `true`                                                              | Enables the Rust MCP client so HTTP/streamable transports are available.                                                                        |
 | `requirements`                 | `enforce = false`                                                   | Optional transport-identity allowlist for admitting providers during initialization.                                                            |
-| `ui`                           | `mode = "compact"`, `max_events = 50`, `show_provider_names = true` | Controls event rendering inside the TUI.                                                                                                        |
+| `ui`                           | `mode = "compact"`, `max_events = 50`, `show_provider_names = true` | Legacy presentation settings; they do not configure the headless MCP bridge.                                                                    |
 
 Configure overrides as needed:
 
@@ -82,12 +82,11 @@ same way for individual tool calls. When `mcp.requirements.enforce = true`,
 providers whose stdio `command` or HTTP `endpoint` is not allowlisted are
 skipped during MCP initialization.
 
-### UI configuration
+### Legacy UI configuration
 
-Configure the MCP UI panel if desired. Renderer profiles let you pick tailored
-output formats for specific providers or tool prefixes. Renderer identifiers
-correspond to the enums defined in `McpRendererProfile`, so the strings in your
-TOML match the canonical variants used in code:
+This MCP presentation configuration belongs to the removed terminal UI. The
+headless bridge does not use its panel or renderer settings; keep the section
+only when migrating an older configuration.
 
 ```toml
 [mcp.ui]

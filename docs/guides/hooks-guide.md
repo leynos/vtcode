@@ -130,8 +130,8 @@ cat >/dev/null
 diapason notify --title "Diapason" "Session started"
 ```
 
-If you want a visible TUI line as part of `SessionStart`, emit structured JSON
-instead of plain stdout:
+To add session-start context for the model, emit structured JSON instead of
+plain stdout:
 
 ```bash
 #!/bin/sh
@@ -285,8 +285,8 @@ permission checks, and later hooks receive them in their payloads:
 }
 ```
 
-For `SessionStart`, plain stdout is added to hidden model context. Use
-`systemMessage` when you want a visible line in the TUI.
+For `SessionStart`, plain stdout is added to model context. Do not rely on
+`systemMessage` for terminal display in headless runs.
 
 ## Security Considerations
 

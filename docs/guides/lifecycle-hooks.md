@@ -326,8 +326,7 @@ Hooks can append strings to the model context in two ways:
 the JSON response.
 
 Messages emitted via stderr or interpreted fields are captured for diagnostics.
-Fatal/error diagnostics are always written to tracing logs for debugging; TUI
-transcript visibility is controlled by `ui.show_diagnostics_in_transcript`.
+Fatal/error diagnostics are always written to tracing logs for debugging.
 
 ## Best Practices
 
@@ -368,8 +367,8 @@ mkdir -p .diapason/hooks
 
 ### Example Setup: Notification On SessionStart
 
-Here's a minimal example that sends a Diapason notification and then shows a
-line in the TUI when a session starts:
+Here's a minimal example that sends a Diapason notification and adds session
+context when a session starts:
 
 1. **Create a notification script** at `.diapason/hooks/send-notification.sh`:
 
@@ -382,7 +381,7 @@ line in the TUI when a session starts:
    diapason notify --title "Diapason" "Session started"
    ```
 
-2. **Create a TUI message script** at `.diapason/hooks/session-banner.sh`:
+2. **Create a session context script** at `.diapason/hooks/session-banner.sh`:
 
    ```bash
    #!/bin/bash
@@ -411,8 +410,8 @@ session_start = [{ hooks = [
 ] }]
 ```
 
-Plain stdout from `SessionStart` becomes hidden model context. Use
-`systemMessage` when you want a visible line in the TUI.
+Plain stdout from `SessionStart` becomes model context. Headless runs do not
+render a TUI message from `systemMessage`.
 
 ### Example Setup: Enhanced Session Context
 

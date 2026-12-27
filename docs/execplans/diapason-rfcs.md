@@ -97,6 +97,13 @@ inconclusive allocator results.
   distinguish snapshot and event directories. The four ID and recency flows
   preserved history and event order. Verified rejection with disabled history,
   2606 binary and CLI tests and Clippy.
+- [x] (2026-12-12 08:28Z) M3 remove the UI crate and tui feature. Keep
+  PTY tools and plain diffs. ACP lists traditional skills and templates.
+  Desktop notifications require explicit feature selection. Locked Rust 1.93.0
+  checks passed for the minimal binary, default CLI, core and ACP. Nextest
+  passed 102 selected core tests, 1,040 CLI and ACP tests (eight skipped) and
+  64 harness tests. Resume, fork and eight matching WebMCP events passed.
+  Regenerated notices after removing 108 locked package versions.
 - [x] (2026-12-12 07:50Z) M3 retire terminal chat. Remove the binary chat
   loop, first-run wizard, interactive updater and Codex widgets. Route browser
   pairing through exec. Locked binary Clippy passed for both builds. Nextest

@@ -106,7 +106,18 @@ pub use defaults::{
     WorkspacePathsDefaults, current_config_defaults, get_config_dir, get_data_dir, install_config_defaults_provider,
     reset_to_default_config_defaults, with_config_defaults,
 };
-pub use diapason_commons::ui_protocol::ThinkingBlockState;
+/// Default collapse state of agent thinking/reasoning blocks in the transcript.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum ThinkingBlockState {
+    /// Thinking blocks render collapsed (a single summary line) by default.
+    #[default]
+    Collapsed,
+    /// Thinking blocks render fully expanded by default.
+    Extended,
+}
+
 pub use hooks::{
     HookCommandConfig, HookCommandKind, HookGroupConfig, HooksConfig, LifecycleHooksConfig, WorkspaceHookCommand,
     WorkspaceLifecycleHooks,

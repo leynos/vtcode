@@ -39,7 +39,7 @@ impl FlushableWriter {
         // Store globally so `flush_trace_log` works from anywhere.
         let _ = GLOBAL_WRITER.set(flushable.clone());
         // Register the flush hook in diapason-commons so crates that don't
-        // depend on diapason-core (e.g. diapason-ui) can still trigger a flush.
+        // depend on diapason-core can still trigger a flush.
         diapason_commons::trace_flush::register_trace_flush_hook(flush_trace_log);
         Ok(flushable)
     }

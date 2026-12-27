@@ -9,9 +9,8 @@ use diapason_core::permissions::{
     ResolvedPermissionDecision, build_advertised_permission_requests, evaluate_agent_permissions,
 };
 use diapason_core::prompts::PromptTemplate;
-use diapason_core::skills::find_command_skill_by_slash_name;
+use diapason_core::skills::{CommandSkillBackend, CommandSkillSpec, command_skill_specs};
 use diapason_core::tools::names::canonical_tool_name;
-use diapason_core::ui::slash::SlashCommandInfo;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -385,9 +384,9 @@ pub(crate) fn agent_implementation_info(title_override: Option<String>) -> acp::
         .title(title_override.or_else(|| Some("Diapason".to_string())))
 }
 
-fn command_input_hint(name: &str) -> Option<String> {
-    let usage = find_command_skill_by_slash_name(name)?.usage.trim();
-    let bare_usage = format!("/{name}");
+fn command_input_hint(command: &CommandSkillSpec) -> Option<String> {
+    let usage = command.usage.trim();
+    let bare_usage = format!("/{}", command.slash_name);
     if usage == bare_usage {
         None
     } else {
@@ -395,26 +394,24 @@ fn command_input_hint(name: &str) -> Option<String> {
     }
 }
 
-fn build_available_command(name: &str, description: &str) -> acp::AvailableCommand {
-    let mut command = acp::AvailableCommand::new(name.to_string(), description.to_string());
-    if let Some(hint) = command_input_hint(name) {
+fn build_available_command(spec: &CommandSkillSpec) -> acp::AvailableCommand {
+    let mut command = acp::AvailableCommand::new(spec.slash_name.to_string(), spec.description.to_string());
+    if let Some(hint) = command_input_hint(spec) {
         command = command.input(acp::AvailableCommandInput::Unstructured(acp::UnstructuredCommandInput::new(hint)));
     }
     command
 }
 
-pub(crate) fn build_available_commands(
-    slash_commands: &[&SlashCommandInfo],
-    prompt_templates: &[PromptTemplate],
-) -> Vec<acp::AvailableCommand> {
-    let mut available_commands = slash_commands
+pub(crate) fn build_available_commands(prompt_templates: &[PromptTemplate]) -> Vec<acp::AvailableCommand> {
+    let mut available_commands = command_skill_specs()
         .iter()
-        .map(|command| build_available_command(command.name, command.description))
+        .filter(|spec| matches!(spec.backend, CommandSkillBackend::TraditionalSkill { .. }))
+        .map(build_available_command)
         .collect::<Vec<_>>();
 
-    let mut seen_names = slash_commands
+    let mut seen_names = available_commands
         .iter()
-        .map(|command| command.name.to_string())
+        .map(|command| command.name.clone())
         .collect::<HashSet<_>>();
     for template in prompt_templates {
         if !seen_names.insert(template.name.clone()) {
@@ -433,6 +430,7 @@ mod tests {
     use super::*;
     use diapason_config::core::permissions::PermissionDefault;
     use diapason_config::{SubagentSource, builtin_primary_build_agent};
+    use rstest::rstest;
     use std::path::PathBuf;
 
     #[test]
@@ -472,7 +470,6 @@ mod tests {
 
     #[test]
     fn build_available_commands_includes_templates_and_deduplicates_names() {
-        let slash_command = SlashCommandInfo { name: "status", description: "Show status" };
         let templates = vec![
             PromptTemplate {
                 name: "custom-plan".to_string(),
@@ -481,15 +478,29 @@ mod tests {
                 path: PathBuf::from("/tmp/custom-plan.md"),
             },
             PromptTemplate {
-                name: "status".to_string(),
+                name: "review".to_string(),
                 description: "Duplicate built-in name".to_string(),
                 body: "ignored".to_string(),
-                path: PathBuf::from("/tmp/status.md"),
+                path: PathBuf::from("/tmp/review.md"),
             },
         ];
 
-        let commands = build_available_commands(&[&slash_command], &templates);
+        let commands = build_available_commands(&templates);
         let names = commands.iter().map(|command| command.name.as_str()).collect::<Vec<_>>();
-        assert_eq!(names, vec!["status", "custom-plan"]);
+        assert!(names.contains(&"review"));
+        assert!(names.contains(&"custom-plan"));
+        assert_eq!(names.iter().filter(|name| **name == "review").count(), 1);
+    }
+
+    #[rstest]
+    #[case("review", true)]
+    #[case("theme", false)]
+    #[case("terminal-setup", false)]
+    #[case("copy", false)]
+    fn available_commands_follow_headless_backend_filter(#[case] name: &str, #[case] expected: bool) {
+        let commands = build_available_commands(&[]);
+        let contains_command = commands.iter().any(|command| command.name.as_str() == name);
+
+        assert_eq!(contains_command, expected, "unexpected availability for /{name}");
     }
 }

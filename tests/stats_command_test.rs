@@ -12,7 +12,6 @@ use diapason_core::{
     config::types::{AgentConfig, ModelSelectionSource, UiSurfacePreference},
     core::agent::snapshots::{DEFAULT_CHECKPOINTS_ENABLED, DEFAULT_MAX_AGE_DAYS, DEFAULT_MAX_SNAPSHOTS},
     handle_stats_command,
-    ui::theme::DEFAULT_THEME_ID,
 };
 use std::collections::BTreeMap;
 use tokio::time::{Duration, sleep};
@@ -28,7 +27,7 @@ async fn test_handle_stats_command_returns_agent_metrics() -> Result<()> {
         api_key_env: "GEMINI_API_KEY".to_string(),
         workspace: temp_dir.path().to_path_buf(),
         verbose: false,
-        theme: DEFAULT_THEME_ID.to_string(),
+        theme: String::new(),
         reasoning_effort: ReasoningEffortLevel::default(),
         ui_surface: UiSurfacePreference::default(),
         prompt_cache: PromptCachingConfig::default(),

@@ -969,12 +969,6 @@ relevant sections from the files listed below based on the topic area.
   - **User Questions**: "What can you tell me about diapason-skills?", "How
     does Overview work?", "How does Key Modules work?"
 
-- **File**: `docs/modules/diapason_ui.md`
-  - **Content**: diapason-ui
-  - **Topics**: Overview, Architecture, Key Components, Usage, Notes
-  - **User Questions**: "What can you tell me about diapason-ui?", "How does
-    Overview work?", "How does Architecture work?"
-
 ### Other
 
 - **File**: `docs/a2a/a2a-protocol.md`
@@ -1580,12 +1574,6 @@ relevant sections from the files listed below based on the topic area.
     Conventions, Gotchas
   - **User Questions**: "What can you tell me about diapason-skills?", "How
     does Key Modules work?", "How does Architecture Notes work?"
-
-- **File**: `docs/development/module-guidance/diapason-ui.md`
-  - **Content**: diapason-ui
-  - **Topics**: Modules, Rules, Gotchas
-  - **User Questions**: "What can you tell me about diapason-ui?", "How does
-    Modules work?", "How does Rules work?"
 
 - **File**: `docs/development/module-guidance/diapason-utility-tool-specs.md`
   - **Content**: diapason-utility-tool-specs

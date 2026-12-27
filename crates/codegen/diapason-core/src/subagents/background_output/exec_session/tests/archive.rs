@@ -7,7 +7,6 @@
 //! missing-session classifier; they build their managers with the fixtures in
 //! `exec_session/tests/fixtures.rs`.
 use super::super::super::{BackgroundOutput, BackgroundOutputError, BackgroundOutputSource};
-#[cfg(feature = "tui")]
 use super::fixtures::close_pty_handle;
 use super::fixtures::{
     SessionDirOverride, launched_exec_session_id, reader_environment, write_archive, write_archive_lines,
@@ -226,7 +225,6 @@ async fn a_recorded_but_absent_archive_is_an_archive_fault() -> anyhow::Result<(
 /// is the one the session store resolves for the task's own session, which is
 /// what a record carries before a refresh has attached its paths.
 #[tokio::test]
-#[cfg(feature = "tui")]
 #[serial_test::serial(session_dir_override)]
 async fn a_removed_pty_handle_falls_back_to_the_archive() -> anyhow::Result<()> {
     let temp = tempdir()?;
@@ -272,7 +270,6 @@ async fn a_removed_pty_handle_falls_back_to_the_archive() -> anyhow::Result<()> 
 
 /// The same exit with no archive anywhere still has nothing to serve.
 #[tokio::test]
-#[cfg(feature = "tui")]
 #[serial_test::serial(session_dir_override)]
 async fn a_removed_pty_handle_without_an_archive_stays_not_ready() -> anyhow::Result<()> {
     let temp = tempdir()?;

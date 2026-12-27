@@ -4,9 +4,9 @@
 //! the canonical user config directory's `tool-policy.json` to minimize repeated prompts while maintaining
 //! user control overwhich tools the agent can use.
 
+use crate::utils::colours::style;
 use crate::utils::error_messages::ERR_CREATE_POLICY_DIR;
 use anyhow::{Context, Result};
-use dialoguer::console::style;
 use hashbrown::{HashMap, HashSet};
 use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
