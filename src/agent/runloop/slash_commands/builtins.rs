@@ -510,6 +510,13 @@ fn handle_edit_command(args: &str) -> Result<SlashCommandOutcome> {
 }
 
 #[allow(dead_code, reason = "Intentional compatibility, platform, or test-only suppression.")]
+#[cfg(not(feature = "webmcp"))]
+fn handle_webmcp_command(_args: &str, renderer: &mut AnsiRenderer) -> Result<SlashCommandOutcome> {
+    renderer.line(MessageStyle::Error, crate::startup::WEBMCP_UNAVAILABLE)?;
+    Ok(SlashCommandOutcome::Handled)
+}
+
+#[cfg(feature = "webmcp")]
 fn handle_webmcp_command(args: &str, renderer: &mut AnsiRenderer) -> Result<SlashCommandOutcome> {
     match args.trim() {
         "" | "status" => return Ok(SlashCommandOutcome::ShowWebmcpStatus),
@@ -548,6 +555,7 @@ fn handle_webmcp_command(args: &str, renderer: &mut AnsiRenderer) -> Result<Slas
     Ok(SlashCommandOutcome::Handled)
 }
 
+#[cfg(feature = "webmcp")]
 fn parse_webmcp_pair_args(args: &str) -> Option<(String, bool)> {
     let tokens = args.split_whitespace().collect::<Vec<_>>();
     if tokens.is_empty() {

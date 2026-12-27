@@ -32,6 +32,7 @@ use crate::agent::runloop::unified::planning_workflow_state::PlanningWorkflowSes
 use crate::agent::runloop::unified::session_setup::IdeContextBridge;
 use crate::agent::runloop::unified::state::{CtrlCState, SessionStats};
 use crate::agent::runloop::unified::tool_catalogue::ToolCatalogueState;
+#[cfg(feature = "webmcp")]
 use crate::agent::runloop::unified::webmcp::ActiveWebmcpBridge;
 use crate::agent::runloop::welcome::SessionBootstrap;
 use std::collections::BTreeSet;
@@ -91,7 +92,9 @@ pub(crate) struct InteractionLoopContext<'a> {
     pub harness_config: diapason_config::core::agent::AgentHarnessConfig,
     pub runtime_steering: &'a mut RuntimeSteering,
     pub webmcp_prompt_receiver: &'a mut Option<mpsc::Receiver<String>>,
+    #[cfg(feature = "webmcp")]
     pub webmcp_prompt_sender: &'a mpsc::Sender<String>,
+    #[cfg(feature = "webmcp")]
     pub webmcp_bridge: &'a mut Option<ActiveWebmcpBridge>,
     pub startup_update_notice_rx: &'a mut Option<mpsc::UnboundedReceiver<StartupUpdateNotice>>,
     pub editor_open_sender: &'a crate::agent::runloop::unified::session_setup::EditorOpenRequestSender,
