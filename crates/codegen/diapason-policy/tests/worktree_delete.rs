@@ -137,3 +137,49 @@ fn target_observation_expires_on_replacement_and_rejects_excess_work() {
     std::os::unix::fs::symlink("before", &file).unwrap();
     assert!(!observed_inside(directory.as_fd(), &["target"]));
 }
+
+#[cfg(target_os = "linux")]
+#[rstest]
+#[case(".", ".", "pkg/build", true)]
+#[case("pkg", "pkg", "build", true)]
+#[case("pkg", ".", "build", false)]
+#[case("pkg", "pkg", "../pkg/build", false)]
+#[case("alias", "pkg", "build", false)]
+#[case("../peer", "../peer", "build", false)]
+#[case("pkg", "../peer", "build", false)]
+#[case("pkg", "pkg", "missing", false)]
+fn working_directory_is_bound_to_the_assigned_tree(
+    #[case] claim: &str,
+    #[case] actual: &str,
+    #[case] target: &str,
+    #[case] inside: bool,
+) {
+    use std::{fs, os::fd::AsFd};
+    let parent = tempfile::tempdir().unwrap();
+    let root = parent.path().join("assigned");
+    fs::create_dir_all(root.join("pkg/build")).unwrap();
+    fs::create_dir_all(parent.path().join("peer/build")).unwrap();
+    std::os::unix::fs::symlink("pkg", root.join("alias")).unwrap();
+    let cwd = fs::File::open(root.join(actual)).unwrap();
+    let assigned = fs::File::open(root).unwrap();
+    let observed = diapason_policy::worktree::observed_from(assigned.as_fd(), cwd.as_fd(), claim, &[target]);
+    assert_eq!(observed, inside);
+    assert_decision(Some(json!(observed)), if inside { Decision::Review } else { Decision::Deny });
+}
+
+#[cfg(target_os = "linux")]
+#[rstest]
+fn replaced_working_directory_is_not_the_original_descriptor() {
+    use diapason_policy::worktree::observed_from;
+    use std::{fs, os::fd::AsFd};
+    let root = tempfile::tempdir().unwrap();
+    let assigned = fs::File::open(root.path()).unwrap();
+    let package = root.path().join("pkg");
+    fs::create_dir_all(package.join("build")).unwrap();
+    let cwd = fs::File::open(&package).unwrap();
+    let observe = || observed_from(assigned.as_fd(), cwd.as_fd(), "pkg", &["build"]);
+    assert!(observe());
+    fs::rename(&package, root.path().join("old")).unwrap();
+    fs::create_dir_all(package.join("build")).unwrap();
+    assert!(!observe());
+}

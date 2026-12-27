@@ -123,6 +123,10 @@ inconclusive allocator results.
       example and reducer tests. All 176 policy tests passed, including mixed
       operands, nested symlinks, replacement and exhaustion. Runtime
       enforcement remains open.
+- [x] (2026-12-12 14:06Z) M1 working directory evidence. The Linux observer
+      checks
+  the host directory against a rooted lookup before and after inspection. All
+  185 policy tests passed, including replacement and sibling cases.
 - [ ] M5. Run the paired allocator experiment and record the decision.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
