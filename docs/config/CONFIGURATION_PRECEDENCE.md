@@ -112,6 +112,10 @@ and when no user configuration is present.
 
 ## Validation
 
+Startup checks the merged configuration for
+[retired presentation settings](../development/diapason-headless-migration.md#retired-presentation-settings).
+Remove `tui.alternate_screen = "always"` before starting the headless runtime.
+
 Every effective configuration goes through `DiapasonConfig::validate`. Loader
 errors are now layer-attributed: malformed layers are reported with their exact
 source path.
