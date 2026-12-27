@@ -124,7 +124,8 @@ impl StartupPolicy {
                     | Commands::AnthropicApi { .. },
                 ) => StartupCommandKind::ToolCapable,
                 Some(
-                    Commands::ToolPolicy { .. }
+                    Commands::BenchAllocator(_)
+                    | Commands::ToolPolicy { .. }
                     | Commands::Webmcp { .. }
                     | Commands::Login { .. }
                     | Commands::Logout { .. }
