@@ -122,6 +122,8 @@ pub(super) fn run(mode: &str) -> u8 {
     match mode {
         #[cfg(target_os = "linux")]
         "--fixture-worker" => crate::fixtures::run().unwrap_or(FAULT),
+        #[cfg(target_os = "linux")]
+        "--snapshot-worker" => crate::fixtures::run_snapshot().unwrap_or(FAULT),
         "--manifest-worker" => check_manifest(io::stdin().lock()),
         "--legacy-worker" => crate::legacy::compare(io::stdin().lock(), io::stdout().lock()).map_or(FAULT, |()| REPORT),
         "--parse" => analyse(io::stdin().lock(), io::stdout().lock()),
