@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "input_version": 1,
+  "unit_id": "user.worktree_delete",
+  "revision": "1",
+  "namespace": "diapason.units.worktree_delete",
+  "entrypoint": "data.diapason.units.worktree_delete.result",
+  "modules": ["policy.rego"],
+  "data_files": [],
+  "fixtures": ["inside.json", "outside.json", "unknown.json"],
+  "dependency_digests": {},
+  "mode": "add"
+}

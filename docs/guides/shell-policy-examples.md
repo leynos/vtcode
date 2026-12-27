@@ -65,7 +65,7 @@ Expect `review` and exit status 2. An evaluator fault blocks the request.
 ## Worktree confinement
 
 The
-[Rego example](../../crates/codegen/diapason-policy/examples/worktree_delete.rego)
+[Rego example](../../crates/codegen/diapason-policy/examples/worktree_delete/policy.rego)
 expresses the requirement “do not run recursive forced removal outside the
 assigned worktree”. It evaluates deletion effects. The spelling of `rm -rf`
 alone does not establish which paths a process can affect.
@@ -75,6 +75,7 @@ two operands, one inside and one outside the assigned worktree.
 
 ```json
 {
+  "schema_version": 1,
   "graph": {
     "schema_version": 2,
     "nodes": [{
@@ -108,8 +109,19 @@ such a rule.
    unavailable. Protecting the worktree root itself requires an additional
    restriction.
 
-Exercise the example in memory with the pinned Regorus engine and the host
-finding reducer. The tests do not issue filesystem commands.
+On Linux, replay the
+[unit](../../crates/codegen/diapason-policy/examples/worktree_delete/manifest.json)
+with the inside, outside and unknown fixtures. The checker reads synthetic
+facts and never runs a deletion command.
+
+```sh
+cargo run --locked -q -p diapason-policy -- --check-unit \
+    crates/codegen/diapason-policy/examples/worktree_delete
+```
+
+Expect `fixtures_valid` and exit status 2. That confirms all three expected
+results, including the denials. Run the reducer tests to verify the final
+decision when no other policy grants the request.
 
 ```sh
 cargo nextest run --locked -p diapason-policy --test worktree_delete
