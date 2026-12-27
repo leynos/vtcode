@@ -83,6 +83,10 @@ inconclusive allocator results.
   lookup. Share one selection and apply limits after workspace filtering.
   Passed 263 CLI tests, 10 core archive tests and both independent process
   replays.
+- [x] (2026-12-12 06:49Z) M3 authentication. Share URL classification
+  and cancellation outside the interactive adapter. Atomically retain the last
+  signal and phase and test exact cutoffs with Monotony. Clippy, 234 tests and
+  both resume flows passed.
 - [x] (2026-12-12 06:14Z) M3 CLI diagnostics. Retire transcript log
   capture and isolate terminal recovery. All 153 selected binary and CLI tests
   passed, including an isolated panic.
