@@ -59,6 +59,11 @@ inconclusive allocator results.
 - [x] (2026-12-12 00:55Z) M1 reduction core. Nineteen policy tests passed.
   Kani verified four assertions and Verus reported eight checks with no errors.
   The host still needs to validate modules and construct profile masks.
+- [x] (2026-12-12 01:55Z) M1 evaluator boundary. All 29 policy tests
+  passed. The host rejects missing, extra and malformed evaluator decisions.
+  The worker remains isolated from production authority. The
+  [ledger](../design/diapason-policy-ledger.md) records known live routes and
+  gaps in the inventory.
 - [ ] M1. Qualify policy dependencies, migrate decisions and audit routes.
 - [ ] M2. Export privacy-safe signals and verify collector parity.
 - [ ] M3. Deliver headless sessions and the WebMCP feature matrix.
