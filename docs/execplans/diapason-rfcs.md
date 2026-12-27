@@ -77,6 +77,10 @@ inconclusive allocator results.
 - [ ] M2. Export privacy-safe signals and verify collector parity.
 - [ ] M3. Deliver headless sessions and the WebMCP feature matrix.
 - [ ] M4. Qualify forwarding budgets and cancellation under load.
+- [x] (2026-12-12 05:54Z) M1 nested syntax. The supervised probe
+  required review at 16 levels and faulted at 17. Generated lists matched the
+  expected parent IDs. All 54 policy tests passed. Keep every node opaque
+  pending expansion, control-flow and invocation evidence.
 - [ ] M5. Run the paired allocator experiment and record the decision.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 

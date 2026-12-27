@@ -264,6 +264,10 @@ design §§4–5 and §10; RFC 0001 §§4–5.
 - [ ] 4.1.1. Adapt Brush syntax to the versioned effect graph.
   - See [design §5][design-5].
   - Requires 1.1.1, 1.2.3, 2.2.1, and 3.1.2.
+  - [x] Preserve nested command lists in the
+        [Linux probe](../../crates/codegen/diapason-policy/README.md).
+    Validate parent links and reject excessive nesting. Word substitutions
+    and execution semantics remain open.
   - Preserve spans, parse errors, command lists, compound structure, and
     unsupported nodes without tokenization fallback.
   - Success: malformed and unsupported syntax is explicit and cannot produce

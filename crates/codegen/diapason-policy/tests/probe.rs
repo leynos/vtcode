@@ -34,3 +34,14 @@ fn over_budget_input_blocks() {
     assert_eq!(output.stdout, b"fault:source\n");
     assert!(!output.status.success());
 }
+
+#[rstest]
+#[case(16, 2, "review")]
+#[case(17, 1, "fault:worker")]
+fn supervisor_requires_complete_nested_evidence(#[case] depth: usize, #[case] code: i32, #[case] message: &str) {
+    let source = format!("{}echo PRIVATE_CANARY{}", "{ ".repeat(depth), "; }".repeat(depth));
+    let output = probe(source.as_bytes());
+    pretty_assertions::assert_eq!(output.status.code(), Some(code));
+    pretty_assertions::assert_eq!(output.stdout, format!("{message}\n").as_bytes());
+    assert!(output.stderr.is_empty());
+}
