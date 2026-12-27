@@ -2,9 +2,9 @@
 
 This roadmap delivers
 [RFC 0003](../rfcs/rfc-0003-diapason-headless-runtime.md), codename `kthxbai`.
-Status: proposed; every implementation task remains open. Phases are ideas to
-validate, steps are workstreams, and numbered tasks have observable acceptance
-criteria. Merging this plan does not remove code.
+Implementation is in progress. Phases are ideas to validate, steps are
+workstreams, and numbered tasks have observable acceptance criteria. Merging
+this plan does not remove code.
 
 ## 1. Establish the headless product contract
 
@@ -65,6 +65,10 @@ without creating a parallel runtime or a no-op renderer.
 
 - [ ] 2.1.2. Make `webmcp` an explicit opt-in Cargo feature.
   - Gate dependencies, commands, activation, listeners, and composition.
+  - [x] Exercise the
+        [paired exec handoff](../development/webmcp.md#pair-a-headless-exec-session)
+    with [the loopback replay](../../scripts/acp-replay/README.md#check-a-paired-exec-turn).
+    Require prior trust and compare the browser stream with exec JSON.
   - Remove any WebMCP dependence on TUI handles; retain explicit runtime
     authentication and listener authorization in the enabled build.
   - Keep browser-to-agent turns reachable from a headless session surface: the

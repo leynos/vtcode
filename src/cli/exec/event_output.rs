@@ -23,6 +23,8 @@ pub(super) struct ExecEventProcessor<WStdout, WEvents, WStderr> {
     last_plan_message: Option<String>,
     active_plan_item_id: Option<String>,
     active_plan_text: String,
+    #[cfg(feature = "webmcp")]
+    pub(super) browser: Option<diapason_webmcp::WebmcpEventHub>,
     first_error: Option<anyhow::Error>,
 }
 
@@ -50,10 +52,20 @@ where
             active_plan_item_id: None,
             active_plan_text: String::new(),
             first_error: None,
+            #[cfg(feature = "webmcp")]
+            browser: None,
         }
     }
 
     pub(super) fn process_event(&mut self, event: &ThreadEvent) {
+        #[cfg(feature = "webmcp")]
+        if let Some(hub) = &self.browser
+            && hub
+                .publish(diapason_core::exec::events::VersionedThreadEvent::new(event.clone()))
+                .is_err()
+        {
+            tracing::warn!("WebMCP event delivery failed");
+        }
         self.track_output_text(event);
         if self.first_error.is_some() {
             return;
