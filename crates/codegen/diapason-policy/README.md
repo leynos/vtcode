@@ -67,6 +67,32 @@ result retains all targets, including units nominated for replacement. It
 orders referenced units first and breaks ties by logical ID. The host must
 still validate ownership and delegation before removing or activating units.
 
+## Replay one unit's fixtures on Linux
+
+Use the [advisory example](tests/fixtures/advisory/manifest.json) to test a
+local unit without installing it.
+
+```sh
+cargo run --locked -q -p diapason-policy -- --check-unit \
+    crates/codegen/diapason-policy/tests/fixtures/advisory
+```
+
+A match prints `fixtures_valid` and exits with status 2. A failed check exits
+with status 1. Each run gets a fresh Regorus engine with Rego v1 and strict
+builtin errors. Every module must declare exactly the manifest namespace.
+Private data is keyed by relative filename, for example
+`data.private["data.json"]`. The worker has 500 ms for the entire unit.
+
+Provide at least one [case](tests/fixtures/advisory/case.json). Each case
+supplies synthetic version 1 `input`, non-empty positive `effect_ids` and the
+exact `expected` result. The checker validates findings with one profile and no
+delegated grants. A denial can be a correct test result. Undefined outputs,
+unknown effects and printed diagnostics fail the check.
+
+This local test does not resolve dependency pins, approve a replacement, audit
+unused rules or verify installation ownership. Keep secrets out of fixtures.
+Only use the checker on local directories selected for testing.
+
 ## Experimental boundary
 
 Brush parser 0.5.0 (MIT, Rust 1.88, default PEG parser) parses up to 256 KiB of
