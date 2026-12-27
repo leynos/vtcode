@@ -941,6 +941,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "bytebudget"
+version = "0.0.1-rc.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0a333b10952faa5bba198eae85398341c643ed4bce31ae9efb3d8feb22979d25"
+
+[[package]]
 name = "clap"
 version = "4.6.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1830,6 +1836,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "log",
  "opentelemetry",
+ "rstest",
  "schemars 1.2.2",
  "serde",
  "serde_json",
@@ -2029,6 +2036,21 @@ dependencies = [
  "rmcp",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "diapason-telemetry"
+version = "0.156.1"
+dependencies = [
+ "anyhow",
+ "bytebudget",
+ "chrono",
+ "diapason-exec-events",
+ "parking_lot",
+ "proptest",
+ "rstest",
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]
