@@ -7,17 +7,20 @@ use std::fmt;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use diapason_auth::AuthStore;
 use diapason_config::defaults::{ConfigDefaultsProvider, current_config_defaults};
 use diapason_core::utils::dot_config::{DotError, DotManager};
 
 /// The user-level stores of one invocation.
 ///
-/// The default holds no store, as when the user directories cannot be resolved.
-#[derive(Clone, Default)]
+/// There is no default: sign-in storage is always supplied, so nothing can fall
+/// back to the user's real logins.
+#[derive(Clone)]
 pub(crate) struct UserStores {
     config: Option<DotManager>,
     /// Names the global configuration file that `diapason mcp` loads and saves.
     config_defaults: Option<Arc<dyn ConfigDefaultsProvider>>,
+    auth: AuthStore,
 }
 
 impl fmt::Debug for UserStores {
@@ -31,18 +34,25 @@ impl fmt::Debug for UserStores {
 
 impl UserStores {
     /// Resolves the stores of the current user. A resolution failure is not
-    /// fatal here: commands that need a store report it when they ask for it.
+    /// fatal here: commands that need a store report it when they use it.
     pub(crate) fn resolve() -> Self {
         Self {
             config: DotManager::new().ok(),
             config_defaults: Some(current_config_defaults()),
+            auth: AuthStore::system(),
         }
     }
 
-    /// Stores that use `store` for user configuration.
+    /// Stores on the given user configuration and sign-in storage, with no
+    /// source of global configuration paths.
     #[cfg(test)]
-    pub(crate) fn with_config(store: DotManager) -> Self {
-        Self { config: Some(store), ..Self::default() }
+    pub(crate) fn isolated(config: DotManager, auth: AuthStore) -> Self {
+        Self { config: Some(config), config_defaults: None, auth }
+    }
+
+    /// The sign-in storage.
+    pub(crate) fn auth(&self) -> &AuthStore {
+        &self.auth
     }
 
     /// The user configuration store, for a command that cannot run without it.

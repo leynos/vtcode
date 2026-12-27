@@ -24,6 +24,7 @@ pub mod openrouter_oauth;
 mod openrouter_token_storage;
 pub mod pkce;
 mod storage_paths;
+mod store;
 
 pub use auth_service::OpenAIAccountAuthService;
 pub use codex_auth_import::{
@@ -57,3 +58,6 @@ pub use openrouter_oauth::{
     load_oauth_token_with_mode, save_oauth_token, save_oauth_token_with_mode,
 };
 pub use pkce::{PkceChallenge, generate_pkce_challenge};
+#[cfg(any(test, feature = "test-support"))]
+pub use store::InMemoryKeyring;
+pub use store::{AuthStore, KeyringBackend, SystemKeyring};

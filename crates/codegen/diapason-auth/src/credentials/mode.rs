@@ -43,21 +43,3 @@ impl Default for AuthCredentialsStoreMode {
         }
     }
 }
-
-impl AuthCredentialsStoreMode {
-    /// Resolve `Auto` to the best available concrete backend.
-    /// `Keyring` and `File` pass through unchanged.
-    pub(crate) fn effective_mode(self) -> Self {
-        match self {
-            Self::Auto => {
-                if super::keyring::is_functional() {
-                    Self::Keyring
-                } else {
-                    tracing::debug!("Keyring not available, falling back to file storage");
-                    Self::File
-                }
-            }
-            mode => mode,
-        }
-    }
-}

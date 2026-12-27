@@ -22,6 +22,7 @@ use std::fmt;
 
 pub use super::credentials::AuthCredentialsStoreMode;
 use super::pkce::PkceChallenge;
+use crate::AuthStore;
 use crate::openrouter_token_storage::OpenRouterTokenStorage;
 #[cfg(test)]
 use crate::openrouter_token_storage::{
@@ -182,7 +183,7 @@ fn token_exchange_error(status: reqwest::StatusCode) -> anyhow::Error {
 /// * `token` - The OAuth token to save
 /// * `mode` - The storage mode to use
 pub fn save_oauth_token_with_mode(token: &OpenRouterToken, mode: AuthCredentialsStoreMode) -> Result<()> {
-    OpenRouterTokenStorage::new().save(token, mode)
+    AuthStore::system().save_openrouter_token(token, mode)
 }
 
 /// Save an OAuth token to encrypted storage using the default mode.
@@ -196,18 +197,7 @@ pub fn save_oauth_token(token: &OpenRouterToken) -> Result<()> {
 ///
 /// Returns `None` if no token exists or the token has expired.
 pub fn load_oauth_token_with_mode(mode: AuthCredentialsStoreMode) -> Result<Option<OpenRouterToken>> {
-    let storage = OpenRouterTokenStorage::new();
-    let Some(token) = storage.load(mode)? else {
-        return Ok(None);
-    };
-
-    if token.is_expired() {
-        tracing::warn!("OpenRouter OAuth token has expired, removing it");
-        storage.clear(mode)?;
-        return Ok(None);
-    }
-
-    Ok(Some(token))
+    AuthStore::system().load_openrouter_token(mode)
 }
 
 /// Load an OAuth token from storage using the default mode.
@@ -215,72 +205,95 @@ pub fn load_oauth_token_with_mode(mode: AuthCredentialsStoreMode) -> Result<Opti
 /// This function checks the selected secure backend and migrates the legacy
 /// encrypted file format when necessary.
 pub fn load_oauth_token() -> Result<Option<OpenRouterToken>> {
-    let storage = OpenRouterTokenStorage::new();
-    for mode in [AuthCredentialsStoreMode::Keyring, AuthCredentialsStoreMode::File] {
+    AuthStore::system().load_any_openrouter_token()
+}
+
+/// Clear the stored OAuth token using the selected storage mode.
+pub fn clear_oauth_token_with_mode(mode: AuthCredentialsStoreMode) -> Result<()> {
+    AuthStore::system().clear_openrouter_token(mode)
+}
+
+/// Clear the token from both shared backends and the legacy file format.
+pub fn clear_oauth_token() -> Result<()> {
+    AuthStore::system().clear_all_openrouter_tokens()
+}
+
+/// Get the current OAuth authentication status.
+pub fn get_auth_status_with_mode(mode: AuthCredentialsStoreMode) -> Result<AuthStatus> {
+    AuthStore::system().openrouter_auth_status(mode)
+}
+
+pub fn get_auth_status() -> Result<AuthStatus> {
+    load_oauth_token().map(status_of)
+}
+
+impl AuthStore {
+    /// Persist an OpenRouter token.
+    pub fn save_openrouter_token(&self, token: &OpenRouterToken, mode: AuthCredentialsStoreMode) -> Result<()> {
+        self.openrouter_tokens().save(token, mode)
+    }
+
+    /// Load the token held by the selected backend. An expired token is
+    /// removed and reported as absent.
+    pub fn load_openrouter_token(&self, mode: AuthCredentialsStoreMode) -> Result<Option<OpenRouterToken>> {
+        let storage = self.openrouter_tokens();
         let Some(token) = storage.load(mode)? else {
-            continue;
+            return Ok(None);
         };
 
         if token.is_expired() {
             tracing::warn!("OpenRouter OAuth token has expired, removing it");
             storage.clear(mode)?;
-            continue;
+            return Ok(None);
         }
 
-        return Ok(Some(token));
+        Ok(Some(token))
     }
 
-    Ok(None)
-}
-
-/// Clear the stored OAuth token using the selected storage mode.
-pub fn clear_oauth_token_with_mode(mode: AuthCredentialsStoreMode) -> Result<()> {
-    OpenRouterTokenStorage::new().clear(mode)
-}
-
-/// Clear the token from both shared backends and the legacy file format.
-pub fn clear_oauth_token() -> Result<()> {
-    OpenRouterTokenStorage::new().clear_all()
-}
-
-/// Get the current OAuth authentication status.
-pub fn get_auth_status_with_mode(mode: AuthCredentialsStoreMode) -> Result<AuthStatus> {
-    match load_oauth_token_with_mode(mode)? {
-        Some(token) => {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-
-            let age_seconds = now.saturating_sub(token.obtained_at);
-
-            Ok(AuthStatus::Authenticated {
-                label: token.label,
-                age_seconds,
-                expires_in: token.expires_at.map(|e| e.saturating_sub(now)),
-            })
+    /// Load a token from the keyring, then from encrypted files.
+    pub fn load_any_openrouter_token(&self) -> Result<Option<OpenRouterToken>> {
+        for mode in [AuthCredentialsStoreMode::Keyring, AuthCredentialsStoreMode::File] {
+            if let Some(token) = self.load_openrouter_token(mode)? {
+                return Ok(Some(token));
+            }
         }
-        None => Ok(AuthStatus::NotAuthenticated),
+
+        Ok(None)
+    }
+
+    /// Clear the token held by the selected backend.
+    pub fn clear_openrouter_token(&self, mode: AuthCredentialsStoreMode) -> Result<()> {
+        self.openrouter_tokens().clear(mode)
+    }
+
+    /// Clear the token from both backends and the legacy file.
+    pub fn clear_all_openrouter_tokens(&self) -> Result<()> {
+        self.openrouter_tokens().clear_all()
+    }
+
+    /// Report whether an OpenRouter token is stored.
+    pub fn openrouter_auth_status(&self, mode: AuthCredentialsStoreMode) -> Result<AuthStatus> {
+        self.load_openrouter_token(mode).map(status_of)
+    }
+
+    fn openrouter_tokens(&self) -> OpenRouterTokenStorage {
+        OpenRouterTokenStorage::new(self.clone())
     }
 }
 
-pub fn get_auth_status() -> Result<AuthStatus> {
-    match load_oauth_token()? {
-        Some(token) => {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
+fn status_of(token: Option<OpenRouterToken>) -> AuthStatus {
+    let Some(token) = token else {
+        return AuthStatus::NotAuthenticated;
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
 
-            let age_seconds = now.saturating_sub(token.obtained_at);
-
-            Ok(AuthStatus::Authenticated {
-                label: token.label,
-                age_seconds,
-                expires_in: token.expires_at.map(|e| e.saturating_sub(now)),
-            })
-        }
-        None => Ok(AuthStatus::NotAuthenticated),
+    AuthStatus::Authenticated {
+        label: token.label,
+        age_seconds: now.saturating_sub(token.obtained_at),
+        expires_in: token.expires_at.map(|e| e.saturating_sub(now)),
     }
 }
 
@@ -339,33 +352,12 @@ fn humanize_duration(seconds: u64) -> String {
 mod tests {
     use super::*;
     use assert_fs::TempDir;
-    use serial_test::serial;
     use std::fs;
-    use std::path::PathBuf;
 
-    struct TestAuthDirGuard {
-        temp_dir: Option<TempDir>,
-        previous: Option<PathBuf>,
-    }
-
-    impl TestAuthDirGuard {
-        fn new() -> Self {
-            let temp_dir = TempDir::new().expect("create temp auth dir");
-            let previous = crate::storage_paths::auth_storage_dir_override_for_tests().expect("read auth dir override");
-            crate::storage_paths::set_auth_storage_dir_override_for_tests(Some(temp_dir.path().to_path_buf()))
-                .expect("set temp auth dir override");
-            Self { temp_dir: Some(temp_dir), previous }
-        }
-    }
-
-    impl Drop for TestAuthDirGuard {
-        fn drop(&mut self) {
-            crate::storage_paths::set_auth_storage_dir_override_for_tests(self.previous.clone())
-                .expect("restore auth dir override");
-            if let Some(temp_dir) = self.temp_dir.take() {
-                temp_dir.close().expect("remove temp auth dir");
-            }
-        }
+    fn temp_store() -> (TempDir, AuthStore) {
+        let root = TempDir::new().expect("create temp root");
+        let store = AuthStore::in_directory(root.path()).expect("temporary store");
+        (root, store)
     }
 
     #[test]
@@ -476,9 +468,8 @@ mod tests {
     }
 
     #[test]
-    #[serial]
     fn file_storage_round_trips_without_plaintext() {
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -490,19 +481,20 @@ mod tests {
             label: Some("Test Token".to_string()),
         };
 
-        save_oauth_token_with_mode(&token, AuthCredentialsStoreMode::File).expect("save token");
-        let loaded = load_oauth_token_with_mode(AuthCredentialsStoreMode::File).expect("load token");
+        store
+            .save_openrouter_token(&token, AuthCredentialsStoreMode::File)
+            .expect("save token");
+        let loaded = store.load_openrouter_token(AuthCredentialsStoreMode::File).expect("load token");
         assert_eq!(loaded.as_ref().map(|value| &value.api_key), Some(&token.api_key));
 
-        let stored = fs::read_to_string(OpenRouterTokenStorage::new().current_file_path().expect("token path"))
+        let stored = fs::read_to_string(store.openrouter_tokens().current_file_path().expect("token path"))
             .expect("read token file");
         assert!(!stored.contains(&token.api_key));
     }
 
     #[test]
-    #[serial]
     fn default_loader_falls_back_to_shared_file_storage() {
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let token = OpenRouterToken {
             api_key: "sk-default-file-token".to_string(),
             obtained_at: 1,
@@ -510,18 +502,20 @@ mod tests {
             label: Some("default file fallback".to_string()),
         };
 
-        save_oauth_token_with_mode(&token, AuthCredentialsStoreMode::File).expect("save token");
+        store
+            .save_openrouter_token(&token, AuthCredentialsStoreMode::File)
+            .expect("save token");
 
-        let loaded = load_oauth_token()
+        let loaded = store
+            .load_any_openrouter_token()
             .expect("load default token")
             .expect("token should be present");
         assert_eq!(loaded.api_key, token.api_key);
     }
 
     #[test]
-    #[serial]
     fn legacy_file_token_migrates_to_shared_storage() {
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let token = OpenRouterToken {
             api_key: "sk-legacy-token".to_string(),
             obtained_at: 1,
@@ -529,18 +523,23 @@ mod tests {
             label: Some("legacy".to_string()),
         };
         let encrypted = encrypt_token(&token).expect("encrypt legacy token");
-        let legacy_path = get_token_path().expect("legacy token path");
-        fs::write(&legacy_path, serde_json::to_vec(&encrypted).expect("serialize legacy token"))
-            .expect("write legacy token");
+        let legacy_path = get_token_path(&store).expect("legacy token path");
+        crate::storage_paths::write_private_file(
+            &legacy_path,
+            &serde_json::to_vec(&encrypted).expect("serialize legacy token"),
+        )
+        .expect("write legacy token");
 
-        let loaded = load_oauth_token_with_mode(AuthCredentialsStoreMode::File)
+        let loaded = store
+            .load_openrouter_token(AuthCredentialsStoreMode::File)
             .expect("load migrated token")
             .expect("token should be present");
 
         assert_eq!(loaded.api_key, token.api_key);
         assert!(legacy_path.exists(), "legacy token should remain as a rollback source after migration");
         assert!(
-            OpenRouterTokenStorage::new()
+            store
+                .openrouter_tokens()
                 .current_file_path()
                 .expect("shared token path")
                 .exists()
@@ -548,12 +547,11 @@ mod tests {
     }
 
     #[test]
-    #[serial]
     #[cfg(unix)]
     fn file_storage_uses_private_permissions() {
         use std::os::unix::fs::PermissionsExt;
 
-        let _guard = TestAuthDirGuard::new();
+        let (_root, store) = temp_store();
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -565,9 +563,11 @@ mod tests {
             label: Some("Test Token".to_string()),
         };
 
-        save_oauth_token_with_mode(&token, AuthCredentialsStoreMode::File).expect("save token");
+        store
+            .save_openrouter_token(&token, AuthCredentialsStoreMode::File)
+            .expect("save token");
 
-        let metadata = fs::metadata(OpenRouterTokenStorage::new().current_file_path().expect("token path"))
+        let metadata = fs::metadata(store.openrouter_tokens().current_file_path().expect("token path"))
             .expect("read token metadata");
         assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
     }

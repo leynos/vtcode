@@ -1,15 +1,13 @@
 use anyhow::{Context, Result, anyhow};
 use diapason_auth::{
-    AuthCallbackOutcome, AuthCodeCallbackServer, AuthCredentialsStoreMode, AuthStatus, OAuthCallbackPage,
+    AuthCallbackOutcome, AuthCodeCallbackServer, AuthCredentialsStoreMode, AuthStatus, AuthStore, OAuthCallbackPage,
     OAuthProvider, OpenAIChatGptAuthStatus, OpenAIChatGptSession, OpenRouterToken, PkceChallenge,
-    clear_oauth_token_with_mode, clear_openai_chatgpt_session, exchange_code_for_token,
-    exchange_openai_chatgpt_code_for_tokens, generate_openai_oauth_state, generate_pkce_challenge,
-    get_auth_status_with_mode, get_auth_url, get_openai_chatgpt_auth_status_with_mode, get_openai_chatgpt_auth_url,
-    load_openai_chatgpt_session_with_mode, parse_openai_chatgpt_manual_callback_input, save_oauth_token_with_mode,
-    save_openai_chatgpt_session_with_mode, start_auth_code_callback_server, try_load_codex_chatgpt_session,
+    exchange_code_for_token, exchange_openai_chatgpt_code_for_tokens, generate_openai_oauth_state,
+    generate_pkce_challenge, get_auth_url, get_openai_chatgpt_auth_url, parse_openai_chatgpt_manual_callback_input,
+    start_auth_code_callback_server,
 };
 use diapason_config::DiapasonConfig;
-use diapason_core::config::api_keys::ApiKeySources;
+use diapason_core::config::api_keys::get_api_key_from_store;
 use diapason_core::copilot::{
     COPILOT_AUTH_DOC_PATH, CopilotAuthEvent, CopilotAuthStatus, CopilotAuthStatusKind, login_with_events,
     logout_with_events, probe_auth_status,
@@ -23,6 +21,7 @@ use crate::codex_app_server::{
     CODEX_PROVIDER, CodexAccount, CodexAccountLoginCompleted, CodexAccountReadResponse, CodexAppServerClient,
     CodexLoginAccountResponse, CodexMcpServerStatus, ServerEvent, is_codex_cli_unavailable,
 };
+use crate::startup::StartupContext;
 
 pub(crate) const OPENAI_PROVIDER: &str = "openai";
 pub(crate) const OPENROUTER_PROVIDER: &str = "openrouter";
@@ -123,11 +122,11 @@ pub(crate) async fn begin_openrouter_login(prepared: PreparedOpenRouterLogin) ->
     Ok(StartedOpenRouterLogin { prepared, callback_server })
 }
 
-pub(crate) async fn complete_openrouter_login(started: StartedOpenRouterLogin) -> Result<String> {
+pub(crate) async fn complete_openrouter_login(auth: &AuthStore, started: StartedOpenRouterLogin) -> Result<String> {
     let StartedOpenRouterLogin { prepared, callback_server } = started;
 
     match callback_server.wait().await? {
-        AuthCallbackOutcome::Code(code) => persist_openrouter_login_code(prepared, &code).await,
+        AuthCallbackOutcome::Code(code) => persist_openrouter_login_code(auth, prepared, &code).await,
         AuthCallbackOutcome::Cancelled => Err(anyhow!("OAuth flow was cancelled")),
         AuthCallbackOutcome::Error(error) => Err(anyhow!(error)),
     }
@@ -155,8 +154,11 @@ pub(crate) fn prepare_openai_login(vt_cfg: Option<&DiapasonConfig>) -> Result<Pr
     })
 }
 
-pub(crate) async fn complete_openai_login(started: StartedOpenAiLogin) -> Result<OpenAIChatGptSession> {
-    complete_openai_login_with_manual_future(started, None::<std::future::Ready<Result<Option<String>>>>).await
+pub(crate) async fn complete_openai_login(
+    auth: &AuthStore,
+    started: StartedOpenAiLogin,
+) -> Result<OpenAIChatGptSession> {
+    complete_openai_login_with_manual_future(auth, started, None::<std::future::Ready<Result<Option<String>>>>).await
 }
 
 pub(crate) async fn begin_openai_login(prepared: PreparedOpenAiLogin) -> Result<StartedOpenAiLogin> {
@@ -171,6 +173,7 @@ pub(crate) async fn begin_openai_login(prepared: PreparedOpenAiLogin) -> Result<
 }
 
 pub(crate) async fn complete_openai_login_with_manual_future<ManualFut>(
+    auth: &AuthStore,
     started: StartedOpenAiLogin,
     manual_input: Option<ManualFut>,
 ) -> Result<OpenAIChatGptSession>
@@ -179,10 +182,11 @@ where
 {
     let StartedOpenAiLogin { prepared, callback_server } = started;
     let code = resolve_openai_authorization_code(callback_server.wait(), &prepared.state, manual_input).await?;
-    persist_openai_login_code(prepared, &code).await
+    persist_openai_login_code(auth, prepared, &code).await
 }
 
 pub(crate) async fn complete_openai_login_from_manual_future<ManualFut>(
+    auth: &AuthStore,
     prepared: PreparedOpenAiLogin,
     manual_input: ManualFut,
 ) -> Result<OpenAIChatGptSession>
@@ -193,20 +197,28 @@ where
         .await?
         .ok_or_else(|| anyhow!("No redirected URL or query string provided"))?;
     let code = parse_openai_chatgpt_manual_callback_input(&input, &prepared.state)?;
-    persist_openai_login_code(prepared, &code).await
+    persist_openai_login_code(auth, prepared, &code).await
 }
 
-async fn persist_openai_login_code(prepared: PreparedOpenAiLogin, code: &str) -> Result<OpenAIChatGptSession> {
+async fn persist_openai_login_code(
+    auth: &AuthStore,
+    prepared: PreparedOpenAiLogin,
+    code: &str,
+) -> Result<OpenAIChatGptSession> {
     tracing::info!("received openai oauth authorization code; exchanging tokens");
     let session = exchange_openai_chatgpt_code_for_tokens(code, &prepared.pkce, prepared.callback_port).await?;
     tracing::info!("openai oauth token exchange completed; persisting session");
-    save_openai_chatgpt_session_with_mode(&session, prepared.storage_mode)?;
+    auth.save_openai_chatgpt_session(&session, prepared.storage_mode)?;
     tracing::info!("openai oauth session persisted; verifying load");
-    load_openai_chatgpt_session_with_mode(prepared.storage_mode)?
+    auth.load_openai_chatgpt_session(prepared.storage_mode)?
         .ok_or_else(|| anyhow!("OpenAI ChatGPT session was not persisted correctly"))
 }
 
-async fn persist_openrouter_login_code(prepared: PreparedOpenRouterLogin, code: &str) -> Result<String> {
+async fn persist_openrouter_login_code(
+    auth: &AuthStore,
+    prepared: PreparedOpenRouterLogin,
+    code: &str,
+) -> Result<String> {
     let api_key = exchange_code_for_token(code, &prepared.pkce).await?;
     let token = OpenRouterToken {
         api_key: api_key.clone(),
@@ -214,7 +226,7 @@ async fn persist_openrouter_login_code(prepared: PreparedOpenRouterLogin, code: 
         expires_at: None,
         label: Some("Diapason OAuth".to_string()),
     };
-    save_oauth_token_with_mode(&token, prepared.storage_mode)?;
+    auth.save_openrouter_token(&token, prepared.storage_mode)?;
     Ok(api_key)
 }
 
@@ -286,24 +298,41 @@ pub(crate) fn oauth_flow_cancelled_error() -> anyhow::Error {
     anyhow!(OAuthFlowCancelled)
 }
 
-pub(crate) fn clear_openrouter_login(vt_cfg: Option<&DiapasonConfig>) -> Result<()> {
-    clear_oauth_token_with_mode(credential_storage_mode(vt_cfg))
+pub(crate) fn clear_openrouter_login(auth: &AuthStore, vt_cfg: Option<&DiapasonConfig>) -> Result<()> {
+    auth.clear_openrouter_token(credential_storage_mode(vt_cfg))
 }
 
-pub(crate) fn clear_openai_login(_vt_cfg: Option<&DiapasonConfig>) -> Result<()> {
-    clear_openai_chatgpt_session()
+pub(crate) fn clear_openai_login(auth: &AuthStore) -> Result<()> {
+    auth.clear_all_openai_chatgpt_sessions()
 }
 
-pub(crate) fn openrouter_auth_status(vt_cfg: Option<&DiapasonConfig>) -> Result<AuthStatus> {
-    get_auth_status_with_mode(credential_storage_mode(vt_cfg))
+pub(crate) fn openrouter_auth_status(auth: &AuthStore, vt_cfg: Option<&DiapasonConfig>) -> Result<AuthStatus> {
+    auth.openrouter_auth_status(credential_storage_mode(vt_cfg))
 }
 
-pub(crate) fn openai_auth_status(vt_cfg: Option<&DiapasonConfig>) -> Result<OpenAIChatGptAuthStatus> {
-    get_openai_chatgpt_auth_status_with_mode(credential_storage_mode(vt_cfg))
+pub(crate) fn openai_auth_status(auth: &AuthStore, vt_cfg: Option<&DiapasonConfig>) -> Result<OpenAIChatGptAuthStatus> {
+    auth.openai_chatgpt_auth_status(credential_storage_mode(vt_cfg))
+}
+
+/// The sign-in storage an authentication command acts on, and the
+/// configuration that selects how it stores credentials.
+#[derive(Clone, Copy)]
+pub(crate) struct AuthScope<'a> {
+    pub(crate) auth: &'a AuthStore,
+    pub(crate) vt_cfg: Option<&'a DiapasonConfig>,
+}
+
+impl<'a> From<&'a StartupContext> for AuthScope<'a> {
+    fn from(startup: &'a StartupContext) -> Self {
+        Self {
+            auth: startup.stores.auth(),
+            vt_cfg: Some(&startup.config),
+        }
+    }
 }
 
 pub(crate) async fn handle_login_command(
-    vt_cfg: Option<&DiapasonConfig>,
+    AuthScope { auth, vt_cfg }: AuthScope<'_>,
     provider: &str,
     device_code: bool,
     from_codex: bool,
@@ -382,18 +411,18 @@ pub(crate) async fn handle_login_command(
             let started = begin_openrouter_login(prepared).await?;
             println!("Starting OpenRouter OAuth authentication...");
             open_browser_or_print_url(&auth_url)?;
-            let api_key = complete_openrouter_login(started).await?;
+            let api_key = complete_openrouter_login(auth, started).await?;
             println!("OpenRouter authentication complete.");
             println!("Stored secure OAuth token. Key preview: {}...", &api_key[..api_key.len().min(8)]);
             Ok(())
         }
         Ok(OAuthProvider::OpenAi) => {
             if from_codex {
-                return handle_openai_login_from_codex(vt_cfg).await;
+                return handle_openai_login_from_codex(auth).await;
             }
             // Inform the user if Codex fallback is already available.
-            if matches!(openai_auth_status(vt_cfg)?, OpenAIChatGptAuthStatus::NotAuthenticated) {
-                let overview = summarize_current_openai_credentials(vt_cfg)?;
+            if matches!(openai_auth_status(auth, vt_cfg)?, OpenAIChatGptAuthStatus::NotAuthenticated) {
+                let overview = summarize_current_openai_credentials(auth, vt_cfg)?;
                 if overview.codex_fallback_available {
                     println!("Tip: Codex's auth.json was detected. Diapason can use it automatically at runtime.");
                     println!("Continue below for a Diapason session with full auto-refresh, or cancel and");
@@ -405,7 +434,7 @@ pub(crate) async fn handle_login_command(
             println!("Starting OpenAI ChatGPT authentication...");
             open_browser_or_print_url(&prepared.auth_url)?;
             print_openai_manual_guidance();
-            let session = complete_openai_login_with_cli_fallback(prepared, started).await?;
+            let session = complete_openai_login_with_cli_fallback(auth, prepared, started).await?;
             println!("OpenAI ChatGPT authentication complete.");
             if let Some(email) = session.email.as_deref() {
                 println!("Account: {email}");
@@ -427,9 +456,9 @@ pub(crate) async fn handle_login_command(
 /// Codex-owned tokens are deliberately not copied or rotated by Diapason,
 /// because doing so could race Codex's refresh cycle or invalidate
 /// Codex-maintained credentials.
-async fn handle_openai_login_from_codex(_vt_cfg: Option<&DiapasonConfig>) -> Result<()> {
+async fn handle_openai_login_from_codex(auth: &AuthStore) -> Result<()> {
     println!("Checking Codex's auth.json for ChatGPT credentials...");
-    let session = try_load_codex_chatgpt_session()?.ok_or_else(|| {
+    let session = auth.try_load_codex_chatgpt_session()?.ok_or_else(|| {
         anyhow!(
             "No ChatGPT tokens found in Codex's auth.json.\n\
              Run `codex login` first to authenticate with your ChatGPT account, then retry \
@@ -469,7 +498,7 @@ async fn handle_openai_login_from_codex(_vt_cfg: Option<&DiapasonConfig>) -> Res
     Ok(())
 }
 
-pub(crate) async fn handle_logout_command(vt_cfg: Option<&DiapasonConfig>, provider: &str) -> Result<()> {
+pub(crate) async fn handle_logout_command(AuthScope { auth, vt_cfg }: AuthScope<'_>, provider: &str) -> Result<()> {
     let provider = provider.trim().to_ascii_lowercase();
     if provider == CODEX_PROVIDER {
         let client = CodexAppServerClient::connect(vt_cfg).await?;
@@ -493,17 +522,17 @@ pub(crate) async fn handle_logout_command(vt_cfg: Option<&DiapasonConfig>, provi
 
     match provider.parse::<OAuthProvider>() {
         Ok(OAuthProvider::OpenRouter) => {
-            if matches!(openrouter_auth_status(vt_cfg)?, AuthStatus::NotAuthenticated) {
+            if matches!(openrouter_auth_status(auth, vt_cfg)?, AuthStatus::NotAuthenticated) {
                 println!("OpenRouter OAuth token already cleared.");
                 return Ok(());
             }
-            clear_openrouter_login(vt_cfg)?;
+            clear_openrouter_login(auth, vt_cfg)?;
             println!("OpenRouter OAuth token cleared.");
             Ok(())
         }
         Ok(OAuthProvider::OpenAi) => {
-            let overview = summarize_current_openai_credentials(vt_cfg)?;
-            if matches!(openai_auth_status(vt_cfg)?, OpenAIChatGptAuthStatus::NotAuthenticated) {
+            let overview = summarize_current_openai_credentials(auth, vt_cfg)?;
+            if matches!(openai_auth_status(auth, vt_cfg)?, OpenAIChatGptAuthStatus::NotAuthenticated) {
                 if overview.codex_fallback_available {
                     println!("OpenAI ChatGPT session not stored; Codex auth.json fallback is active.");
                     println!("Run `codex logout` to remove the Codex credentials entirely.");
@@ -513,7 +542,7 @@ pub(crate) async fn handle_logout_command(vt_cfg: Option<&DiapasonConfig>, provi
                 }
                 return Ok(());
             }
-            clear_openai_login(vt_cfg)?;
+            clear_openai_login(auth)?;
             println!("OpenAI ChatGPT session cleared.");
             if overview.codex_fallback_available {
                 println!("Note: Codex's auth.json was detected. Diapason will continue to use it as a");
@@ -527,7 +556,10 @@ pub(crate) async fn handle_logout_command(vt_cfg: Option<&DiapasonConfig>, provi
     }
 }
 
-pub(crate) async fn handle_show_auth_command(vt_cfg: Option<&DiapasonConfig>, provider: Option<&str>) -> Result<()> {
+pub(crate) async fn handle_show_auth_command(
+    AuthScope { auth, vt_cfg }: AuthScope<'_>,
+    provider: Option<&str>,
+) -> Result<()> {
     println!("Authentication Status");
     println!();
 
@@ -545,12 +577,14 @@ pub(crate) async fn handle_show_auth_command(vt_cfg: Option<&DiapasonConfig>, pr
             render_copilot_auth_status(probe_auth_status(&auth_cfg, Some(&workspace)).await);
         }
         Some(value) => match value.parse::<OAuthProvider>() {
-            Ok(OAuthProvider::OpenRouter) => {
-                render_openrouter_auth_status(openrouter_auth_status(vt_cfg)?, credential_storage_mode(vt_cfg))
-            }
+            Ok(OAuthProvider::OpenRouter) => render_openrouter_auth_status(
+                auth,
+                openrouter_auth_status(auth, vt_cfg)?,
+                credential_storage_mode(vt_cfg),
+            ),
             Ok(OAuthProvider::OpenAi) => {
-                let overview = summarize_current_openai_credentials(vt_cfg)?;
-                render_openai_auth_status(openai_auth_status(vt_cfg)?, credential_storage_mode(vt_cfg), &overview)
+                let overview = summarize_current_openai_credentials(auth, vt_cfg)?;
+                render_openai_auth_status(openai_auth_status(auth, vt_cfg)?, credential_storage_mode(vt_cfg), &overview)
             }
             Err(()) => {
                 return Err(anyhow!(
@@ -570,10 +604,14 @@ pub(crate) async fn handle_show_auth_command(vt_cfg: Option<&DiapasonConfig>, pr
                 Err(err) => return Err(err),
             }
             println!();
-            render_openrouter_auth_status(openrouter_auth_status(vt_cfg)?, credential_storage_mode(vt_cfg));
+            render_openrouter_auth_status(auth, openrouter_auth_status(auth, vt_cfg)?, credential_storage_mode(vt_cfg));
             println!();
-            let openai_overview = summarize_current_openai_credentials(vt_cfg)?;
-            render_openai_auth_status(openai_auth_status(vt_cfg)?, credential_storage_mode(vt_cfg), &openai_overview);
+            let openai_overview = summarize_current_openai_credentials(auth, vt_cfg)?;
+            render_openai_auth_status(
+                openai_auth_status(auth, vt_cfg)?,
+                credential_storage_mode(vt_cfg),
+                &openai_overview,
+            );
             println!();
             let workspace = current_auth_workspace();
             let auth_cfg = vt_cfg.map(|cfg| cfg.auth.copilot.clone()).unwrap_or_default();
@@ -594,18 +632,14 @@ fn credential_storage_mode(vt_cfg: Option<&DiapasonConfig>) -> AuthCredentialsSt
 /// Build an `OpenAICredentialOverview` from the current config and resolved
 /// API key. Use the same source resolution as the runtime.
 pub(crate) fn summarize_current_openai_credentials(
+    auth: &AuthStore,
     vt_cfg: Option<&DiapasonConfig>,
 ) -> Result<diapason_config::auth::OpenAICredentialOverview> {
     let default_auth = diapason_auth::OpenAIAuthConfig::default();
     let auth_cfg = vt_cfg.map(|cfg| &cfg.auth.openai).unwrap_or(&default_auth);
     let storage_mode = credential_storage_mode(vt_cfg);
-    let api_key = diapason_core::config::api_keys::get_api_key_with_mode(
-        OPENAI_PROVIDER,
-        &ApiKeySources::default(),
-        storage_mode,
-    )
-    .ok();
-    diapason_config::auth::summarize_openai_credentials(auth_cfg, storage_mode, api_key)
+    let api_key = get_api_key_from_store(auth, OPENAI_PROVIDER, storage_mode).ok();
+    auth.summarize_openai_credentials(auth_cfg, storage_mode, api_key)
 }
 
 fn current_auth_workspace() -> PathBuf {
@@ -619,17 +653,18 @@ fn print_openai_manual_guidance() {
 }
 
 async fn complete_openai_login_with_cli_fallback(
+    auth: &AuthStore,
     prepared: PreparedOpenAiLogin,
     started: Result<StartedOpenAiLogin>,
 ) -> Result<OpenAIChatGptSession> {
     match started {
-        Ok(started) => match complete_openai_login(started).await {
+        Ok(started) => match complete_openai_login(auth, started).await {
             Ok(session) => Ok(session),
             Err(err) if should_prompt_manual_openai_input(&err) => {
                 let Some(input) = prompt_openai_manual_input_cli_once()? else {
                     return Err(err);
                 };
-                complete_openai_login_from_manual_future(prepared, std::future::ready(Ok(Some(input)))).await
+                complete_openai_login_from_manual_future(auth, prepared, std::future::ready(Ok(Some(input)))).await
             }
             Err(err) => Err(err),
         },
@@ -637,7 +672,7 @@ async fn complete_openai_login_with_cli_fallback(
             let Some(input) = prompt_openai_manual_input_cli_once()? else {
                 return Err(err);
             };
-            complete_openai_login_from_manual_future(prepared, std::future::ready(Ok(Some(input)))).await
+            complete_openai_login_from_manual_future(auth, prepared, std::future::ready(Ok(Some(input)))).await
         }
         Err(err) => Err(err),
     }
@@ -787,7 +822,7 @@ fn cli_browser_open_approved(input: &str) -> bool {
     matches!(input.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
-fn render_openrouter_auth_status(status: AuthStatus, storage_mode: AuthCredentialsStoreMode) {
+fn render_openrouter_auth_status(auth: &AuthStore, status: AuthStatus, storage_mode: AuthCredentialsStoreMode) {
     match status {
         AuthStatus::Authenticated { label, age_seconds, expires_in } => {
             println!("OpenRouter: authenticated (OAuth)");
@@ -800,13 +835,7 @@ fn render_openrouter_auth_status(status: AuthStatus, storage_mode: AuthCredentia
             }
         }
         AuthStatus::NotAuthenticated => {
-            if diapason_core::config::api_keys::get_api_key_with_mode(
-                OPENROUTER_PROVIDER,
-                &ApiKeySources::default(),
-                storage_mode,
-            )
-            .is_ok()
-            {
+            if get_api_key_from_store(auth, OPENROUTER_PROVIDER, storage_mode).is_ok() {
                 println!("OpenRouter: using configured API key");
             } else {
                 println!("OpenRouter: not authenticated");
@@ -929,41 +958,17 @@ fn now_secs() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        clear_openai_login, clear_openrouter_login, cli_browser_open_approved, handle_login_command,
+        AuthScope, cli_browser_open_approved, handle_login_command, handle_logout_command,
         resolve_openai_authorization_code,
     };
+    use crate::startup::test_support::temp_auth_store;
     use anyhow::anyhow;
     use diapason_auth::{
-        AuthCallbackOutcome, AuthCredentialsStoreMode, OpenAIAuthConfig, OpenAIChatGptSession, OpenAIResolvedAuth,
-        OpenRouterToken, clear_oauth_token_with_mode, clear_openai_chatgpt_session,
-        clear_openai_chatgpt_session_with_mode, load_oauth_token_with_mode, load_openai_chatgpt_session_with_mode,
-        resolve_openai_auth, save_oauth_token_with_mode, save_openai_chatgpt_session_with_mode,
+        AuthCallbackOutcome, AuthCredentialsStoreMode, AuthStore, OpenAIAuthConfig, OpenAIChatGptSession,
+        OpenAIResolvedAuth, OpenRouterToken,
     };
-    use serial_test::serial;
     use std::future;
 
-    /// Guard that isolates `CODEX_HOME` to an empty temp dir for the duration
-    /// of a test, preventing the Codex auth.json fallback from picking up a
-    /// real Codex session from the user's machine.
-    struct CodexHomeGuard {
-        _temp: tempfile::TempDir,
-        previous: Option<String>,
-    }
-
-    impl CodexHomeGuard {
-        fn new() -> Self {
-            let temp = tempfile::tempdir().expect("create temp codex home");
-            let previous = std::env::var("CODEX_HOME").ok();
-            diapason_commons::env_lock::set_var("CODEX_HOME", temp.path());
-            Self { _temp: temp, previous }
-        }
-    }
-
-    impl Drop for CodexHomeGuard {
-        fn drop(&mut self) {
-            diapason_commons::env_lock::lock().restore_var("CODEX_HOME", self.previous.as_deref());
-        }
-    }
     use diapason_config::DiapasonConfig;
 
     fn config_with_storage_mode(mode: AuthCredentialsStoreMode) -> DiapasonConfig {
@@ -1091,7 +1096,8 @@ mod tests {
 
     #[tokio::test]
     async fn device_code_flag_is_rejected_for_non_codex_provider() {
-        let error = handle_login_command(None, "openai", true, false)
+        let (_root, auth) = temp_auth_store();
+        let error = handle_login_command(AuthScope { auth: &auth, vt_cfg: None }, "openai", true, false)
             .await
             .expect_err("non-codex device-code login should fail");
 
@@ -1100,47 +1106,35 @@ mod tests {
 
     #[tokio::test]
     async fn from_codex_flag_is_rejected_for_non_openai_provider() {
-        let error = handle_login_command(None, "openrouter", false, true)
+        let (_root, auth) = temp_auth_store();
+        let error = handle_login_command(AuthScope { auth: &auth, vt_cfg: None }, "openrouter", false, true)
             .await
             .expect_err("non-openai from-codex login should fail");
 
         assert!(error.to_string().contains("supported only for `diapason login openai`"));
     }
 
-    #[test]
-    #[serial]
-    fn openai_logout_clears_all_sessions_and_falls_back_to_api_key() {
-        let _codex_guard = CodexHomeGuard::new();
-        let _ = clear_openai_chatgpt_session();
-        let _ = clear_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File);
-        let _ = clear_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::Keyring);
-
-        let file_session = sample_openai_session("file-api-key");
-        let keyring_session = sample_openai_session("keyring-api-key");
-        if save_openai_chatgpt_session_with_mode(&file_session, AuthCredentialsStoreMode::File).is_err() {
-            return;
-        }
-
-        if save_openai_chatgpt_session_with_mode(&keyring_session, AuthCredentialsStoreMode::Keyring).is_err() {
-            let _ = clear_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File);
-            return;
+    #[tokio::test]
+    async fn openai_logout_clears_all_sessions_and_falls_back_to_api_key() {
+        let (_root, auth) = temp_auth_store();
+        for (mode, api_key) in [
+            (AuthCredentialsStoreMode::File, "file-api-key"),
+            (AuthCredentialsStoreMode::Keyring, "keyring-api-key"),
+        ] {
+            auth.save_openai_chatgpt_session(&sample_openai_session(api_key), mode)
+                .expect("save session");
         }
 
         let config = config_with_storage_mode(AuthCredentialsStoreMode::File);
-        clear_openai_login(Some(&config)).expect("clear openai login");
+        handle_logout_command(AuthScope { auth: &auth, vt_cfg: Some(&config) }, "openai")
+            .await
+            .expect("log out of openai");
 
-        assert!(
-            load_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File)
-                .expect("load file session")
-                .is_none()
-        );
-        assert!(
-            load_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::Keyring)
-                .expect("load keyring session")
-                .is_none()
-        );
+        for mode in [AuthCredentialsStoreMode::File, AuthCredentialsStoreMode::Keyring] {
+            assert!(auth.load_openai_chatgpt_session(mode).expect("load session").is_none());
+        }
         assert!(matches!(
-            resolve_openai_auth(
+            auth.resolve_openai_auth(
                 &OpenAIAuthConfig::default(),
                 AuthCredentialsStoreMode::File,
                 Some("env-api-key".to_string())
@@ -1148,58 +1142,33 @@ mod tests {
             .expect("resolve auth after logout"),
             OpenAIResolvedAuth::ApiKey { api_key } if api_key == "env-api-key"
         ));
-
-        let _ = clear_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::File);
-        let _ = clear_openai_chatgpt_session_with_mode(AuthCredentialsStoreMode::Keyring);
     }
 
-    #[test]
-    #[serial]
-    fn openrouter_logout_clears_only_configured_storage_mode() {
-        let _ = clear_oauth_token_with_mode(AuthCredentialsStoreMode::File);
-        let _ = clear_oauth_token_with_mode(AuthCredentialsStoreMode::Keyring);
-
-        let file_token = sample_openrouter_token("file-token");
-        let keyring_token = sample_openrouter_token("keyring-token");
-        if save_oauth_token_with_mode(&file_token, AuthCredentialsStoreMode::File).is_err() {
-            return;
-        }
-
-        if save_oauth_token_with_mode(&keyring_token, AuthCredentialsStoreMode::Keyring).is_err() {
-            let _ = clear_oauth_token_with_mode(AuthCredentialsStoreMode::File);
-            return;
-        }
-
-        let Some(loaded_keyring_token) =
-            load_oauth_token_with_mode(AuthCredentialsStoreMode::Keyring).expect("load keyring token after save")
-        else {
-            let _ = clear_oauth_token_with_mode(AuthCredentialsStoreMode::File);
-            let _ = clear_oauth_token_with_mode(AuthCredentialsStoreMode::Keyring);
-            return;
-        };
-        if loaded_keyring_token.api_key != "keyring-token" {
-            let _ = clear_oauth_token_with_mode(AuthCredentialsStoreMode::File);
-            let _ = clear_oauth_token_with_mode(AuthCredentialsStoreMode::Keyring);
-            return;
-        }
+    #[tokio::test]
+    async fn openrouter_logout_clears_only_configured_storage_mode() {
+        let (_root, auth) = temp_auth_store();
+        let (_other_root, other) = temp_auth_store();
+        auth.save_openrouter_token(&sample_openrouter_token("file-token"), AuthCredentialsStoreMode::File)
+            .expect("save file token");
+        auth.save_openrouter_token(&sample_openrouter_token("keyring-token"), AuthCredentialsStoreMode::Keyring)
+            .expect("save keyring token");
+        other
+            .save_openrouter_token(&sample_openrouter_token("other-token"), AuthCredentialsStoreMode::File)
+            .expect("save token in another store");
 
         let config = config_with_storage_mode(AuthCredentialsStoreMode::File);
-        clear_openrouter_login(Some(&config)).expect("clear openrouter login");
+        handle_logout_command(AuthScope { auth: &auth, vt_cfg: Some(&config) }, "openrouter")
+            .await
+            .expect("log out of openrouter");
 
-        assert!(
-            load_oauth_token_with_mode(AuthCredentialsStoreMode::File)
-                .expect("load file token")
-                .is_none()
-        );
-        assert_eq!(
-            load_oauth_token_with_mode(AuthCredentialsStoreMode::Keyring)
-                .expect("load keyring token")
-                .expect("keyring token should remain")
-                .api_key,
-            "keyring-token"
-        );
-
-        let _ = clear_oauth_token_with_mode(AuthCredentialsStoreMode::File);
-        let _ = clear_oauth_token_with_mode(AuthCredentialsStoreMode::Keyring);
+        let stored = |store: &AuthStore, mode| {
+            store
+                .load_openrouter_token(mode)
+                .expect("load token")
+                .map(|token| token.api_key)
+        };
+        assert_eq!(stored(&auth, AuthCredentialsStoreMode::File), None);
+        assert_eq!(stored(&auth, AuthCredentialsStoreMode::Keyring).as_deref(), Some("keyring-token"));
+        assert_eq!(stored(&other, AuthCredentialsStoreMode::File).as_deref(), Some("other-token"));
     }
 }

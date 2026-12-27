@@ -169,13 +169,13 @@ pub(crate) async fn dispatch_command_with_acp_adapters(
             config::handle_config_command(output.as_deref(), global, command, &startup.workspace).await?;
         }
         Commands::Login { provider, device_code, from_codex } => {
-            crate::cli::auth::handle_login_command(Some(cfg), &provider, device_code, from_codex).await?;
+            crate::cli::auth::handle_login_command(startup.into(), &provider, device_code, from_codex).await?;
         }
         Commands::Logout { provider } => {
-            crate::cli::auth::handle_logout_command(Some(cfg), &provider).await?;
+            crate::cli::auth::handle_logout_command(startup.into(), &provider).await?;
         }
         Commands::Auth { provider } => {
-            crate::cli::auth::handle_show_auth_command(Some(cfg), provider.as_deref()).await?;
+            crate::cli::auth::handle_show_auth_command(startup.into(), provider.as_deref()).await?;
         }
         Commands::InitProject { name, force, migrate } => {
             init_project::handle_init_project_command(name, force, migrate).await?;
@@ -281,7 +281,7 @@ mod tests {
     fn schema_dispatch_receives_generic_profile_override_from_startup() {
         let env_guard = env_lock::lock();
         crate::startup::test_support::block_on_with_env_user_dirs_redirected(async {
-            let (_user_dirs, store) = crate::startup::test_support::temp_user_store();
+            let (_user_dirs, stores) = crate::startup::test_support::temp_user_stores();
             let temp = TempDir::new().expect("temp dir");
             fs::write(temp.path().join("config.toml"), "[workspace]\nuse_root_config = true\n")
                 .expect("write isolated workspace config");
@@ -303,9 +303,7 @@ mod tests {
                 "--name",
                 diapason_core::config::constants::tools::CODE_SEARCH,
             ]);
-            let startup = StartupContext::from_cli_args(&args, crate::startup::UserStores::with_config(store))
-                .await
-                .expect("startup context");
+            let startup = StartupContext::from_cli_args(&args, stores).await.expect("startup context");
             let command = args.command.clone().expect("schema command");
 
             assert_eq!(startup.config.tools.profile, ToolProfile::AdvancedDiapason);
@@ -323,7 +321,7 @@ mod tests {
     #[test]
     fn parsed_acp_commands_dispatch_selected_adapter_with_startup_permission_setting() {
         let env_guard = env_lock::lock();
-        let (_user_dirs, store) = crate::startup::test_support::temp_user_store();
+        let (_user_dirs, stores) = crate::startup::test_support::temp_user_stores();
         let temp = TempDir::new().expect("isolated ACP CLI workspace");
         fs::write(temp.path().join("config.toml"), "[workspace]\nuse_root_config = true\n")
             .expect("write isolated workspace config");
@@ -356,12 +354,9 @@ mod tests {
                             arguments.push("acp".to_owned());
                             arguments.push(target_name.to_owned());
                             let args = Cli::try_parse_from(arguments).expect("parse ACP CLI boundary");
-                            let startup = StartupContext::from_cli_args(
-                                &args,
-                                crate::startup::UserStores::with_config(store.clone()),
-                            )
-                            .await
-                            .expect("build startup context");
+                            let startup = StartupContext::from_cli_args(&args, stores.clone())
+                                .await
+                                .expect("build startup context");
                             assert_eq!(startup.skip_confirmations, skip_confirmations);
                             let zed = RecordingAdapter::default();
                             let standard = RecordingAdapter::default();

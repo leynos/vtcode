@@ -3,30 +3,31 @@
 use anyhow::{Result, anyhow};
 use std::sync::Arc;
 
-use crate::AuthCredentialsStoreMode;
-use crate::codex_auth_import::{codex_auth_json_refresher, is_session_expired, try_load_codex_chatgpt_session};
+use crate::codex_auth_import::is_session_expired;
 use crate::config::{OpenAIAuthConfig, OpenAIPreferredMethod};
 use crate::openai_chatgpt_oauth::{
     OpenAIChatGptAuthHandle, OpenAIChatGptSession, OpenAIChatGptSessionProvenance, OpenAIChatGptSessionRefresher,
-    OpenAICredentialOverview, OpenAIResolvedAuth, OpenAIResolvedAuthSource, load_openai_chatgpt_session_with_mode,
+    OpenAICredentialOverview, OpenAIResolvedAuth, OpenAIResolvedAuthSource,
 };
+use crate::{AuthCredentialsStoreMode, AuthStore};
 
 /// Service contract for resolving Diapason's OpenAI account auth state.
 #[derive(Debug, Clone)]
 pub struct OpenAIAccountAuthService {
     auth_config: OpenAIAuthConfig,
     storage_mode: AuthCredentialsStoreMode,
+    store: AuthStore,
 }
 
 impl OpenAIAccountAuthService {
     #[must_use]
-    pub(crate) fn new(auth_config: OpenAIAuthConfig, storage_mode: AuthCredentialsStoreMode) -> Self {
-        Self { auth_config, storage_mode }
+    pub(crate) fn new(auth_config: OpenAIAuthConfig, storage_mode: AuthCredentialsStoreMode, store: AuthStore) -> Self {
+        Self { auth_config, storage_mode, store }
     }
 
     /// Resolve the active OpenAI auth source for the current configuration.
     pub(crate) fn resolve_runtime_auth(&self, api_key: Option<String>) -> Result<OpenAIResolvedAuth> {
-        let session = load_openai_chatgpt_session_with_mode(self.storage_mode)?;
+        let session = self.store.load_openai_chatgpt_session(self.storage_mode)?;
         match self.auth_config.preferred_method {
             OpenAIPreferredMethod::Chatgpt => match session {
                 Some(native) => {
@@ -55,7 +56,7 @@ impl OpenAIAccountAuthService {
                             let handle = OpenAIChatGptAuthHandle::new_external(
                                 codex_session,
                                 self.auth_config.auto_refresh,
-                                codex_auth_json_refresher(),
+                                self.store.codex_refresher(),
                             );
                             let api_key = handle.current_api_key()?;
                             Ok(OpenAIResolvedAuth::ChatGpt { api_key, handle })
@@ -84,7 +85,7 @@ impl OpenAIAccountAuthService {
                         let handle = OpenAIChatGptAuthHandle::new_external(
                             codex_session,
                             self.auth_config.auto_refresh,
-                            codex_auth_json_refresher(),
+                            self.store.codex_refresher(),
                         );
                         let api_key = handle.current_api_key()?;
                         Ok(OpenAIResolvedAuth::ChatGpt { api_key, handle })
@@ -99,7 +100,8 @@ impl OpenAIAccountAuthService {
 
     /// Build a stored-session auth handle from a Diapason-managed session.
     fn handle_from_session(&self, session: OpenAIChatGptSession) -> OpenAIChatGptAuthHandle {
-        OpenAIChatGptAuthHandle::new(session, self.auth_config.clone(), self.storage_mode)
+        self.store
+            .openai_auth_handle(session, self.auth_config.clone(), self.storage_mode)
     }
 
     /// Try to load a ChatGPT session from Codex's `~/.codex/auth.json` as a
@@ -108,7 +110,7 @@ impl OpenAIAccountAuthService {
     /// Errors are logged and swallowed so a malformed Codex auth file never
     /// breaks the normal auth resolution path.
     fn try_codex_fallback(&self) -> Result<Option<OpenAIChatGptSession>> {
-        match try_load_codex_chatgpt_session() {
+        match self.store.try_load_codex_chatgpt_session() {
             Ok(session) => Ok(session),
             Err(err) => {
                 tracing::warn!("failed to load codex auth.json fallback: {err}");
@@ -130,7 +132,7 @@ impl OpenAIAccountAuthService {
 
     /// Summarize the available OpenAI credentials without mutating storage.
     pub(crate) fn summarize_credentials(&self, api_key: Option<String>) -> Result<OpenAICredentialOverview> {
-        let diapason_session = load_openai_chatgpt_session_with_mode(self.storage_mode)?;
+        let diapason_session = self.store.load_openai_chatgpt_session(self.storage_mode)?;
         // Try Codex fallback independently so we can report its availability
         // even when a Diapason-managed session exists (for status display purposes).
         // Expired Codex sessions are not reported as available — they would

@@ -5,8 +5,8 @@ use base64::Engine;
 use std::fs;
 
 use super::encryption;
-use super::keyring;
 use super::mode::AuthCredentialsStoreMode;
+use crate::AuthStore;
 use crate::storage_paths::{auth_storage_dir, read_private_file, write_private_file};
 
 /// Generic credential storage interface.
@@ -16,17 +16,33 @@ use crate::storage_paths::{auth_storage_dir, read_private_file, write_private_fi
 pub struct CredentialStorage {
     service: String,
     user: String,
+    store: AuthStore,
 }
 
 impl CredentialStorage {
     /// Create a new credential storage handle.
     pub(crate) fn new(service: impl Into<String>, user: impl Into<String>) -> Self {
-        Self { service: service.into(), user: user.into() }
+        Self {
+            service: service.into(),
+            user: user.into(),
+            store: AuthStore::system(),
+        }
+    }
+
+    /// Keep this handle's credential in `store`.
+    pub(crate) fn bound_to(mut self, store: AuthStore) -> Self {
+        self.store = store;
+        self
+    }
+
+    /// The store this handle reads and writes.
+    pub(crate) fn auth_store(&self) -> &AuthStore {
+        &self.store
     }
 
     /// Store a credential using the specified mode.
     pub(crate) fn store_with_mode(&self, value: &str, mode: AuthCredentialsStoreMode) -> Result<()> {
-        match mode.effective_mode() {
+        match self.store.effective_mode(mode) {
             AuthCredentialsStoreMode::Keyring => match self.store_keyring(value) {
                 Ok(()) => {
                     if let Err(err) = self.store_file(value) {
@@ -61,7 +77,7 @@ impl CredentialStorage {
     /// Unlike [`Self::store_with_mode`], this method never falls back or writes
     /// a backup to another backend.
     pub(crate) fn store_exact_with_mode(&self, value: &str, mode: AuthCredentialsStoreMode) -> Result<()> {
-        match mode.effective_mode() {
+        match self.store.effective_mode(mode) {
             AuthCredentialsStoreMode::Keyring => self.store_keyring(value),
             AuthCredentialsStoreMode::File => self.store_file(value),
             AuthCredentialsStoreMode::Auto => unreachable!("effective_mode() resolves Auto"),
@@ -91,7 +107,7 @@ impl CredentialStorage {
 
     /// Load a credential using the specified mode.
     pub(crate) fn load_with_mode(&self, mode: AuthCredentialsStoreMode) -> Result<Option<String>> {
-        match mode.effective_mode() {
+        match self.store.effective_mode(mode) {
             AuthCredentialsStoreMode::Keyring => match self.load_keyring() {
                 Ok(Some(value)) => Ok(Some(value)),
                 Ok(None) => self.load_file(),
@@ -115,7 +131,7 @@ impl CredentialStorage {
     /// This deliberately does not fall back to another backend. Callers that
     /// want a preferred-backend lookup must compose that policy explicitly.
     pub(crate) fn load_exact_with_mode(&self, mode: AuthCredentialsStoreMode) -> Result<Option<String>> {
-        match mode.effective_mode() {
+        match self.store.effective_mode(mode) {
             AuthCredentialsStoreMode::Keyring => self.load_keyring(),
             AuthCredentialsStoreMode::File => self.load_file(),
             AuthCredentialsStoreMode::Auto => unreachable!("effective_mode() resolves Auto"),
@@ -155,7 +171,7 @@ impl CredentialStorage {
 
     /// Clear (delete) a credential using the specified mode.
     pub(crate) fn clear_with_mode(&self, mode: AuthCredentialsStoreMode) -> Result<()> {
-        match mode.effective_mode() {
+        match self.store.effective_mode(mode) {
             AuthCredentialsStoreMode::Keyring => {
                 let mut errors = Vec::new();
 
@@ -184,7 +200,7 @@ impl CredentialStorage {
     /// keyring branch also removes the encrypted backup written by the generic
     /// storage policy.
     pub(crate) fn clear_exact_with_mode(&self, mode: AuthCredentialsStoreMode) -> Result<()> {
-        match mode.effective_mode() {
+        match self.store.effective_mode(mode) {
             AuthCredentialsStoreMode::Keyring => self.clear_keyring(),
             AuthCredentialsStoreMode::File => self.clear_file(),
             AuthCredentialsStoreMode::Auto => unreachable!("effective_mode() resolves Auto"),
@@ -201,14 +217,18 @@ impl CredentialStorage {
     // ------------------------------------------------------------------
 
     fn store_keyring(&self, value: &str) -> Result<()> {
-        let entry = keyring::entry(&self.service, &self.user).context("Failed to access OS keyring")?;
+        let entry = self
+            .store
+            .keyring()
+            .entry(&self.service, &self.user)
+            .context("Failed to access OS keyring")?;
         entry.set_password(value).context("Failed to store credential in OS keyring")?;
         tracing::debug!("Credential stored in OS keyring for {}/{}", self.service, self.user);
         Ok(())
     }
 
     fn load_keyring(&self) -> Result<Option<String>> {
-        let entry = match keyring::entry(&self.service, &self.user) {
+        let entry = match self.store.keyring().entry(&self.service, &self.user) {
             Ok(e) => e,
             Err(_) => return Ok(None),
         };
@@ -221,7 +241,7 @@ impl CredentialStorage {
     }
 
     fn clear_keyring(&self) -> Result<()> {
-        let entry = match keyring::entry(&self.service, &self.user) {
+        let entry = match self.store.keyring().entry(&self.service, &self.user) {
             Ok(e) => e,
             Err(_) => return Ok(()),
         };
@@ -275,7 +295,7 @@ impl CredentialStorage {
         let digest = hasher.finalize();
         let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest);
 
-        Ok(auth_storage_dir()?.join(format!("credential_{encoded}.json")))
+        Ok(auth_storage_dir(&self.store.paths()?)?.join(format!("credential_{encoded}.json")))
     }
 
     #[cfg(test)]

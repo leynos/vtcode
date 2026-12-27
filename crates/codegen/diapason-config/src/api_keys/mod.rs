@@ -19,9 +19,9 @@ use crate::models::Provider;
 mod credential_resolution;
 
 pub use credential_resolution::{
-    CredentialSource, ResolvedCredential, clear_credential_with_mode, get_api_key, get_api_key_with_mode,
-    load_stored_api_key_with_mode, load_stored_credential_with_mode, resolve_credential, resolve_credential_with_mode,
-    resolve_openai_api_key_for_auth, store_credential_with_mode,
+    CredentialSource, ResolvedCredential, clear_credential_with_mode, get_api_key, get_api_key_from_store,
+    get_api_key_with_mode, load_stored_api_key_with_mode, load_stored_credential_with_mode, resolve_credential,
+    resolve_credential_with_mode, resolve_openai_api_key_for_auth, store_credential_with_mode,
 };
 
 /// API key sources for different providers

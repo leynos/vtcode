@@ -74,6 +74,7 @@ pub(crate) async fn configure_debug_session_routing(args: &Cli, startup: &Startu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::startup::test_support::temp_user_stores;
     use clap::Parser;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
@@ -119,6 +120,7 @@ mod tests {
         let _guard = DEBUG_ROUTING_TEST_GUARD.lock().expect("debug routing guard");
 
         let args = Cli::parse_from(["diapason", "exec", "resume", "session-456", "continue"]);
+        let (_user_dirs, stores) = temp_user_stores();
         let startup = StartupContext {
             workspace: PathBuf::from("."),
             agent_config: startup_agent_config(),
@@ -128,7 +130,7 @@ mod tests {
             automation_prompt: None,
             primary_agent_explicitly_configured: false,
             latest_exec_id: None,
-            stores: Default::default(),
+            stores,
         };
 
         configure_runtime_debug_context("seed".to_string(), Some("seed".to_string()));

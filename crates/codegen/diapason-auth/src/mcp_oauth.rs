@@ -8,6 +8,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use crate::AuthStore;
 use crate::credentials::{AuthCredentialsStoreMode, CredentialStorage};
 use crate::pkce::{PkceChallenge, generate_pkce_challenge};
 
@@ -134,13 +135,29 @@ pub struct McpOAuthLoginCompletion {
 }
 
 /// Service for loading, refreshing, and persisting MCP OAuth tokens.
-#[derive(Debug, Clone, Default)]
-pub struct McpOAuthService;
+#[derive(Debug, Clone)]
+pub struct McpOAuthService {
+    store: AuthStore,
+}
+
+impl Default for McpOAuthService {
+    fn default() -> Self {
+        Self { store: AuthStore::system() }
+    }
+}
+
+impl AuthStore {
+    /// An MCP OAuth service that keeps its tokens in this store.
+    #[must_use]
+    pub fn mcp_oauth(&self) -> McpOAuthService {
+        McpOAuthService { store: self.clone() }
+    }
+}
 
 impl McpOAuthService {
     #[must_use]
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 
     pub fn prepare_login(&self, provider_name: &str, config: &McpOAuthConfig) -> Result<McpOAuthPreparedLogin> {
@@ -166,7 +183,7 @@ impl McpOAuthService {
     ) -> Result<McpOAuthLoginCompletion> {
         config.validate(provider_name)?;
         let token = exchange_code_for_token(config, code, &prepared.pkce).await?;
-        save_token(provider_name, &token, config.credentials_store_mode)?;
+        self.save_token(provider_name, &token, config.credentials_store_mode)?;
         Ok(McpOAuthLoginCompletion {
             name: provider_name.to_string(),
             success: true,
@@ -175,7 +192,7 @@ impl McpOAuthService {
     }
 
     pub fn status(&self, provider_name: &str, storage_mode: AuthCredentialsStoreMode) -> Result<McpOAuthStatus> {
-        let Some(token) = load_token(provider_name, storage_mode)? else {
+        let Some(token) = self.stored_token(provider_name, storage_mode)? else {
             return Ok(McpOAuthStatus::NotAuthenticated);
         };
         let now = now_secs();
@@ -190,18 +207,18 @@ impl McpOAuthService {
         provider_name: &str,
         storage_mode: AuthCredentialsStoreMode,
     ) -> Result<Option<McpOAuthToken>> {
-        load_token(provider_name, storage_mode)
+        self.stored_token(provider_name, storage_mode)
     }
 
     pub async fn resolve_access_token(&self, provider_name: &str, config: &McpOAuthConfig) -> Result<Option<String>> {
-        let Some(mut token) = load_token(provider_name, config.credentials_store_mode)? else {
+        let Some(mut token) = self.stored_token(provider_name, config.credentials_store_mode)? else {
             return Ok(None);
         };
 
         if token.is_refresh_due() {
             if token.refresh_token.is_some() {
                 token = refresh_token(config, &token).await?;
-                save_token(provider_name, &token, config.credentials_store_mode)?;
+                self.save_token(provider_name, &token, config.credentials_store_mode)?;
             } else {
                 bail!(
                     "Stored MCP OAuth token for '{provider_name}' expired and cannot be refreshed. Run `diapason mcp login {provider_name}` again."
@@ -217,12 +234,51 @@ impl McpOAuthService {
         provider_name: &str,
         storage_mode: AuthCredentialsStoreMode,
     ) -> Result<McpOAuthLoginCompletion> {
-        clear_token(provider_name, storage_mode)?;
+        self.token_storage(provider_name).clear_with_mode(storage_mode)?;
         Ok(McpOAuthLoginCompletion {
             name: provider_name.to_string(),
             success: true,
             error: None,
         })
+    }
+}
+
+impl McpOAuthService {
+    fn save_token(
+        &self,
+        provider_name: &str,
+        token: &McpOAuthToken,
+        storage_mode: AuthCredentialsStoreMode,
+    ) -> Result<()> {
+        let serialized = serde_json::to_string(token).context("failed to serialize MCP OAuth token")?;
+        self.token_storage(provider_name).store_with_mode(&serialized, storage_mode)
+    }
+
+    fn stored_token(
+        &self,
+        provider_name: &str,
+        storage_mode: AuthCredentialsStoreMode,
+    ) -> Result<Option<McpOAuthToken>> {
+        let Some(serialized) = self.token_storage(provider_name).load_with_mode(storage_mode)? else {
+            return Ok(None);
+        };
+        serde_json::from_str(&serialized)
+            .context("failed to parse stored MCP OAuth token")
+            .map(Some)
+    }
+
+    fn token_storage(&self, provider_name: &str) -> CredentialStorage {
+        let normalized_provider = provider_name
+            .chars()
+            .map(|ch| {
+                if matches!(ch, 'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_') {
+                    ch
+                } else {
+                    '_'
+                }
+            })
+            .collect::<String>();
+        CredentialStorage::new("diapason", format!("mcp_oauth_{normalized_provider}")).bound_to(self.store.clone())
     }
 }
 
@@ -361,38 +417,6 @@ fn generate_state() -> Result<String> {
     Ok(URL_SAFE_NO_PAD.encode(state_bytes))
 }
 
-fn save_token(provider_name: &str, token: &McpOAuthToken, storage_mode: AuthCredentialsStoreMode) -> Result<()> {
-    let serialized = serde_json::to_string(token).context("failed to serialize MCP OAuth token")?;
-    token_storage(provider_name).store_with_mode(&serialized, storage_mode)
-}
-
-fn load_token(provider_name: &str, storage_mode: AuthCredentialsStoreMode) -> Result<Option<McpOAuthToken>> {
-    let Some(serialized) = token_storage(provider_name).load_with_mode(storage_mode)? else {
-        return Ok(None);
-    };
-    serde_json::from_str(&serialized)
-        .context("failed to parse stored MCP OAuth token")
-        .map(Some)
-}
-
-fn clear_token(provider_name: &str, storage_mode: AuthCredentialsStoreMode) -> Result<()> {
-    token_storage(provider_name).clear_with_mode(storage_mode)
-}
-
-fn token_storage(provider_name: &str) -> CredentialStorage {
-    let normalized_provider = provider_name
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
-                ch
-            } else {
-                '_'
-            }
-        })
-        .collect::<String>();
-    CredentialStorage::new("diapason", format!("mcp_oauth_{normalized_provider}"))
-}
-
 fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -404,33 +428,11 @@ fn now_secs() -> u64 {
 mod tests {
     use super::*;
     use assert_fs::TempDir;
-    use serial_test::serial;
-    use std::path::PathBuf;
 
-    struct TestAuthDirGuard {
-        previous: Option<PathBuf>,
-        temp_dir: Option<TempDir>,
-    }
-
-    impl TestAuthDirGuard {
-        fn new() -> Self {
-            let temp_dir = TempDir::new().expect("temp dir");
-            let previous =
-                crate::storage_paths::auth_storage_dir_override_for_tests().expect("read previous auth dir override");
-            crate::storage_paths::set_auth_storage_dir_override_for_tests(Some(temp_dir.path().to_path_buf()))
-                .expect("set auth dir override");
-            Self { previous, temp_dir: Some(temp_dir) }
-        }
-    }
-
-    impl Drop for TestAuthDirGuard {
-        fn drop(&mut self) {
-            crate::storage_paths::set_auth_storage_dir_override_for_tests(self.previous.clone())
-                .expect("restore auth dir override");
-            if let Some(temp_dir) = self.temp_dir.take() {
-                drop(temp_dir.close());
-            }
-        }
+    fn temp_store() -> (TempDir, AuthStore) {
+        let root = TempDir::new().expect("temp dir");
+        let store = AuthStore::in_directory(root.path()).expect("temporary store");
+        (root, store)
     }
 
     fn sample_config() -> McpOAuthConfig {
@@ -465,52 +467,52 @@ mod tests {
     }
 
     #[test]
-    #[serial]
     fn status_reflects_stored_token() {
-        let _guard = TestAuthDirGuard::new();
-        let service = McpOAuthService::new();
+        let (_root, store) = temp_store();
+        let service = store.mcp_oauth();
         let storage_mode = AuthCredentialsStoreMode::File;
         assert!(matches!(service.status("demo", storage_mode).expect("status"), McpOAuthStatus::NotAuthenticated));
 
-        save_token(
-            "demo",
-            &McpOAuthToken {
-                access_token: "access".to_string(),
-                refresh_token: Some("refresh".to_string()),
-                token_type: Some("Bearer".to_string()),
-                scope: Some("mcp:read".to_string()),
-                obtained_at: now_secs(),
-                expires_at: Some(now_secs() + 3600),
-            },
-            storage_mode,
-        )
-        .expect("save token");
+        service
+            .save_token(
+                "demo",
+                &McpOAuthToken {
+                    access_token: "access".to_string(),
+                    refresh_token: Some("refresh".to_string()),
+                    token_type: Some("Bearer".to_string()),
+                    scope: Some("mcp:read".to_string()),
+                    obtained_at: now_secs(),
+                    expires_at: Some(now_secs() + 3600),
+                },
+                storage_mode,
+            )
+            .expect("save token");
 
         let status = service.status("demo", storage_mode).expect("status");
         assert!(matches!(status, McpOAuthStatus::Authenticated { expires_in: Some(_), .. }));
     }
 
     #[test]
-    #[serial]
     fn logout_clears_stored_token() {
-        let _guard = TestAuthDirGuard::new();
-        let service = McpOAuthService::new();
+        let (_root, store) = temp_store();
+        let service = store.mcp_oauth();
         let storage_mode = AuthCredentialsStoreMode::File;
-        save_token(
-            "demo",
-            &McpOAuthToken {
-                access_token: "access".to_string(),
-                refresh_token: None,
-                token_type: Some("Bearer".to_string()),
-                scope: None,
-                obtained_at: now_secs(),
-                expires_at: None,
-            },
-            storage_mode,
-        )
-        .expect("save token");
+        service
+            .save_token(
+                "demo",
+                &McpOAuthToken {
+                    access_token: "access".to_string(),
+                    refresh_token: None,
+                    token_type: Some("Bearer".to_string()),
+                    scope: None,
+                    obtained_at: now_secs(),
+                    expires_at: None,
+                },
+                storage_mode,
+            )
+            .expect("save token");
 
         drop(service.logout("demo", storage_mode).expect("logout"));
-        assert!(load_token("demo", storage_mode).expect("load").is_none());
+        assert!(service.load_token("demo", storage_mode).expect("load").is_none());
     }
 }

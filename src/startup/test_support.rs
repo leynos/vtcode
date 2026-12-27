@@ -5,9 +5,12 @@
 use std::future::Future;
 use std::path::Path;
 
+use diapason_auth::AuthStore;
 use diapason_commons::DiapasonPaths;
 use diapason_core::utils::dot_config::DotManager;
 use tempfile::TempDir;
+
+use super::UserStores;
 
 /// Environment variables that locate user data, with the directory each uses.
 pub(crate) const USER_DIRECTORIES: [(&str, &str); 4] = [
@@ -42,6 +45,22 @@ pub(crate) fn block_on_with_env_user_dirs_redirected<F: Future>(body: F) -> F::O
 pub(crate) fn temp_user_store() -> (TempDir, DotManager) {
     let root = TempDir::new().expect("create temporary user directories");
     let store = user_store_at(root.path());
+    (root, store)
+}
+
+/// User configuration and sign-in storage in one fresh temporary directory,
+/// which lives as long as the returned guard.
+pub(crate) fn temp_user_stores() -> (TempDir, UserStores) {
+    let (root, config) = temp_user_store();
+    let auth = AuthStore::in_directory(root.path()).expect("create a temporary auth store");
+    (root, UserStores::isolated(config, auth))
+}
+
+/// Sign-in storage rooted at a fresh temporary directory, which lives as long
+/// as the returned guard.
+pub(crate) fn temp_auth_store() -> (TempDir, AuthStore) {
+    let root = TempDir::new().expect("create temporary auth directories");
+    let store = AuthStore::in_directory(root.path()).expect("create a temporary auth store");
     (root, store)
 }
 

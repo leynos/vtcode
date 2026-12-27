@@ -17,10 +17,13 @@ refresh classification | `openai_session_storage/` typed session persistence |
 persistence | `mcp_oauth/` MCP server OAuth | `oauth_server/` local callback
 server | `pkce/` PKCE challenge generation | `credentials/` credential storage
 (keyring + file) | `auth_service/` OpenAIAccountAuthService | `config/`
-AuthConfig types | `storage_paths/` path resolution
+AuthConfig types | `storage_paths/` path resolution | `store/` injected
+`AuthStore` and `KeyringBackend`
 
 ## Rules
 
+- Storage operations are `AuthStore` methods. The public free functions are
+  wrappers over `AuthStore::system()`; tests use `AuthStore::in_directory`.
 - All OAuth flows use PKCE — `generate_pkce_challenge()` is the entry point.
 - `credentials::CredentialStorage` supports keyring and file-based backends.
 - `oauth_server::run_auth_code_callback_server` starts a local HTTP server for
@@ -35,12 +38,13 @@ AuthConfig types | `storage_paths/` path resolution
   variants for explicit control.
 - MCP OAuth is separate from provider OAuth — `mcp_oauth::McpOAuthService`
   handles it.
-- `credentials::keyring_entry` short-circuits when `keyring_disabled()` is true
-  (`cfg!(debug_assertions)`, `cfg!(test)`, `DIAPASON_DISABLE_KEYRING`, or
-  `CI`), so debug builds, tests, and CI fall back to file storage and never
-  trigger macOS Keychain prompts. Debug-keyring can be re-enabled with
-  `DIAPASON_DISABLE_KEYRING=0`. `is_keyring_functional()` caches its result to
-  avoid repeated Keychain round trips.
+- `credentials::keyring::entry`, behind `SystemKeyring`, short-circuits when
+  `keyring_disabled()` is true (`cfg!(debug_assertions)`, `cfg!(test)`,
+  `DIAPASON_DISABLE_KEYRING`, or `CI`), so debug builds, tests, and CI fall
+  back to file storage and never trigger macOS Keychain prompts. Debug-keyring
+  can be re-enabled with `DIAPASON_DISABLE_KEYRING=0`.
+  `is_keyring_functional()` caches its result to avoid repeated Keychain round
+  trips.
 - API-key writes verify a secure-storage read-back; keep the configured
   `AuthCredentialsStoreMode` consistent between writes and runtime resolution.
   Encrypted auth directories are private (`0700`) and credential files are
