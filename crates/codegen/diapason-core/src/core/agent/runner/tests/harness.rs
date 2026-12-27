@@ -4,6 +4,7 @@
 )]
 
 use super::*;
+use crate::git_info::test_support::{CLEAN_TEST_CHILD_ENV, run_in_clean_test_process};
 
 #[tokio::test]
 async fn exec_full_auto_continues_until_tracker_is_completed() {
@@ -839,4 +840,97 @@ async fn evaluator_exhaustion_writes_blocked_handoff_with_artefact_paths() {
             .join("tasks/current_evaluation.md")
             .exists()
     );
+}
+
+struct FailingProvider;
+
+#[async_trait]
+impl LLMProvider for FailingProvider {
+    fn name(&self) -> &str {
+        "failing-test-provider"
+    }
+
+    async fn generate(&self, _request: LLMRequest) -> Result<LLMResponse, LLMError> {
+        Err(LLMError::InvalidRequest {
+            message: PROVIDER_ERROR_CANARY.to_string(),
+            metadata: None,
+        })
+    }
+
+    fn supported_models(&self) -> Vec<String> {
+        vec!["gpt-5-codex".to_string()]
+    }
+
+    fn validate_request(&self, _request: &LLMRequest) -> Result<(), LLMError> {
+        Ok(())
+    }
+}
+
+const PROVIDER_ERROR_CANARY: &str = "PROVIDER_ERROR_CANARY";
+
+// Session persistence resolves the user state directory from the process
+// environment, so the body runs in a child process with disposable directories.
+#[test]
+fn provider_failure_closes_the_thread() -> anyhow::Result<()> {
+    let user = TempDir::new()?;
+    run_in_clean_test_process(
+        "core::agent::runner::tests::harness::provider_failure_closes_the_thread",
+        |command| {
+            command.env_clear().env("HOME", user.path());
+            for (variable, directory) in [
+                ("XDG_CONFIG_HOME", "config"),
+                ("XDG_DATA_HOME", "data"),
+                ("XDG_STATE_HOME", "state"),
+                ("XDG_CACHE_HOME", "cache"),
+            ] {
+                command.env(variable, user.path().join(directory));
+            }
+            for variable in ["PATH", "SystemRoot"] {
+                if let Some(value) = std::env::var_os(variable) {
+                    command.env(variable, value);
+                }
+            }
+        },
+        provider_failure_closes_the_thread_body,
+    )?;
+    if std::env::var_os(CLEAN_TEST_CHILD_ENV).is_none() {
+        // Only a child that ran the body writes session state here.
+        assert!(user.path().join("state/diapason/workspaces").is_dir(), "the child wrote no session state");
+    }
+    Ok(())
+}
+
+fn provider_failure_closes_the_thread_body() -> anyhow::Result<()> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let temp = TempDir::new()?;
+            let mut vt_cfg = DiapasonConfig::default();
+            vt_cfg.agent.harness.orchestration_mode = diapason_config::core::agent::HarnessOrchestrationMode::Single;
+            let session_id = "thread-provider-failure";
+            let mut runner = Box::pin(make_runner(&temp, vt_cfg, session_id)).await;
+            runner.provider_client = Box::new(FailingProvider);
+
+            let error = Box::pin(runner.execute_task(&task("Provider failure", "exec-task"), &[]))
+                .await
+                .expect_err("the provider error reaches the caller");
+            assert!(format!("{error:#}").contains(PROVIDER_ERROR_CANARY), "unexpected error: {error:#}");
+
+            let log = diapason_memory::session_directory(&workspace_root(&temp), session_id)?.join("events.jsonl");
+            let persisted = fs::read_to_string(log)?;
+            assert!(!persisted.contains(PROVIDER_ERROR_CANARY), "provider text was persisted: {persisted}");
+            let events = persisted
+                .lines()
+                .map(|line| {
+                    serde_json::from_str::<diapason_exec_events::VersionedThreadEvent>(line)
+                        .map(diapason_exec_events::VersionedThreadEvent::into_event)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let [.., ThreadEvent::TurnFailed(_), ThreadEvent::ThreadCompleted(completed)] = events.as_slice() else {
+                panic!("expected turn.failed then thread.completed: {events:?}");
+            };
+            assert_eq!(completed.outcome_code, "error");
+            Ok(())
+        })
 }

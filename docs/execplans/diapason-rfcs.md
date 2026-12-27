@@ -75,6 +75,11 @@ inconclusive allocator results.
   debug runs establish correctness only. The preceding startup and feature
   tests passed in both configurations (16 default, 23 enabled).
 - [ ] M4. Qualify forwarding budgets and cancellation under load.
+- [x] (2026-12-12 05:50Z) M3 exec failure recovery. VidaiMock's Responses
+      failure
+  previously left only two start events. Scope early returns to the attempt so
+  the runner emits terminal events, recovers steering and drains the session
+  writer before returning the error.
 - [ ] M5. Run the paired allocator experiment and record the decision.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
