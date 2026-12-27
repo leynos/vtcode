@@ -101,6 +101,12 @@ double-count work. Anthropic reports uncached input separately, so Diapason
 adds its disjoint cache counts once. Adapters without modality detail use
 `unknown`. Local tokenizer estimates never supply these counters.
 
+Evolink's Claude models use the Anthropic Messages endpoint. A streaming
+request falls back to a single non-streaming HTTP send. The resulting
+completion event does not add a second attempt. For example, seven uncached
+input tokens, three cache reads and two cache writes contribute twelve input
+tokens even if the provider fails before reporting any output.
+
 A failed OpenAI-compatible or OpenRouter request can still report input usage.
 The adapter looks for `usage` or `response.usage` in the bounded error body
 already read for diagnostics. It ignores counts embedded in error messages. A
