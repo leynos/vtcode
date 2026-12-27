@@ -11,6 +11,7 @@
 //! cached tokens, while the Anthropic Messages format reports one that excludes
 //! them. The assembled path must publish the same total either way.
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use agent_client_protocol::schema::v1::{InitializeRequest, NewSessionRequest};
 use diapason_config::CustomProviderPricingConfig;
 use diapason_config::core::{CustomProviderApiFormat, CustomProviderConfig};
@@ -288,7 +289,7 @@ async fn run_assembled_prompt(
             Ok(())
         });
 
-    tokio::time::timeout(Duration::from_secs(5), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("assembled prompt should finish")
         .expect("assembled protocol flow should succeed");

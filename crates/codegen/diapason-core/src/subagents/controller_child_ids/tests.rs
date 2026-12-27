@@ -267,7 +267,7 @@ async fn allocation_and_adoption_wait_for_the_tree_adoption_lock() {
     );
     drop(release_guard);
     guard_holder.join().expect("the holding thread releases the tree adoption lock");
-    tokio::time::timeout(Duration::from_secs(5), rendezvous.wait_until_parked())
+    tokio::time::timeout(crate::TEST_HANG_LIMIT, rendezvous.wait_until_parked())
         .await
         .expect("the allocation acquires the lock and parks in the reservation window");
     rendezvous.release();
@@ -294,7 +294,7 @@ async fn allocation_and_adoption_wait_for_the_tree_adoption_lock() {
     );
     drop(release_guard);
     guard_holder.join().expect("the holding thread releases the tree adoption lock");
-    tokio::time::timeout(Duration::from_secs(5), rendezvous.wait_for_adoption_lock_held())
+    tokio::time::timeout(crate::TEST_HANG_LIMIT, rendezvous.wait_for_adoption_lock_held())
         .await
         .expect("the graft acquires the tree adoption lock");
     assert!(adopted_rx.await.expect("the graft resumes"), "the waiting graft must still succeed");
@@ -351,7 +351,7 @@ impl AllocationRendezvous {
         // so the fact is recorded rather than left to be misread as contention.
         let (released, outcome) = self
             .release
-            .wait_timeout_while(released, Duration::from_secs(5), |released| !*released)
+            .wait_timeout_while(released, crate::TEST_HANG_LIMIT, |released| !*released)
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if outcome.timed_out() && !*released {
             self.expired.store(true, Ordering::SeqCst);

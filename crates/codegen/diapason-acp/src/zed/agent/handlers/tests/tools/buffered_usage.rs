@@ -5,6 +5,7 @@
 //! `generate`, and the assertion is made on the `_lody/session/usage_update`
 //! notification the ACP client sees.
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use agent_client_protocol::schema::v1::{InitializeRequest, NewSessionRequest};
 use serde_json::Value;
 
@@ -83,7 +84,7 @@ async fn run_buffered_prompt(usage: Option<diapason_core::llm::Usage>) -> Vec<ac
             Ok(())
         });
 
-    tokio::time::timeout(Duration::from_secs(5), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("buffered prompt should finish")
         .expect("buffered protocol flow should succeed");

@@ -147,6 +147,7 @@ mod tests {
     //! serialized field names and statuses a Lody client reads.
 
     use super::*;
+    use crate::zed::agent::test_support::hang_guard;
     use crate::zed::connection::ConnectionHandle;
     use agent_client_protocol::{Agent, Builder, Client, ConnectionTo, RunWithConnectionTo, on_receive_notification};
     use std::sync::Arc;
@@ -286,7 +287,7 @@ mod tests {
                 Ok(())
             });
 
-        tokio::time::timeout(Duration::from_secs(3), client_connection)
+        hang_guard(client_connection)
             .await
             .expect("client connection deadline")
             .expect("client connection");

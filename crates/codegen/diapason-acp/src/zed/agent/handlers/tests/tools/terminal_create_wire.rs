@@ -1,5 +1,6 @@
 //! Proves that a PTY request is routed to a client advertising `terminal/*` support.
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use agent_client_protocol::on_receive_request;
 use agent_client_protocol::schema::v1::{
     ClientCapabilities, CreateTerminalRequest, CreateTerminalResponse, InitializeRequest, NewSessionRequest,
@@ -112,7 +113,7 @@ async fn run_terminal_create_wire_case() -> TerminalCreateWireResult {
             }
         });
 
-    tokio::time::timeout(Duration::from_secs(30), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("client connection should finish")
         .expect("terminal/create protocol flow should succeed");

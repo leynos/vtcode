@@ -1,5 +1,6 @@
 //! Covers the write-ahead checkpoint that must precede ACP tool execution.
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use crate::zed::agent::test_support::{HistorySettingsGuard, lock_history_test_guard};
 use agent_client_protocol::schema::v1::InitializeRequest;
 use diapason_config::codex::HistoryPersistence;
@@ -150,7 +151,7 @@ async fn failed_write_ahead_checkpoint_prevents_acp_tool_execution() {
             Ok(())
         });
 
-    tokio::time::timeout(Duration::from_secs(5), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("client connection should finish")
         .expect("write-ahead checkpoint protocol flow should finish");

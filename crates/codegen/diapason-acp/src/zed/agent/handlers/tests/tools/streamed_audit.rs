@@ -1,5 +1,6 @@
 //! Covers streamed tool calls, audit records, and the final answer.
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use agent_client_protocol::schema::v1::{InitializeRequest, NewSessionRequest};
 
 #[tokio::test]
@@ -116,7 +117,7 @@ async fn streamed_tool_calls_audit_success_and_failure_before_streamed_final_ans
             }
         });
 
-    tokio::time::timeout(Duration::from_secs(5), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("client connection should finish")
         .expect("streamed tool protocol flow should succeed");

@@ -3,6 +3,7 @@
 use super::tests::{PROMPT_PROVIDER_TEST_LOCK, PromptProviderFactoryGuard, build_wire_test_agent_with_providers};
 use super::*;
 use crate::acp::{InitializeRequest, NewSessionRequest};
+use crate::zed::agent::test_support::hang_guard;
 use agent_client_protocol::{Channel, on_receive_notification};
 use assert_fs::TempDir;
 use diapason_config::core::{
@@ -213,7 +214,7 @@ async fn run_scripted_client(
             Ok(initialized_lody)
         });
 
-    tokio::time::timeout(Duration::from_secs(3), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("rate-limit protocol flow should finish")
         .expect("rate-limit protocol flow should succeed")

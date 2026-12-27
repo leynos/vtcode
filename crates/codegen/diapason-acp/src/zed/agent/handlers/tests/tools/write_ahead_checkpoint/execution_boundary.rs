@@ -7,6 +7,7 @@ use super::*;
 use crate::zed::agent::handlers::prompt::{
     SystemToolRoundTimer, ToolRoundOutcome, ToolRoundRequest, execute_tool_round,
 };
+use crate::zed::agent::test_support::{TEST_HANG_LIMIT, hang_guard};
 use agent_client_protocol::schema::v1::{NewSessionRequest, SetSessionConfigOptionRequest};
 use tokio::sync::oneshot;
 /// Proves the staged call and placeholder are durable when execution begins.
@@ -110,7 +111,7 @@ async fn staged_call_and_placeholder_are_durable_before_tool_execution_completes
             .ok()
             .and_then(|data| data.archive.as_ref().map(|archive| archive.path().to_path_buf()))
     };
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + TEST_HANG_LIMIT;
     let archive_path = loop {
         if let Some(path) = current_archive_path()
             && read_archive(&path).is_some_and(|snapshot| archive_has_staged_call(&snapshot, call_id))
@@ -142,7 +143,7 @@ async fn staged_call_and_placeholder_are_durable_before_tool_execution_completes
     );
 
     release_gate(&gate_path).await;
-    let outcome = tokio::time::timeout(Duration::from_secs(10), round)
+    let outcome = hang_guard(round)
         .await
         .expect("the released tool round should finish")
         .expect("tool round task should not panic")
@@ -177,14 +178,11 @@ fn create_release_gate(path: &std::path::Path) {
 /// a blocking thread and is bounded in case the command never starts.
 async fn release_gate(path: &std::path::Path) {
     let path = path.to_path_buf();
-    tokio::time::timeout(
-        Duration::from_secs(10),
-        tokio::task::spawn_blocking(move || std::fs::write(&path, b"release")),
-    )
-    .await
-    .expect("the release writer should rendezvous with the blocked command")
-    .expect("release writer task should not panic")
-    .expect("release the blocked command");
+    hang_guard(tokio::task::spawn_blocking(move || std::fs::write(&path, b"release")))
+        .await
+        .expect("the release writer should rendezvous with the blocked command")
+        .expect("release writer task should not panic")
+        .expect("release the blocked command");
 }
 
 /// Describes a finished tool round for a failure message.

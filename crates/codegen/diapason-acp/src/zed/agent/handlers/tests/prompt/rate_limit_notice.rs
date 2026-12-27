@@ -4,6 +4,7 @@
 use super::*;
 use crate::zed::agent::lody_notice::RateLimitNotice;
 use crate::zed::agent::provider_telemetry::ProviderMetricSink;
+use crate::zed::agent::test_support::hang_guard;
 use crate::zed::provider_runtime::ProviderClass;
 use agent_client_protocol::schema::v1::{InitializeRequest, NewSessionRequest};
 use diapason_core::telemetry::perf::TestPerfRecorder;
@@ -93,7 +94,7 @@ async fn prompt_updates(factory: Arc<PromptProviderFactory>) -> Vec<serde_json::
             Ok(())
         });
 
-    tokio::time::timeout(Duration::from_secs(5), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("client connection should finish")
         .expect("the rate-limited prompt should end the turn normally");

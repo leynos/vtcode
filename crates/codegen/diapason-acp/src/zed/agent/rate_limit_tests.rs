@@ -10,6 +10,7 @@ use crate::acp;
 use crate::zed::agent::ZedAgent;
 use crate::zed::agent::lody_notice::RateLimitNotice;
 use crate::zed::agent::provider_telemetry::ProviderMetricSink;
+use crate::zed::agent::test_support::hang_guard;
 use crate::zed::provider_runtime::ProviderClass;
 use agent_client_protocol::schema::v1::{InitializeRequest, NewSessionRequest};
 use agent_client_protocol::{Agent, Channel, Client, ConnectionTo, on_receive_notification};
@@ -269,13 +270,13 @@ async fn run_fixed_epoch_client(client_channel: Channel, client: FixedEpochClien
                     observed_at: UNIX_EPOCH + StdDuration::from_secs(FIXED_OBSERVED_EPOCH_SECONDS),
                 })
                 .await;
-            tokio::time::timeout(StdDuration::from_secs(2), snapshot_received.notified())
+            hang_guard(snapshot_received.notified())
                 .await
                 .expect("fixed-epoch rate-limit snapshot deadline");
             Ok(())
         });
 
-    tokio::time::timeout(StdDuration::from_secs(3), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("fixed-epoch ACP flow should finish")
         .expect("fixed-epoch ACP flow should succeed");

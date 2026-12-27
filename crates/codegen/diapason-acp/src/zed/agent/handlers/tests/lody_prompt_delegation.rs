@@ -7,15 +7,16 @@
 use super::lody_delegation_fixtures::{DelegationTestGuards, delegation_test_guards};
 use super::lody_management_assertions::cancel_background_task;
 use super::lody_prompt_delegation_support::{
-    FAIL_CLOSED_MESSAGE, POLL_INTERVAL, POLL_TIMEOUT, REQUEST_TIMEOUT, assert_call_announced_before_terminal_update,
-    assert_tool_reached_the_model, assert_tool_response_contains, delegation_prompt, terminal_tool_update,
-    terminal_update_in, tool_notifications_through_terminal, tool_update_text,
+    FAIL_CLOSED_MESSAGE, POLL_INTERVAL, assert_call_announced_before_terminal_update, assert_tool_reached_the_model,
+    assert_tool_response_contains, delegation_prompt, terminal_tool_update, terminal_update_in,
+    tool_notifications_through_terminal, tool_update_text,
 };
 use super::lody_support::{
     background_record_state, close_session, expected_epoch_seconds, lody_cancel_with_reason, lody_list,
     open_build_session, spawn_agent_connection, write_lody_background_fixture,
 };
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use agent_client_protocol::schema::v1::NewSessionRequest;
 use diapason_core::subagents::TaskOwner;
 use rstest::rstest;
@@ -91,7 +92,7 @@ async fn prompt_driven_agent_tool_spawns_an_owned_background_task(
             // The start instant is recorded when the controller settles the
             // spawned run, which a cached status read does not force, so the
             // snapshot command is used once the record exists.
-            let started = tokio::time::timeout(POLL_TIMEOUT, async {
+            let started = hang_guard(async {
                 loop {
                     let cached = controller
                         .background_status_entries(TaskOwner::Session(session.session_id.0.as_ref()))
@@ -187,7 +188,7 @@ async fn prompt_driven_agent_tool_spawns_an_owned_background_task(
             Ok(())
         });
 
-    tokio::time::timeout(REQUEST_TIMEOUT, client_connection)
+    hang_guard(client_connection)
         .await
         .expect("Lody prompt delegation client should finish")
         .expect("Lody prompt delegation protocol flow should succeed");
@@ -290,7 +291,7 @@ async fn prompt_driven_agent_tool_fails_closed_without_a_session_controller(
             close_session(&cx, session.session_id).await?;
             Ok(())
         });
-    tokio::time::timeout(REQUEST_TIMEOUT, client_connection)
+    hang_guard(client_connection)
         .await
         .expect("Lody fail-closed client should finish")
         .expect("Lody fail-closed protocol flow should succeed");

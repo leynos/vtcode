@@ -1,5 +1,6 @@
 //! Covers ACP compaction admission, cancellation, and checkpoint restoration.
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use agent_client_protocol::schema::v1::{InitializeRequest, LoadSessionRequest, NewSessionRequest};
 
 /// A `tracing` writer that collects formatted output for one test only.
@@ -159,7 +160,7 @@ async fn streamed_acp_prompt_compacts_and_checkpoints_session_history() {
             Ok(())
         });
 
-    tokio::time::timeout(Duration::from_secs(5), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("ACP compaction prompt should finish")
         .expect("ACP compaction protocol flow should succeed");

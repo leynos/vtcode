@@ -661,7 +661,7 @@ async fn a_reuse_that_races_a_commit_waits_for_the_ledger_row() {
     // Launch 1 commits `Running`; its save is blocked on the ledger lock that
     // reservation 2 holds, so the row still reads the unfinished claim.
     commit_release.notify_one();
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    tokio::time::timeout(crate::TEST_HANG_LIMIT, async {
         loop {
             if pending_background_ledger_write_generation(&controller.state).is_some() {
                 break;

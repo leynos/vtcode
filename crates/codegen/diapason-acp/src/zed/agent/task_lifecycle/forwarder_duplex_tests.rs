@@ -4,6 +4,7 @@ use super::projection_tests::{
 };
 use super::queue_accounting::LifecycleQueueDropKind;
 use super::*;
+use crate::zed::agent::test_support::{TEST_HANG_LIMIT, hang_guard};
 use agent_client_protocol::{Agent, Builder, Client, ConnectionTo, RunWithConnectionTo, on_receive_notification};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -87,7 +88,7 @@ impl ForwarderDuplex {
     async fn finish(self) {
         self.client_task.abort();
         drop(self.client_task.await);
-        tokio::time::timeout(Duration::from_secs(3), self.agent_task)
+        hang_guard(self.agent_task)
             .await
             .expect("agent connection deadline")
             .expect("agent task")
@@ -124,7 +125,7 @@ async fn stale_initial_task_snapshot_is_not_forwarded_after_settlement() {
             .unwrap();
     });
 
-    let first = duplex.next(Duration::from_secs(2)).await.expect("initial task update");
+    let first = duplex.next(TEST_HANG_LIMIT).await.expect("initial task update");
     let acp::AgentNotification::SessionNotification(first) = first else {
         panic!("task lifecycle must use standard session notifications");
     };
@@ -133,7 +134,7 @@ async fn stale_initial_task_snapshot_is_not_forwarded_after_settlement() {
     };
     assert_eq!(call.meta.expect("initial task metadata")["lody"]["task"]["status"], "in_progress");
 
-    let second = duplex.next(Duration::from_secs(2)).await.expect("task progress update");
+    let second = duplex.next(TEST_HANG_LIMIT).await.expect("task progress update");
     let acp::AgentNotification::SessionNotification(second) = second else {
         panic!("task progress must remain a standard session notification");
     };
@@ -142,7 +143,7 @@ async fn stale_initial_task_snapshot_is_not_forwarded_after_settlement() {
     };
     assert_eq!(update.meta.expect("progress task metadata")["lody"]["task"]["status"], "completed");
 
-    let sentinel = duplex.next(Duration::from_secs(2)).await.expect("ordered sentinel update");
+    let sentinel = duplex.next(TEST_HANG_LIMIT).await.expect("ordered sentinel update");
     let acp::AgentNotification::SessionNotification(sentinel) = sentinel else {
         panic!("task lifecycle must use standard session notifications");
     };
@@ -180,7 +181,7 @@ async fn forwards_lifecycle_events_through_the_official_acp_duplex() {
         queue.try_send(&progress_tx, live(subagent_event("completed"))).unwrap();
     });
 
-    let first = duplex.next(Duration::from_secs(2)).await.expect("initial task update");
+    let first = duplex.next(TEST_HANG_LIMIT).await.expect("initial task update");
     let acp::AgentNotification::SessionNotification(first) = first else {
         panic!("task lifecycle must use standard session notifications");
     };
@@ -191,7 +192,7 @@ async fn forwards_lifecycle_events_through_the_official_acp_duplex() {
     assert_eq!(call.tool_call_id.0.as_ref(), "task:child-1");
     assert_eq!(call.meta.expect("initial task metadata")["lody"]["task"]["status"], "in_progress");
 
-    let second = duplex.next(Duration::from_secs(2)).await.expect("task progress update");
+    let second = duplex.next(TEST_HANG_LIMIT).await.expect("task progress update");
     let acp::AgentNotification::SessionNotification(second) = second else {
         panic!("task progress must remain a standard session notification");
     };
@@ -234,7 +235,7 @@ async fn a_terminal_update_refused_by_a_full_queue_reaches_the_client() {
     drop(progress_tx);
 
     let mut duplex = ForwarderDuplex::with_queue("diapason-task-refused-update-test", progress_rx, queue);
-    let delivered = duplex.next(Duration::from_secs(2)).await.expect("recovered terminal update");
+    let delivered = duplex.next(TEST_HANG_LIMIT).await.expect("recovered terminal update");
     let acp::AgentNotification::SessionNotification(delivered) = delivered else {
         panic!("task lifecycle must use standard session notifications");
     };
@@ -247,7 +248,7 @@ async fn a_terminal_update_refused_by_a_full_queue_reaches_the_client() {
         "completed",
         "the refused update must be recovered so the client sees the terminal state"
     );
-    let sentinel = duplex.next(Duration::from_secs(2)).await.expect("ordered sentinel update");
+    let sentinel = duplex.next(TEST_HANG_LIMIT).await.expect("ordered sentinel update");
     let acp::AgentNotification::SessionNotification(sentinel) = sentinel else {
         panic!("task lifecycle must use standard session notifications");
     };
@@ -362,12 +363,12 @@ async fn superseded_task_update_logs_a_bounded_correlation() {
             .expect("enqueue the superseded background update");
     });
 
-    let settled = duplex.next(Duration::from_secs(2)).await.expect("settled task update");
+    let settled = duplex.next(TEST_HANG_LIMIT).await.expect("settled task update");
     assert!(
         matches!(settled, acp::AgentNotification::SessionNotification(_)),
         "task lifecycle stays on session updates"
     );
-    let background = duplex.next(Duration::from_secs(2)).await.expect("settled background update");
+    let background = duplex.next(TEST_HANG_LIMIT).await.expect("settled background update");
     assert!(
         matches!(background, acp::AgentNotification::SessionNotification(_)),
         "background lifecycle stays on session updates"

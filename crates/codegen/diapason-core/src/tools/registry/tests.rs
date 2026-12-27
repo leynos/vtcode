@@ -658,7 +658,7 @@ async fn harness_exec_reuses_public_output_normalization() -> Result<()> {
             "action": "run",
             "command": "printf diapason",
             "tty": false,
-            "yield_time_ms": 1000
+            "yield_time_ms": 30_000
         }))
         .await?;
 

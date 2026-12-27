@@ -8,12 +8,13 @@
 use super::lody_delegation_fixtures::{DelegationTestGuards, delegation_test_guards};
 use super::lody_management_assertions::cancel_background_task;
 use super::lody_prompt_delegation_support::{
-    REQUEST_TIMEOUT, assert_call_announced_before_terminal_update, assert_tool_reached_the_model,
-    assert_tool_response_contains, delegation_prompt, install_agent_tool_provider_with_arguments, terminal_update_in,
+    assert_call_announced_before_terminal_update, assert_tool_reached_the_model, assert_tool_response_contains,
+    delegation_prompt, install_agent_tool_provider_with_arguments, terminal_update_in,
     tool_notifications_through_terminal, tool_update_text,
 };
 use super::lody_support::{close_session, open_build_session, spawn_agent_connection, write_lody_background_fixture};
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use diapason_core::subagents::TaskOwner;
 use rstest::rstest;
 
@@ -122,7 +123,7 @@ async fn prompt_driven_agent_tool_re_admits_arguments_rewritten_by_a_permission_
             close_session(&cx, session.session_id).await?;
             Ok(())
         });
-    tokio::time::timeout(REQUEST_TIMEOUT, client_connection)
+    hang_guard(client_connection)
         .await
         .expect("Lody hook-rewrite client should finish")
         .expect("Lody hook-rewrite protocol flow should succeed");
@@ -255,7 +256,7 @@ async fn prompt_driven_agent_tool_admits_a_raw_unowned_target_rewritten_to_an_ow
             close_session(&cx, session.session_id).await?;
             Ok(())
         });
-    tokio::time::timeout(REQUEST_TIMEOUT, client_connection)
+    hang_guard(client_connection)
         .await
         .expect("Lody raw-target rewrite client should finish")
         .expect("Lody raw-target rewrite protocol flow should succeed");

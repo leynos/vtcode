@@ -1,6 +1,7 @@
 //! Management-surface assertions for the Lody ACP extensions.
 use super::lody_support::{expected_epoch_seconds, lody_cancel, lody_list, lody_output};
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use diapason_core::subagents::{SubagentController, TaskOwner};
 use std::time::Duration;
 
@@ -210,7 +211,7 @@ pub(super) async fn assert_owned_grandchild_cancel_settles_only_it(
 ) -> Result<(), acp::Error> {
     // The runtime snapshot materializes once the child run has recorded its
     // configuration, so poll briefly.
-    let owned_output = tokio::time::timeout(Duration::from_secs(15), async {
+    let owned_output = hang_guard(async {
         loop {
             if let Ok(output) = lody_output(cx, session_id, grandchild_id).await {
                 break output;
@@ -232,7 +233,7 @@ pub(super) async fn assert_owned_grandchild_cancel_settles_only_it(
         .await
         .expect("the owning session must cancel an owned grandchild");
     assert_eq!(cancelled_grandchild, serde_json::json!({}));
-    tokio::time::timeout(Duration::from_secs(10), async {
+    hang_guard(async {
         loop {
             let terminal = child_controller
                 .status_entries()
@@ -320,7 +321,7 @@ pub(super) async fn assert_closing_child_closes_its_subtree(
         .await
         .expect("the owning session must cancel its child");
     assert_eq!(cancelled, serde_json::json!({}));
-    tokio::time::timeout(Duration::from_secs(10), async {
+    hang_guard(async {
         loop {
             let terminal = child_controller
                 .status_entries()

@@ -3,7 +3,11 @@
     clippy::expect_used,
     reason = "Intentional compatibility, platform, test, or API-shape suppression."
 )]
+#[path = "support/hang_limit.rs"]
+mod hang_limit;
+
 use assert_cmd::Command;
+use hang_limit::TEST_HANG_LIMIT;
 use predicates::str::contains;
 use tempfile::TempDir;
 
@@ -18,7 +22,8 @@ fn isolated_diapason_command() -> (TempDir, Command) {
         .env("XDG_CACHE_HOME", home.path().join(".cache"))
         .env_remove("DIAPASON_CONFIG_PATH")
         .current_dir(home.path())
-        .env("NO_COLOR", "1");
+        .env("NO_COLOR", "1")
+        .timeout(TEST_HANG_LIMIT);
     (home, cmd)
 }
 
@@ -76,10 +81,7 @@ fn diapason_binary_accepts_both_no_colour_spellings() {
 fn webmcp_rejects_explicit_activation_before_runtime(#[case] subcommand: &str) {
     let (_home, mut cmd) = isolated_diapason_command();
     // Invalid host configuration would fail runtime construction if reached.
-    let _configured = cmd
-        .env("TOKIO_WORKER_THREADS", "0")
-        .args(["webmcp", subcommand])
-        .timeout(std::time::Duration::from_secs(10));
+    let _configured = cmd.env("TOKIO_WORKER_THREADS", "0").args(["webmcp", subcommand]);
     let _assertion = cmd.assert().failure().stdout("").stderr(contains("--features webmcp"));
 }
 
@@ -105,8 +107,7 @@ fn acp_exits_on_clean_input_eof(#[case] adapter: &str) {
             "-c", "acp.enabled=true", "-c", "acp.zed.enabled=true",
             "acp", adapter,
         ])
-        .write_stdin(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{}}}\n".as_slice())
-        .timeout(std::time::Duration::from_secs(10));
+        .write_stdin(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{}}}\n".as_slice());
     let _assertion = cmd.assert().success();
 }
 
@@ -121,8 +122,7 @@ fn no_command_prints_usage_offline(#[case] options: &[&str]) {
         .env("USER", "fixture")
         .env("HOME", home.path())
         .env("NO_COLOR", "1")
-        .args(options)
-        .timeout(std::time::Duration::from_secs(5));
+        .args(options);
     let _assertion = cmd.assert().success().stdout(contains("Usage: diapason [OPTIONS]")).stderr("");
     assert!(!home.path().join(".diapason").exists());
 }
@@ -143,7 +143,6 @@ fn webmcp_exec_refuses_before_runtime() {
     let _assertion = cmd
         .env("TOKIO_WORKER_THREADS", "0")
         .args(["exec", "--webmcp-origin", "http://localhost:5173"])
-        .timeout(std::time::Duration::from_secs(5))
         .assert()
         .failure()
         .stdout("")

@@ -2,6 +2,7 @@
 
 use super::lody_support::lody_ext;
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use agent_client_protocol::schema::v1::{CloseSessionRequest, InitializeRequest, NewSessionRequest};
 use std::time::Duration;
 
@@ -146,7 +147,7 @@ async fn lody_management_reports_bounded_reasons_for_invalid_requests() {
             Ok(())
         });
 
-    tokio::time::timeout(Duration::from_secs(30), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("Lody management error client should finish")
         .expect("Lody management error protocol flow should succeed");

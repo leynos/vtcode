@@ -167,7 +167,7 @@ async fn background_output_tail_refuses_a_forged_pair_before_the_live_read() {
         )
         .await
         .expect("live victim session");
-    let leaked = tokio::time::timeout(Duration::from_secs(2), async {
+    let leaked = tokio::time::timeout(crate::TEST_HANG_LIMIT, async {
         loop {
             match exec_sessions.read_session_output(victim_session_id.as_str(), false).await {
                 Ok(Some(output)) => return output,

@@ -203,19 +203,27 @@ async fn test_global_startup_deadline_keeps_healthy_provider_when_peer_stalls() 
         max_concurrent_requests: 1,
         startup_timeout_ms: None,
     };
+    // Only the stalled peer is left to the one-second global deadline. A busy
+    // machine can take longer than that to start the healthy Python server, so
+    // it has its own limit.
+    let healthy = McpProviderConfig {
+        startup_timeout_ms: Some(30_000),
+        ..provider("mock", &script_path)
+    };
     let config = diapason_config::mcp::McpClientConfig {
         enabled: true,
-        providers: vec![
-            provider("mock", &script_path),
-            provider("stalled", &stalled_script_path),
-        ],
+        providers: vec![healthy, provider("stalled", &stalled_script_path)],
         startup_timeout_seconds: Some(1),
         tool_timeout_seconds: Some(2),
+        // Far above the hang guard, so that a stalled peer bounded only by
+        // the request timeout still fails the test.
+        request_timeout_seconds: 600,
         ..Default::default()
     };
 
     let mut client = McpClient::new(config);
-    tokio::time::timeout(std::time::Duration::from_secs(5), client.initialize())
+    // Catches a startup that nothing bounds.
+    tokio::time::timeout(std::time::Duration::from_secs(60), client.initialize())
         .await
         .expect("global provider startup deadline should bound initialization")
         .expect("partial provider initialization should succeed");

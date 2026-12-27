@@ -5,6 +5,7 @@ use crate::zed::agent::optional_setup::{OptionalSetupOutcome, OptionalWorkspaceS
 use crate::zed::agent::session_workspace::{
     PendingWorkspaceRestore, WorkspaceRuntimeLifecycle, WorkspaceRuntimeLifecycleState,
 };
+use crate::zed::agent::test_support::hang_guard;
 use assert_fs::TempDir;
 use diapason_core::config::WorkspaceTrustLevel;
 use std::sync::Arc;
@@ -110,7 +111,7 @@ async fn isolated_runtime(managed: bool, workspace: &Path, agent: &ZedAgent) -> 
 ///
 /// Every generated transition runs through the production `acquire`, `release`,
 /// `Drop` and shutdown paths; the driver never assigns lifecycle state itself.
-/// Each lease operation runs under [`LEASE_DEADLINE`] so that a suppressed
+/// Each lease operation runs under the shared hang limit so that a suppressed
 /// shutdown initiation fails the case instead of hanging it.
 ///
 /// The generated sequences are **sequential**. They assert bookkeeping
@@ -129,10 +130,6 @@ enum LeaseModelState {
 
 /// Upper bound for a single lease operation or acquisition.
 ///
-/// Shutdown of an empty runtime completes immediately, so reaching this bound
-/// means production stopped initiating or completing shutdown.
-const LEASE_DEADLINE: Duration = Duration::from_secs(10);
-
 #[derive(Debug)]
 struct LeaseModel {
     active_sessions: usize,
@@ -195,7 +192,7 @@ enum LeaseOp {
     Drop,
 }
 
-/// Drive one lease operation to completion under [`LEASE_DEADLINE`].
+/// Drive one lease operation to completion under the shared hang limit.
 ///
 /// The proptest closure is synchronous, so async production paths run through
 /// the runtime handle. `block_in_place` requires a multi-threaded runtime,
@@ -206,7 +203,7 @@ where
 {
     tokio::task::block_in_place(|| {
         handle.block_on(async {
-            tokio::time::timeout(LEASE_DEADLINE, future)
+            hang_guard(future)
                 .await
                 .expect("a lease operation must not stall waiting for workspace shutdown")
         })
@@ -271,7 +268,7 @@ async fn cancelled_workspace_release_still_starts_runtime_shutdown() {
     assert_eq!(active_sessions(&runtime), 1, "the release must hand its cleanup to a detached task");
     drop(release);
 
-    tokio::time::timeout(LEASE_DEADLINE, async {
+    hang_guard(async {
         while !runtime.is_shutdown() {
             tokio::task::yield_now().await;
         }

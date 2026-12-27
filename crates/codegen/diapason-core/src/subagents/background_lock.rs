@@ -113,6 +113,50 @@ pub(crate) fn lock_timeout_error(path: &Path, timeout: Duration) -> anyhow::Erro
     anyhow::Error::new(BackgroundStateLockTimeout { sidecar: path.to_path_buf(), waited: timeout })
 }
 
+/// Opens the sidecar at `path` for locking, creating it and its directory.
+async fn open_lock_file(path: &Path) -> Result<std::fs::File> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .await
+            .with_context(|| format!("Failed to create {}", parent.display()))?;
+    }
+    let opened_path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&opened_path)
+            .with_context(|| format!("Failed to open {}", opened_path.display()))
+    })
+    .await
+    .context("Failed to join the background state lock task")?
+}
+
+/// Attempts the lock once: `false` reports that another holder has it.
+fn try_acquire(file: &std::fs::File, path: &Path) -> Result<bool> {
+    match fs2::FileExt::try_lock_exclusive(file) {
+        Ok(()) => Ok(true),
+        Err(error) if is_lock_contention(&error) => Ok(false),
+        Err(error) => Err(error).with_context(|| format!("Failed to lock {}", path.display())),
+    }
+}
+
+/// Sleeps for `backoff`, and reports whether another attempt is still in time.
+///
+/// The wait is capped at the remaining budget, and the deadline is re-checked
+/// before the next attempt. Checking only before an uncapped sleep let a backoff
+/// outlive the deadline and then acquire the lock on the retry after it.
+async fn back_off_before(deadline: tokio::time::Instant, backoff: Duration) -> bool {
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    if remaining.is_zero() {
+        return false;
+    }
+    tokio::time::sleep(backoff.min(remaining)).await;
+    tokio::time::Instant::now() < deadline
+}
+
 /// Acquires the ledger lock, giving up after `timeout`.
 ///
 /// Production saves use [`BACKGROUND_STATE_LOCK_TIMEOUT`]. A test supplies a
@@ -124,101 +168,59 @@ pub(crate) async fn lock_background_state_within(
     workspace_root: &Path,
     timeout: Duration,
 ) -> Result<BackgroundStateLock> {
+    lock_background_state_observed(workspace_root, timeout, || {}).await
+}
+
+/// [`lock_background_state_within`], reporting each contended attempt.
+///
+/// `on_contention` runs after an attempt finds the lock held and before the
+/// waiter sleeps. The contention branch is otherwise unobservable, so a test
+/// uses it to order its release of the lock against the waiter's attempts.
+async fn lock_background_state_observed(
+    workspace_root: &Path,
+    timeout: Duration,
+    on_contention: impl Fn() + Send,
+) -> Result<BackgroundStateLock> {
     let path = background_state_lock_path(workspace_root);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .await
-            .with_context(|| format!("Failed to create {}", parent.display()))?;
-    }
-    let opened_path = path.clone();
-    let file = tokio::task::spawn_blocking(move || {
-        std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(&opened_path)
-            .with_context(|| format!("Failed to open {}", opened_path.display()))
-    })
-    .await
-    .context("Failed to join the background state lock task")??;
+    let file = open_lock_file(&path).await?;
     let deadline = tokio::time::Instant::now() + timeout;
     let mut backoff = BACKGROUND_STATE_LOCK_INITIAL_BACKOFF;
-    loop {
-        match fs2::FileExt::try_lock_exclusive(&file) {
-            Ok(()) => return Ok(BackgroundStateLock { file }),
-            Err(error) if is_lock_contention(&error) => {
-                #[cfg(test)]
-                notify_lock_contention(&path);
-                // The wait is capped at the remaining budget, and the deadline
-                // is re-checked before the next attempt. Checking only before
-                // an uncapped sleep let a backoff outlive the deadline and then
-                // acquire the lock on the retry after it.
-                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-                if remaining.is_zero() {
-                    return Err(lock_timeout_error(&path, timeout));
-                }
-                tokio::time::sleep(backoff.min(remaining)).await;
-                if tokio::time::Instant::now() >= deadline {
-                    return Err(lock_timeout_error(&path, timeout));
-                }
-                backoff = (backoff * 2).min(BACKGROUND_STATE_LOCK_MAX_BACKOFF);
-            }
-            Err(error) => {
-                return Err(error).with_context(|| format!("Failed to lock {}", path.display()));
-            }
+    while !try_acquire(&file, &path)? {
+        on_contention();
+        if !back_off_before(deadline, backoff).await {
+            return Err(lock_timeout_error(&path, timeout));
         }
+        backoff = (backoff * 2).min(BACKGROUND_STATE_LOCK_MAX_BACKOFF);
     }
-}
-
-/// One test witness watching a workspace's ledger lock.
-#[cfg(test)]
-type ContentionWitness = (PathBuf, std::sync::Weak<tokio::sync::Notify>);
-
-/// The witnesses notified when a waiter observes the ledger lock held.
-///
-/// The contention branch is otherwise unobservable from a test: a fixed sleep
-/// before asserting can race the waiter's own start-up, so the assertion would
-/// pass without the waiter ever reaching the branch. A witness is notified from
-/// that branch, so a test releases its holder only after a real contention
-/// attempt.
-#[cfg(test)]
-fn lock_contention_witnesses() -> &'static std::sync::Mutex<Vec<ContentionWitness>> {
-    static WITNESSES: std::sync::OnceLock<std::sync::Mutex<Vec<ContentionWitness>>> = std::sync::OnceLock::new();
-    WITNESSES.get_or_init(|| std::sync::Mutex::new(Vec::new()))
-}
-
-/// Registers a witness for the next contention on `workspace_root`'s lock.
-#[cfg(test)]
-fn observe_lock_contention(workspace_root: &Path) -> std::sync::Arc<tokio::sync::Notify> {
-    let witness = std::sync::Arc::new(tokio::sync::Notify::new());
-    let lock_path = background_state_lock_path(workspace_root);
-    let mut witnesses = lock_contention_witnesses()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    witnesses.retain(|(_, registered)| registered.strong_count() > 0);
-    witnesses.push((lock_path, std::sync::Arc::downgrade(&witness)));
-    witness
-}
-
-/// Notifies every test witness watching `lock_path`.
-#[cfg(test)]
-fn notify_lock_contention(lock_path: &Path) {
-    let witnesses = lock_contention_witnesses()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    for (watched_path, witness) in witnesses.iter() {
-        if watched_path == lock_path
-            && let Some(witness) = witness.upgrade()
-        {
-            witness.notify_one();
-        }
-    }
+    Ok(BackgroundStateLock { file })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+    use tokio::task::JoinHandle;
+    use tokio::time::Instant;
+
+    /// Takes the ledger lock of `workspace_root`, which must be free.
+    async fn hold_lock(workspace_root: &Path) -> BackgroundStateLock {
+        lock_background_state_within(workspace_root, Duration::from_secs(1))
+            .await
+            .expect("first lock")
+    }
+
+    /// Starts a waiter on a held lock and returns once it has found it held.
+    async fn contending_waiter(workspace_root: &Path, timeout: Duration) -> JoinHandle<Result<BackgroundStateLock>> {
+        let contended = Arc::new(Notify::new());
+        let observer = Arc::clone(&contended);
+        let workspace_root = workspace_root.to_path_buf();
+        let waiter = tokio::spawn(async move {
+            lock_background_state_observed(&workspace_root, timeout, move || observer.notify_one()).await
+        });
+        contended.notified().await;
+        waiter
+    }
 
     /// Every form `fs2` and `std` report contention in must be retried.
     ///
@@ -244,22 +246,13 @@ mod tests {
     /// The sidecar lock is held by another process in production, so the
     /// save's `try_lock` reports contention. It must retry until the holder
     /// releases and then acquire, or a concurrent save would fail instead of
-    /// serializing behind the other writer. The witness proves the waiter
-    /// really reached the contention branch before the holder is released; a
-    /// fixed sleep raced the waiter's start-up and asserted nothing.
-    #[tokio::test]
+    /// serializing behind the other writer. The waiter's observer proves it
+    /// really reached the contention branch before the holder is released.
+    #[tokio::test(start_paused = true)]
     async fn lock_retries_after_the_holder_releases() {
         let workspace = tempfile::tempdir().expect("workspace");
-        let held = lock_background_state_within(workspace.path(), Duration::from_secs(1))
-            .await
-            .expect("first lock");
-        let witness = observe_lock_contention(workspace.path());
-        let waiting_path = workspace.path().to_path_buf();
-        let waiter =
-            tokio::spawn(async move { lock_background_state_within(&waiting_path, Duration::from_secs(5)).await });
-        tokio::time::timeout(Duration::from_secs(5), witness.notified())
-            .await
-            .expect("the waiter must observe the held lock before the holder is released");
+        let held = hold_lock(workspace.path()).await;
+        let waiter = contending_waiter(workspace.path(), Duration::from_secs(5)).await;
         assert!(!waiter.is_finished(), "a waiter that observed contention must not have acquired the lock");
 
         drop(held);
@@ -267,53 +260,48 @@ mod tests {
         drop(acquired);
     }
 
-    /// A retry must not acquire the lock after its deadline has passed.
+    /// A release before the deadline is acquired; a later one is refused.
     ///
-    /// Backoff doubles past the remaining deadline, so a sleep that is not
-    /// capped can wake after the holder released and still succeed. The
-    /// caller asked for a bounded wait and cannot tell that guard arrived
-    /// late, so the retry must be refused and the wait reported as a timeout.
-    ///
-    /// The holder is released only once the waiter has really reached the
-    /// contention branch, and the release is timed to land inside the waiter's
-    /// final capped backoff. Releasing on a timer started before the waiter's
-    /// deadline let a slow start-up release the lock before the waiter even
-    /// contended, so a correct guard acquired on the first attempt and the
-    /// test failed without exercising the race it names.
-    #[tokio::test]
-    async fn lock_does_not_acquire_after_its_deadline() {
+    /// The clock is paused, so the release and the retries happen in the order
+    /// of their timers however loaded the machine is. Retries fall at about 0,
+    /// 5, 15 and 35 ms, and the last sleep is capped at the 60 ms deadline. A
+    /// release at 20 ms is therefore taken by the retry at 35 ms. A release at
+    /// 45 ms falls inside the final backoff: the retry after it would be at the
+    /// deadline, so it must be refused and reported as a timeout. The caller
+    /// asked for a bounded wait and cannot tell that a guard arrived late.
+    #[rstest::rstest]
+    #[case::released_before_the_last_retry(Duration::from_millis(20), Some(Duration::from_millis(35)))]
+    #[case::released_in_the_final_backoff(Duration::from_millis(45), None)]
+    #[tokio::test(start_paused = true)]
+    async fn lock_does_not_acquire_after_its_deadline(
+        #[case] release_after: Duration,
+        #[case] acquired_after: Option<Duration>,
+    ) {
+        const TIMEOUT: Duration = Duration::from_millis(60);
+        // The paused timer rounds each sleep up to its next millisecond tick.
+        const TICKS: Duration = Duration::from_millis(5);
         let workspace = tempfile::tempdir().expect("workspace");
-        let held = lock_background_state_within(workspace.path(), Duration::from_secs(1))
-            .await
-            .expect("first lock");
-        let witness = observe_lock_contention(workspace.path());
-        let started = tokio::time::Instant::now();
-        let waiting_path = workspace.path().to_path_buf();
-        let waiter =
-            tokio::spawn(async move { lock_background_state_within(&waiting_path, Duration::from_millis(60)).await });
-        tokio::time::timeout(Duration::from_secs(5), witness.notified())
-            .await
-            .expect("the waiter must observe the held lock before the holder is released");
-        // Retries happen at roughly 0, 5, 15 and 35 ms, and the last sleep is
-        // capped at the 60 ms deadline. Releasing the holder partway through
-        // that final backoff leaves a lock an uncapped backoff would still be
-        // asleep for when it woke and acquired after the deadline.
-        tokio::time::sleep(Duration::from_millis(45)).await;
+        let held = hold_lock(workspace.path()).await;
+        let started = Instant::now();
+        let waiter = contending_waiter(workspace.path(), TIMEOUT).await;
+        tokio::time::sleep_until(started + release_after).await;
+        assert!(!waiter.is_finished(), "the waiter must still be waiting when the holder releases");
         drop(held);
 
-        let finished = tokio::time::timeout(Duration::from_secs(5), waiter)
-            .await
-            .expect("the waiter must finish once its deadline passes")
-            .expect("waiter task");
-        let error = match finished {
-            Ok(_) => panic!("a retry must not acquire the lock after the deadline"),
-            Err(error) => error,
+        let finished = waiter.await.expect("waiter task");
+        let waited = started.elapsed();
+        let expected_wait = match (finished, acquired_after) {
+            (Ok(_), Some(expected)) => expected,
+            (Err(error), None) => {
+                assert!(format!("{error:#}").contains("Timed out"), "a late retry must report the deadline: {error:#}");
+                TIMEOUT
+            }
+            (Ok(_), None) => panic!("a retry must not acquire the lock after the deadline"),
+            (Err(error), Some(_)) => panic!("a timely release must be acquired: {error:#}"),
         };
-        assert!(format!("{error:#}").contains("Timed out"), "a late retry must report the deadline: {error:#}");
         assert!(
-            started.elapsed() >= Duration::from_millis(60),
-            "the wait must last for its deadline instead of failing early: {:?}",
-            started.elapsed()
+            (expected_wait..expected_wait + TICKS).contains(&waited),
+            "the wait must end at {expected_wait:?}, not after {waited:?}"
         );
     }
 
@@ -323,13 +311,11 @@ mod tests {
     /// shared in-process persistence mutex it holds, indefinitely. The error
     /// must name the timeout so the caller can tell a deadline from a lock
     /// failure it should not retry.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn lock_times_out_while_the_holder_keeps_it() {
         let workspace = tempfile::tempdir().expect("workspace");
-        let _held = lock_background_state_within(workspace.path(), Duration::from_secs(1))
-            .await
-            .expect("first lock");
-        let started = tokio::time::Instant::now();
+        let _held = hold_lock(workspace.path()).await;
+        let started = Instant::now();
         let error = match lock_background_state_within(workspace.path(), Duration::from_millis(50)).await {
             Ok(_) => panic!("a held lock must not be acquired before its deadline"),
             Err(error) => error,

@@ -1,13 +1,14 @@
 //! Covers the ACP transport path for provider rate-limit notices.
 use super::super::prompt::RateLimitNoticeSink;
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use crate::zed::types::SessionCancellation;
 use agent_client_protocol::schema::v1::{InitializeRequest, NewSessionRequest};
 
 /// Await the first rate-limit notice and assert its wire shape.
 async fn expect_rate_limit_notice(notice_rx: &mut mpsc::UnboundedReceiver<acp::SessionNotification>) {
     let update = loop {
-        let notification = tokio::time::timeout(Duration::from_secs(3), notice_rx.recv())
+        let notification = hang_guard(notice_rx.recv())
             .await
             .expect("the rate-limit notice should reach the client")
             .expect("the rate-limit notice channel should stay open");
@@ -89,7 +90,7 @@ async fn retryable_rate_limit_publishes_a_notice_over_the_acp_transport() {
             Ok(())
         });
 
-    tokio::time::timeout(Duration::from_secs(5), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("the rate-limit notice flow should finish")
         .expect("the rate-limit notice flow should succeed");

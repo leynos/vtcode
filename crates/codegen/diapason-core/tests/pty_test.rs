@@ -48,14 +48,15 @@ fn pty_fixture_commands_config() -> CommandsConfig {
         r"^this_command_definitely_does_not_exist_12345$".to_owned(),
         r"^sleep 1$".to_owned(),
         r"^cat$".to_owned(),
+        r"^head -n 1$".to_owned(),
         r"^cat \.diapason/context/tool_outputs/[A-Za-z0-9_.-]+\.txt$".to_owned(),
         r"^bash -lc sleep 0\.75; echo done$".to_owned(),
         r"^bash -lc sleep 0\.4; echo done$".to_owned(),
         r#"^bash -lc sleep 0\.4; printf "<alpha>\\n"; sleep 1$"#.to_owned(),
         r#"^bash -lc IFS= read -r line; printf '<%s>' "\$line"$"#.to_owned(),
         r"^IFS= read -r line; printf <%s>(?:\\n)? \$line$".to_owned(),
-        r"^sleep 0\.5; printf abcdefghijklmnopqrstuvwxyz\\n; sleep 2$".to_owned(),
-        r"^sleep 0\.5; printf delayed-output\\n; sleep 1\.2$".to_owned(),
+        r"^while \[ ! -e speak \]; do sleep 0\.05; done; printf abcdefghijklmnopqrstuvwxyz\\n; sleep 120$".to_owned(),
+        r"^while \[ ! -e speak \]; do sleep 0\.05; done; printf delayed-output\\n; while \[ ! -e release \]; do sleep 0\.05; done$".to_owned(),
         r"^sleep 0\.2; printf wait-output; i=0; while \[ \$i -lt 9000 \]; do printf x; i=\$\(\(i\+1\)\); done; printf \\n; sleep 2$"
             .to_owned(),
         r"^i=0; while \[ \$i -lt 20000 \]; do printf line-%05d\\n \$i; i=\$\(\(i\+1\)\); done; sleep 1$"
@@ -74,23 +75,24 @@ fn exec_session_id(response: &serde_json::Value) -> Result<String> {
         .ok_or_else(|| anyhow::anyhow!("expected an execution session ID; response: {response}"))
 }
 
+/// The longest yield the exec tools allow. A call returns as soon as its command
+/// exits, so this only bounds a hang for commands that are expected to finish.
 #[cfg(unix)]
-async fn read_session_until_exit(
-    registry: &ToolRegistry,
-    session_id: &str,
-    attempts: usize,
-    yield_time_ms: u64,
-) -> (String, serde_json::Value) {
+const HANG_GUARD_YIELD_MS: u64 = 30_000;
+
+#[cfg(unix)]
+async fn read_session_until_exit(registry: &ToolRegistry, session_id: &str) -> (String, serde_json::Value) {
     let mut output = String::new();
     let mut last = json!({});
 
-    for attempt in 0..attempts {
+    // Two reads allow for a command that outlasts one maximum yield under load.
+    for _ in 0..2 {
         let read = registry
             .execute_tool(
                 "read_pty_session",
                 json!({
                     "session_id": session_id,
-                    "yield_time_ms": yield_time_ms + attempt as u64,
+                    "yield_time_ms": HANG_GUARD_YIELD_MS,
                 }),
             )
             .await
@@ -189,7 +191,7 @@ async fn test_pty_run_returns_live_session_after_yield_window() {
     assert!(start.get("session_id").and_then(|value| value.as_str()).is_some());
     assert!(start.get("exit_code").is_none());
 
-    let (output, read) = read_session_until_exit(&registry, sid.as_str(), 20, 250).await;
+    let (output, read) = read_session_until_exit(&registry, sid.as_str()).await;
 
     assert_eq!(read["success"], true);
     let exit_code = read["exit_code"].as_i64().or_else(|| read["code"].as_i64());
@@ -410,23 +412,17 @@ async fn test_inspect_does_not_drain_session_output() {
 
     let sid = exec_session_id(&start).expect("execution session ID");
 
-    let mut read = json!({});
-    for attempt in 0..8 {
-        read = registry
-            .execute_tool(
-                "write_stdin",
-                json!({
-                    "session_id": sid.as_str(),
-                    "chars": "",
-                    "yield_time_ms": 500 + (attempt * 250),
-                }),
-            )
-            .await
-            .expect("poll session output");
-        if read["output"].as_str().unwrap_or_default().contains("<alpha>") {
-            break;
-        }
-    }
+    let read = registry
+        .execute_tool(
+            "write_stdin",
+            json!({
+                "session_id": sid.as_str(),
+                "chars": "",
+                "yield_time_ms": HANG_GUARD_YIELD_MS,
+            }),
+        )
+        .await
+        .expect("poll session output");
 
     assert_eq!(read["success"], true);
     assert!(read["output"].as_str().unwrap_or_default().contains("<alpha>"));
@@ -460,7 +456,7 @@ async fn test_exited_sessions_are_pruned_after_final_poll() {
 
     let sid = exec_session_id(&start).expect("execution session ID");
 
-    let (_, read) = read_session_until_exit(&registry, sid.as_str(), 20, 200).await;
+    let (_, read) = read_session_until_exit(&registry, sid.as_str()).await;
 
     assert_eq!(read["success"], true);
     assert_eq!(read["exit_code"].as_i64().or_else(|| read["code"].as_i64()), Some(0));
@@ -535,7 +531,7 @@ async fn test_exec_command_write_preserves_whitespace() {
     let (tail_output, final_read) = if write["is_exited"].as_bool().unwrap_or(false) {
         (String::new(), write.clone())
     } else {
-        read_session_until_exit(&registry, sid.as_str(), 8, 100).await
+        read_session_until_exit(&registry, sid.as_str()).await
     };
     assert_eq!(final_read["success"], true);
     let combined_output = format!("{}{}", write["output"].as_str().unwrap_or_default(), tail_output);
@@ -583,7 +579,7 @@ async fn test_write_stdin_empty_chars_polls_without_sending_input() {
             json!({
                 "session_id": sid.as_str(),
                 "chars": "  keep  \n",
-                "yield_time_ms": 250,
+                "yield_time_ms": HANG_GUARD_YIELD_MS,
             }),
         )
         .await
@@ -615,7 +611,7 @@ spool_max_age_secs = 12
         .execute_tool(
             "exec_command",
             json!({
-                "cmd": "sleep 0.5; printf 'abcdefghijklmnopqrstuvwxyz\\n'; sleep 2",
+                "cmd": "while [ ! -e speak ]; do sleep 0.05; done; printf 'abcdefghijklmnopqrstuvwxyz\\n'; sleep 120",
                 "yield_time_ms": 0,
             }),
         )
@@ -623,18 +619,28 @@ spool_max_age_secs = 12
         .expect("start delayed output command");
     let sid = exec_session_id(&start).expect("execution session ID");
 
-    let poll = registry
-        .execute_tool(
-            "write_stdin",
-            json!({
-                "session_id": sid.as_str(),
-                "chars": "",
-                "yield_time_ms": 1000,
-                "max_output_tokens": 1,
-            }),
-        )
-        .await
-        .expect("poll with capped output");
+    // Output is held back until the start call has returned, so a poll must
+    // observe it. A poll of a running command lasts its whole yield, so poll
+    // until the output arrives instead of expecting it within one window.
+    fs::write(temp.path().join("speak"), "").expect("let the command print");
+    let mut poll = json!({});
+    for _ in 0..60 {
+        poll = registry
+            .execute_tool(
+                "write_stdin",
+                json!({
+                    "session_id": sid.as_str(),
+                    "chars": "",
+                    "yield_time_ms": 1000,
+                    "max_output_tokens": 1,
+                }),
+            )
+            .await
+            .expect("poll with capped output");
+        if poll["truncated"].as_bool() == Some(true) {
+            break;
+        }
+    }
 
     assert_eq!(poll["success"], true);
     assert_eq!(poll["session_id"].as_str(), Some(sid.as_str()));
@@ -661,13 +667,13 @@ spool_max_age_secs = 12
 #[cfg(unix)]
 #[tokio::test]
 async fn test_repeated_write_stdin_empty_polls_observe_fresh_output_and_exit() {
-    let (_temp, registry) = temp_registry().await.expect("create test registry");
+    let (temp, registry) = temp_registry().await.expect("create test registry");
 
     let start = registry
         .execute_tool(
             "exec_command",
             json!({
-                "cmd": "sleep 0.5; printf 'delayed-output\\n'; sleep 1.2",
+                "cmd": "while [ ! -e speak ]; do sleep 0.05; done; printf 'delayed-output\\n'; while [ ! -e release ]; do sleep 0.05; done",
                 "yield_time_ms": 0,
             }),
         )
@@ -681,10 +687,19 @@ async fn test_repeated_write_stdin_empty_polls_observe_fresh_output_and_exit() {
         "max_output_tokens": 16,
     });
 
-    let first = registry
-        .execute_tool("write_stdin", poll_args.clone())
-        .await
-        .expect("first public poll");
+    // The command prints and exits only when the test says so, so neither poll
+    // depends on how quickly it starts or finishes.
+    fs::write(temp.path().join("speak"), "").expect("let the command print");
+    let mut first = json!({});
+    for _ in 0..60 {
+        first = registry
+            .execute_tool("write_stdin", poll_args.clone())
+            .await
+            .expect("first public poll");
+        if first["output"].as_str().unwrap_or_default().contains("delayed-output") {
+            break;
+        }
+    }
 
     assert_eq!(first["success"], true);
     assert_eq!(first["session_id"].as_str(), Some(sid.as_str()));
@@ -695,10 +710,17 @@ async fn test_repeated_write_stdin_empty_polls_observe_fresh_output_and_exit() {
     );
     assert!(first.get("reused_recent_result").is_none());
 
-    let second = registry
-        .execute_tool("write_stdin", poll_args)
-        .await
-        .expect("second identical public poll");
+    fs::write(temp.path().join("release"), "").expect("release the command");
+    let mut second = json!({});
+    for _ in 0..60 {
+        second = registry
+            .execute_tool("write_stdin", poll_args.clone())
+            .await
+            .expect("second identical public poll");
+        if second["is_exited"].as_bool() == Some(true) {
+            break;
+        }
+    }
 
     assert_eq!(second["success"], true);
     assert_eq!(second["session_id"].as_str(), Some(sid.as_str()));
@@ -747,7 +769,7 @@ async fn test_write_stdin_wait_deadline_preserves_reusable_session() {
             json!({
                 "action": "wait",
                 "session_id": sid.as_str(),
-                "wait_timeout_seconds": 3,
+                "wait_timeout_seconds": 60,
                 "max_output_tokens": 16,
             }),
         )
@@ -788,7 +810,7 @@ async fn test_write_stdin_wait_spools_high_volume_pipe_output() {
             json!({
                 "action": "wait",
                 "session_id": sid.as_str(),
-                "wait_timeout_seconds": 10,
+                "wait_timeout_seconds": 60,
                 "max_output_tokens": 8,
             }),
         )
@@ -808,7 +830,7 @@ async fn test_write_stdin_wait_spools_high_volume_pipe_output() {
                 json!({
                     "action": "wait",
                     "session_id": sid.as_str(),
-                    "wait_timeout_seconds": 10,
+                    "wait_timeout_seconds": 60,
                     "max_output_tokens": 8,
                 }),
             )
@@ -858,7 +880,7 @@ async fn test_reading_pipe_spool_file_does_not_create_a_second_spool_reference()
             json!({
                 "action": "wait",
                 "session_id": sid.as_str(),
-                "wait_timeout_seconds": 10,
+                "wait_timeout_seconds": 60,
                 "max_output_tokens": 8,
             }),
         )
@@ -955,7 +977,7 @@ spool_max_age_secs = 12
         .execute_tool(
             "exec_command",
             json!({
-                "cmd": "cat",
+                "cmd": "head -n 1",
                 "yield_time_ms": 0,
             }),
         )
@@ -970,7 +992,7 @@ spool_max_age_secs = 12
             json!({
                 "session_id": sid.as_str(),
                 "chars": payload,
-                "yield_time_ms": 250,
+                "yield_time_ms": HANG_GUARD_YIELD_MS,
                 "max_output_tokens": 1,
             }),
         )

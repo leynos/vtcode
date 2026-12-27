@@ -6,12 +6,11 @@
 //! contract instead of keeping near-copies of it.
 
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use std::time::Duration;
 
 /// Arguments the mocked model emits for its single `agent` tool call.
 const AGENT_TOOL_ARGUMENTS: &str = r#"{"action":"spawn_subprocess","agent_type":"background-demo"}"#;
-pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-pub(super) const POLL_TIMEOUT: Duration = Duration::from_secs(10);
 pub(super) const POLL_INTERVAL: Duration = Duration::from_millis(25);
 pub(super) const FAIL_CLOSED_MESSAGE: &str = "Subagent controller is not active in this session";
 
@@ -66,7 +65,7 @@ pub(super) async fn terminal_tool_update(
 pub(super) async fn tool_notifications_through_terminal(
     updates: &mut mpsc::UnboundedReceiver<acp::SessionNotification>,
 ) -> Vec<acp::SessionNotification> {
-    tokio::time::timeout(POLL_TIMEOUT, async {
+    hang_guard(async {
         let mut received = Vec::new();
         loop {
             let notification = updates.recv().await.expect("ACP session notification stream");

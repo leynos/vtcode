@@ -870,6 +870,10 @@ mod tests {
         assert_eq!(config.preferences.default_provider, "second");
     }
 
+    /// Only catches a hang. The saves write to disk, which can take many
+    /// seconds on a busy machine.
+    const HANG_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
     #[tokio::test]
     async fn cancelled_config_update_keeps_its_lock_until_atomic_save_finishes() {
         let temp_dir = TempDir::new().unwrap();
@@ -899,7 +903,7 @@ mod tests {
                 .await
         });
 
-        tokio::time::timeout(std::time::Duration::from_secs(5), save_started_rx)
+        tokio::time::timeout(HANG_LIMIT, save_started_rx)
             .await
             .expect("the first update must reach its save")
             .expect("the first save worker must signal the test");
@@ -928,7 +932,7 @@ mod tests {
         );
         release_save_tx.send(()).expect("the first save worker must still be waiting");
 
-        tokio::time::timeout(std::time::Duration::from_secs(5), second_update)
+        tokio::time::timeout(HANG_LIMIT, second_update)
             .await
             .expect("the second update must proceed after the first save finishes")
             .expect("the second update task must not panic")

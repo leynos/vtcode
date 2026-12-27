@@ -13,6 +13,10 @@ use diapason_core::tools::registry::ToolRegistry;
 use serde_json::json;
 use std::path::PathBuf;
 
+/// The longest yield the exec tools allow. A call returns as soon as its command
+/// exits, so this only bounds a hang.
+const HANG_GUARD_YIELD_MS: u64 = 30_000;
+
 async fn create_registry(workspace: PathBuf) -> Result<ToolRegistry> {
     let policy_dir = tempfile::tempdir()?;
     let policy_manager = ToolPolicyManager::new_with_config_path(policy_dir.path().join("tool-policy.json")).await?;
@@ -72,7 +76,7 @@ async fn test_shell_listing_dual_output_integration() -> Result<()> {
     // Test: Execute a shell listing with dual output
     let args = json!({
         "cmd": "find src/tools -maxdepth 2 -type f | sort | head -n 20",
-        "yield_time_ms": 1000
+        "yield_time_ms": HANG_GUARD_YIELD_MS
     });
 
     let result = registry
@@ -118,7 +122,7 @@ async fn test_file_inspection_dual_output() -> Result<()> {
     // Test: Inspect a file through exec_command.
     let args = json!({
         "cmd": "sed -n '1,120p' README.md",
-        "yield_time_ms": 1000
+        "yield_time_ms": HANG_GUARD_YIELD_MS
     });
 
     let result = registry
@@ -170,7 +174,7 @@ async fn test_exec_command_dual_output() -> Result<()> {
     // Test: Execute exec_command with BashSummarizer
     let args = json!({
         "cmd": "ls -la src/tools",
-        "yield_time_ms": 1000
+        "yield_time_ms": HANG_GUARD_YIELD_MS
     });
 
     let result = registry

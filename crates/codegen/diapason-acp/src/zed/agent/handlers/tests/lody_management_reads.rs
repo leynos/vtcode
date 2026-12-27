@@ -9,6 +9,7 @@ use super::lody_support::{
     lody_output_tail, observable_background_snapshot, write_lody_background_script,
 };
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use diapason_core::subagents::{BackgroundSubprocessEntry, SpawnBackgroundSubprocessRequest, TaskOwner};
 use std::path::Path;
 use std::time::Duration;
@@ -74,7 +75,7 @@ pub(super) async fn read_live_output_until_recorded(
         session_id.0.to_string(),
         Arc::clone(&observer) as Arc<dyn diapason_core::subagents::SubagentProgressObserver>,
     );
-    tokio::time::timeout(Duration::from_secs(10), async {
+    hang_guard(async {
         let mut requests = 0_usize;
         loop {
             let _ = observer.take();
@@ -185,7 +186,7 @@ pub(super) async fn spawn_stale_background_record(
         })
         .await
         .expect("spawn a second owned background task");
-    let recorded_output = tokio::time::timeout(Duration::from_secs(10), async {
+    let recorded_output = hang_guard(async {
         loop {
             let output = controller
                 .background_output_tail(TaskOwner::Workspace, &stale.id, 20)
@@ -202,7 +203,7 @@ pub(super) async fn spawn_stale_background_record(
     // The liveness projection reports the ended exec session without mutating
     // the cached record, so it is the observable that proves the process is
     // gone while the record is still active.
-    tokio::time::timeout(Duration::from_secs(10), async {
+    hang_guard(async {
         loop {
             let projected = controller
                 .background_status_entries_with_liveness(TaskOwner::Session(session_id.0.as_ref()))

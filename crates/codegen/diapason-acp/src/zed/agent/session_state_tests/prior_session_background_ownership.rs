@@ -5,6 +5,7 @@ use super::background_restore::{
     write_background_restore_fixture_with_marker, write_launch_counting_fixture,
 };
 use super::*;
+use crate::zed::agent::test_support::wait_until;
 use crate::zed::session::AcpSessionWorkspace;
 use assert_fs::TempDir;
 use diapason_core::subagents::{BackgroundSubprocessStatus, TaskOwner, background_record_id_for_owner};
@@ -249,12 +250,7 @@ async fn a_migration_retry_that_succeeds_is_adopted_before_the_workspace_restore
     // the counter alone cannot show that: a restart of the row the session owns
     // runs the same script again. It proves the restore actually executed the
     // row, which the ledger alone cannot show either.
-    for _ in 0..40 {
-        if launch_count(&launches) >= 1 {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
+    wait_until(|| launch_count(&launches) >= 1).await;
     assert!(launch_count(&launches) >= 1, "the session's restore must launch the row it owns");
 }
 

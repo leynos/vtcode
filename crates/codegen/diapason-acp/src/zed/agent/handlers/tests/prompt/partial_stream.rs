@@ -1,5 +1,6 @@
 //! Covers visible partial-stream failure and recovery checkpoints.
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use agent_client_protocol::schema::v1::{InitializeRequest, NewSessionRequest};
 
 #[tokio::test]
@@ -55,7 +56,7 @@ async fn visible_stream_failure_checkpoints_an_incomplete_turn_over_acp() {
             Ok(())
         });
 
-    tokio::time::timeout(Duration::from_secs(5), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("client connection should finish")
         .expect("partial-stream protocol flow should end normally");

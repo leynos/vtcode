@@ -10,6 +10,7 @@ use crate::zed::agent::{AcpSubagentControllerSetup, ZedAgent};
 use diapason_config::codex::HistoryPersistence;
 use std::path::Path;
 use std::sync::LazyLock;
+use std::time::Duration;
 use tokio::sync::MutexGuard;
 
 /// Accepts every trust request without recording it, so tests leave the user's
@@ -77,4 +78,29 @@ impl Drop for HistorySettingsGuard {
             &diapason_core::config::DiapasonConfig::default(),
         );
     }
+}
+
+/// How long a test waits before it decides that the code under test hangs.
+///
+/// Only for guards against a hang. A test about timing keeps its own limit.
+/// The value is far above what a loaded machine needs, so that reaching it
+/// means a real hang.
+pub(crate) const TEST_HANG_LIMIT: Duration = Duration::from_secs(60);
+
+/// Runs `future` under [`TEST_HANG_LIMIT`].
+pub(crate) fn hang_guard<F: IntoFuture>(future: F) -> tokio::time::Timeout<F::IntoFuture> {
+    tokio::time::timeout(TEST_HANG_LIMIT, future)
+}
+
+/// Polls `condition` until it holds or [`TEST_HANG_LIMIT`] passes.
+///
+/// The caller asserts the condition afterwards, so that the failure names what
+/// did not happen.
+pub(crate) async fn wait_until(mut condition: impl FnMut() -> bool) {
+    let _expired = hang_guard(async {
+        while !condition() {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await;
 }

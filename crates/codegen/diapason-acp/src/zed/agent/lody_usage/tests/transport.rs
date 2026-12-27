@@ -1,6 +1,7 @@
 //! Wire-level test for the Lody usage extension notification.
 
 use super::*;
+use crate::zed::agent::test_support::hang_guard;
 use std::time::Duration;
 
 /// Assert usage travels over the official ACP extension channel.
@@ -51,7 +52,7 @@ async fn sends_usage_through_the_official_acp_extension_channel() {
         )
         .connect_with(client_channel, async move |_cx: ConnectionTo<Agent>| {
             client_ready.notify_one();
-            let notification = tokio::time::timeout(Duration::from_secs(2), received_rx.recv())
+            let notification = hang_guard(received_rx.recv())
                 .await
                 .expect("usage notification deadline")
                 .expect("usage notification");
@@ -72,7 +73,7 @@ async fn sends_usage_through_the_official_acp_extension_channel() {
             Ok(())
         });
 
-    tokio::time::timeout(Duration::from_secs(3), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("client connection deadline")
         .expect("client connection");

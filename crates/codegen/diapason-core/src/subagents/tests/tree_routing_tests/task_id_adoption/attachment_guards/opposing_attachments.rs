@@ -63,7 +63,7 @@ async fn opposing_concurrent_attachments_publish_exactly_once() {
     // broken lock order would otherwise wait on the session lock this test
     // still holds and hang instead of failing.
     let opposite =
-        tokio::time::timeout(Duration::from_secs(5), right.attach_child_controller("left", Arc::clone(&left))).await;
+        tokio::time::timeout(crate::TEST_HANG_LIMIT, right.attach_child_controller("left", Arc::clone(&left))).await;
     let opposite = match opposite {
         Ok(outcome) => outcome,
         Err(_) => {
@@ -176,7 +176,7 @@ async fn assert_attachment_guard_spans_the_stage(stage: AttachmentStage, checkpo
         let right = Arc::clone(&right);
         async move { left.attach_child_controller("right", right).await }
     });
-    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+    tokio::time::timeout(crate::TEST_HANG_LIMIT, entered.notified())
         .await
         .unwrap_or_else(|_| panic!("the first attachment must reach the checkpoint {checkpoint}"));
 

@@ -2,6 +2,7 @@
 //! protocol flow.
 use super::*;
 use crate::zed::agent::test_support::HistorySettingsGuard;
+use crate::zed::agent::test_support::hang_guard;
 use crate::zed::connection::ConnectionHandle;
 use agent_client_protocol::schema::v1::{InitializeRequest, LoadSessionRequest};
 use chrono::Utc;
@@ -188,7 +189,7 @@ async fn load_and_prompt_continue_from_a_repaired_interrupted_archive() {
         }
     });
 
-    tokio::time::timeout(Duration::from_secs(10), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("the archive recovery protocol flow should finish")
         .expect("session/load and session/prompt should succeed over the wire");
@@ -287,7 +288,7 @@ async fn ambiguous_archive_load_fails_and_preserves_the_archive() {
             }
             Ok(())
         });
-    tokio::time::timeout(Duration::from_secs(10), client_connection)
+    hang_guard(client_connection)
         .await
         .expect("the ambiguous-archive protocol flow should finish")
         .expect("the client connection should stay healthy after a rejected load");

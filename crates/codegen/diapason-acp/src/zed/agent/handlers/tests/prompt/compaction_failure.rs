@@ -7,6 +7,7 @@
 use super::compaction::{CaptureWriter, capture_subscriber};
 use super::*;
 use crate::zed::agent::compaction::CompactionActivitySource;
+use crate::zed::agent::test_support::hang_guard;
 use agent_client_protocol::schema::v1::InitializeRequest;
 use rstest::fixture;
 
@@ -124,7 +125,7 @@ async fn run_failing_compaction_over_duplex(
         });
     let client_task = tokio::spawn(client_connection);
 
-    tokio::time::timeout(Duration::from_secs(5), async {
+    hang_guard(async {
         agent_attached.notified().await;
         client_initialized.notified().await;
     })
@@ -148,19 +149,19 @@ async fn run_failing_compaction_over_duplex(
         })
     };
 
-    tokio::time::timeout(Duration::from_secs(5), started.notified())
+    hang_guard(started.notified())
         .await
         .expect("provider compaction request should start");
     if cancel_after_start {
         session.cancellation.cancel();
     }
-    let error = tokio::time::timeout(Duration::from_secs(5), task)
+    let error = hang_guard(task)
         .await
         .expect("compaction should finish")
         .expect("compaction task should not panic")
         .expect_err("the fixture provider must fail compaction");
 
-    let updates = tokio::time::timeout(Duration::from_secs(5), async {
+    let updates = hang_guard(async {
         loop {
             let updates = captured
                 .lock()

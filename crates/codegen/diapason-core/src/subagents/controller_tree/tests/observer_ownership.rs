@@ -348,7 +348,7 @@ async fn a_descendants_terminal_update_is_delivered_across_the_graft() {
         let middle = Arc::clone(&middle);
         async move { root.attach_child_controller("middle", middle).await }
     });
-    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+    tokio::time::timeout(crate::TEST_HANG_LIMIT, entered.notified())
         .await
         .expect("the graft must reach the route handoff");
 
@@ -383,12 +383,12 @@ async fn a_descendants_terminal_update_is_delivered_across_the_graft() {
     );
 
     release.send(()).expect("the graft is parked on the handoff checkpoint");
-    tokio::time::timeout(Duration::from_secs(5), graft)
+    tokio::time::timeout(crate::TEST_HANG_LIMIT, graft)
         .await
         .expect("the graft must finish once the handoff is released")
         .expect("the graft task must not panic")
         .expect("the graft publishes");
-    tokio::time::timeout(Duration::from_secs(5), publication)
+    tokio::time::timeout(crate::TEST_HANG_LIMIT, publication)
         .await
         .expect("the publication must finish once the handoff is released")
         .expect("the publication task must not panic");

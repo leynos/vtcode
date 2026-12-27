@@ -1,6 +1,7 @@
 //! Covers the versioned read/patch guard flow over the official ACP transport.
 use super::*;
 use crate::zed::agent::test_log_capture::capturing_async;
+use crate::zed::agent::test_support::hang_guard;
 use agent_client_protocol::schema::v1::{InitializeRequest, NewSessionRequest};
 use rstest::rstest;
 use std::path::PathBuf;
@@ -309,10 +310,8 @@ pub(super) async fn run_windowed_read_flow_with_bytes(
     // The agent task is polled by the same current-thread runtime, so a
     // thread-local default subscriber installed here captures the warnings it
     // emits while this connection is driven.
-    let (client_result, events) = capturing_async(LevelFilter::WARN, async {
-        tokio::time::timeout(Duration::from_secs(5), client_connection).await
-    })
-    .await;
+    let (client_result, events) =
+        capturing_async(LevelFilter::WARN, async { hang_guard(client_connection).await }).await;
     client_result
         .expect("client connection should finish")
         .expect("versioned patch protocol flow should succeed");
