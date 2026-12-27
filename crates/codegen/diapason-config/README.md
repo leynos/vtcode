@@ -38,6 +38,24 @@ default) to scaffold configuration directories with project-specific defaults.
 | `install_config_defaults_provider` | Register a custom defaults provider globally        |
 | `ConfigLayerStack`                 | Ordered stack of config layers with merge semantics |
 
+## OpenTelemetry settings
+
+The [OTel example](../../../docs/design/examples/diapason-otel.toml) shows the
+disabled defaults with explicit local collector URLs. The loader ignores
+`telemetry.otel` in discovered project and workspace files and excludes it from
+repository saves. Explicitly selected session files retain their existing
+trusted status. Other telemetry settings merge as usual.
+
+Use `telemetry::resolve_otel` with sparse trusted settings and a pre-dotenv
+`OtelEnvironment` snapshot. The ortho_config composer applies defaults,
+approved environment values, trusted file fields and explicit CLI overrides in
+order. A managed restriction can narrow the result. An environment endpoint
+alone cannot activate export. Use `OtelEnvironment::supported_variables()` to
+inspect the allowlist. The resolver validates the final settings. Each enabled
+OTLP signal requires its complete HTTP/protobuf URL. Use HTTPS or loopback
+HTTP, without user information, query strings or fragments. Only metadata is
+supported. Validation performs no network requests and creates no exporters.
+
 ## Usage
 
 ```rust

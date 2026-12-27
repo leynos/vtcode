@@ -364,6 +364,33 @@
       "classification": "test-only-stale-dependency-requirement",
       "rationale": "Test-only HTTP mock server at its latest release. The stale reqwest requirement is wiremock's own dev-dependency, so Diapason does not build it through wiremock; tracked for dependency-owner review in #108.",
       "issue": 108
+    },
+    {
+      "name": "proc-macro-hack",
+      "version": "0.5.20+deprecated",
+      "repo_status": {
+        "Age": 1466
+      },
+      "outdated_deps": [
+        {
+          "name": "syn",
+          "req": "^1.0.5",
+          "version_used": "1.0.109",
+          "version_latest": "3.0.10"
+        }
+      ],
+      "classification": "transitive-stale-dependency-requirement",
+      "rationale": "Deprecated macro helper reached through the Fluent localization crates of ortho_config; tracked for dependency-owner review in #108.",
+      "issue": 108
+    },
+    {
+      "name": "toml_write",
+      "version": "0.1.2",
+      "repo_status": "Unassociated",
+      "outdated_deps": [],
+      "classification": "repository-membership-unverified",
+      "rationale": "Reached through toml_edit 0.22. The scanner does not find the package in the toml-rs repository; tracked in #108.",
+      "issue": 108
     }
   ]
 }
