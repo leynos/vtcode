@@ -1,9 +1,10 @@
 use crate::updater::{InstallOutcome, UpdateExecutionStrategy, UpdateInfo, Updater};
+use anstream::println;
 use anyhow::{Context, Result, anyhow};
-use crossterm::style::Stylize;
+use diapason_commons::colours::style;
 use diapason_config::update::{ReleaseChannel, UpdateConfig};
-use diapason_core::ui::user_confirmation::UserConfirmation;
 use std::env;
+use std::io::{self, IsTerminal};
 use std::process::Command;
 
 /// Options for the update command
@@ -52,23 +53,23 @@ pub async fn handle_update_command(options: UpdateCommandOptions) -> Result<()> 
         return handle_pin_version(version_str);
     }
 
-    println!("{} Diapason v{}", "Checking for updates...".cyan(), current_version);
+    println!("{} Diapason v{}", style("Checking for updates...").cyan(), current_version);
 
     let mut updater = Updater::new(current_version).context("Failed to initialize updater")?;
 
     // Show pin status
     if let Some(pinned) = updater.pinned_version() {
-        println!("{} Version pinned to {} (use --unpin to remove)", "ℹ".blue(), pinned.to_string().cyan());
+        println!("{} Version pinned to {} (use --unpin to remove)", style("ℹ").blue(), style(pinned).cyan());
     }
 
     match updater.check_for_updates().await {
         Ok(Some(update_info)) => handle_update_available(&updater, &update_info, options).await,
         Ok(None) => {
-            println!("{} You're already on the latest version (v{})", "✓".green(), current_version);
-            println!("{} diapason init   # scaffold project if needed", "→".cyan());
+            println!("{} You're already on the latest version (v{})", style("✓").green(), current_version);
+            println!("{} diapason init   # scaffold project if needed", style("→").cyan());
 
             if options.force {
-                println!("{} Force mode enabled, attempting reinstall...", "→".cyan());
+                println!("{} Force mode enabled, attempting reinstall...", style("→").cyan());
                 install_update(&updater, true).await?;
             }
 
@@ -85,26 +86,26 @@ pub async fn handle_update_command(options: UpdateCommandOptions) -> Result<()> 
 fn handle_show_config() -> Result<()> {
     let config = UpdateConfig::load().unwrap_or_default();
 
-    println!("{}", "Update Configuration".bold());
-    println!("{} Config file: {}", "→".cyan(), UpdateConfig::config_path()?.display());
+    println!("{}", style("Update Configuration").bold());
+    println!("{} Config file: {}", style("→").cyan(), UpdateConfig::config_path()?.display());
     println!();
-    println!("{} Channel: {}", "→".cyan(), config.channel.to_string().green());
+    println!("{} Channel: {}", style("→").cyan(), style(&config.channel).green());
     println!(
         "{} Pinned: {}",
-        "→".cyan(),
+        style("→").cyan(),
         if let Some(pin) = config.pinned_version() {
             let reason = config
                 .pin
                 .as_ref()
                 .and_then(|p| p.reason.as_deref())
                 .unwrap_or("no reason specified");
-            format!("{} ({})", pin.to_string().cyan(), reason)
+            format!("{} ({})", style(pin).cyan(), reason)
         } else {
             "No".to_string()
         }
     );
-    println!("{} Check interval: {} hours", "→".cyan(), config.check_interval_hours);
-    println!("{} Download timeout: {} seconds", "→".cyan(), config.download_timeout_secs);
+    println!("{} Check interval: {} hours", style("→").cyan(), config.check_interval_hours);
+    println!("{} Download timeout: {} seconds", style("→").cyan(), config.download_timeout_secs);
 
     Ok(())
 }
@@ -115,7 +116,7 @@ fn handle_unpin() -> Result<()> {
     let mut updater = Updater::new(current_version)?;
 
     if !updater.is_pinned() {
-        println!("{} Version is not pinned", "ℹ".blue());
+        println!("{} Version is not pinned", style("ℹ").blue());
         return Ok(());
     }
 
@@ -127,11 +128,11 @@ fn handle_unpin() -> Result<()> {
         .clone();
     updater.unpin_version()?;
 
-    println!("{} Unpinned from v{}", "✓".green(), pinned);
+    println!("{} Unpinned from v{}", style("✓").green(), pinned);
     println!(
         "{} You will now receive updates from the {} channel",
-        "→".cyan(),
-        updater.config().channel.to_string().green()
+        style("→").cyan(),
+        style(&updater.config().channel).green()
     );
 
     Ok(())
@@ -152,8 +153,8 @@ fn handle_set_channel(channel_str: String) -> Result<()> {
     config.channel = channel.clone();
     config.save()?;
 
-    println!("{} Release channel set to {}", "✓".green(), channel.to_string().green());
-    println!("{} Future updates will follow the {} channel", "→".cyan(), channel.to_string().green());
+    println!("{} Release channel set to {}", style("✓").green(), style(&channel).green());
+    println!("{} Future updates will follow the {} channel", style("→").cyan(), style(&channel).green());
 
     Ok(())
 }
@@ -163,26 +164,26 @@ async fn handle_list_versions(limit: usize) -> Result<()> {
     let current_version = env!("CARGO_PKG_VERSION");
     let updater = Updater::new(current_version)?;
 
-    println!("{} Fetching available versions...", "→".cyan());
+    println!("{} Fetching available versions...", style("→").cyan());
 
     let versions = updater.list_versions(limit).await?;
 
     println!();
-    println!("{}", "Available Versions".bold());
+    println!("{}", style("Available Versions").bold());
     println!("{}", "─".repeat(60));
 
     for (i, version_info) in versions.iter().enumerate() {
         let is_current = version_info.version == *updater.current_version();
         let marker = if is_current {
-            "●".green()
+            style("●").green()
         } else if version_info.is_prerelease {
-            "○".yellow()
+            style("○").yellow()
         } else {
-            "○".white()
+            style("○")
         };
 
         let prerelease_tag = if version_info.is_prerelease {
-            " (pre-release)".yellow().to_string()
+            style(" (pre-release)").yellow().to_string()
         } else {
             "".to_string()
         };
@@ -191,12 +192,12 @@ async fn handle_list_versions(limit: usize) -> Result<()> {
             "{} {:<12} {}{}",
             marker,
             format!("v{}", version_info.version),
-            version_info.tag.clone().dim(),
+            style(&version_info.tag).dim(),
             prerelease_tag
         );
 
         if let Some(published) = &version_info.published_at {
-            println!("   {}", format!("Published: {published}").dim());
+            println!("   {}", style(format!("Published: {published}")).dim());
         }
 
         if i < versions.len() - 1 {
@@ -205,8 +206,8 @@ async fn handle_list_versions(limit: usize) -> Result<()> {
     }
 
     println!("{}", "─".repeat(60));
-    println!("{} Current version: v{}", "→".cyan(), current_version.green());
-    println!("{} Use --pin VERSION to pin to a specific version", "→".cyan());
+    println!("{} Current version: v{}", style("→").cyan(), style(current_version).green());
+    println!("{} Use --pin VERSION to pin to a specific version", style("→").cyan());
 
     Ok(())
 }
@@ -221,36 +222,38 @@ fn handle_pin_version(version_str: String) -> Result<()> {
 
     updater.pin_version(version.clone(), None, false)?;
 
-    println!("{} Pinned to v{}", "✓".green(), version);
-    println!("{} Auto-updates disabled until unpinned", "→".cyan());
-    println!("{} Use --unpin to remove version pin", "→".cyan());
+    println!("{} Pinned to v{}", style("✓").green(), version);
+    println!("{} Auto-updates disabled until unpinned", style("→").cyan());
+    println!("{} Use --unpin to remove version pin", style("→").cyan());
 
     Ok(())
 }
 
 /// Handle when an update is available
 async fn handle_update_available(updater: &Updater, update: &UpdateInfo, options: UpdateCommandOptions) -> Result<()> {
-    println!("\n{} New version available: v{}", "●".cyan(), update.version);
+    println!("\n{} New version available: v{}", style("●").cyan(), update.version);
 
-    println!("\n{}", "Release notes:".bold());
+    println!("\n{}", style("Release notes:").bold());
     println!("{}", update.release_notes);
 
     if options.check_only {
         let guidance = updater.update_guidance();
-        println!("\n{} Update command: {}", "→".cyan(), guidance.command().green());
-        println!("{} Release page: {}", "→".cyan(), Updater::release_url(&update.version).cyan());
+        println!("\n{} Update command: {}", style("→").cyan(), style(guidance.command()).green());
+        println!("{} Release page: {}", style("→").cyan(), style(Updater::release_url(&update.version)).cyan());
         return Ok(());
     }
 
-    let proceed = UserConfirmation::confirm_action(
-        &format!("Install Diapason v{} now? This will replace the current binary.", update.version),
-        true,
-    )
-    .context("Failed to read confirmation input")?;
+    let proceed = io::stdin().is_terminal()
+        && io::stderr().is_terminal()
+        && dialoguer::Confirm::new()
+            .with_prompt(format!("Install Diapason v{} now? This will replace the current binary.", update.version))
+            .default(false)
+            .interact()
+            .context("Failed to read confirmation input")?;
 
     if !proceed {
-        println!("{} Update cancelled.", "✗".yellow());
-        println!("{} You can run this again with `diapason update`.", "→".cyan());
+        println!("{} Update cancelled.", style("✗").yellow());
+        println!("{} You can run this again with `diapason update`.", style("→").cyan());
         return Ok(());
     }
 
@@ -290,8 +293,8 @@ fn run_update_command(command: &str, strategy: UpdateExecutionStrategy) -> Resul
 async fn install_update(updater: &Updater, force: bool) -> Result<()> {
     let guidance = updater.update_guidance();
     if guidance.source.is_managed() {
-        println!("{} Managed install detected ({}).", "!".yellow(), guidance.source.label());
-        println!("{} Running: {}", "→".cyan(), guidance.command().green());
+        println!("{} Managed install detected ({}).", style("!").yellow(), guidance.source.label());
+        println!("{} Running: {}", style("→").cyan(), style(guidance.command()).green());
 
         // `run_update_command` shells out and blocks until the package
         // manager exits; run it off the async executor so it cannot stall
@@ -304,30 +307,30 @@ async fn install_update(updater: &Updater, force: bool) -> Result<()> {
             .with_context(|| format!("failed to run update command for {}", guidance.source.label()))?;
 
         if status.success() {
-            println!("{} Update command completed successfully!", "✓".green());
-            println!("\n{} Restart Diapason to use the new version", "→".cyan());
-            println!("{} diapason init   # scaffold project if needed", "→".cyan());
-            println!("{} diapason        # launch TUI", "→".cyan());
+            println!("{} Update command completed successfully!", style("✓").green());
+            println!("\n{} Restart Diapason to use the new version", style("→").cyan());
+            println!("{} diapason init   # scaffold project if needed", style("→").cyan());
+            println!("{} diapason --help # list available commands", style("→").cyan());
         } else {
             let code = status.code().map(|c| c.to_string()).unwrap_or_else(|| "signal".to_string());
-            println!("{} Update command exited with status: {}", "!".yellow(), code);
-            println!("{} You may need to run the command manually.", "→".cyan());
+            println!("{} Update command exited with status: {}", style("!").yellow(), code);
+            println!("{} You may need to run the command manually.", style("→").cyan());
         }
 
         return Ok(());
     }
 
-    println!("\n{} Installing update...", "→".cyan());
+    println!("\n{} Installing update...", style("→").cyan());
 
     match updater.install_update(force).await? {
         InstallOutcome::Updated(version) => {
-            println!("{} {} installed successfully!", "✓".green(), version.bold());
-            println!("\n{} Restart Diapason to use the new version", "→".cyan());
-            println!("{} diapason init   # scaffold project if needed", "→".cyan());
-            println!("{} diapason        # launch TUI", "→".cyan());
+            println!("{} {} installed successfully!", style("✓").green(), style(version).bold());
+            println!("\n{} Restart Diapason to use the new version", style("→").cyan());
+            println!("{} diapason init   # scaffold project if needed", style("→").cyan());
+            println!("{} diapason --help # list available commands", style("→").cyan());
         }
         InstallOutcome::UpToDate(version) => {
-            println!("{} Already up to date ({})", "✓".green(), version.bold());
+            println!("{} Already up to date ({})", style("✓").green(), style(version).bold());
         }
     }
 

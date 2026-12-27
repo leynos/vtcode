@@ -1,5 +1,6 @@
+use anstream::println;
 use anyhow::Result;
-use crossterm::style::Stylize;
+use diapason_commons::colours::style;
 use diapason_core::cli::args::{DependenciesSubcommand, ManagedDependency};
 use diapason_core::tools::ast_grep_binary::AST_GREP_INSTALL_COMMAND;
 use diapason_core::tools::ripgrep_binary::RIPGREP_INSTALL_COMMAND;
@@ -17,7 +18,7 @@ pub async fn handle_dependencies_command(command: DependenciesSubcommand) -> Res
 async fn handle_install(dependency: ManagedDependency) -> Result<()> {
     match dependency {
         ManagedDependency::SearchTools => {
-            println!("{} Installing the optional search tools bundle", "→".cyan());
+            println!("{} Installing the optional search tools bundle", style("→").cyan());
             install_ripgrep()?;
             install_ast_grep().await?;
             Ok(())
@@ -54,24 +55,24 @@ fn handle_status(dependency: ManagedDependency) -> Result<()> {
 fn print_ast_grep_next_steps() {
     println!(
         "{} For a local repository, run `diapason init` to materialize `sgconfig.yml`, `rules/`, and `rule-tests/`.",
-        "→".cyan()
+        style("→").cyan()
     );
-    println!("{} Then run `diapason check ast-grep`.", "→".cyan());
+    println!("{} Then run `diapason check ast-grep`.", style("→").cyan());
 }
 
 fn install_ripgrep() -> Result<()> {
     match RipgrepStatus::check() {
         RipgrepStatus::Available { version } => {
-            println!("{} ripgrep already available: {}", "✓".green(), version.green());
+            println!("{} ripgrep already available: {}", style("✓").green(), style(version).green());
         }
         RipgrepStatus::NotFound => {
-            println!("{} Installing ripgrep using a supported system installer", "→".cyan());
+            println!("{} Installing ripgrep using a supported system installer", style("→").cyan());
             RipgrepStatus::install()?;
             report_ripgrep_status();
         }
         RipgrepStatus::Error { reason } => {
-            println!("{} ripgrep was found but could not be verified: {}", "!".yellow(), reason);
-            println!("{} Retrying installation via `{}`", "→".cyan(), RIPGREP_INSTALL_COMMAND);
+            println!("{} ripgrep was found but could not be verified: {}", style("!").yellow(), reason);
+            println!("{} Retrying installation via `{}`", style("→").cyan(), RIPGREP_INSTALL_COMMAND);
             RipgrepStatus::install()?;
             report_ripgrep_status();
         }
@@ -83,11 +84,11 @@ fn install_ripgrep() -> Result<()> {
 async fn install_ast_grep() -> Result<()> {
     match AstGrepStatus::check() {
         AstGrepStatus::Available { version, binary, managed } => {
-            println!("{} ast-grep already available: {}", "✓".green(), version.green());
-            println!("{} Binary: {}", "→".cyan(), binary.display());
+            println!("{} ast-grep already available: {}", style("✓").green(), style(version).green());
+            println!("{} Binary: {}", style("→").cyan(), binary.display());
             println!(
                 "{} Source: {}",
-                "→".cyan(),
+                style("→").cyan(),
                 if managed {
                     "Diapason-managed"
                 } else {
@@ -99,22 +100,27 @@ async fn install_ast_grep() -> Result<()> {
         AstGrepStatus::NotFound | AstGrepStatus::Error { .. } => {
             println!(
                 "{} Installing ast-grep into {}",
-                "→".cyan(),
+                style("→").cyan(),
                 diapason_core::tools::ast_grep_binary::managed_ast_grep_bin_dir()?.display()
             );
 
             let outcome = AstGrepStatus::install().await?;
-            println!("{} Installed {} at {}", "✓".green(), outcome.version.green(), outcome.binary_path.display());
+            println!(
+                "{} Installed {} at {}",
+                style("✓").green(),
+                style(outcome.version).green(),
+                outcome.binary_path.display()
+            );
 
             if let Some(alias_path) = outcome.alias_path {
-                println!("{} Installed compatibility alias at {}", "→".cyan(), alias_path.display());
+                println!("{} Installed compatibility alias at {}", style("→").cyan(), alias_path.display());
             }
 
             if let Some(warning) = outcome.warning {
-                println!("{} {}", "⚠".yellow(), warning);
+                println!("{} {}", style("⚠").yellow(), warning);
             }
 
-            println!("{} Add this to your shell if you want ast-grep outside Diapason:", "→".cyan());
+            println!("{} Add this to your shell if you want ast-grep outside Diapason:", style("→").cyan());
             println!("  export PATH=\"{}:$PATH\"", outcome.managed_bin_dir.display());
             print_ast_grep_next_steps();
         }
@@ -126,19 +132,19 @@ async fn install_ast_grep() -> Result<()> {
 fn report_ripgrep_status() {
     match RipgrepStatus::check() {
         RipgrepStatus::Available { version } => {
-            println!("{} ripgrep available: {}", "✓".green(), version.green());
-            println!("{} Source: system PATH", "→".cyan());
+            println!("{} ripgrep available: {}", style("✓").green(), style(version).green());
+            println!("{} Source: system PATH", style("→").cyan());
         }
         RipgrepStatus::NotFound => {
             println!(
                 "{} ripgrep is not installed. Run `{}` or `{}`.",
-                "✗".red(),
+                style("✗").red(),
                 SEARCH_TOOLS_INSTALL_COMMAND,
                 RIPGREP_INSTALL_COMMAND
             );
         }
         RipgrepStatus::Error { reason } => {
-            println!("{} ripgrep check failed: {}", "✗".red(), reason);
+            println!("{} ripgrep check failed: {}", style("✗").red(), reason);
         }
     }
 }
@@ -146,11 +152,11 @@ fn report_ripgrep_status() {
 fn report_ast_grep_status() {
     match AstGrepStatus::check() {
         AstGrepStatus::Available { version, binary, managed } => {
-            println!("{} ast-grep available: {}", "✓".green(), version.green());
-            println!("{} Binary: {}", "→".cyan(), binary.display());
+            println!("{} ast-grep available: {}", style("✓").green(), style(version).green());
+            println!("{} Binary: {}", style("→").cyan(), binary.display());
             println!(
                 "{} Source: {}",
-                "→".cyan(),
+                style("→").cyan(),
                 if managed {
                     "Diapason-managed"
                 } else {
@@ -161,13 +167,13 @@ fn report_ast_grep_status() {
         AstGrepStatus::NotFound => {
             println!(
                 "{} ast-grep is not installed. Run `{}` or `{}`.",
-                "✗".red(),
+                style("✗").red(),
                 SEARCH_TOOLS_INSTALL_COMMAND,
                 AST_GREP_INSTALL_COMMAND
             );
         }
         AstGrepStatus::Error { reason } => {
-            println!("{} ast-grep check failed: {}", "✗".red(), reason);
+            println!("{} ast-grep check failed: {}", style("✗").red(), reason);
         }
     }
 }
