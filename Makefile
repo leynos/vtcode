@@ -22,7 +22,7 @@ MDLINT ?= $(shell command -v markdownlint-cli2 2>/dev/null || printf '%s' "$$HOM
 
 .PHONY: check check-fmt fmt spelling test-github-actions-validation \
 	interrogate lint lint-clippy lint-docs lint-policies lint-shell github-actions-lint \
-	advisory build typecheck test test-harness check-ast-grep
+	advisory build typecheck test test-warmup test-harness check-ast-grep
 
 # Run the complete local release/PR gate in the same sequential order as the
 # existing scripts/check.sh checks.
@@ -93,6 +93,8 @@ lint-policies:
 	./scripts/check-workflow-scripts.sh
 	python3 scripts/check_compiler_cache_wiring.py
 	./scripts/lint_structured_logging.sh
+	PYTHONPATH=scripts $(PYTHON) -m unittest discover -s scripts/tests -p "test_*nested_build*.py"
+	$(PYTHON) scripts/check_nested_build_tests.py
 
 # Keep the existing warn-mode reports available without making them part of
 # the hard lint baseline.
@@ -116,8 +118,16 @@ build:
 typecheck:
 	$(CARGO) check --locked --workspace --all-targets --all-features $(BUILD_JOBS)
 
+NEXTEST_RUN_FLAGS = --locked --workspace --all-features --no-fail-fast --profile $(NEXTEST_PROFILE) $(BUILD_JOBS)
+
+# A convenience that runs only the tests that start their own Rust build, which
+# .config/nextest.toml lists. `make test` does not need it: nextest's setup
+# script warms those builds before any timed test.
+test-warmup:
+	CARGO="$(CARGO)" $(PYTHON) scripts/nested_build_warmup.py warm -- $(NEXTEST_RUN_FLAGS)
+
 test:
-	$(CARGO) nextest run --locked --workspace --all-features --no-fail-fast --profile $(NEXTEST_PROFILE) $(BUILD_JOBS)
+	$(CARGO) nextest run $(NEXTEST_RUN_FLAGS)
 
 # These focused suites are a separate full-gate step in scripts/check.sh.
 test-harness:

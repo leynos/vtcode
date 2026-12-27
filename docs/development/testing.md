@@ -150,6 +150,65 @@ Repository gate order is formatting, format check, lint, then tests.
 `./scripts/check-dev.sh` covers the faster iteration subset. Tests run with
 `cargo nextest run`, never `cargo test`.
 
+### Tests that start a Rust build
+
+A running test must never pay for a cold dependency build. A `trybuild` test,
+or a test that runs Cargo or `rustc` itself, compiles outside the build that
+nextest waits for. Raising a timeout, adding a retry or rerunning the suite is
+not a fix: the build must be done before the timed tests start.
+
+Such test binaries form one list, the `filter` of the nested-build rule at the
+end of `.config/nextest.toml`. Add a binary by naming its nextest binary ID,
+for example:
+
+```toml
+filter = 'binary_id(diapason-llm::compile_time_api)'
+```
+
+Join several with `|`. An empty list is written `none()`. nextest rejects a
+binary ID that does not exist, so add the entry in the change that adds the
+test.
+
+Every way of running the tests warms the listed builds the same way:
+`make test`, a plain `cargo nextest run`, the CI nextest job and coverage. When
+the selection includes a listed test, a nextest setup script runs
+`cargo fetch --locked` and then each listed binary once, before any test
+starts. A run that selects no listed test skips the script.
+
+nextest does not tell setup scripts which features, profile or target directory
+it uses, so a list wrapper records each listed binary during the listing, under
+the target directory, and the script runs that same binary with the run's
+environment. The nested build therefore matches the one the timed test starts.
+The script runs every test in a listed binary that is not `#[ignore]`d, so keep
+unrelated slow tests out of those binaries. It fails, and starts no test, when
+it finds no record from its own nextest process or a binary has changed since
+it was listed. Run the same command again in that case.
+
+Under coverage the warm-up writes its profiles to a temporary directory, so the
+report counts the timed tests only.
+
+`make test-warmup` is a convenience that runs only the listed tests, for
+example after `cargo clean`. `make test` does not depend on it.
+
+Nested builds run offline after the fetch: the warm-up and the listed tests run
+with `CARGO_NET_OFFLINE=true`, and `trybuild` also passes `--offline` itself. A
+failing warm-up fails the run, shows the failing build's output and starts no
+test.
+
+The list wrapper and the setup script are Unix scripts, so nextest cannot warm
+the listed tests on Windows. CI runs no tests there; its Windows job only
+checks and lints.
+
+Both nextest features are experimental. `.config/nextest.toml` enables them and
+requires nextest 0.9.99 or later.
+
+`make lint-policies` runs `scripts/check_nested_build_tests.py`, which fails
+when a test uses `trybuild` or a similar harness, or spawns `cargo` or `rustc`
+to build, and its binary is not listed. Spawns that only ask a question, such as
+`cargo --version`, and spawns outside test code are not reported. Keep a
+nested build in the test binary that runs it: the check cannot tell which
+binaries compile a shared helper under `tests/`.
+
 ### Hermetic workspace fixtures
 
 Tests that load workspace configuration should install the test-only

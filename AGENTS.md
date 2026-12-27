@@ -36,9 +36,11 @@ files are user-controlled context, not a security boundary.
   dependency build. If a test starts its own Cargo or compiler build (through
   `trybuild`, for example), a warm-up step must fill the target directory that
   build uses before the timed suite starts, with that build's own features,
-  compiler flags, target and profile. Add the test to the repository's warm-up
-  step, or create one if there is none. Do not raise a timeout, add a retry or
-  rerun the suite to get past a cold build.
+  compiler flags, target and profile. List the test binary in
+  `.config/nextest.toml`; see
+  [nested builds](docs/development/testing.md#tests-that-start-a-rust-build).
+  Do not raise a timeout, add a retry or rerun the suite to get past a cold
+  build.
 - **No online Cargo installations in tests.** Tests must not run `cargo install`
   or `cargo binstall` against a registry or any other network source, nor
   download tools or crates in any other way. Install the tools a test needs
