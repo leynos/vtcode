@@ -366,6 +366,24 @@
       "classification": "test-only-stale-dependency-requirement",
       "rationale": "Test-only HTTP mock server at its latest release. The stale reqwest requirement is wiremock's own dev-dependency, so Diapason does not build it through wiremock; tracked for dependency-owner review in #108.",
       "issue": 108
+    },
+    {
+      "name": "verus_prettyplease",
+      "version": "0.0.0-2026-09-06-0133",
+      "repo_status": "Unassociated",
+      "outdated_deps": [],
+      "classification": "repository-membership-unverified",
+      "rationale": "Verus fork that declares the original crate's repository, so the scanner does not find it there. Regorus reaches it through vstd; tracked in #108.",
+      "issue": 108
+    },
+    {
+      "name": "verus_syn",
+      "version": "0.0.0-2026-09-06-0133",
+      "repo_status": "Unassociated",
+      "outdated_deps": [],
+      "classification": "repository-membership-unverified",
+      "rationale": "Verus fork that declares the original crate's repository, so the scanner does not find it there. Regorus reaches it through vstd; tracked in #108.",
+      "issue": 108
     }
   ]
 }
