@@ -1,3 +1,9 @@
+//! Agent Legibility: event projection
+//! Entrypoint: serialize_event_line
+//! Common changes: Project the current ThreadEvent into CLI output.
+//! Constraints: Keep JSON Lines and human output separate.
+//! Verify: cargo nextest run --locked -p diapason --bin diapason exec::event_output::
+
 #![allow(
     clippy::let_underscore_must_use,
     reason = "Intentional compatibility, platform, or test-only suppression."

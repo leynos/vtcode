@@ -1,9 +1,9 @@
 # Command Reference
 
-This guide summarizes common actions and how to invoke them with diapason. The
-agent exposes a suite of tools to the LLM; you interact with them via chat.
-When you ask to search, read, or edit files, the agent chooses an appropriate
-tool.
+This guide summarizes headless commands and common CLI workflows. Use
+`diapason ask` for a tool-free response and `diapason exec` when the agent
+needs workspace tools. For the removal of the former interactive interface, see
+the [headless migration guide](../development/diapason-headless-migration.md).
 
 ## Search
 
@@ -65,194 +65,71 @@ Ask: Search for TODO or FIXME across the repo with 2 lines of context in Rust fi
 
 ## Session resume and forks
 
-Diapason can reopen archived sessions, continue the latest one, or fork a
-previous session into a new archive.
+Headless `exec` sessions can be resumed with a follow-up prompt. Session
+selection is explicit so a script does not depend on an interactive picker.
 
-### Resume the latest or a specific session
+### Resume a specific session
 
 ```bash
-diapason --continue
-diapason --resume session-123
-diapason --resume          # interactive picker
+diapason exec resume SESSION_ID "Continue the investigation"
 ```
 
 ### Fork from an archived session
 
 ```bash
-diapason --fork-session session-123
-diapason --fork-session session-123 --session-id bugfix-branch
-diapason --resume session-123 --session-id bugfix-branch
-diapason --continue --session-id followup-branch
+diapason exec resume --fork SESSION_ID "Try another approach"
 ```
 
-Notes:
-
-- `--session-id` turns `--resume ...` or `--continue` into a fork instead of an
-  in-place resume.
-- `--resume` with no ID plus `--session-id ...` opens the interactive picker
-  and then forks the selected session.
-- `--all` expands the picker/search scope across workspaces for resume and fork
-  flows.
-
-### Start a summarized fork
+Use `--last` in place of `SESSION_ID` to select the most recent eligible
+archived exec session in the current workspace. The prompt remains required:
 
 ```bash
-diapason --fork-session session-123 --summarize
-diapason --resume session-123 --session-id handoff --summarize
-diapason --resume --session-id handoff --summarize   # interactive picker, summarized fork
+diapason exec resume --last "Continue the most recent task"
+diapason exec resume --fork --last "Branch from the most recent task"
 ```
 
-Summarized forks do not copy the full transcript. Diapason starts the child
-session from:
-
-- one structured conversation summary
-- retained recent real user messages
-- the session memory envelope
-
-Normal forks keep the full archived transcript unchanged.
+Forking requires session history to be enabled. The child gets a copy of the
+conversation history and a separate event log; both sessions share the same
+workspace. See the
+[migration guide](../development/diapason-headless-migration.md#resume-a-headless-task)
+for selection and eligibility details.
 
 ## Quick Actions in Chat Input
 
-Diapason provides several quick actions directly in the chat input for faster
-workflow:
-
-- **File Picker (`@`)** — Type `@` anywhere in your input to open the file
-    picker and select files to reference in your message. This allows you to
-    quickly mention files without typing full paths.
-- **Slash Commands (`/`)** — Type `/` at the start of input to access all
-    available slash commands including `/files`, `/stats`, and many more.
+This heading is retained as a link target for older documentation. The binary
+no longer provides chat input, file-picker shortcuts, or slash commands. Use
+the corresponding CLI subcommand or an explicit `exec` prompt instead.
 
 ## Configuration quick reference
 
 | Action                         | Command                           | Result                                              |
 | ------------------------------ | --------------------------------- | --------------------------------------------------- |
-| Open settings                  | `/config` (or `/settings`)        | Browse categorized settings and effective values    |
-| Open a section                 | `/config <path>`                  | Jump directly to a settings section                 |
-| Reset the active layer         | `/config reset`                   | Show the target file and request confirmation       |
 | Generate configuration         | `diapason config`                 | Print a generated configuration document            |
 | Reset workspace/explicit layer | `diapason config reset`           | Clear one workspace-layer file and reload the stack |
 | Reset user layer               | `diapason config reset --global`  | Clear the canonical user config only                |
 | Reset project layer            | `diapason config reset --project` | Clear the current project profile only              |
 
 Configuration resets preserve lower-precedence values and secure credentials.
-Interactive sessions live-reload safe changes from watched layers; malformed
-edits retain the last valid snapshot and show a warning. See the
-[configuration guide](../config/config.md) for layer precedence and live-reload
-details.
+See the [configuration guide](../config/config.md) for layer precedence and
+live-reload details.
 
 ### `/code-ide` (VS Code integration)
 
-Use the `/code-ide` slash command to trigger IDE-specific actions from within a
-Diapason chat session or the integrated terminal. When the VS Code extension is
-installed:
-
-- Run `/code-ide` in the Diapason terminal session to synchronize with the
-    sidebar views and refresh context-aware data.
-- Use the **Diapason: Send /code-ide Slash Command** command palette entry or
-    the Quick Actions panel to dispatch the slash command directly to the
-    active Diapason terminal.
-- The command will emit IDE events back to the extension host, keeping the
-    Agent Loop timeline, status indicators, and MCP configuration summaries in
-    sync.
-
-Configure the behaviour under **Settings › Extensions › Diapason**:
-
-- `diapason.terminal.autoRunChat` — Automatically run `diapason chat` when the
-    managed terminal opens.
-- `diapason.terminal.allowMultipleInstances` — Opt-in to creating new terminal
-    sessions instead of reusing the shared Diapason terminal.
-- `diapason.agentTimeline.refreshDebounceMs` — Control how quickly the Agent
-    Loop timeline reacts to incoming terminal output.
+This legacy slash-command heading is retained as a link target. The chat
+command and its slash-command integration are retired; use supported protocol
+commands such as `diapason acp` for editor sessions.
 
 ### Slash-command notes
 
-- Slash commands are skill-backed. Each command routes through a namespaced
-  command skill such as `cmd-status` or `cmd-review`.
-- The `/name` form remains the compatibility alias. You can also inspect or
-  execute the same behaviour through `/skills info cmd-name` and
-  `/skills use cmd-name ...`.
-- The `/analyse` skill is registered as `cmd-analyse`, so
-  `/skills info cmd-analyse` and `/skills use cmd-analyse` are the canonical
-  forms. `cmd-analyze` and the `analyze` alias remain accepted, so existing
-  prompts and saved preload names keep working.
-- Prompt-oriented slash commands such as `/review`, `/analyse`, and `/command`
-  are shipped as bundled system skills in the release binary.
-- To keep the default prompt lean, command skills are not injected into the
-  runtime `## Skills` prompt section; use slash completion or `/skills`
-  discovery when you need them.
-- `/resume` opens archived sessions when the current run is idle.
-- `/fork` opens the session picker and then lets you choose between a full-copy
-  fork and a summarized fork.
-- `/compact` manually compacts the current conversation context immediately. Use
-  `/compact edit-prompt` or `/compact reset-prompt` to manage the saved default
-  prompt for manual compaction requests. On the local fallback path, Diapason
-  keeps a structured summary plus retained user prompts instead of a mixed
-  recent tail.
-- `/agent` and `/agents` inspect agent definitions and delegated child runs.
-  `@agent-name` remains a delegated child-agent control. Primary agents are
-  switched from the TUI with `Tab` on an empty idle composer. The active
-  primary agent is shown in the session header badge and influences the
-  session's instructions, model, granular permission policy, and tool access.
-- `/agents list` shows all agent definitions with their availability
-  (`mode: primary`, `mode: subagent`, or `mode: all`). `/agents create`
-  scaffolds a new agent definition in `.diapason/agents/`.
-- `/plan` starts or continues the planning workflow. It is a workflow command,
-  not a state selector. Execution agents may also suggest it for demanding or
-  multi-phase tasks; interactive policies confirm the suggestion, while
-  full-auto and skip-confirmations policies accept it automatically. When the
-  plan agent needs a material clarification, the inline interview wizard
-  presents selectable answers and resumes planning with the chosen answer. Use
-  `/plan off` to cancel an active planning workflow without implementing its
-  draft.
-- `/checkup` runs configuration diagnostics and suggests reversible
-  optimizations. Use `/checkup [--quick|--full]` (defaults to a full pass);
-  optimizations are confirmed via the selection modal before any config is
-  mutated.
+Slash commands are no longer available. Use standalone commands such as
+`diapason skills`, `diapason review`, and `diapason analyse` where applicable;
+see `diapason --help` for the installed command set.
 
 ## WebMCP browser bridge
 
-`/webmcp` displays the active-session bridge status, prints a command guide,
-and can start the bridge inside an interactive TUI session. Use `/webmcp help`
-to print the guide without the status details:
-
-```text
-/webmcp
-/webmcp help
-/webmcp pair http://localhost:5173
-/webmcp pair --replace http://localhost:5173
-/webmcp tools
-/webmcp roots
-/webmcp unpair
-```
-
-Use `/webmcp pair <origin>` when the browser must submit real agent turns to
-this same Diapason session. The printed WebSocket URL and one-time pairing code
-belong to that running TUI process.
-
-For a self-hosted WebMCP app, pair the exact browser origin shown by the
-address bar, such as `http://localhost:5173`. Configure that same origin in
-`[webmcp].allowed_origins`. both pages.
-
-Pair from the two sides in this order:
-
-1. In the Diapason TUI, run `/webmcp pair http://localhost:5173`.
-2. In the WebMCP editor, open **Connect to a local Diapason bridge**.
-3. Paste the TUI's WebSocket URL and one-time pairing code into the browser,
-   then select **Pair with Diapason**.
-
-Keep the TUI running. A URL and code from `diapason webmcp serve` are for the
-headless workspace bridge and cannot receive active-session agent turns.
-
-If `/webmcp pair <origin>` reports that WebMCP is already listening, it prints
-the active WebSocket URL, exact browser origin, pairing code, and expiry. A
-second configured origin receives a new code while existing sessions stay
-connected. To revoke current sessions and replace the pairing, run
-`/webmcp pair --replace <origin>` and confirm **Disconnect and re-pair** in the
-terminal. `/webmcp unpair` uses the same confirmation and closes the current
-browser connections.
-
 The standalone command starts the opt-in authenticated WebSocket bridge for
-headless workspace operations:
+headless workspace operations. The former in-chat `/webmcp` command is
+unavailable.
 
 ```bash
 diapason webmcp serve --origin http://localhost:5173
@@ -355,9 +232,7 @@ diapason update
 2. It compares the remote version with your current version
 3. If a new version is available, it shows release notes and download
    information
-4. Interactive TUI sessions automatically check for updates on launch (short
-   cached interval)
-5. Managed installs (Homebrew/cargo/npm) show package-manager-specific update
+4. Managed installs (Homebrew/cargo/npm) show package-manager-specific update
    guidance
 
 Standalone releases download the exact platform archive, verify a published
@@ -522,21 +397,21 @@ $ diapason initilize
 #   diapason init
 ```
 
-Suggestions use fuzzy matching and are colorized. This also applies to slash
-commands inside interactive sessions.
+Suggestions use fuzzy matching and are colorized.
 
 ## Continue / Resume
 
-Resume the most recent archived session:
+This heading is retained for older links. The former top-level `--continue` and
+chat `/continue` commands are unavailable. Resume a headless exec session with
+a follow-up prompt:
 
 ```bash
-diapason --continue
-# or in interactive mode:
-# /continue
+diapason exec resume SESSION_ID "Continue the task"
+diapason exec resume --last "Continue the most recent task"
 ```
 
-This starts a fresh conversation with the context preserved from the last
-session. Use it to pick up where you left off after closing Diapason.
+Add `--fork` after `resume` to continue in a separate session. See
+[Session resume and forks](#session-resume-and-forks).
 
 ## Tips
 

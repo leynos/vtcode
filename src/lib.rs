@@ -9,8 +9,8 @@
 )]
 //! # Diapason - Terminal Coding Agent
 //!
-//! Diapason is a Rust-based terminal coding agent that pairs a streamlined
-//! crossterm-powered interface with LLM-native code understanding and robust shell safety.
+//! Diapason is a Rust-based coding agent that combines CLI and ACP entry points
+//! with LLM-native code understanding and robust shell safety.
 //! It is designed for developers who need precise context handling,
 //! secure tool execution, and configurable multi-provider AI workflows.
 //!
@@ -22,8 +22,7 @@
 //!   JavaScript, TypeScript, Go, Java, and more) without the need for local grammar libraries.
 //! - **Bash shell safety**: tree-sitter-bash integration for critical command validation
 //!   and security enforcement.
-//! - **Modern terminal experience**: inline renderer with streaming PTY output,
-//!   slash commands, and customizable Ciapre-inspired theming.
+//! - **Headless execution** with streamed events, PTY tools and saved sessions.
 //! - **Workspace-aware automation**: git-aware fuzzy navigation, workspace
 //!   boundary enforcement, command allowlists, and human-in-the-loop
 //!   confirmation.
@@ -41,7 +40,7 @@
 //! export OPENAI_API_KEY="your-key"
 //!
 //! # Launch the agent with explicit provider/model overrides
-//! diapason --provider openai --model gpt-5-codex
+//! diapason --provider openai --model gpt-5-codex exec "Inspect this workspace"
 //!
 //! # Run a one-off prompt with streaming output
 //! diapason ask "Summarize diagnostics in src/lib.rs"
@@ -178,4 +177,3 @@ pub use diapason_acp as acp;
 pub mod config_watcher {
     pub use diapason_config::loader::watch::*;
 }
-pub use diapason_ui::tui::ui::interactive_list;

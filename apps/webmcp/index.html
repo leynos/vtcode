@@ -39,7 +39,7 @@
           <div><span class="dialog-kicker">SETTINGS</span><h2 id="settingsTitle">Connection and workspace</h2></div>
           <button id="closeSettings" class="toolbar-button" type="button">Close</button>
         </div>
-        <p class="settings-intro">New here? Close Settings to try fallback, or pair Diapason below. Press <kbd>?</kbd> after closing this dialog for the quick guide. The paired Diapason TUI remains the source of truth for workspace, policy, pairing, and writes.</p>
+        <p class="settings-intro">New here? Close Settings to try fallback, or pair Diapason below. Press <kbd>?</kbd> after closing this dialog for the quick guide. The paired Diapason process remains the source of truth for workspace, policy, pairing, and writes.</p>
 
         <section class="settings-sync" aria-labelledby="settingsSyncTitle">
           <div class="settings-sync-header"><div><span class="terminal-label">DIAPASON CONFIGURATION</span><h3 id="settingsSyncTitle">Bridge status</h3></div><span id="settingsSyncState" class="settings-sync-state">Fallback defaults</span></div>
@@ -61,9 +61,9 @@
             <div class="pairing-step">
               <span class="pairing-number">1</span>
               <div class="pairing-step-content">
-                <strong>Start in the Diapason TUI</strong>
-                <p>For <strong>DIAPASON TURN</strong>, run this in the same interactive session:</p>
-                <div class="pairing-command"><code id="pairingCommand">/webmcp pair http://localhost:5173</code><button id="copyPairingCommand" class="toolbar-button" type="button">Copy command</button></div>
+                <strong>Start an active task</strong>
+                <p>For <strong>DIAPASON TURN</strong>, run this with a WebMCP build in a trusted workspace:</p>
+                <div class="pairing-command"><code id="pairingCommand">diapason exec --json --webmcp-origin http://localhost:5173</code><button id="copyPairingCommand" class="toolbar-button" type="button">Copy command</button></div>
                 <small>Diapason prints a WebSocket URL and a one-time pairing code.</small>
               </div>
             </div>
@@ -72,7 +72,7 @@
               <div class="pairing-step-content">
                 <strong>Paste into this web app</strong>
                 <p>Copy both values from that same running Diapason session, then pair below.</p>
-                <small>Keep the TUI running while the browser is connected.</small>
+                <small>Submit one turn per task. Restart the command to pair again.</small>
               </div>
             </div>
           </div>
@@ -99,7 +99,7 @@
             <article class="setup-option">
               <span class="terminal-label">ACTIVE SESSION · DIAPASON TURN</span>
               <h2>Open with the Diapason agent</h2>
-              <p>Starts Diapason in the selected workspace. Then run the shown <code>/webmcp pair</code> command in its TUI.</p>
+              <p>Starts a single task in the selected workspace. Pair with the URL and code it prints.</p>
               <pre id="activeSetupCommand"></pre>
               <button id="copyActiveSetup" class="toolbar-button" type="button">Copy active setup</button>
             </article>

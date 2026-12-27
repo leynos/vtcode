@@ -349,7 +349,7 @@ function renderSettings(): void {
   const paired = backend.kind === "websocket" && backend.connected;
   const runtimeLabel = backend.kind === "fallback"
     ? "Fallback"
-    : runtime?.turns_available === true ? "Active Diapason TUI" : "Headless workspace bridge";
+    : runtime?.turns_available === true ? "Active Diapason task" : "Headless workspace bridge";
   const workspace = runtime?.workspace_root || (backend.kind === "fallback" ? "Browser memory" : "Not reported");
   const connection = backend.kind === "fallback"
     ? "In-memory fallback"
@@ -394,11 +394,12 @@ function workspacePathValue(): string {
 
 function renderWorkspaceSetup(): void {
   const origin = browserOrigin();
-  $("pairingCommand").textContent = `/webmcp pair ${origin}`;
+  const task = `exec --json --webmcp-origin ${shellQuote(origin)}`;
+  $("pairingCommand").textContent = `diapason ${task}`;
   const path = shellQuote(workspacePathValue());
   $("browserOrigin").textContent = origin;
-  $("activeSetupCommand").textContent = `diapason --workspace ${path} chat\n\nThen in the TUI:\n/webmcp pair ${origin}`;
-  $("headlessSetupCommand").textContent = `diapason webmcp serve \\\n  --origin ${origin} \\\n  --allowed-root ${path}`;
+  $("activeSetupCommand").textContent = `diapason --workspace ${path} ${task}`;
+  $("headlessSetupCommand").textContent = `diapason webmcp serve \\\n  --origin ${shellQuote(origin)} \\\n  --allowed-root ${path}`;
 }
 
 function openSettings(section: "connection" | "workspace" | null = null): void {
@@ -469,7 +470,7 @@ function updateTurnControl(): void {
   const button = $("requestTurn");
   const label = $("requestTurnLabel");
   if (backend.kind === "websocket" && !backend.connected) {
-    detail.textContent = `The bridge is disconnected. Active sessions rerun \`/webmcp pair ${browserOrigin()}\`; standalone bridges restart \`diapason webmcp serve\`, then pair with the newest URL and code.`;
+    detail.textContent = `The bridge is disconnected. Active sessions rerun \`diapason exec --json --webmcp-origin ${shellQuote(browserOrigin())}\`; standalone bridges restart \`diapason webmcp serve\`, then pair with the newest URL and code.`;
     button.disabled = true;
     label.textContent = "Pair with Diapason first";
     button.title = "Open the WebMCP pairing instructions";
@@ -478,13 +479,13 @@ function updateTurnControl(): void {
   const headless = backend.kind === "websocket" && runtimeStatus()?.turns_available === false;
   button.disabled = headless;
   if (backend.kind === "fallback") {
-    detail.textContent = `For a real turn, run \`/webmcp pair ${browserOrigin()}\` in the same Diapason TUI, then paste its values above.`;
+    detail.textContent = `For a real turn, run \`diapason exec --json --webmcp-origin ${shellQuote(browserOrigin())}\` in the trusted workspace, then paste its values above.`;
     label.textContent = "Open pairing instructions";
     button.title = "Show the two-step Diapason pairing instructions";
   } else if (headless) {
-    detail.textContent = "This standalone bridge exposes workspace operations only. Start `diapason chat`, run `/webmcp pair <origin>` in that same session, then pair its new URL and code.";
+    detail.textContent = "This standalone bridge exposes workspace operations only. Run the active task command in Settings, then pair its new URL and code.";
     label.textContent = "Active Diapason session required";
-    button.title = "Pair the bridge created by /webmcp pair in an active Diapason session";
+    button.title = "Pair with the active task shown in Settings";
   } else {
     detail.textContent = "The reviewed draft diff is attached; Diapason remains the execution and policy authority.";
     label.textContent = "Request Diapason turn";
@@ -511,7 +512,7 @@ function handleBackendConnection(event: BackendConnectionEvent): void {
     $("connectionSummary").textContent = "New pairing required";
     $("pairingCode").value = "";
     updateTurnControl();
-    status("Diapason pairing expired", `For an active session rerun \`/webmcp pair ${browserOrigin()}\`; for a standalone bridge restart \`diapason webmcp serve\`. Then enter the new URL and one-time code.`);
+    status("Diapason pairing expired", `For an active session rerun \`diapason exec --json --webmcp-origin ${shellQuote(browserOrigin())}\`; for a standalone bridge restart \`diapason webmcp serve\`. Then enter the new URL and one-time code.`);
   } else if (event.state === "disconnected") {
     $("supportStatus").textContent = "Bridge disconnected";
     $("supportStatus").classList.remove("available");
@@ -1082,7 +1083,7 @@ async function connect(): Promise<void> {
   if ($("quickActionDialog").open) $("quickActionDialog").close();
   $("connectionPanel").open = false;
   $("pairingCode").value = "";
-  $("connectionSummary").textContent = isActiveRuntime() ? "Active TUI connected" : "Workspace bridge connected";
+  $("connectionSummary").textContent = isActiveRuntime() ? "Active task connected" : "Workspace bridge connected";
   log("Connected to authenticated Diapason WebMCP");
   status("Connected to Diapason", runtimeStatus()?.turns_available === false
     ? "Workspace bridge connected, but this standalone headless adapter cannot run agent turns."
@@ -1486,7 +1487,7 @@ async function run(action: () => void | Promise<void>): Promise<void> {
       openConnectionPanel();
       $("connectionSummary").textContent = "New pairing required";
       $("pairingCode").value = "";
-      status("Diapason pairing expired", `For an active session rerun \`/webmcp pair ${browserOrigin()}\`; for a standalone bridge restart \`diapason webmcp serve\`. Then enter the new URL and one-time code.`);
+      status("Diapason pairing expired", `For an active session rerun \`diapason exec --json --webmcp-origin ${shellQuote(browserOrigin())}\`; for a standalone bridge restart \`diapason webmcp serve\`. Then enter the new URL and one-time code.`);
     } else if (code === "connection_closed") {
       status("Diapason bridge disconnected", "Keep the current bridge running; the browser will reconnect automatically. If it was restarted, pair again with its newest URL and code.");
     } else if (error instanceof BackendError && error.proposalRecovery) {
