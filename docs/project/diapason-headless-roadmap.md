@@ -39,6 +39,9 @@ presentation deletion without losing useful agent behaviour.
     turn and clean exit in all three scenarios.
   - [x] Reload the saved ACP session in a fresh process with `--restart`.
     Require a second answer without repeating the tool call.
+  - [x] Compare the
+        [exec pipe and persisted events](../development/diapason-headless-migration.md#reading-failed-exec-attempts)
+    on success and provider failure, including thread identity and outcome.
   - [x] Fork a saved exec session by identifier or workspace recency.
     Preserve parent history and verify child identity and events.
   - [x] Verify

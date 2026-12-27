@@ -167,6 +167,11 @@ For a provider failure during a single-agent `exec --json` attempt, expect
 diagnostics from stderr. The event carries a fixed failure message because the
 provider can return arbitrary response text.
 
+The [pipe check](../../scripts/acp-replay/README.md#one-shot-telemetry-check)
+compares stdout with the explicit `--events` file and the persisted session. A
+manifest status of `completed` means the session closed. Use the outcome code
+to determine success.
+
 ## Headless builds
 
 Build the CLI and ACP adapter with `cargo build --locked -p diapason`. The

@@ -244,7 +244,7 @@ impl OpenAIProvider {
         if !response.status().is_success() {
             let status = response.status();
             let headers = response.headers().clone();
-            let error_text = crate::providers::common::read_provider_error_body(response).await;
+            let error_text = crate::providers::shared::usage::compatible_error_body(response).await;
             return Err(self.labelled_provider_error(
                 ProviderFailure::new(status, &error_text, &headers),
                 "Compaction endpoint error",
@@ -331,7 +331,7 @@ impl OpenAIProvider {
             if !response.status().is_success() {
                 let mut status = response.status();
                 let mut headers = response.headers().clone();
-                let mut error_text = crate::providers::common::read_provider_error_body(response).await;
+                let mut error_text = crate::providers::shared::usage::compatible_error_body(response).await;
                 let mut effective_client_request_id = client_request_id.clone();
 
                 if payload_uses_flex_service_tier(&openai_request)
@@ -362,7 +362,7 @@ impl OpenAIProvider {
 
                     status = retry_response.status();
                     headers = retry_response.headers().clone();
-                    error_text = crate::providers::common::read_provider_error_body(retry_response).await;
+                    error_text = crate::providers::shared::usage::compatible_error_body(retry_response).await;
                 }
                 let failure = ProviderFailure::new(status, &error_text, &headers);
                 let lower_error = error_text.to_ascii_lowercase();
@@ -486,7 +486,7 @@ impl OpenAIProvider {
         if !response.status().is_success() {
             let mut status = response.status();
             let mut headers = response.headers().clone();
-            let mut error_text = crate::providers::common::read_provider_error_body(response).await;
+            let mut error_text = crate::providers::shared::usage::compatible_error_body(response).await;
             let mut effective_client_request_id = client_request_id.clone();
 
             if payload_uses_flex_service_tier(&openai_request) && is_flex_service_tier_unsupported(status, &error_text)
@@ -517,7 +517,7 @@ impl OpenAIProvider {
 
                 status = retry_response.status();
                 headers = retry_response.headers().clone();
-                error_text = crate::providers::common::read_provider_error_body(retry_response).await;
+                error_text = crate::providers::shared::usage::compatible_error_body(retry_response).await;
             }
 
             return Err(self.terminal_response_error(

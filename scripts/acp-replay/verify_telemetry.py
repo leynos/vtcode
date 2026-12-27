@@ -43,6 +43,47 @@ class Collector(BaseHTTPRequestHandler):
         self.end_headers()
 
 
+def check_transcript(stdout: bytes, workspace: Path, *, failed: bool) -> None:
+    """Require one balanced attempt on both the pipe and explicit JSONL sink."""
+    if stdout != (workspace / "events.jsonl").read_bytes():
+        raise RuntimeError("event file differs from stdout")
+    if b"PROVIDER_ERROR_CANARY" in stdout or b"\x1b" in stdout:
+        raise RuntimeError("diagnostics reached the event stream")
+    events = [json.loads(line) for line in stdout.decode("utf-8").splitlines()]
+    lifecycle = [
+        event["type"]
+        for event in events
+        if event["type"].startswith(("thread.", "turn."))
+    ]
+    expected = [
+        "thread.started",
+        "turn.started",
+        "turn.failed" if failed else "turn.completed",
+        "thread.completed",
+    ]
+    if lifecycle != expected or events[-1]["type"] != "thread.completed":
+        raise RuntimeError(f"unexpected lifecycle: {lifecycle!r}")
+    if events[0]["thread_id"] != events[-1]["thread_id"]:
+        raise RuntimeError("thread identity changed")
+    state = workspace / ".local/state/diapason/workspaces"
+    manifests = list(state.glob("*/sessions/*/manifest.json"))
+    if len(manifests) != 1:
+        raise RuntimeError("expected one persisted session")
+    manifest = json.loads(manifests[0].read_bytes())
+    if (
+        manifest["session_id"] != events[-1]["session_id"]
+        or manifest["status"] != "completed"
+    ):
+        raise RuntimeError("session remained active or changed identity")
+    canonical = manifests[0].with_name("events.jsonl")
+    stored = [json.loads(line)["event"] for line in canonical.read_bytes().splitlines()]
+    if stored != events:
+        raise RuntimeError("canonical events differ from stdout")
+    outcome = "error" if failed else "success"
+    if events[-1]["outcome_code"] != outcome:
+        raise RuntimeError("wrong thread outcome")
+
+
 def trial(binary: Path, server, provider, mode: str) -> None:
     """Run one trust or diagnostic scenario in a temporary workspace."""
     with tempfile.TemporaryDirectory() as directory:
@@ -55,7 +96,7 @@ def trial(binary: Path, server, provider, mode: str) -> None:
                 'exporter="otlp"\n'
                 f'endpoint="{endpoint}/v1/{signal}"\n'
             )
-        if mode == "stream":
+        if mode in {"stream", "stream_failure"}:
             config += (
                 '[agent.harness]\norchestration_mode="single"\n'
                 'continuation_policy="off"\n[automation.full_auto]\nenabled=true\n'
@@ -85,9 +126,15 @@ def trial(binary: Path, server, provider, mode: str) -> None:
         if mode == "probe":
             env.pop("OPENAI_API_KEY")
             command = ["telemetry", "doctor", "--send-test"]
-        elif mode == "stream":
+        elif mode in {"stream", "stream_failure"}:
             env["DIAPASON_TRUST_WORKSPACE"] = "full-auto"
-            command = ["exec", "--json", "Give a short greeting to PROMPT_CANARY."]
+            command = [
+                "exec",
+                "--json",
+                "--events",
+                "events.jsonl",
+                "Give a short greeting to PROMPT_CANARY.",
+            ]
         else:
             command = ["ask", "Reply briefly to PROMPT_CANARY."]
         result = subprocess.run(
@@ -96,7 +143,7 @@ def trial(binary: Path, server, provider, mode: str) -> None:
                 "--provider",
                 "openai",
                 "--model",
-                "gpt-5.6-sol" if mode == "stream" else "gpt-4",
+                "gpt-5.6-sol" if mode in {"stream", "stream_failure"} else "gpt-4",
                 *options,
                 *command,
             ],
@@ -107,24 +154,34 @@ def trial(binary: Path, server, provider, mode: str) -> None:
             capture_output=True,
             check=False,
         )
-        if result.returncode or not result.stdout.strip():
+        if mode in {"failed", "stream_failure"}:
+            if (
+                b"\x1b" in result.stderr
+                or b"PROVIDER_ERROR_CANARY" not in result.stderr
+            ):
+                raise RuntimeError("expected a plain provider diagnostic on stderr")
+            if mode == "failed" and result.stdout:
+                raise RuntimeError("failed ask wrote output")
+            if result.returncode == 0:
+                raise RuntimeError("failed provider invocation unexpectedly succeeded")
+        elif result.returncode or not result.stdout.strip():
             raise RuntimeError(f"invocation failed: {result.stderr[:500]!r}")
         routes = sorted(path for path, _ in server.records)
-        expected = ["/v1/metrics", "/v1/traces"] if mode == "trusted" else []
+        expected = (
+            ["/v1/metrics", "/v1/traces"] if mode in {"trusted", "failed"} else []
+        )
         if mode == "probe":
             expected = ["/v1/logs", "/v1/metrics", "/v1/traces"]
             if json.loads(result.stdout)["export_health"] != "accepted" or any(
                 b"diapason.telemetry.test" not in body for _, body in server.records
             ):
                 raise RuntimeError("missing diagnostic record or acknowledgement")
-        if mode == "stream":
-            events = [json.loads(line) for line in result.stdout.splitlines()]
-            if not any(event.get("type") == "turn.completed" for event in events):
-                raise RuntimeError("no completed stream")
+        if mode in {"stream", "stream_failure"}:
+            check_transcript(result.stdout, workspace, failed=mode == "stream_failure")
             if set(routes) != {"/v1/logs", "/v1/metrics", "/v1/traces"}:
                 raise RuntimeError(f"missing stream signals: {routes!r}")
             records = dict(server.records)
-            if (
+            if mode == "stream" and (
                 b"gen_ai.client.inference.time_to_first_chunk"
                 not in records["/v1/metrics"]
             ):
@@ -142,6 +199,17 @@ def trial(binary: Path, server, provider, mode: str) -> None:
                 raise RuntimeError("missing logical inference span")
             if records["/v1/traces"].count(b"diapason.provider.attempt") != 1:
                 raise RuntimeError("expected one physical provider send")
+        if mode in {"failed", "stream_failure"}:
+            records = dict(server.records)
+            metrics = records["/v1/metrics"]
+            if (
+                b"gen_ai.client.inference.usage.input_tokens" not in metrics
+                or b"gen_ai.client.inference.usage.output_tokens" in metrics
+                or b"gen_ai.client.inference.operation." in metrics
+                or b"diapason.usage.unknown" not in metrics
+                or b"partial" not in records["/v1/traces"]
+            ):
+                raise RuntimeError("missing or fabricated failed-attempt usage")
         if mode in {"stream", "trusted"}:
             measurements = dict(server.records)["/v1/metrics"]
             for direction in ("input", "output"):
@@ -154,6 +222,7 @@ def trial(binary: Path, server, provider, mode: str) -> None:
                 value in body
                 for value in (
                     b"PROMPT_CANARY",
+                    b"PROVIDER_ERROR_CANARY",
                     b"offline-fixture",
                     b"Hello. The task is complete.",
                     directory.encode(),
@@ -163,7 +232,9 @@ def trial(binary: Path, server, provider, mode: str) -> None:
         print(f"{mode} passed ({len(routes)} requests)")
 
 
-def verify_stream_usage(records: list[tuple[str, bytes]]) -> None:
+def verify_stream_usage(
+    records: list[tuple[str, bytes]], *, failed: bool = False
+) -> None:
     """Decode the fixed VidaiMock terminal usage and check operation totals."""
     from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import (
         ExportMetricsServiceRequest,
@@ -180,6 +251,15 @@ def verify_stream_usage(records: list[tuple[str, bytes]]) -> None:
         for scope in resource.scope_metrics
         for metric in scope.metrics
     ]
+    if failed:
+        (counter,) = [
+            m for m in metrics if m.name == "gen_ai.client.inference.usage.input_tokens"
+        ]
+        (point,) = counter.sum.data_points
+        if point.as_int != 100:
+            raise RuntimeError("wrong failed-attempt token count")
+        print("decoded failure passed (100 input, unknown output)")
+        return
     for direction, expected in (("input", 15), ("output", 6)):
         prefix = "gen_ai.client.inference"
         (counter,) = [
@@ -228,6 +308,17 @@ def main():
                 trial(args.binary.resolve(strict=True), server, stream, "stream")
                 if args.decode:
                     verify_stream_usage(server.records)
+            with local_provider(
+                config_dir=Path(__file__).with_name("failed")
+            ) as failed:
+                trial(
+                    args.binary.resolve(strict=True), server, failed, "stream_failure"
+                )
+                if args.decode:
+                    verify_stream_usage(server.records, failed=True)
+                trial(args.binary.resolve(strict=True), server, failed, "failed")
+                if args.decode:
+                    verify_stream_usage(server.records, failed=True)
         finally:
             server.shutdown()
             thread.join(5)
