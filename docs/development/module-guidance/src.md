@@ -27,7 +27,8 @@ retired options and the saved session contract.
 - `updater/` handles explicit CLI updates. Verify archive selection,
   checksums and extraction paths before replacement.
 - `allocator.rs` selects the process allocator. Follow the
-  [allocator guide](../ALLOCATOR_MEMORY.md) before changing defaults.
+  [allocator decision](../diapason-allocator-decision.md) before changing
+  defaults.
 
 ## Verification
 

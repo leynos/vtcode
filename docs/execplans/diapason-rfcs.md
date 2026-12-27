@@ -95,6 +95,11 @@ inconclusive allocator results.
   controls and throughput bench. All 20 focused tests passed, including both
   ACP EOF cases and aborted allocator work. No production default changed. The
   full comparison still requires effective settings and PSS.
+- [x] (2026-12-12 03:49Z) M5
+      [decision](../development/diapason-allocator-decision.md).
+  All 61 guarded agents completed two turns each. All 366 per-agent samples
+  lacked PSS. The comparison stopped before paired release trials. Retain
+  deployed defaults. No candidate or performance improvement was established.
 - [x] (2026-12-12 06:22Z) M3 presentation retirement. Removed terminal
   palette probing, startup theme activation and the dormant init chat launcher.
   All 163 selected tests passed, including eight migration and help checks.
@@ -155,7 +160,6 @@ inconclusive allocator results.
   previously left only two start events. Scope early returns to the attempt so
   the runner emits terminal events, recovers steering and drains the session
   writer before returning the error.
-- [ ] M5. Run the paired allocator experiment and record the decision.
 - [ ] Verify remote bases and heads and record remaining hosted checks.
 
 ## Surprises & discoveries

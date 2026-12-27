@@ -1,5 +1,9 @@
 # Allocator and memory behaviour
 
+The [Linux spike decision](diapason-allocator-decision.md) retains the current
+selection. The guarded ACP fixture completed at 1, 10 and 50 agents. The host
+denied per-agent PSS measurement.
+
 ## Which allocator is the baseline?
 
 The [packaging workflow](../../.github/workflows/build-linux-windows.yml)
