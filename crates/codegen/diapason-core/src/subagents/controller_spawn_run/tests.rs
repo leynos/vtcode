@@ -19,6 +19,11 @@ use crate::tools::registry::PtySessionManager;
 use diapason_config::SubagentSource;
 use diapason_config::core::permissions::{AgentPermissionsConfig, PermissionDefault};
 
+#[test]
+fn unrepresentable_child_wait_timeout_has_no_deadline() {
+    assert!(child_wait_deadline(Duration::MAX).is_none());
+}
+
 /// Builds a controller configuration for a temporary workspace.
 ///
 /// The fixture mirrors the one the subagent module's own tests use, kept local

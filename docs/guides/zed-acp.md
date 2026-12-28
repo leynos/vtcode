@@ -548,17 +548,12 @@ and `[history]` settings do not control ACP audit output.
   resume keeps the workspace-scope restore deferred, so the workspace
   controller cannot relaunch a row the ledger attributes to the session.
 - **Provider request capacity** – For a custom provider with
-  `max_in_flight_requests` configured, each ACP session's subagent controller
-  caps its own child concurrency at one fewer than the provider limit, computed
-  when that controller is created. The cap is per controller, while the permit
-  gate is shared by every request routed through that provider in the process,
-  so concurrent ACP sessions, or other in-process work using the same provider,
-  draw from the same permits. Two sessions whose controllers each leave one
-  slot free can together occupy every permit, and a request may then wait for
-  another to return. The cap limits how much one controller adds; it sets no
-  permit aside for its session, and no request is guaranteed admission. A limit
-  of `1` (or `0`) leaves no room for children, so ACP sub-agents are disabled
-  for that provider. See
+  `max_in_flight_requests` configured, each ACP session's controller caps
+  child concurrency when it is created. Child requests across all sessions
+  in the same process also share a budget of `limit - 1` for that provider.
+  Children cannot take the last slot, but parents compete for the full
+  provider capacity, so no individual session is guaranteed immediate
+  admission. A limit of `1` or `0` disables ACP sub-agents for that provider. See
   [custom provider request policy](../development/CUSTOM_PROVIDER_REQUEST_POLICY.md)
   for the related timeout, retry, and admission settings.
 - **Provider diagnostics** – Debug logs record queue depth, active and
