@@ -68,19 +68,24 @@ class WorkflowPolicyTests(unittest.TestCase):
         """Check lint depends on the target that runs yamllint first."""
         makefile = MAKEFILE_PATH.read_text(encoding="utf-8")
         self.assertIn(
-            "lint: lint-shell lint-policies spelling yamllint github-actions-lint lint-clippy lint-docs",
+            "lint: lint-shell lint-policies spelling github-actions-lint lint-clippy lint-docs",
             makefile,
         )
-        target = "github-actions-lint:\n"
+        target = "github-actions-lint: yamllint\n"
         start = makefile.index(target) + len(target)
         recipe = makefile[start:].split("\n\n", 1)[0].splitlines()
         self.assertEqual(
             recipe,
             [
-                "\t$(YAMLLINT) --config-file .yamllint.yml .github/workflows",
                 "\t$(ACTIONLINT)",
             ],
         )
+
+
+def tracked_yaml() -> list[str]:
+    """List the files the ``yamllint`` target hands to the linter."""
+    listing = run_process(["git", "ls-files", "-z", "*.yml", "*.yaml"])
+    return listing.stdout.split("\0")[:-1]
 
 
 class MakefileProcessTests(unittest.TestCase):
@@ -105,9 +110,7 @@ class MakefileProcessTests(unittest.TestCase):
         self.call_log.unlink(missing_ok=True)
         environment = {
             "FAKE_LINTER_CALL_LOG": str(self.call_log),
-            "FAKE_YAMLLINT_ARGS": json.dumps(
-                ["--config-file", ".yamllint.yml", ".github/workflows"]
-            ),
+            "FAKE_YAMLLINT_ARGS": json.dumps(["--strict", "--", *tracked_yaml()]),
             "FAKE_ACTIONLINT_ARGS": "[]",
             "FAKE_YAMLLINT_STATUS": str(yamllint_status),
             "FAKE_ACTIONLINT_STATUS": str(actionlint_status),

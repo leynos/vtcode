@@ -69,10 +69,9 @@ interrogate:
 # Make adds this prerequisite to the `lint` rule below, which stays as it was.
 lint: interrogate
 
-lint: lint-shell lint-policies spelling yamllint github-actions-lint lint-clippy lint-docs
+lint: lint-shell lint-policies spelling github-actions-lint lint-clippy lint-docs
 
-github-actions-lint:
-	$(YAMLLINT) --config-file .yamllint.yml .github/workflows
+github-actions-lint: yamllint
 	$(ACTIONLINT)
 
 lint-shell:

@@ -193,18 +193,18 @@ Dockerfiles and let misspellings into the asserted baseline.
 ### GitHub Actions workflow validation
 
 `make lint` preserves the existing shell and workflow-security policy checks,
-then runs `make yamllint`, which lints every tracked YAML file strictly, and
-`make github-actions-lint`, which runs yamllint over the workflows before
-actionlint, so malformed YAML fails before GitHub Actions-specific validation
-runs. `.yamllint.yml` extends the estate base in `.yamllint-estate.yml`.
+then runs `make github-actions-lint`. That target first runs `make yamllint`,
+which lints every tracked YAML file strictly, then actionlint, so malformed
+YAML fails before GitHub Actions-specific validation runs. `.yamllint.yml`
+extends the estate base in `.yamllint-estate.yml`.
 
 CI installs yamllint, actionlint and ShellCheck with the shared
 `install-yaml-lint` action. The CI lint invocation uses `/usr/bin/make` with
 `BUILD_JOBS` set as an environment variable rather than a command-line
-assignment: a command-line assignment is exported through `MAKEFLAGS` into every
-nested make run, including the build scripts Cargo launches. This preserves CI's
-four-job limit and prevents a checkout-controlled `make` from replacing the
-system binary.
+assignment: a command-line assignment is exported through `MAKEFLAGS` into
+every nested make run, including the build scripts Cargo launches. This
+preserves CI's four-job limit and prevents a checkout-controlled `make` from
+replacing the system binary.
 
 Run `make test-github-actions-validation` to exercise the parsed workflow and
 controlled-linter contracts. It uses uv to provide PyYAML only for the test

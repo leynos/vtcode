@@ -138,10 +138,10 @@ discovery to reach them.
 
 ## Workflow validation tooling
 
-`make lint` runs `yamllint --strict` over every tracked YAML file (`make
-yamllint`) and then yamllint and actionlint over the workflows through `make
-github-actions-lint`, so malformed YAML fails before the GitHub Actions-specific
-checks. The full configuration details are in
+`make lint` reaches `make github-actions-lint`, which runs `yamllint --strict`
+over every tracked YAML file (`make yamllint`) and then actionlint over the
+workflows, so malformed YAML fails before the GitHub Actions-specific checks.
+The full configuration details are in
 [docs/development/ci-cd.md](./development/ci-cd.md).
 
 - `make test-github-actions-validation` runs the controlled-linter contract
