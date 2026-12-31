@@ -193,22 +193,18 @@ Dockerfiles and let misspellings into the asserted baseline.
 ### GitHub Actions workflow validation
 
 `make lint` preserves the existing shell and workflow-security policy checks,
-then runs `make github-actions-lint`. The focused target runs yamllint with the
-repository `.yamllint.yml` policy before actionlint, so malformed YAML fails
-before GitHub Actions-specific validation runs.
+then runs `make yamllint`, which lints every tracked YAML file strictly, and
+`make github-actions-lint`, which runs yamllint over the workflows before
+actionlint, so malformed YAML fails before GitHub Actions-specific validation
+runs. `.yamllint.yml` extends the estate base in `.yamllint-estate.yml`.
 
-CI pins yamllint 1.38.0 through `uv tool install`. It caches only the uv
-download cache and recreates the tool environment on every run, so a runner
-Python update cannot leave a stale interpreter path behind. CI downloads
-actionlint 1.7.12 from its pinned release URL, verifies archive SHA-256
-`8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8`, then passes
-that verified archive to the reviewed installer revision
-`914e7df21a07ef503a81201c76d2b11c789d3fca`. The CI lint invocation uses
-`/usr/bin/make` with `BUILD_JOBS` and `ACTIONLINT` set as environment variables
-rather than command-line assignments: a command-line assignment is exported
-through `MAKEFLAGS` into every nested make run, including the build scripts
-Cargo launches. This preserves CI's four-job limit and prevents a
-checkout-controlled `make` from replacing the system binary.
+CI installs yamllint, actionlint and ShellCheck with the shared
+`install-yaml-lint` action. The CI lint invocation uses `/usr/bin/make` with
+`BUILD_JOBS` set as an environment variable rather than a command-line
+assignment: a command-line assignment is exported through `MAKEFLAGS` into every
+nested make run, including the build scripts Cargo launches. This preserves CI's
+four-job limit and prevents a checkout-controlled `make` from replacing the
+system binary.
 
 Run `make test-github-actions-validation` to exercise the parsed workflow and
 controlled-linter contracts. It uses uv to provide PyYAML only for the test
