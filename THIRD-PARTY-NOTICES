@@ -2338,10 +2338,10 @@ MIT License — SPDX: MIT
 --------------------------------------------------------------------------------
 MIT License — SPDX: MIT
 --------------------------------------------------------------------------------
-  zbus 5.19.2
+  zbus 5.19.3
     Source: https://github.com/z-galaxy/zbus/
     License: MIT
-  zbus_macros 5.19.2
+  zbus_macros 5.19.3
     Source: https://github.com/z-galaxy/zbus/
     License: MIT
   zbus_names 4.3.4

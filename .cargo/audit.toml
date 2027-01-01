@@ -1,0 +1,7 @@
+[advisories]
+ignore = [
+    # eventsource-stream can panic on a byte order mark. rig-core brings it in,
+    # and vtcode builds no rig client that uses it, so the code is not reached.
+    # Review by 31 March 2027. Remove this entry if a rig client is used earlier.
+    "RUSTSEC-2026-0733",
+]
