@@ -71,8 +71,7 @@ lint: interrogate
 
 lint: lint-shell lint-policies spelling github-actions-lint lint-clippy lint-docs
 
-github-actions-lint:
-	$(YAMLLINT) --config-file .yamllint.yml .github/workflows
+github-actions-lint: yamllint
 	$(ACTIONLINT)
 
 lint-shell:
@@ -130,3 +129,10 @@ check-ast-grep:
 	else \
 		echo "ast-grep is not installed; skipping optional repository scan."; \
 	fi
+
+# yamllint reads `.yamllint.yml`, which extends `.yamllint-estate.yml`, and
+# resolves that path against the working directory, so it runs from the root.
+.PHONY: yamllint
+yamllint:
+	git ls-files --cached -- '*.yml' '*.yaml' >/dev/null
+	git ls-files -z '*.yml' '*.yaml' | xargs -0 -r $(YAMLLINT) --strict --

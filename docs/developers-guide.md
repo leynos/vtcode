@@ -138,9 +138,10 @@ discovery to reach them.
 
 ## Workflow validation tooling
 
-`make lint` runs yamllint with the repository `.yamllint.yml` policy and then
-actionlint through `make github-actions-lint`, so malformed YAML fails before
-the GitHub Actions-specific checks. The full configuration details are in
+`make lint` reaches `make github-actions-lint`, which runs `yamllint --strict`
+over every tracked YAML file (`make yamllint`) and then actionlint over the
+workflows, so malformed YAML fails before the GitHub Actions-specific checks.
+The full configuration details are in
 [docs/development/ci-cd.md](./development/ci-cd.md).
 
 - `make test-github-actions-validation` runs the controlled-linter contract
@@ -152,8 +153,8 @@ the GitHub Actions-specific checks. The full configuration details are in
   Zen steps are warn-only. Add a new short check as another named step with the
   same `!cancelled()` guard, and keep slower checks in their own jobs; see
   [docs/development/ci-cd.md](./development/ci-cd.md).
-- CI pins yamllint 1.38.0 and actionlint 1.7.12, and verifies the actionlint
-  archive checksum before running the reviewed installer.
+- CI installs yamllint, actionlint and ShellCheck with the shared
+  `install-yaml-lint` action.
 - `python3 scripts/install_cargo_unmaintained.py` installs the pinned and
   patched dependency scanner that the `Check Unmaintained Dependencies` job
   uses; see [the scanner guide](./guides/cargo-unmaintained.md).
