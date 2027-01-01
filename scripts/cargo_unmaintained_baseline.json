@@ -309,7 +309,7 @@
     },
     {
       "name": "zvariant",
-      "version": "5.13.1",
+      "version": "5.15.2",
       "repo_status": "Unassociated",
       "outdated_deps": [],
       "classification": "repository-layout-migration",
@@ -318,7 +318,7 @@
     },
     {
       "name": "zvariant_derive",
-      "version": "5.13.1",
+      "version": "5.15.1",
       "repo_status": "Unassociated",
       "outdated_deps": [],
       "classification": "repository-layout-migration",
@@ -327,7 +327,7 @@
     },
     {
       "name": "zvariant_utils",
-      "version": "3.5.0",
+      "version": "4.2.1",
       "repo_status": "Unassociated",
       "outdated_deps": [],
       "classification": "repository-layout-migration",
@@ -361,7 +361,7 @@
       "version": "0.6.5",
       "repo_status": { "Age": 486 },
       "outdated_deps": [
-        { "name": "reqwest", "req": "^0.12.23", "version_used": "0.12.28", "version_latest": "0.13.5" }
+        { "name": "reqwest", "req": "^0.12.23", "version_used": "0.12.28", "version_latest": "0.13.6" }
       ],
       "classification": "test-only-stale-dependency-requirement",
       "rationale": "Test-only HTTP mock server at its latest release. The stale reqwest requirement is wiremock's own dev-dependency, so Diapason does not build it through wiremock; tracked for dependency-owner review in #108.",
