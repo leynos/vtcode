@@ -40,7 +40,7 @@ Do not edit by hand — regenerate after dependency changes.
 License Overview
 --------------------------------------------------------------------------------
   Apache License 2.0 (526 crates) — SPDX: Apache-2.0
-  MIT License (229 crates) — SPDX: MIT
+  MIT License (230 crates) — SPDX: MIT
   ISC License (23 crates) — SPDX: ISC
   Unicode License v3 (19 crates) — SPDX: Unicode-3.0
   BSD 3-Clause "New" or "Revised" License (9 crates) — SPDX: BSD-3-Clause
@@ -2338,19 +2338,19 @@ MIT License — SPDX: MIT
 --------------------------------------------------------------------------------
 MIT License — SPDX: MIT
 --------------------------------------------------------------------------------
-  zbus 5.18.0
+  zbus 5.19.3
     Source: https://github.com/z-galaxy/zbus/
     License: MIT
-  zbus_macros 5.18.0
+  zbus_macros 5.19.3
     Source: https://github.com/z-galaxy/zbus/
     License: MIT
   zbus_names 4.3.4
     Source: https://github.com/z-galaxy/zbus/
     License: MIT
-  zvariant 5.13.1
+  zvariant 5.15.2
     Source: https://github.com/z-galaxy/zbus/
     License: MIT
-  zvariant_derive 5.13.1
+  zvariant_derive 5.15.1
     Source: https://github.com/z-galaxy/zbus/
     License: MIT
 --------------------------------------------------------------------------------
@@ -2358,6 +2358,12 @@ MIT License — SPDX: MIT
 --------------------------------------------------------------------------------
   rig-core 0.40.0
     Source: https://github.com/0xPlaygrounds/rig
+    License: MIT
+--------------------------------------------------------------------------------
+MIT License — SPDX: MIT
+--------------------------------------------------------------------------------
+  zcheapstr 1.4.0
+    Source: https://github.com/z-galaxy/zcheapstr/
     License: MIT
 --------------------------------------------------------------------------------
 MIT License — SPDX: MIT
@@ -2833,7 +2839,7 @@ MIT License — SPDX: MIT
   zmij 1.0.23
     Source: https://github.com/dtolnay/zmij
     License: MIT
-  zvariant_utils 3.5.0
+  zvariant_utils 4.2.1
     Source: https://github.com/z-galaxy/zbus/
     License: MIT
 --------------------------------------------------------------------------------
