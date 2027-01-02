@@ -324,3 +324,10 @@ replaces: records join on their canonical id, the copy with the newest
 save removes the records its session no longer tracks. A persisted cancellation
 of an exec session outranks a later refresh of the same launch, so a stale copy
 cannot resurrect a stopped task.
+
+## Mutation testing
+
+`.github/workflows/mutation-testing.yml` runs cargo-mutants once a week through
+the shared `shared-actions` workflow: `diapason-safety` on Saturday night and
+`diapason-auth` on Sunday night, and either crate when started by hand. It is
+informational: a surviving mutant points at a test gap and blocks nothing.

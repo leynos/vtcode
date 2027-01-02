@@ -1,0 +1,91 @@
+---
+name: Mutation testing
+
+# Weekly mutation testing, one crate a night, through the shared
+# leynos/shared-actions mutation-cargo workflow (see its
+# docs/mutation-cargo-workflow.md). The results are informational and gate
+# nothing; each job's summary lists that crate's survivors.
+'on':
+  schedule:
+    - cron: "13 21 * * 6"  # Saturday 21:13 UTC: diapason-safety
+    - cron: "13 21 * * 0"  # Sunday 21:13 UTC: diapason-auth
+  workflow_dispatch:
+    inputs:
+      crate:
+        description: Crate to mutate
+        type: choice
+        required: true
+        default: diapason-auth
+        options:
+          - diapason-auth
+          - diapason-safety
+
+# Default the token to no scopes; each job opts in explicitly.
+permissions: {}
+
+# Runs queue per ref rather than cancelling one another.
+concurrency:
+  group: mutation-testing-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  safety:
+    if: >-
+      ${{ github.event.schedule == '13 21 * * 6'
+      || (github.event_name == 'workflow_dispatch' && inputs.crate == 'diapason-safety') }}
+    permissions:
+      contents: read
+      id-token: write  # OIDC workflow-source resolution
+    uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@290f33560a36dbe640cf7153490fa0484ba25a50
+    with:
+      paths: "crates/codegen/diapason-safety/src/"
+      # The parent-death-signal functions send signals, so a mutant of them
+      # could signal the runner; they are left out. The windows*.rs modules are
+      # cfg(windows), so on Linux every mutant of them would count as missed.
+      extra-args: >-
+        --package diapason-safety --test-tool nextest
+        --exclude-re setup_parent_death_signal
+        --exclude 'crates/codegen/diapason-safety/src/command_safety/windows*.rs'
+      # The tests change the process environment, so they need nextest's
+      # process per test, as CI runs them.
+      setup-commands: "cargo binstall --no-confirm --locked cargo-nextest@0.9.148"
+      shard-count: 4
+      full-run: true
+
+  auth:
+    if: >-
+      ${{ github.event.schedule == '13 21 * * 0'
+      || (github.event_name == 'workflow_dispatch' && inputs.crate == 'diapason-auth') }}
+    permissions:
+      contents: read
+      id-token: write  # OIDC workflow-source resolution
+    uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@290f33560a36dbe640cf7153490fa0484ba25a50
+    with:
+      paths: "crates/codegen/diapason-auth/src/"
+      extra-args: "--package diapason-auth --test-tool nextest"
+      # The tests change the process environment, so they need nextest's
+      # process per test, as CI runs them.
+      setup-commands: "cargo binstall --no-confirm --locked cargo-nextest@0.9.148"
+      shard-count: 4
+      full-run: true
+
+  # Raise an issue when a scheduled run fails, and comment on it while it stays
+  # open. Only failed runs join the concurrency group, so that a passing run
+  # cannot displace the only report.
+  report-failure:
+    needs: [safety, auth]
+    if: >-
+      ${{ always() && github.event_name == 'schedule'
+      && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    concurrency:
+      group: report-failure-mutation-testing
+      cancel-in-progress: false
+    steps:
+      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@290f33560a36dbe640cf7153490fa0484ba25a50
+        with:
+          lane: mutation-testing
+          needs: ${{ toJSON(needs) }}
