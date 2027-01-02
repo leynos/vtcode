@@ -19,8 +19,6 @@ name: Mutation testing
         options:
           - diapason-auth
           - diapason-safety
-  push:  # temporary: registers the workflow so it can be dispatched here
-    branches: [jm5-mutation-caller]
 
 # Default the token to no scopes; each job opts in explicitly.
 permissions: {}
@@ -38,7 +36,7 @@ jobs:
     permissions:
       contents: read
       id-token: write  # OIDC workflow-source resolution
-    uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@cf35217c1372ad9ab76a841fb642b84ee3b98da7
+    uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@290f33560a36dbe640cf7153490fa0484ba25a50
     with:
       paths: "crates/codegen/diapason-safety/src/"
       # The parent-death-signal functions send signals, so a mutant of them
@@ -49,6 +47,7 @@ jobs:
       # process per test, as CI runs them.
       setup-commands: "cargo binstall --no-confirm --locked cargo-nextest"
       shard-count: 4
+      full-run: true
 
   auth:
     if: >-
@@ -57,7 +56,7 @@ jobs:
     permissions:
       contents: read
       id-token: write  # OIDC workflow-source resolution
-    uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@cf35217c1372ad9ab76a841fb642b84ee3b98da7
+    uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@290f33560a36dbe640cf7153490fa0484ba25a50
     with:
       paths: "crates/codegen/diapason-auth/src/"
       extra-args: "--package diapason-auth --test-tool nextest"
@@ -65,6 +64,7 @@ jobs:
       # process per test, as CI runs them.
       setup-commands: "cargo binstall --no-confirm --locked cargo-nextest"
       shard-count: 4
+      full-run: true
 
   # Raise an issue when a scheduled run fails, and comment on it while it stays
   # open. Only failed runs join the concurrency group, so that a passing run
@@ -82,7 +82,7 @@ jobs:
       group: report-failure-mutation-testing
       cancel-in-progress: false
     steps:
-      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@cf35217c1372ad9ab76a841fb642b84ee3b98da7
+      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@290f33560a36dbe640cf7153490fa0484ba25a50
         with:
           lane: mutation-testing
           needs: ${{ toJSON(needs) }}
