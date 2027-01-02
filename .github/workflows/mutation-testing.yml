@@ -48,7 +48,7 @@ jobs:
         --exclude 'crates/codegen/diapason-safety/src/command_safety/windows*.rs'
       # The tests change the process environment, so they need nextest's
       # process per test, as CI runs them.
-      setup-commands: "cargo binstall --no-confirm --locked cargo-nextest"
+      setup-commands: "cargo binstall --no-confirm --locked cargo-nextest@0.9.148"
       shard-count: 4
       full-run: true
 
@@ -65,7 +65,7 @@ jobs:
       extra-args: "--package diapason-auth --test-tool nextest"
       # The tests change the process environment, so they need nextest's
       # process per test, as CI runs them.
-      setup-commands: "cargo binstall --no-confirm --locked cargo-nextest"
+      setup-commands: "cargo binstall --no-confirm --locked cargo-nextest@0.9.148"
       shard-count: 4
       full-run: true
 
