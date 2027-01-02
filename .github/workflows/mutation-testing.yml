@@ -44,7 +44,7 @@ jobs:
       # The parent-death-signal functions send signals, so a mutant of them
       # could signal the runner; they are left out. The windows*.rs modules are
       # cfg(windows), so on Linux every mutant of them would count as missed.
-      extra-args: "--package diapason-safety --exclude-re setup_parent_death_signal --exclude 'windows*.rs' --test-tool nextest"
+      extra-args: "--package diapason-safety --exclude-re setup_parent_death_signal --exclude 'crates/codegen/diapason-safety/src/command_safety/windows*.rs' --test-tool nextest"
       # The tests change the process environment, so they need nextest's
       # process per test, as CI runs them.
       setup-commands: "cargo binstall --no-confirm --locked cargo-nextest"
