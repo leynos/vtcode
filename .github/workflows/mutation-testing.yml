@@ -43,7 +43,10 @@ jobs:
       paths: "crates/codegen/diapason-safety/src/"
       # The parent-death-signal functions send signals, so a mutant of them
       # could signal the runner; they are left out.
-      extra-args: "--package diapason-safety --exclude-re setup_parent_death_signal"
+      extra-args: "--package diapason-safety --exclude-re setup_parent_death_signal --test-tool nextest"
+      # The tests change the process environment, so they need nextest's
+      # process per test, as CI runs them.
+      setup-commands: "cargo binstall --no-confirm --locked cargo-nextest"
       shard-count: 4
 
   auth:
@@ -56,7 +59,10 @@ jobs:
     uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@cf35217c1372ad9ab76a841fb642b84ee3b98da7
     with:
       paths: "crates/codegen/diapason-auth/src/"
-      extra-args: "--package diapason-auth"
+      extra-args: "--package diapason-auth --test-tool nextest"
+      # The tests change the process environment, so they need nextest's
+      # process per test, as CI runs them.
+      setup-commands: "cargo binstall --no-confirm --locked cargo-nextest"
       shard-count: 4
 
   # Raise an issue when a scheduled run fails, and comment on it while it stays
